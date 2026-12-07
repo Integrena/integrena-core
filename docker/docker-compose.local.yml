@@ -1,7 +1,7 @@
 # Integrena Local Single-Tenant Utility Cell (100% Cloud-Agnostic Open Wire Protocols)
-# Core stack:       docker compose -f docker/docker-compose.local.yml up -d
-# With ClickHouse:  docker compose -f docker/docker-compose.local.yml --profile clickhouse up -d
-# Full stack:       docker compose -f docker/docker-compose.local.yml --profile full up -d
+# Core stack:       pnpm cell:up
+# Full stack:       pnpm cell:up:full
+# Clean state:      docker compose -f docker/docker-compose.local.yml --profile full down -v
 
 services:
   postgres:
@@ -10,6 +10,8 @@ services:
       POSTGRES_USER: integrena
       POSTGRES_PASSWORD: integrena_local
       POSTGRES_DB: integrena
+    volumes:
+      - pg_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     healthcheck:
@@ -53,6 +55,8 @@ services:
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
       - --schema-registry-addr=0.0.0.0:18081
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
     ports:
       - "19092:19092"
       - "18081:18081"
@@ -68,6 +72,8 @@ services:
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -90,7 +96,7 @@ services:
       "
 
   polaris:
-    image: apache/polaris:latest
+    image: apache/polaris:0.9.0-incubating
     depends_on:
       minio-init:
         condition: service_completed_successfully
@@ -133,3 +139,8 @@ services:
       - "3001:3000"
       - "4317:4317"
       - "4318:4318"
+
+volumes:
+  pg_data:
+  minio_data:
+  redpanda_data:

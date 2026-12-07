@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from integrena_canonical import (
     DomainError,
     HesVendor,
@@ -46,3 +48,13 @@ def test_result_ok_none_preserves_success_state() -> None:
 
 def test_zonos_vendor_is_supported_built_in() -> None:
     assert HesVendor.ZONOS.value == "zonos"
+
+
+def test_result_rejects_empty_instantiation() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        Result()
+
+
+def test_result_rejects_dual_value_and_error_instantiation() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        Result(_value="ok", _error=DomainError(code="ERR", message="bad"))

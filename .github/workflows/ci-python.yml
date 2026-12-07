@@ -14,8 +14,10 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
-      - name: Install dependencies
-        run: uv sync --all-packages --dev
+      - name: Prepare environment and install frozen dependencies
+        run: |
+          cp .env.example .env
+          uv sync --frozen --all-packages --dev
       - name: Lint & Format Check (ruff)
         run: |
           uv run ruff check .

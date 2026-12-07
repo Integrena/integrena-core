@@ -56,3 +56,13 @@ def test_mounted_secrets_provider_blocks_escaping_symlink(tmp_path: Path) -> Non
     res = provider.get_secret("escaped-secret")
     assert res.is_err
     assert res.unwrap_err().code == "SECRET_NOT_FOUND"
+
+
+def test_mounted_secrets_provider_returns_error_on_invalid_utf8(tmp_path: Path) -> None:
+    binary_secret = tmp_path / "corrupt-cert"
+    binary_secret.write_bytes(b"\xff\xfe\x00\x81")
+
+    provider = MountedSecretsProvider(tmp_path)
+    res = provider.get_secret("corrupt-cert")
+    assert res.is_err
+    assert res.unwrap_err().code == "SECRET_READ_FAILED"
