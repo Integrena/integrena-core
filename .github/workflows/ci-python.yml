@@ -38,7 +38,7 @@ jobs:
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
       - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
-        run: uv run --with "semgrep==1.165.0" semgrep --config=.semgrep/integrena-rules.yml --error packages apps scripts
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error packages apps scripts
 
   test-pyramid:
     name: Unit Tests & Per-Package Coverage Gate (>=90% Domain / >=80% Packages)
@@ -76,18 +76,18 @@ jobs:
           push: false
           load: true
           tags: integrena-runtime:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Build integrena-ops-api OCI image
+          cache-from: type=gha,scope=integrena-runtime
+          cache-to: type=gha,mode=max,scope=integrena-runtime
+      - name: Build integrena-api OCI image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ./docker/Dockerfile.ops-api
+          file: ./docker/Dockerfile.api
           push: false
           load: true
-          tags: integrena-ops-api:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: integrena-api:ci
+          cache-from: type=gha,scope=integrena-api
+          cache-to: type=gha,mode=max,scope=integrena-api
       - name: Trivy Security Scan — integrena-runtime (CRITICAL CVEs block merge)
         uses: aquasecurity/trivy-action@0.28.0
         with:
@@ -96,10 +96,10 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
           severity: CRITICAL
-      - name: Trivy Security Scan — integrena-ops-api (CRITICAL CVEs block merge)
+      - name: Trivy Security Scan — integrena-api (CRITICAL CVEs block merge)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: integrena-ops-api:ci
+          image-ref: integrena-api:ci
           format: table
           exit-code: "1"
           ignore-unfixed: true

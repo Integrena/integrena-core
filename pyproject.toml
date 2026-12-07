@@ -4,7 +4,7 @@ members = [
     "packages/integrena-ami",
     "packages/integrena-connectors",
     "packages/integrena-runtime",
-    "apps/ops-api",
+    "apps/api",
 ]
 
 [project]
@@ -52,7 +52,7 @@ known-first-party = [
     "integrena_ami",
     "integrena_connectors",
     "integrena_runtime",
-    "integrena_ops_api",
+    "integrena_api",
 ]
 
 [tool.mypy]
@@ -71,10 +71,11 @@ mypy_path = [
     "packages/integrena-ami/src",
     "packages/integrena-connectors/src",
     "packages/integrena-runtime/src",
-    "apps/ops-api/src",
+    "apps/api/src",
 ]
 
 [tool.pytest.ini_options]
+addopts = ["--strict-markers"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
@@ -88,7 +89,7 @@ testpaths = [
     "packages/integrena-ami/tests",
     "packages/integrena-connectors/tests",
     "packages/integrena-runtime/tests",
-    "apps/ops-api/tests",
+    "apps/api/tests",
 ]
 
 [tool.coverage.run]
@@ -98,7 +99,7 @@ source = [
     "packages/integrena-ami/src",
     "packages/integrena-connectors/src",
     "packages/integrena-runtime/src",
-    "apps/ops-api/src",
+    "apps/api/src",
 ]
 
 [tool.coverage.report]

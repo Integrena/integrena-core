@@ -10,7 +10,7 @@
 
 | Repo Name | Count | Owner | Purpose & Publishing Artifacts |
 | :--- | :--- | :--- | :--- |
-| **`integrena-core`** | **1** | Core App Engineering | Reusable Energy Application IP: 4 Python packages (Private PyPI / OCI), `ops-api` + `ops-ui` + `runtime` signed images, simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
+| **`integrena-core`** | **1** | Core App Engineering | Reusable Energy Application IP: 4 Python packages (Private PyPI / OCI), `api` + `web` + `runtime` signed images, simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
 | **`integrena-infra`** | **1** | Cloud & Platform Security | Universal Cloud-Agnostic **Kubernetes Helm Chart (`charts/integrena-cell`)**, thin provider bootstraps (`providers/{aws,azure,gcp,onprem}`), Air-Gap Offline Bundle toolkit, and internal `shared-services` registry. |
 | **`utility-<customer>`** *(e.g. `utility-acme-power`)* | **N** *(1 per utility)* | Utility Delivery Team (+ optional utility engineers) | Single-tenant utility flows (plain Python Temporal workflows), custom SAP/MDM mappings, Helm values (`dev`/`qa`/`uat`/`prod`), and thin provider infra pinning `integrena-infra==1.x.y`. |
 | **`utility-reference-sandbox`** | **1** | Core Platform Engineering (CI) | Golden cookiecutter template & E2E/10M-meter release-certification repo matching `utility-<customer>` 1:1. |
@@ -159,14 +159,14 @@ integrena-core/
 │   │       ├── unit/
 │   │       └── integration/                         # Real Postgres (nested SAVEPOINT), Redpanda, MinIO, Polaris, Temporal
 │   │
-│   └── ui-kit/                                      # Shared React 19 + Radix UI + shadcn + Tailwind v4 primitives
+│   └── ui/                                          # Shared React 19 + Radix UI + shadcn + Tailwind v4 primitives
 │       ├── package.json                             # (Ported from @soopa/ui)
 │       └── src/
 │
 ├── apps/
-│   ├── ops-api/                                     # Pure HTTP Energy Operations Cockpit API (FastAPI — zero loops)
+│   ├── api/                                     # Pure HTTP Energy Operations Cockpit API (FastAPI — zero loops)
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_ops_api/
+│   │   ├── src/integrena_api/
 │   │   │   ├── main.py                              # FastAPI app factory + OTel middleware
 │   │   │   ├── dependencies.py                      # DI Composition Root
 │   │   │   ├── auth/
@@ -186,7 +186,7 @@ integrena-core/
 │   │   │       └── audit_router.py                  # /api/v1/audit-log
 │   │   └── tests/
 │   │
-│   └── ops-ui/                                      # Energy Operations Cockpit UI (React 19 + TS + TanStack + Tailwind v4)
+│   └── web/                                      # Energy Operations Cockpit UI (React 19 + TS + TanStack + Tailwind v4)
 │       ├── package.json                             # (~80% ported from @soopa/ip-ui)
 │       ├── tsconfig.json
 │       ├── vite.config.ts
@@ -218,13 +218,13 @@ integrena-core/
 │
 ├── docker/
 │   ├── Dockerfile.runtime                           # Base Python 3.13 + Polars + Arrow + Temporal image
-│   ├── Dockerfile.ops-api                           # Pre-built FastAPI Ops API image
-│   ├── Dockerfile.ops-ui                            # Pre-built static Nginx Ops UI image
+│   ├── Dockerfile.api                           # Pre-built FastAPI Ops API image
+│   ├── Dockerfile.web                            # Pre-built static Nginx Ops UI image
 │   └── docker-compose.local.yml                     # Postgres 16 + Temporal + Redpanda + MinIO + Polaris + ClickHouse + LGTM
 │
 ├── .env.example                                     # Single Source of Truth local & CI environment config
 ├── pyproject.toml                                   # uv workspace root + ruff + mypy --strict + pytest config
-├── pnpm-workspace.yaml                              # pnpm workspace for apps/ops-ui + packages/ui-kit
+├── pnpm-workspace.yaml                              # pnpm workspace for apps/web + packages/ui
 └── tach.toml                                        # Enforced acyclic dependency graph across all packages
 ```
 
@@ -262,7 +262,7 @@ utility-acme-power/
 │       └── deploy-apps.yml                          # Stateless cell-apps stack (Dev -> QA -> UAT -> Prod)
 ├── src/utility_acme/
 │   ├── __init__.py
-│   ├── pipeline_manifest.py                         # Registers static PipelineGraphSpec nodes/edges for ops-ui
+│   ├── pipeline_manifest.py                         # Registers static PipelineGraphSpec nodes/edges for web
 │   ├── flows/                                       # Plain Python Temporal Workflows (Git-diffable, unit-tested)
 │   │   ├── mdm_hes_extract.py                       #   Parent + per-HES Child Workflow (streaming/consolidated)
 │   │   ├── ami_batch_ingest.py                      #   S3 Bronze drop -> Polars Silver -> MDM Kafka/S3
@@ -305,8 +305,8 @@ utility-acme-power/
 
 ## 5. Strict Placement & Anti-Entropy Rules (Enforced in CI)
 
-1. **Zero Circular Imports (`tach.toml`):** `integrena-canonical` → `{integrena-ami, integrena-connectors}` → `integrena-runtime` → `apps/ops-api`. Never import upward.
-2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`apps/ops-api/src/integrena_ops_api/use_cases/*.py`) — never create a monolithic `dto.py` god file.
+1. **Zero Circular Imports (`tach.toml`):** `integrena-canonical` → `{integrena-ami, integrena-connectors}` → `integrena-runtime` → `apps/api`. Never import upward.
+2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`apps/api/src/integrena_api/use_cases/*.py`) — never create a monolithic `dto.py` god file.
 3. **Zero Utility-Specific Hardcoding in `integrena-core`:** Custom SAP Z-tables, customer-specific tariff schedules, and customer sample meter data belong **strictly** inside `utility-<customer>`, never in `integrena-core`.
 4. **One Single Development Migration File:** Keep a single clean `0001_initial_utility_cell_schema.py` inside `packages/integrena-runtime/src/integrena_runtime/db/migrations/versions/` during active V1 development, amended in place until first production utility cutover.
 5. **Single Image per Utility, Multiple Entrypoints:** `utility-<customer>/Dockerfile` builds **one** immutable Cosign-signed OCI image per release, deployed as physically isolated Kubernetes Deployments via distinct command entrypoints (`storm_outage_worker`, `ami_bulk_worker`, `command_erp_worker`).

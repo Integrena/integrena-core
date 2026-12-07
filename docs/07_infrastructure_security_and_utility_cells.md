@@ -29,7 +29,7 @@ flowchart TD
             STORM_SVC["storm-outage-worker (KEDA Auto-Scale 2..30)"]
             AMI_SVC["ami-bulk-worker (4 vCPU / 8-16 GB RAM)"]
             CMD_SVC["command-erp-worker (Per-HES Queues)"]
-            API_SVC["ops-api + ops-ui (Pure HTTP Serving)"]
+            API_SVC["api + web (Pure HTTP Serving)"]
             POLARIS["Apache Polaris (Iceberg REST Catalog)"]
         end
 
@@ -68,7 +68,7 @@ Every utility cell is strictly split into **two independent deployment layers** 
 | Layer | Deployed By | Resources Owned | Rollout Cadence |
 | :--- | :--- | :--- | :--- |
 | **`providers/{aws,azure,onprem}` (Stateful Bootstrap)** | `provision-infra.yml` (Manual CAB approval in Prod) | Private Network, K8s Cluster (EKS/AKS/OpenShift), KMS/Vault, PostgreSQL 16 HA, Kafka/Redpanda, S3/MinIO WORM Buckets, Optional ClickHouse, External Secrets Store | Rare (infra upgrades only) — **MUST complete before Helm app rollout consumes new endpoints** |
-| **`charts/integrena-cell` (Stateless Helm Chart)** | `deploy-apps.yml` (Automated Dev→QA; Gated UAT→Prod; Offline Air-Gap Tarball) | Temporal Server, `storm-outage-worker`, `ami-bulk-worker`, `command-erp-worker`, `ops-api`, `ops-ui`, `sftpgo`, `polaris`, K8s `NetworkPolicy` bulkheads, Alembic migration Job, OTel alerts | Frequent (utility flow releases & core upgrades via Cosign-signed OCI digests) |
+| **`charts/integrena-cell` (Stateless Helm Chart)** | `deploy-apps.yml` (Automated Dev→QA; Gated UAT→Prod; Offline Air-Gap Tarball) | Temporal Server, `storm-outage-worker`, `ami-bulk-worker`, `command-erp-worker`, `api`, `web`, `sftpgo`, `polaris`, K8s `NetworkPolicy` bulkheads, Alembic migration Job, OTel alerts | Frequent (utility flow releases & core upgrades via Cosign-signed OCI digests) |
 
 * **Zero Runtime Cloud Discovery:** App containers NEVER call AWS/Azure/GCP APIs at runtime; all endpoints, bucket URIs, and mounted secret paths are injected deterministically via Helm values and External Secrets Operator.
 
@@ -76,7 +76,7 @@ Every utility cell is strictly split into **two independent deployment layers** 
 
 ## 3. NERC CIP & Enterprise Utility Security Controls (Cloud & On-Prem)
 
-1. **Zero Public Exposure:** PostgreSQL, Kafka, Temporal, Object Storage (S3/MinIO), and worker pods reside strictly in **private isolated subnets / air-gapped VLANs** with zero public IPs. Access to `ops-ui` / `ops-api` runs strictly over Internal Ingress + Utility VPN / PrivateLink / ExpressRoute.
+1. **Zero Public Exposure:** PostgreSQL, Kafka, Temporal, Object Storage (S3/MinIO), and worker pods reside strictly in **private isolated subnets / air-gapped VLANs** with zero public IPs. Access to `web` / `api` runs strictly over Internal Ingress + Utility VPN / PrivateLink / ExpressRoute.
 2. **Encryption Everywhere:**
    * **At Rest:** Dedicated **per-utility Customer-Managed Encryption Key** (AWS KMS CMK, Azure Key Vault HSM, or On-Prem HashiCorp Vault/OpenBao KMS) encrypting Bronze/Silver/Gold object storage, PostgreSQL volumes & snapshots, Kafka broker disks, and secret stores. BYOC/On-Prem utilities retain 100% key custody.
    * **In Transit:** TLS 1.3 everywhere internally and externally; **mTLS** for HES/MDM/SAP IS-U connections.

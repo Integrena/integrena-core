@@ -8,8 +8,13 @@ rules:
       - pattern: import botocore
       - pattern: from boto3 import ...
       - pattern: from botocore import ...
+      - pattern: import azure
+      - pattern: import azure.$MOD
+      - pattern: from azure import ...
       - pattern: from azure.$MOD import ...
+      - pattern: import google.cloud.$MOD
       - pattern: from google.cloud import ...
+      - pattern: from google.cloud.$MOD import ...
 
   - id: integrena-no-stdlib-logging
     languages: [python]
@@ -33,6 +38,9 @@ rules:
     message: "Use yaml.safe_load() and never deserialize untrusted data with pickle."
     pattern-either:
       - pattern: yaml.load($DATA)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.FullLoader)
       - pattern: pickle.loads(...)
       - pattern: pickle.load(...)
 
@@ -52,7 +60,11 @@ rules:
     message: "Unsafe stdlib XML parsers are vulnerable to XXE/Billion Laughs. Use lxml.etree.XMLParser(resolve_entities=False, no_network=True)."
     pattern-either:
       - pattern: import xml.etree.ElementTree
+      - pattern: import xml.etree.cElementTree
       - pattern: from xml.etree import ElementTree
       - pattern: from xml.etree.ElementTree import ...
       - pattern: import xml.dom.minidom
+      - pattern: from xml.dom import minidom
+      - pattern: from xml.dom.minidom import ...
       - pattern: import xml.sax
+      - pattern: from xml.sax import ...

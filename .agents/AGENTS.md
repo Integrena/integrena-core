@@ -7,7 +7,7 @@ These laws apply globally to every engineer, agent, PR, and package across `inte
    - `integrena_canonical`: 100% pure Python domain models (`Result[T, E]`, IEC 62056 OBIS + IEC 61968-9) with ZERO framework, ORM, HTTP, Kafka, Temporal, or storage imports.
    - `integrena_ami` & `integrena_connectors`: Depend ONLY on `integrena_canonical` (never SQLAlchemy, FastAPI, or Temporal).
    - `integrena_runtime`: Assembles persistence, Temporal worker bootstrap, Kafka storm bulkheads, 4-Layer Local PDP AuthZ, and 4-stage Replay.
-   - `integrena_ops_api`: Pure HTTP serving only — zero background loops or queue pollers inside FastAPI lifespan.
+   - `integrena_api`: Pure HTTP serving only — zero background loops or queue pollers inside FastAPI lifespan.
 3. **Strict Typing & Error Discipline:**
    - `mypy --strict` with zero `# type: ignore` and zero `typing.Any`.
    - Use `Result[T, E]` for expected domain and operational failures; never swallow exceptions with bare `except Exception:`.

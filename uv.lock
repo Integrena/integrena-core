@@ -9,10 +9,10 @@ resolution-markers = [
 [manifest]
 members = [
     "integrena-ami",
+    "integrena-api",
     "integrena-canonical",
     "integrena-connectors",
     "integrena-core",
-    "integrena-ops-api",
     "integrena-runtime",
 ]
 
@@ -343,6 +343,29 @@ dependencies = [
 requires-dist = [{ name = "integrena-canonical", editable = "packages/integrena-canonical" }]
 
 [[package]]
+name = "integrena-api"
+version = "0.1.0"
+source = { editable = "apps/api" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "integrena-ami" },
+    { name = "integrena-canonical" },
+    { name = "integrena-connectors" },
+    { name = "integrena-runtime" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "integrena-ami", editable = "packages/integrena-ami" },
+    { name = "integrena-canonical", editable = "packages/integrena-canonical" },
+    { name = "integrena-connectors", editable = "packages/integrena-connectors" },
+    { name = "integrena-runtime", editable = "packages/integrena-runtime" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+
+[[package]]
 name = "integrena-canonical"
 version = "0.1.0"
 source = { editable = "packages/integrena-canonical" }
@@ -385,29 +408,6 @@ dev = [
     { name = "pytest-cov", specifier = ">=6.0.0" },
     { name = "ruff", specifier = ">=0.9.0" },
     { name = "tach", specifier = ">=0.24.0" },
-]
-
-[[package]]
-name = "integrena-ops-api"
-version = "0.1.0"
-source = { editable = "apps/ops-api" }
-dependencies = [
-    { name = "fastapi" },
-    { name = "integrena-ami" },
-    { name = "integrena-canonical" },
-    { name = "integrena-connectors" },
-    { name = "integrena-runtime" },
-    { name = "uvicorn" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "integrena-ami", editable = "packages/integrena-ami" },
-    { name = "integrena-canonical", editable = "packages/integrena-canonical" },
-    { name = "integrena-connectors", editable = "packages/integrena-connectors" },
-    { name = "integrena-runtime", editable = "packages/integrena-runtime" },
-    { name = "uvicorn", specifier = ">=0.34.0" },
 ]
 
 [[package]]

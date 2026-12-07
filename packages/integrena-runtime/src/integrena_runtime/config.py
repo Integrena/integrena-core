@@ -5,9 +5,18 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
-_LOCAL_ENVS: frozenset[str] = frozenset({"local", "test"})
+
+class CellEnvironment(StrEnum):
+    """Supported deployment environments for a Single-Tenant Utility Cell."""
+
+    LOCAL = "local"
+    DEV = "dev"
+    QA = "qa"
+    UAT = "uat"
+    PROD = "prod"
 
 
 def _require_env(
@@ -29,7 +38,7 @@ def _require_env(
 class CellSettings:
     """Explicit runtime configuration for one isolated Utility Cell (fail-closed in non-local)."""
 
-    env: str
+    env: CellEnvironment
     utility_id: str
     database_url: str
     temporal_address: str
@@ -47,8 +56,16 @@ class CellSettings:
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CellSettings:
         env_map = os.environ if environ is None else environ
-        env = env_map.get("INTEGRENA_ENV", "local").strip().lower() or "local"
-        is_local = env in _LOCAL_ENVS
+        raw_env = env_map.get("INTEGRENA_ENV", CellEnvironment.LOCAL.value).strip().lower()
+        resolved_env_name = raw_env or CellEnvironment.LOCAL.value
+        try:
+            env = CellEnvironment(resolved_env_name)
+        except ValueError as exc:
+            valid_envs = ", ".join(member.value for member in CellEnvironment)
+            raise ValueError(
+                f"Unsupported INTEGRENA_ENV '{resolved_env_name}'. Expected one of: {valid_envs}."
+            ) from exc
+        is_local = env is CellEnvironment.LOCAL
         clickhouse_enabled = (
             env_map.get("INTEGRENA_CLICKHOUSE_ENABLED", "false").strip().lower() == "true"
         )

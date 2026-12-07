@@ -57,12 +57,12 @@ Included inside `integrena-core` so engineers and CI never depend on live utilit
 4. `semgrep --config=.semgrep/integrena-rules.yml --error` (enterprise static security & architecture analysis)
 5. `pytest` Pyramid Markers (`unit`, `narrow_integration`, `integration`, `e2e`) with **Enforced Per-Package Coverage Thresholds (`scripts/check_coverage.py`)**:
    * **Pure Business Logic (`integrena-canonical`):** **≥ 90%**
-   * **All Other Core Packages (`integrena-ami`, `integrena-connectors`, `integrena-runtime`, `ops-api`):** **≥ 80%**
+   * **All Other Core Packages (`integrena-ami`, `integrena-connectors`, `integrena-runtime`, `api`):** **≥ 80%**
    * **Utility Customer Repos (`utility-<customer>`):** **≥ 85%**
-6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.ops-api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).
+6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).
 
-### TypeScript (`apps/ops-ui`)
-1. `pnpm --filter @integrena/ops-ui typecheck` (`tsc --noEmit`)
-2. `pnpm --filter @integrena/ops-ui lint` (`oxlint`)
-3. `pnpm --filter @integrena/ops-ui test` (`vitest run`)
-4. `pnpm --filter @integrena/ops-ui build`
+### TypeScript (`apps/web`)
+1. `pnpm --filter @integrena/web typecheck` (`tsc --noEmit`)
+2. `pnpm --filter @integrena/web lint` (`oxlint`)
+3. `pnpm --filter @integrena/web test` (`vitest run`)
+4. `pnpm --filter @integrena/web build`

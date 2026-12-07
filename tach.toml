@@ -5,7 +5,7 @@ source_roots = [
     "packages/integrena-ami/src",
     "packages/integrena-connectors/src",
     "packages/integrena-runtime/src",
-    "apps/ops-api/src",
+    "apps/api/src",
 ]
 
 [[modules]]
@@ -29,7 +29,7 @@ depends_on = [
 ]
 
 [[modules]]
-path = "integrena_ops_api"
+path = "integrena_api"
 depends_on = [
     "integrena_canonical",
     "integrena_ami",

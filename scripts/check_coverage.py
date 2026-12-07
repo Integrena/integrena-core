@@ -24,7 +24,7 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("integrena-ami", "packages/integrena-ami/src/", 80.0),
     PackageCoverageTarget("integrena-connectors", "packages/integrena-connectors/src/", 80.0),
     PackageCoverageTarget("integrena-runtime", "packages/integrena-runtime/src/", 80.0),
-    PackageCoverageTarget("integrena-ops-api", "apps/ops-api/src/", 80.0),
+    PackageCoverageTarget("integrena-api", "apps/api/src/", 80.0),
 )
 
 
@@ -52,7 +52,15 @@ def main() -> int:
                 )
                 total_units += int(summary["num_statements"]) + int(summary.get("num_branches", 0))
 
-        pct = 100.0 if total_units == 0 else (covered_units / total_units) * 100.0
+        if total_units == 0:
+            sys.stdout.write(
+                f"[FAIL] {target.name}: 0 statements/branches measured "
+                f"(prefix '{target.src_prefix}' matched no files in coverage.json)\n"
+            )
+            failed = True
+            continue
+
+        pct = (covered_units / total_units) * 100.0
         status = "PASS" if pct >= target.min_percent else "FAIL"
         sys.stdout.write(
             f"[{status}] {target.name}: {pct:.1f}% "

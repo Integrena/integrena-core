@@ -127,7 +127,7 @@ class SilverReadingsSinkPort(Protocol):
 
 
 class SilverReadingsQueryPort(Protocol):
-    """Pluggable analytical query reader used by ops-api and downstream MDM egress."""
+    """Pluggable analytical query reader used by api and downstream MDM egress."""
 
     def read_batch_arrow(self, batch_id: str) -> pa.Table: ...
 
@@ -141,7 +141,7 @@ class SilverReadingsQueryPort(Protocol):
 
 | Adapter | When to Plug In | How It Integrates |
 | :--- | :--- | :--- |
-| **`IcebergSilverAdapter` (Default)** | Every utility (cheap ACID 7-year Silver lakehouse on S3/MinIO via **Iceberg REST Catalog / Polaris**) | `pyiceberg` ACID append/upsert + daily Temporal compaction (`rewrite_data_files`) & snapshot expiry. Queried by **DuckDB** in `ops-api`. |
+| **`IcebergSilverAdapter` (Default)** | Every utility (cheap ACID 7-year Silver lakehouse on S3/MinIO via **Iceberg REST Catalog / Polaris**) | `pyiceberg` ACID append/upsert + daily Temporal compaction (`rewrite_data_files`) & snapshot expiry. Queried by **DuckDB** in `api`. |
 | **`ClickHouseSilverAdapter` (Optional Swap / Dual-Sink)** | Utilities needing **sub-50ms interactive time-series serving** (live Customer Portal usage graphs, instant multi-year meter drill-downs, real-time feeder rollups) | Streams the **exact same Arrow table** directly via native `INSERT INTO silver_meter_readings FORMAT ArrowStream` (5M+ rows/sec) with `ReplacingMergeTree(revision)` for automatic cross-batch revision deduplication! |
 | **`CompositeSilverSink` (Recommended for Large IOUs)** | Best of both worlds | Writes Silver once to **S3 Iceberg** (cheap 7-year regulatory archive & Spark/Snowflake interop) **and** streams hot 13–24 month retention to **ClickHouse** for instant UI/API serving. |
 

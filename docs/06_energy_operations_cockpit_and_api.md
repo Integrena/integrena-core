@@ -1,7 +1,7 @@
-# 06 — Energy Operations Cockpit UI (`ops-ui`) & FastAPI Control API (`ops-api`)
+# 06 — Energy Operations Cockpit UI (`web`) & FastAPI Control API (`api`)
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Apps:** `apps/ops-api` (FastAPI, Python 3.13) + `apps/ops-ui` (React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, Radix UI + shadcn)
+**Apps:** `apps/api` (FastAPI, Python 3.13) + `apps/web` (React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, Radix UI + shadcn)
 
 ---
 
@@ -9,12 +9,12 @@
 
 In Integrena, integrations are **engineered in Git**, while the Web UI is a **purpose-built Energy Operations & Regulatory Audit Cockpit** deployed into every Single-Tenant Utility Cell:
 
-* **What `ops-ui` DOES:** Global <2s Support Search & Plain-English Diagnosis, Live Visual Pipeline Graph (with per-stage counts & payload inspection via S3 Byte-Range GET / ClickHouse), Live HES Slice Progress, Meter-to-MDM Lineage Waterfall, Quarantine/Pre-VEE Workbench, **Surgical 4-Stage Replay + Dry-Run Preview Diff** (see [09_transactional_sync_support_and_reuse_map.md](./09_transactional_sync_support_and_reuse_map.md)), Storm Outage Monitoring, and Connection/mTLS Certificate Health. *(Reuses ~80% of existing `@soopa/ip-ui` pipeline, trace, payload inspector, and replay UI components.)*
-* **What `ops-ui` NEVER DOES:** No drag-and-drop workflow builder, no browser Python IDE, no dynamic Blueprint card explosion, and no mutable production business rules outside Git/CAB governance.
+* **What `web` DOES:** Global <2s Support Search & Plain-English Diagnosis, Live Visual Pipeline Graph (with per-stage counts & payload inspection via S3 Byte-Range GET / ClickHouse), Live HES Slice Progress, Meter-to-MDM Lineage Waterfall, Quarantine/Pre-VEE Workbench, **Surgical 4-Stage Replay + Dry-Run Preview Diff** (see [09_transactional_sync_support_and_reuse_map.md](./09_transactional_sync_support_and_reuse_map.md)), Storm Outage Monitoring, and Connection/mTLS Certificate Health. *(Reuses ~80% of existing `@soopa/ip-ui` pipeline, trace, payload inspector, and replay UI components.)*
+* **What `web` NEVER DOES:** No drag-and-drop workflow builder, no browser Python IDE, no dynamic Blueprint card explosion, and no mutable production business rules outside Git/CAB governance.
 
 ---
 
-## 2. Core Operator Screens (`apps/ops-ui`)
+## 2. Core Operator Screens (`apps/web`)
 
 | Screen | Primary Utility Persona | Key Capabilities |
 | :--- | :--- | :--- |
@@ -27,7 +27,7 @@ In Integrena, integrations are **engineered in Git**, while the Web UI is a **pu
 
 ---
 
-## 3. REST API Contract (`apps/ops-api`)
+## 3. REST API Contract (`apps/api`)
 
 All API routes are pure HTTP serving (zero background pollers or worker loops inside FastAPI lifespan). Every response uses explicit Pydantic DTOs translated from pure Application Use Case dataclasses.
 
@@ -69,6 +69,6 @@ Integrena cleanly separates **Authentication (Login)** from **Authorization (Per
      * **`ops:replay_admin`:** Operator permissions + execute 4-Stage Surgical Replays (requires non-empty `reason` recorded in immutable audit log).
      * **`security:auditor`:** Read-only access to lineage, Bronze `sha256` proofs, and operator audit logs (zero mutation rights).
    * **Fail-Closed Guarantee:** Any IdP JWKS outage or Local PDP unavailability returns `503 AUTHZ_UNAVAILABLE` — never silently degrading to open access.
-3. **Frontend Engineering Standards (`apps/ops-ui`):**
+3. **Frontend Engineering Standards (`apps/web`):**
    * Strict Hexagonal layering: `domain/` → `ports/` → `adapters/http/` (Zod schema validation on all API responses) → `application/` (TanStack Query hooks) → `presentation/` (React 19 + Radix UI + shadcn).
    * Verified on every PR via `tsc --noEmit`, `oxlint`, `vitest run`, and `pnpm build`.
