@@ -91,3 +91,91 @@ class QuarantineReasonCode(StrEnum):
             ),
         }
         return hints[self]
+
+
+class MeterStatus(StrEnum):
+    """Lifecycle status of an authoritative MeterAsset."""
+
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    RETIRED = "RETIRED"
+    DISCONNECTED = "DISCONNECTED"
+
+
+class BatchStatus(StrEnum):
+    """Lifecycle status of an AMI Bronze-to-Silver batch manifest."""
+
+    RECEIVED = "RECEIVED"
+    PROCESSING = "PROCESSING"
+    NORMALIZED = "NORMALIZED"
+    DELIVERED = "DELIVERED"
+    FAILED = "FAILED"
+
+
+class DeliveryMode(StrEnum):
+    """MDM multi-HES extraction delivery mode."""
+
+    STREAMING = "STREAMING"
+    CONSOLIDATED = "CONSOLIDATED"
+
+
+class ExtractionJobStatus(StrEnum):
+    """Status of a parent MDM multi-HES extraction job."""
+
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    PARTIAL_SLA = "PARTIAL_SLA"
+    FAILED = "FAILED"
+
+
+class ExtractionSliceStatus(StrEnum):
+    """Status of an individual per-HES extraction slice."""
+
+    PENDING = "PENDING"
+    DISPATCHED = "DISPATCHED"
+    RECEIVED = "RECEIVED"
+    DELIVERED = "DELIVERED"
+    FAILED = "FAILED"
+
+
+class DeliveryTransport(StrEnum):
+    """Outbound wire protocol recorded in delivery_ledger."""
+
+    KAFKA = "KAFKA"
+    OBJECT_CLAIM_CHECK = "OBJECT_CLAIM_CHECK"
+    SOAP = "SOAP"
+    REST = "REST"
+    SFTP = "SFTP"
+
+
+class DeliverySourceRefType(StrEnum):
+    """Source artifact kind delivered to an external utility system."""
+
+    BATCH = "BATCH"
+    METER_EVENT = "METER_EVENT"
+    OUTAGE = "OUTAGE"
+
+
+class DeliveryStatus(StrEnum):
+    """Two-phase idempotent outbound delivery state."""
+
+    IN_FLIGHT = "IN_FLIGHT"
+    DELIVERED = "DELIVERED"
+    RETRYING = "RETRYING"
+    FAILED = "FAILED"
+
+
+class OutageSeverity(StrEnum):
+    """Grid topology scope of a detected outage."""
+
+    SINGLE_METER = "SINGLE_METER"
+    TRANSFORMER = "TRANSFORMER"
+    FEEDER = "FEEDER"
+
+
+class OutageStatus(StrEnum):
+    """Lifecycle status of a grid outage record."""
+
+    OPEN = "OPEN"
+    ESCALATED = "ESCALATED"
+    RESTORED = "RESTORED"

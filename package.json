@@ -13,7 +13,7 @@
     "test:narrow": "uv run pytest -q -m narrow_integration",
     "test:integration": "uv run pytest -q -m integration",
     "test:e2e": "uv run pytest -q -m e2e",
-    "test:cov": "uv run pytest -q --cov --cov-report=term-missing --cov-report=json:coverage.json && uv run python scripts/check_coverage.py",
+    "test:cov": "uv run pytest -q -m 'not narrow_integration and not integration and not e2e' --cov --cov-report=term-missing --cov-report=json:coverage.json && uv run python scripts/check_coverage.py",
     "test:py": "pnpm run test:cov",
     "lint": "pnpm run lint:py && turbo run lint",
     "typecheck": "pnpm run typecheck:py && turbo run typecheck",

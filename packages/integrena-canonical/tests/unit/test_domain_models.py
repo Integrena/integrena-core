@@ -1,0 +1,385 @@
+"""Pure unit tests for Phase 1 canonical domain models, invariants, and aggregates."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import ClassVar
+
+from integrena_canonical import (
+    UNSET,
+    AggregateRoot,
+    BatchManifest,
+    BatchStatus,
+    CanonicalMeterReading,
+    CrosswalkLink,
+    DeliveryMode,
+    DomainEvent,
+    ExtractionJob,
+    ExtractionJobStatus,
+    ExtractionSlice,
+    ExtractionSliceStatus,
+    FeederOutageGroup,
+    HesVendor,
+    IdPrefix,
+    MdmExtractCommand,
+    MeterAsset,
+    MeterStatus,
+    OutageEvent,
+    OutageRecord,
+    OutageSeverity,
+    OutageStatus,
+    PipelineEdge,
+    PipelineGraphSpec,
+    PipelineStageNode,
+    ProfileType,
+    QualityFlag,
+    ReadingKind,
+    ServiceOrder,
+    WorkOrder,
+    resolve_unset,
+)
+
+
+def _utc(year: int, month: int, day: int, hour: int = 0) -> datetime:
+    return datetime(year, month, day, hour, 0, tzinfo=UTC)
+
+
+def test_meter_asset_create_validates_scd2_fields() -> None:
+    res = MeterAsset.create(
+        meter_serial="LG-88412093",
+        hes_vendor=HesVendor.ZONOS.value,
+        hes_endpoint_key="zonos_west",
+        hes_device_id="DEV-001",
+        iana_timezone="Asia/Kolkata",
+        effective_from_utc=_utc(2026, 10, 1),
+        service_point_id="SP-100",
+        transformer_id="TX-42",
+        feeder_id="FDR-07",
+        multiplier=Decimal("1.5"),
+        register_digits=6,
+        is_solar_bidirectional=True,
+    )
+    assert res.is_ok
+    asset = res.unwrap()
+    assert asset.id.startswith("ig_mtr_")
+    assert asset.is_current is True
+    assert asset.status is MeterStatus.ACTIVE
+    assert asset.effective_to_utc is None
+    assert asset.is_effective_at(_utc(2026, 10, 15)) is True
+    assert asset.is_effective_at(_utc(2026, 9, 30)) is False
+
+
+def test_meter_asset_rejects_invalid_iana_timezone() -> None:
+    res = MeterAsset.create(
+        meter_serial="LG-88412093",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        hes_endpoint_key="lg_north",
+        hes_device_id="DEV-001",
+        iana_timezone="Mars/Olympus_Mons",
+        effective_from_utc=_utc(2026, 10, 1),
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "INVALID_TIMEZONE"
+
+
+def test_meter_asset_rejects_non_positive_multiplier() -> None:
+    res = MeterAsset.create(
+        meter_serial="LG-88412093",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        hes_endpoint_key="lg_north",
+        hes_device_id="DEV-001",
+        iana_timezone="UTC",
+        effective_from_utc=_utc(2026, 10, 1),
+        multiplier=Decimal("0"),
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "INVALID_MULTIPLIER"
+
+
+def test_meter_asset_rejects_naive_effective_timestamp() -> None:
+    res = MeterAsset.create(
+        meter_serial="LG-88412093",
+        hes_vendor=HesVendor.ITRON.value,
+        hes_endpoint_key="itron_east",
+        hes_device_id="DEV-002",
+        iana_timezone="UTC",
+        effective_from_utc=datetime(2026, 10, 1, 0, 0),
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "NAIVE_TIMESTAMP"
+
+
+def test_meter_asset_supersede_closes_old_window() -> None:
+    old = MeterAsset.create(
+        meter_serial="MTR-A",
+        hes_vendor=HesVendor.ZONOS.value,
+        hes_endpoint_key="zonos_west",
+        hes_device_id="DEV-A",
+        iana_timezone="America/Chicago",
+        effective_from_utc=_utc(2026, 10, 1),
+    ).unwrap()
+    closed_res = old.close_at(_utc(2026, 10, 15))
+    assert closed_res.is_ok
+    closed = closed_res.unwrap()
+    assert closed.is_current is False
+    assert closed.is_effective_at(_utc(2026, 10, 14)) is True
+    assert closed.is_effective_at(_utc(2026, 10, 15)) is False
+
+
+def test_meter_asset_close_rejects_earlier_timestamp() -> None:
+    old = MeterAsset.create(
+        meter_serial="MTR-A",
+        hes_vendor=HesVendor.ZONOS.value,
+        hes_endpoint_key="zonos_west",
+        hes_device_id="DEV-A",
+        iana_timezone="UTC",
+        effective_from_utc=_utc(2026, 10, 15),
+    ).unwrap()
+    assert old.close_at(_utc(2026, 10, 10)).is_err
+
+
+def test_canonical_meter_reading_preserves_dual_timestamps() -> None:
+    res = CanonicalMeterReading.create(
+        meter_serial="ZNS-001",
+        service_point_id="SP-100",
+        profile_type=ProfileType.MONTHLY_BILLING,
+        obis_code="1-0:1.6.0*255",
+        reading_kind=ReadingKind.MAX_DEMAND_ACTIVE,
+        tariff_tier=0,
+        captured_at_utc=_utc(2026, 10, 31),
+        measured_at_utc=_utc(2026, 10, 7, 14),
+        interval_start_utc=None,
+        local_timestamp="2026-10-07T19:30:00+05:30",
+        is_dst_transition=False,
+        value=Decimal("42.75"),
+        unit="kW",
+        revision=1,
+        status_word=0,
+        reading_reason=1,
+        data_source=1,
+        quality_flag=QualityFlag.VALIDATED,
+        source_hes=HesVendor.ZONOS.value,
+        source_batch_id="ig_bat_001",
+    )
+    assert res.is_ok
+    reading = res.unwrap()
+    assert reading.captured_at_utc == _utc(2026, 10, 31)
+    assert reading.measured_at_utc == _utc(2026, 10, 7, 14)
+    assert reading.revision == 1
+
+
+def test_canonical_meter_reading_rejects_negative_revision() -> None:
+    res = CanonicalMeterReading.create(
+        meter_serial="ZNS-001",
+        service_point_id=None,
+        profile_type=ProfileType.INTERVAL_LOAD,
+        obis_code="1-0:1.8.0*255",
+        reading_kind=ReadingKind.ACTIVE_ENERGY_IMPORT,
+        tariff_tier=0,
+        captured_at_utc=_utc(2026, 10, 31),
+        measured_at_utc=_utc(2026, 10, 31),
+        interval_start_utc=_utc(2026, 10, 31) - timedelta(minutes=15),
+        local_timestamp="2026-10-31T00:00:00+00:00",
+        is_dst_transition=False,
+        value=Decimal("1.25"),
+        unit="kWh",
+        revision=-1,
+        status_word=0,
+        reading_reason=None,
+        data_source=None,
+        quality_flag=QualityFlag.VALIDATED,
+        source_hes="custom_regional_hes",
+        source_batch_id="ig_bat_001",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "INVALID_REVISION"
+
+
+def test_batch_manifest_enforces_zero_loss_reconciliation() -> None:
+    batch = BatchManifest.received(
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        hes_endpoint_key="lg_north",
+        bronze_uri="s3://integrena-data/bronze/batch.csv",
+        bronze_sha256="a" * 64,
+        bronze_bytes=1024,
+        raw_row_count=1000,
+        received_at_utc=_utc(2026, 10, 31),
+        correlation_id="corr-1",
+    ).unwrap()
+    assert batch.id.startswith("ig_bat_")
+    assert batch.status is BatchStatus.RECEIVED
+
+    assert (
+        BatchManifest.received(
+            hes_vendor=HesVendor.LANDIS_GYR.value,
+            hes_endpoint_key="lg_north",
+            bronze_uri="s3://integrena-data/bronze/batch.csv",
+            bronze_sha256="not-a-sha256",
+            bronze_bytes=1024,
+            raw_row_count=1000,
+            received_at_utc=_utc(2026, 10, 31),
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_BRONZE_SHA256"
+    )
+    assert (
+        BatchManifest.received(
+            hes_vendor=HesVendor.LANDIS_GYR.value,
+            hes_endpoint_key="lg_north",
+            bronze_uri="s3://integrena-data/bronze/batch.csv",
+            bronze_sha256="a" * 64,
+            bronze_bytes=-1,
+            raw_row_count=1000,
+            received_at_utc=_utc(2026, 10, 31),
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_BATCH_METRICS"
+    )
+    assert (
+        BatchManifest.received(
+            hes_vendor=HesVendor.LANDIS_GYR.value,
+            hes_endpoint_key="lg_north",
+            bronze_uri="s3://integrena-data/bronze/batch.csv",
+            bronze_sha256="a" * 64,
+            bronze_bytes=1024,
+            raw_row_count=1000,
+            received_at_utc=datetime(2026, 10, 31, 0, 0),
+        )
+        .unwrap_err()
+        .code
+        == "NAIVE_TIMESTAMP"
+    )
+
+    bad = batch.mark_normalized(
+        silver_uri="s3://integrena-data/silver/batch.parquet",
+        quarantine_uri=None,
+        valid_row_count=900,
+        quarantined_row_count=50,
+        duplicate_row_count=10,
+        normalized_at_utc=_utc(2026, 10, 31, 1),
+    )
+    assert bad.is_err
+    assert bad.unwrap_err().code == "ZERO_LOSS_RECONCILIATION_MISMATCH"
+
+    good = batch.mark_normalized(
+        silver_uri="s3://integrena-data/silver/batch.parquet",
+        quarantine_uri="s3://integrena-data/quarantine/batch.parquet",
+        valid_row_count=900,
+        quarantined_row_count=90,
+        duplicate_row_count=10,
+        normalized_at_utc=_utc(2026, 10, 31, 1),
+    )
+    assert good.is_ok
+    normalized = good.unwrap()
+    assert normalized.status is BatchStatus.NORMALIZED
+    assert normalized.is_zero_loss_balanced is True
+
+
+def test_workflow_domain_models_construct_cleanly() -> None:
+    cmd = MdmExtractCommand(
+        correlation_id="mdm-corr-1",
+        requested_by_system="oracle_mdm",
+        range_start_utc=_utc(2026, 10, 1),
+        range_end_utc=_utc(2026, 10, 2),
+        delivery_mode=DeliveryMode.STREAMING,
+        meter_serials=("MTR-1", "MTR-2"),
+    )
+    job = ExtractionJob(
+        id=f"{IdPrefix.EXTRACTION_JOB.value}_001",
+        correlation_id=cmd.correlation_id,
+        temporal_workflow_id="wf-mdm-1",
+        requested_by_system=cmd.requested_by_system,
+        range_start_utc=cmd.range_start_utc,
+        range_end_utc=cmd.range_end_utc,
+        delivery_mode=cmd.delivery_mode,
+        total_slices=2,
+        completed_slices=0,
+        failed_slices=0,
+        status=ExtractionJobStatus.RUNNING,
+        created_at_utc=_utc(2026, 10, 2),
+    )
+    slc = ExtractionSlice(
+        id=f"{IdPrefix.EXTRACTION_SLICE.value}_001",
+        job_id=job.id,
+        hes_vendor=HesVendor.ZONOS.value,
+        hes_endpoint_key="zonos_west",
+        slice_start_utc=cmd.range_start_utc,
+        slice_end_utc=cmd.range_end_utc,
+        meter_count=2,
+        status=ExtractionSliceStatus.PENDING,
+    )
+    assert slc.job_id == job.id
+
+    event = OutageEvent(
+        external_outage_id="ext-out-1",
+        meter_serial="MTR-1",
+        hes_vendor=HesVendor.ITRON.value,
+        detected_at_utc=_utc(2026, 10, 2),
+        severity=OutageSeverity.SINGLE_METER,
+        service_point_id="SP-1",
+        transformer_id="TX-1",
+        feeder_id="FDR-1",
+    )
+    record = OutageRecord.open_from_event(event)
+    assert record.id.startswith("ig_out_")
+    assert record.status is OutageStatus.OPEN
+    group = FeederOutageGroup(feeder_id="FDR-1", outage_ids=(record.id,))
+    assert group.affected_count == 1
+
+    link = CrosswalkLink(
+        entity_type="service_point",
+        internal_id="SP-1",
+        external_system="sap_isu",
+        external_id="SAP-9001",
+    )
+    wo = WorkOrder(work_order_id="WO-1", service_point_id="SP-1", status="OPEN", payload={})
+    so = ServiceOrder(service_order_id="SO-1", service_point_id="SP-1", order_type="MOVE_IN")
+    assert link.external_system == "sap_isu"
+    assert wo.service_point_id == so.service_point_id
+
+    graph = PipelineGraphSpec(
+        pipeline_id="mdm_extract",
+        name="MDM Multi-HES Extract",
+        stages=(
+            PipelineStageNode("s1", "Ingress", "INGRESS"),
+            PipelineStageNode("s2", "Silver", "SILVER"),
+        ),
+        edges=(PipelineEdge("s1", "s2"),),
+    )
+    assert len(graph.edges) == 1
+
+
+@dataclass(frozen=True)
+class _SampleEvent(DomainEvent):
+    detail: str = ""
+
+
+@dataclass(kw_only=True, eq=False)
+class _SampleAggregate(AggregateRoot):
+    ID_PREFIX: ClassVar[str] = "ig_tst"
+    id: str
+
+
+def test_aggregate_root_drains_domain_events() -> None:
+    agg = _SampleAggregate(id=_SampleAggregate.new_id())
+    assert agg.id.startswith("ig_tst_")
+    evt = _SampleEvent(event_type="sample.created", aggregate_id=agg.id, detail="ok")
+    agg.add_domain_event(evt)
+    assert len(agg.domain_events) == 1
+    pulled = agg.pull_domain_events()
+    assert pulled == [evt]
+    assert agg.domain_events == []
+    agg.add_domain_event(evt)
+    agg.clear_domain_events()
+    assert agg.domain_events == []
+
+
+def test_unset_sentinel_resolves_defaults() -> None:
+    assert bool(UNSET) is False
+    assert repr(UNSET) == "UNSET"
+    assert resolve_unset(UNSET, "current") == "current"
+    assert resolve_unset("updated", "current") == "updated"

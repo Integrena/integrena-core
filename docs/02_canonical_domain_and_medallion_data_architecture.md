@@ -225,11 +225,11 @@ erDiagram
         varchar hes_vendor
         varchar hes_endpoint_key
         varchar correlation_id "Indexed, nullable"
-        varchar bronze_s3_uri
+        varchar bronze_uri
         varchar bronze_sha256 UK "Idempotency / dedup"
         bigint bronze_bytes
-        varchar silver_s3_uri "nullable"
-        varchar quarantine_s3_uri "nullable"
+        varchar silver_uri "nullable"
+        varchar quarantine_uri "nullable"
         bigint raw_row_count
         bigint valid_row_count
         bigint quarantined_row_count
@@ -270,6 +270,45 @@ erDiagram
         timestamptz detected_at_utc "Indexed for sweep"
         timestamptz escalated_at_utc "nullable"
         timestamptz restored_at_utc "nullable"
+    }
+
+    trace_events {
+        varchar id PK "ig_tev_*"
+        varchar trace_id "Indexed"
+        varchar parent_trace_id "Indexed, nullable"
+        varchar original_trace_id "Indexed, nullable"
+        varchar correlation_id "Indexed, nullable"
+        varchar event_type
+        varchar actor
+        jsonb metadata_json "nullable"
+        timestamptz created_at_utc "Indexed"
+    }
+
+    replay_ledger {
+        varchar id PK "ig_rpl_*"
+        varchar idempotency_key UK
+        varchar target_type "BATCH | SLICE | METER | RECORD"
+        varchar target_id "Indexed"
+        varchar target_stage "STAGE_0..STAGE_3"
+        varchar trace_id "Indexed"
+        varchar parent_trace_id
+        varchar original_trace_id "Indexed, nullable"
+        varchar actor
+        text reason
+        varchar payload_sha256
+        varchar status "INITIATED | IN_FLIGHT | COMPLETED | FAILED"
+        timestamptz created_at_utc "Indexed"
+    }
+
+    audit_log {
+        varchar id PK "ig_aud_*"
+        varchar actor_subject "Indexed"
+        varchar action "Indexed"
+        varchar resource_type
+        varchar resource_id "Indexed"
+        text reason
+        jsonb metadata_json
+        timestamptz created_at_utc "Indexed"
     }
 
     extraction_jobs ||--o{ extraction_slices : "fans out"

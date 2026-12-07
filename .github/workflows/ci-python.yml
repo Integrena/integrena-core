@@ -41,8 +41,22 @@ jobs:
         run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error packages apps scripts
 
   test-pyramid:
-    name: Unit Tests & Per-Package Coverage Gate (>=90% Domain / >=80% Packages)
+    name: Unit + Postgres Narrow Integration & Coverage Gate (>=90% Domain / >=80% Packages)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: integrena
+          POSTGRES_PASSWORD: integrena_local
+          POSTGRES_DB: integrena
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +68,13 @@ jobs:
         run: |
           cp .env.example .env
           uv sync --frozen --all-packages --dev
-      - name: Run Unit Test Pyramid & Branch+Statement Coverage Thresholds
+      - name: Apply Alembic Utility Cell migrations to PostgreSQL 16
+        env:
+          INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena
+        run: uv run alembic -c packages/integrena-runtime/alembic.ini upgrade head
+      - name: Run Unit + Narrow Integration Tests & Branch+Statement Coverage Thresholds
+        env:
+          INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena
         run: |
           uv run pytest --cov --cov-report=term-missing --cov-report=json:coverage.json
           uv run python scripts/check_coverage.py

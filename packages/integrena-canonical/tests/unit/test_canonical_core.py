@@ -55,7 +55,7 @@ def test_result_rejects_empty_instantiation() -> None:
         Result()
 
 
-def test_result_rejects_dual_value_and_error_instantiation() -> None:
+def test_result_rejects_dual_slot_instantiation() -> None:
     with pytest.raises(ValueError, match="exactly one"):
         Result(_value="ok", _error=DomainError(code="ERR", message="bad"))
 
