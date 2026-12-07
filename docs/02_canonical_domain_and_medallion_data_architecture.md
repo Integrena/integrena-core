@@ -53,7 +53,7 @@ Zero framework, ORM, Pydantic, or AWS SDK imports. All domain objects are immuta
 
 ### Extensibility Rule (Open-Closed Vendors & OBIS Profiles)
 * Built-in `HesVendor` constants cover common vendors (`landis_gyr`, `itron`, `siemens`, `zonos`, `sensus`), while all runtime registries (`VendorParserRegistry`, `HesConnectorRegistry`, `ObisMappingRegistry`) accept **custom string keys registered via Python `entry_points` or customer startup hooks** inside `utility-<customer>`. Adding a regional meter vendor (e.g., `genus`, `secure`, `kamstrup`) or utility-specific OBIS code requires **zero modifications to `integrena-core`**.
-* Every `QuarantineReasonCode` carries a structured `remediation_hint` surfaced directly in `ops-ui` so Customer Support immediately knows how to resolve and replay the row.
+* Every `QuarantineReasonCode` carries a structured `remediation_hint` surfaced directly in `web` so Customer Support immediately knows how to resolve and replay the row.
 
 ```python
 class HesVendor(StrEnum):

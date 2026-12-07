@@ -1,0 +1,76 @@
+"""Enforces per-package branch + statement coverage (>=90% pure business logic, >=80% all packages)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class PackageCoverageTarget:
+    """Per-package minimum combined statement + branch coverage threshold."""
+
+    name: str
+    src_prefix: str
+    min_percent: float
+
+
+_TARGETS: tuple[PackageCoverageTarget, ...] = (
+    PackageCoverageTarget("integrena-canonical", "packages/integrena-canonical/src/", 90.0),
+    PackageCoverageTarget("integrena-ami", "packages/integrena-ami/src/", 80.0),
+    PackageCoverageTarget("integrena-connectors", "packages/integrena-connectors/src/", 80.0),
+    PackageCoverageTarget("integrena-runtime", "packages/integrena-runtime/src/", 80.0),
+    PackageCoverageTarget("integrena-api", "apps/api/src/", 80.0),
+)
+
+
+def main() -> int:
+    report_path = _REPO_ROOT / "coverage.json"
+    if not report_path.is_file():
+        sys.stderr.write(
+            "ERROR: coverage.json not found. Run pytest with --cov-report=json first.\n"
+        )
+        return 1
+
+    raw = json.loads(report_path.read_text(encoding="utf-8"))
+    files_data: dict[str, dict[str, dict[str, int]]] = raw.get("files", {})
+    failed = False
+
+    for target in _TARGETS:
+        covered_units = 0
+        total_units = 0
+        for rel_path, metrics in files_data.items():
+            normalized = rel_path.replace("\\", "/")
+            if normalized.startswith(target.src_prefix):
+                summary = metrics["summary"]
+                covered_units += int(summary["covered_lines"]) + int(
+                    summary.get("covered_branches", 0)
+                )
+                total_units += int(summary["num_statements"]) + int(summary.get("num_branches", 0))
+
+        if total_units == 0:
+            sys.stdout.write(
+                f"[FAIL] {target.name}: 0 statements/branches measured "
+                f"(prefix '{target.src_prefix}' matched no files in coverage.json)\n"
+            )
+            failed = True
+            continue
+
+        pct = (covered_units / total_units) * 100.0
+        status = "PASS" if pct >= target.min_percent else "FAIL"
+        sys.stdout.write(
+            f"[{status}] {target.name}: {pct:.1f}% "
+            f"({covered_units}/{total_units} lines+branches; min {target.min_percent:.0f}%)\n"
+        )
+        if pct < target.min_percent:
+            failed = True
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

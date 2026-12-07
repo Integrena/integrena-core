@@ -1,0 +1,59 @@
+rules:
+  - id: integrena-no-cloud-vendor-sdks
+    languages: [python]
+    severity: ERROR
+    message: "Cloud-vendor SDKs (boto3, botocore, azure, google.cloud) are forbidden in integrena-core. Use open wire protocol ports (obstore, K8s ESO, Polaris, Kafka)."
+    pattern-regex: '^\s*(?:from|import)\s+(?:boto3|botocore|azure|google\.cloud)(?:\.|\b)'
+
+  - id: integrena-no-stdlib-logging
+    languages: [python]
+    severity: ERROR
+    message: "Stdlib logging is forbidden. Use structlog with structured key-value context."
+    pattern-either:
+      - pattern: import logging
+      - pattern: from logging import $SYM
+
+  - id: integrena-no-dynamic-exec-eval
+    languages: [python]
+    severity: ERROR
+    message: "Dynamic exec()/eval() is strictly forbidden for NERC CIP security."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: integrena-no-unsafe-yaml-or-pickle
+    languages: [python]
+    severity: ERROR
+    message: "Use yaml.safe_load() and never deserialize untrusted data with pickle."
+    pattern-either:
+      - pattern: yaml.load($DATA)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.FullLoader)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+
+  - id: integrena-no-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "subprocess with shell=True is forbidden (command injection vector). Pass an explicit argument list."
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+
+  - id: integrena-no-unsafe-stdlib-xml
+    languages: [python]
+    severity: ERROR
+    message: "Unsafe stdlib XML parsers are vulnerable to XXE/Billion Laughs. Use lxml.etree.XMLParser(resolve_entities=False, no_network=True)."
+    pattern-either:
+      - pattern: import xml.etree.ElementTree
+      - pattern: import xml.etree.cElementTree
+      - pattern: from xml.etree import ElementTree
+      - pattern: from xml.etree.ElementTree import $SYM
+      - pattern: import xml.dom.minidom
+      - pattern: from xml.dom import minidom
+      - pattern: from xml.dom.minidom import $SYM
+      - pattern: import xml.sax
+      - pattern: from xml.sax import $SYM

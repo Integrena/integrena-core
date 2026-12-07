@@ -12,8 +12,8 @@ See the complete 12-document architecture suite in [docs/00_master_architecture_
 * `packages/integrena-ami` — Streaming Polars/PyArrow Bronze → Silver columnar engine, DST 23h/25h normalization, Pre-VEE Quarantine, swappable Iceberg REST / ClickHouse sinks, DuckDB read queries
 * `packages/integrena-connectors` — Hexagonal utility protocol & vendor adapters (Landis+Gyr, Itron, ZONOS, Siemens, Sensus, Oracle MDM, SAP IS-U, OMS, SFTPGo, SOAP/WS-Security/mTLS, Kafka + Schema Registry, `obstore`)
 * `packages/integrena-runtime` — PostgreSQL 16 repositories, SCD-2 Meter-to-HES Asset Directory, Temporal worker bootstrap, Kafka storm micro-batch consumer, 4-Layer Local PDP AuthZ, 4-Stage Surgical Replay, OTel/`structlog`
-* `apps/ops-api` — Pure HTTP FastAPI Energy Operations Cockpit API (Standard OIDC + Hierarchical Local PDP)
-* `apps/ops-ui` & `packages/ui-kit` — React 19 + TypeScript + TanStack Energy Operations Cockpit UI
+* `apps/api` — Pure HTTP FastAPI Energy Operations Cockpit API (Standard OIDC + Hierarchical Local PDP)
+* `apps/web` & `packages/ui` — React 19 + TypeScript + TanStack Energy Operations Cockpit UI
 * `simulators/` — Landis, Itron, ZONOS, Siemens, MDM/SAP & 500K-event Hurricane Storm simulators
 * `docker/` — Local Utility Cell (`docker-compose.local.yml`) and multi-stage OCI Dockerfiles
 

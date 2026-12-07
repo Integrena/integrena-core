@@ -53,8 +53,8 @@ integrena-infra/
 │           │   ├── ami-bulk-deploy.yaml       # High-RAM Polars/Arrow pods (4 vCPU / 8-16 GB)
 │           │   └── command-erp-deploy.yaml    # Per-HES rate-limited command/ERP workers
 │           ├── ops-cockpit/
-│           │   ├── ops-api-deploy.yaml        # Pure HTTP FastAPI pods (OIDC/JWKS)
-│           │   └── ops-ui-deploy.yaml         # Static React 19 UI pods + Internal Ingress
+│           │   ├── api-deploy.yaml        # Pure HTTP FastAPI pods (OIDC/JWKS)
+│           │   └── web-deploy.yaml         # Static React 19 UI pods + Internal Ingress
 │           ├── sftpgo/                    #   Optional built-in SFTPGo -> S3/MinIO ingress pod
 │           ├── polaris/                   #   Apache Iceberg REST Catalog pod
 │           ├── external-secrets/          #   ESO ExternalSecret manifests (mTLS certs, DB, Kafka, OAuth)
@@ -112,12 +112,12 @@ Because the app layer runs on Kubernetes everywhere, **bulkhead security isolati
 * `storm-outage-worker` pods can **ONLY** talk to Kafka (`energy.outages.realtime`), PostgreSQL, and OMS — **blocked at L3/L4** from S3 Bronze/Silver billing data and HES mTLS credentials.
 * `ami-bulk-worker` pods can **ONLY** talk to S3/MinIO, Polaris Iceberg Catalog, ClickHouse (optional), PostgreSQL, and Temporal — **blocked** from HES/SAP mTLS credentials.
 * `command-erp-worker` pods can **ONLY** reach explicitly allowlisted HES/MDM/SAP PrivateLink/VPN CIDRs.
-* `ops-api` / `ops-ui` pods accept inbound traffic **only** from the internal utility Ingress/ALB and have **zero** egress to external HES/SAP endpoints.
+* `api` / `web` pods accept inbound traffic **only** from the internal utility Ingress/ALB and have **zero** egress to external HES/SAP endpoints.
 
 ---
 
 ## 6. Air-Gapped / Offline Utility Release Process
 
-1. **Build & Sign (Connected CI):** `integrena-core` + `integrena-infra` build immutable Docker images (`runtime`, `ops-api`, `ops-ui`, `sftpgo`, `polaris`, `temporal`), generate CycloneDX SBOMs, scan with Trivy (0 Critical/High CVEs), and sign with Cosign.
+1. **Build & Sign (Connected CI):** `integrena-core` + `integrena-infra` build immutable Docker images (`runtime`, `api`, `web`, `sftpgo`, `polaris`, `temporal`), generate CycloneDX SBOMs, scan with Trivy (0 Critical/High CVEs), and sign with Cosign.
 2. **Package Offline Bundle:** `airgap-bundle/build-bundle.sh` produces `integrena-cell-v1.2.0-airgap.tar.zst` + SHA-256 manifest.
 3. **Transfer & Verify (Utility Data Center):** Utility security team verifies Cosign signatures, pushes images to their internal Harbor/Nexus registry, and deploys via `helm upgrade --install` — **100% deterministic, zero external cloud calls**.

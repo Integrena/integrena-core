@@ -28,6 +28,12 @@ class Result[T, E]:
     _value: T | _MissingType = _MISSING
     _error: E | _MissingType = _MISSING
 
+    def __post_init__(self) -> None:
+        has_value = not isinstance(self._value, _MissingType)
+        has_error = not isinstance(self._error, _MissingType)
+        if has_value == has_error:
+            raise ValueError("Result must contain exactly one of value or error.")
+
     @classmethod
     def ok(cls, value: T) -> Result[T, E]:
         return cls(_value=value, _error=_MISSING)

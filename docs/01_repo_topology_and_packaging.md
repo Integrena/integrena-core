@@ -17,7 +17,7 @@
 
 ## 2. Repo 1: `integrena-core` (Core Product Monorepo — Zero Cloud/IaC Lock-In)
 
-Owned by Core Application Engineering. Publishes versioned SemVer Python wheels (Private PyPI / OCI registry) and signed container images (`runtime`, `ops-api`, `ops-ui`). **Contains zero cloud-vendor IaC or live customer infra.** *(For `integrena-infra`, see [11_cloud_agnostic_and_onprem_deployment_architecture.md](./11_cloud_agnostic_and_onprem_deployment_architecture.md).)*
+Owned by Core Application Engineering. Publishes versioned SemVer Python wheels (Private PyPI / OCI registry) and signed container images (`runtime`, `api`, `web`). **Contains zero cloud-vendor IaC or live customer infra.** *(For `integrena-infra`, see [11_cloud_agnostic_and_onprem_deployment_architecture.md](./11_cloud_agnostic_and_onprem_deployment_architecture.md).)*
 
 ```text
 integrena-core/
@@ -46,20 +46,20 @@ integrena-core/
 │       │   └── observability/
 │       └── tests/
 ├── apps/
-│   ├── ops-api/                     # FastAPI backend for Energy Operations Cockpit
-│   │   ├── src/integrena_ops_api/   #   Entra ID OIDC + RBAC, Lineage, Slice Tracker, Replay
+│   ├── api/                     # FastAPI backend for Energy Operations Cockpit
+│   │   ├── src/integrena_api/   #   Entra ID OIDC + RBAC, Lineage, Slice Tracker, Replay
 │   │   └── tests/
-│   └── ops-ui/                      # React 19 + TS + TanStack + Tailwind v4 Cockpit UI
+│   └── web/                      # React 19 + TS + TanStack + Tailwind v4 Cockpit UI
 │       ├── src/
 │       └── package.json             #   pnpm + oxlint + tsc + vitest
 ├── simulators/                      # Landis/Itron/ZONOS/Siemens/MDM mock servers + 10M-row bench
 ├── docker/
 │   ├── Dockerfile.runtime           # Base Python + Polars + Arrow + Temporal runtime image
-│   ├── Dockerfile.ops-api           # Pre-built Energy Ops API image
-│   ├── Dockerfile.ops-ui            # Pre-built Nginx/Static Energy Ops UI image
+│   ├── Dockerfile.api           # Pre-built Energy Ops API image
+│   ├── Dockerfile.web            # Pre-built Nginx/Static Energy Ops UI image
 │   └── docker-compose.local.yml     # Postgres 16 + Temporal + Redpanda + MinIO + Polaris + ClickHouse + LGTM
 ├── pyproject.toml                   # uv workspace root + ruff + mypy --strict
-├── pnpm-workspace.yaml              # pnpm workspace for ops-ui
+├── pnpm-workspace.yaml              # pnpm workspace for web
 └── tach.toml                        # Strict import-boundary enforcement across packages
 ```
 
@@ -73,7 +73,7 @@ flowchart TD
     AMI["integrena-ami<br/>(Polars, PyArrow, DuckDB, obstore, lxml)"]
     CONN["integrena-connectors<br/>(httpx, zeep, aiokafka, obstore, asyncssh)"]
     RT["integrena-runtime<br/>(Temporal SDK, SQLAlchemy, Alembic, OTel)"]
-    API["apps/ops-api<br/>(FastAPI, OIDC/JWKS)"]
+    API["apps/api<br/>(FastAPI, OIDC/JWKS)"]
     CUST["utility-<customer><br/>(Plain Python Temporal Flows & Mappers)"]
 
     AMI --> CAN
@@ -157,10 +157,10 @@ A dedicated internal repo structured **identically** to `utility-<customer>`, wi
 
 ### Release Cadence
 1. **Core Release (`integrena-core`):**
-   * Merge to `main` → CI runs `ruff`, `mypy --strict`, `tach check`, unit + Postgres Narrow Integration tests, `ops-ui` (`tsc`, `oxlint`, `vitest`), and `utility-reference-sandbox` E2E suite.
+   * Merge to `main` → CI runs `ruff`, `mypy --strict`, `tach check`, unit + Postgres Narrow Integration tests, `web` (`tsc`, `oxlint`, `vitest`), and `utility-reference-sandbox` E2E suite.
    * Tagging `v1.4.2` publishes:
      * Python wheels (`integrena-canonical`, `integrena-ami`, `integrena-connectors`, `integrena-runtime`) to private PyPI / OCI registry.
-     * Immutable Docker images (`integrena-runtime:1.4.2`, `integrena-ops-api:1.4.2`, `integrena-ops-ui:1.4.2`) signed with Cosign + SBOM to private OCI registry (and offline air-gap bundle via `integrena-infra`).
+     * Immutable Docker images (`integrena-runtime:1.4.2`, `integrena-api:1.4.2`, `integrena-web:1.4.2`) signed with Cosign + SBOM to private OCI registry (and offline air-gap bundle via `integrena-infra`).
 2. **Utility Promotion & Safe Temporal Workflow Rollouts (`utility-<customer>`):**
    * Utility upgrades are explicit 1-line version bumps in `pyproject.toml` + `Dockerfile` reviewed via PR.
    * Promotes strictly through **`Dev → QA → UAT (Utility CAB Sign-Off) → Prod`**.

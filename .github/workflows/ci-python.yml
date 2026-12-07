@@ -5,24 +5,116 @@ on:
     branches: [development, main]
   push:
     branches: [development, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  quality-gates:
+  validate:
+    name: Lint, Typecheck, Tach & Semgrep
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
-      - name: Install dependencies
-        run: uv sync --all-packages --dev
+      - name: Prepare environment and install frozen dependencies
+        run: |
+          cp .env.example .env
+          uv sync --frozen --all-packages --dev
       - name: Lint & Format Check (ruff)
         run: |
           uv run ruff check .
           uv run ruff format --check .
       - name: Strict Type Check (mypy)
-        run: uv run mypy packages apps
+        run: uv run mypy packages apps scripts
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
-      - name: Unit Tests (pytest)
-        run: uv run pytest
+      - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error packages apps scripts
+
+  test-pyramid:
+    name: Unit Tests & Per-Package Coverage Gate (>=90% Domain / >=80% Packages)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Prepare environment and install frozen dependencies
+        run: |
+          cp .env.example .env
+          uv sync --frozen --all-packages --dev
+      - name: Run Unit Test Pyramid & Branch+Statement Coverage Thresholds
+        run: |
+          uv run pytest --cov --cov-report=term-missing --cov-report=json:coverage.json
+          uv run python scripts/check_coverage.py
+
+  build-docker:
+    name: Docker Build & Trivy Security Scan
+    needs: [validate, test-pyramid]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build integrena-runtime OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.runtime
+          push: false
+          load: true
+          tags: integrena-runtime:ci
+          cache-from: type=gha,scope=integrena-runtime
+          cache-to: type=gha,mode=max,scope=integrena-runtime
+      - name: Build integrena-api OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.api
+          push: false
+          load: true
+          tags: integrena-api:ci
+          cache-from: type=gha,scope=integrena-api
+          cache-to: type=gha,mode=max,scope=integrena-api
+      - name: Trivy Security Scan — integrena-runtime (CRITICAL CVEs block merge)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: integrena-runtime:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+      - name: Trivy Security Scan — integrena-api (CRITICAL CVEs block merge)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: integrena-api:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  quality-gates:
+    name: quality-gates
+    needs: [validate, test-pyramid, build-docker]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Verify All Required Quality Gates Passed
+        run: |
+          if [ "${{ needs.validate.result }}" != "success" ] || [ "${{ needs.test-pyramid.result }}" != "success" ] || [ "${{ needs.build-docker.result }}" != "success" ]; then
+            echo "One or more required quality gates failed."
+            exit 1
+          fi
+          echo "All Integrena quality gates passed."

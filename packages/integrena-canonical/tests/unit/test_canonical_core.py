@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from integrena_canonical import (
     DomainError,
     HesVendor,
@@ -46,3 +48,30 @@ def test_result_ok_none_preserves_success_state() -> None:
 
 def test_zonos_vendor_is_supported_built_in() -> None:
     assert HesVendor.ZONOS.value == "zonos"
+
+
+def test_result_rejects_empty_instantiation() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        Result()
+
+
+def test_result_rejects_dual_value_and_error_instantiation() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        Result(_value="ok", _error=DomainError(code="ERR", message="bad"))
+
+
+def test_generate_id_rejects_blank_prefix() -> None:
+    with pytest.raises(ValueError, match="non-empty"):
+        generate_id("   ")
+
+
+def test_result_unwrap_raises_on_failed_result() -> None:
+    outcome: Result[str, DomainError] = Result.fail(DomainError(code="ERR", message="failed"))
+    with pytest.raises(ValueError, match="Cannot unwrap failed Result"):
+        outcome.unwrap()
+
+
+def test_result_unwrap_err_raises_on_successful_result() -> None:
+    outcome: Result[str, DomainError] = Result.ok("value")
+    with pytest.raises(ValueError, match="Cannot unwrap_err on successful Result"):
+        outcome.unwrap_err()

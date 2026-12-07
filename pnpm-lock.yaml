@@ -12,9 +12,9 @@ importers:
         specifier: ^2.5.0
         version: 2.11.14
 
-  apps/ops-ui: {}
+  apps/web: {}
 
-  packages/ui-kit: {}
+  packages/ui: {}
 
 packages:
 

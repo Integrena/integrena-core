@@ -29,7 +29,7 @@ def create_app(settings: CellSettings | None = None) -> FastAPI:
         return HealthzResponse(
             status="ok",
             utility_id=resolved.utility_id,
-            env=resolved.env,
+            env=resolved.env.value,
         )
 
     return app

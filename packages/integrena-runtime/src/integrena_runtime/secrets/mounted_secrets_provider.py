@@ -38,4 +38,13 @@ class MountedSecretsProvider(SecretProviderPort):
                     remediation_hint="Verify Kubernetes ExternalSecret sync status in the Utility Cell.",
                 )
             )
-        return Result.ok(target.read_text(encoding="utf-8").strip())
+        try:
+            return Result.ok(target.read_text(encoding="utf-8").strip())
+        except (OSError, UnicodeDecodeError) as exc:
+            return Result.fail(
+                DomainError(
+                    code="SECRET_READ_FAILED",
+                    message=f"Failed to read mounted secret '{secret_ref}': {exc}",
+                    remediation_hint="Check mounted file permissions and UTF-8 encoding in ExternalSecret.",
+                )
+            )
