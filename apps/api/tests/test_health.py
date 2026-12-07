@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from integrena_api import create_app
-from integrena_runtime import CellSettings
+from integrena_config import CellSettings
 
 
 def test_healthz_returns_ok_status() -> None:

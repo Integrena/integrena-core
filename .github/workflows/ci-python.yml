@@ -34,11 +34,11 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
       - name: Strict Type Check (mypy)
-        run: uv run mypy packages apps scripts
+        run: uv run mypy platform packages apps scripts
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
       - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
-        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error packages apps scripts
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages apps scripts
 
   test-pyramid:
     name: Unit + Postgres Narrow Integration & Coverage Gate (>=90% Domain / >=80% Packages)
@@ -71,7 +71,7 @@ jobs:
       - name: Apply Alembic Utility Cell migrations to PostgreSQL 16
         env:
           INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena
-        run: uv run alembic -c packages/integrena-runtime/alembic.ini upgrade head
+        run: uv run alembic -c platform/database/alembic.ini upgrade head
       - name: Run Unit + Narrow Integration Tests & Branch+Statement Coverage Thresholds
         env:
           INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena

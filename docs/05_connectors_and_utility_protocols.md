@@ -7,7 +7,7 @@
 
 ## 1. Hexagonal Connector Architecture (`N + M`, Never `N × M`)
 
-Every external system adapter in `integrena-connectors` translates strictly between **Vendor Wire Dialect ↔ `integrena-canonical`**. Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters injected into Temporal Activities by `integrena-runtime`.
+Every external system adapter in `packages/connectors` (`integrena-connectors`) translates strictly between **Vendor Wire Dialect ↔ `integrena-canonical` / `integrena-ami` ports**. Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters assembled and injected at the Composition Root (`apps/api` or worker entrypoints).
 
 ```python
 class HesConnectorPort(Protocol):

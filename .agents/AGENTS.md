@@ -4,10 +4,11 @@ These laws apply globally to every engineer, agent, PR, and package across `inte
 
 1. **Zero Cloud-Vendor SDK Lock-In:** Never import `boto3`, `azure-*`, or `google-cloud-*` inside application packages. Use open wire protocols exclusively: PostgreSQL, Kafka, `obstore` (S3/MinIO/ADLS/GCS), Apache Iceberg REST (Polaris), ClickHouse `ArrowStream`, Temporal gRPC, Standard OIDC JWKS, Mounted K8s ESO/Vault secrets, and OpenTelemetry (OTLP).
 2. **Strict Hexagonal Package DAG (`tach check`):**
-   - `integrena_canonical`: 100% pure Python domain models (`Result[T, E]`, IEC 62056 OBIS + IEC 61968-9) with ZERO framework, ORM, HTTP, Kafka, Temporal, or storage imports.
-   - `integrena_ami` & `integrena_connectors`: Depend ONLY on `integrena_canonical` (never SQLAlchemy, FastAPI, or Temporal).
-   - `integrena_runtime`: Assembles persistence, Temporal worker bootstrap, Kafka storm bulkheads, 4-Layer Local PDP AuthZ, and 4-stage Replay.
-   - `integrena_api`: Pure HTTP serving only — zero background loops or queue pollers inside FastAPI lifespan.
+   - `platform/*` (`config`, `observability`, `secrets`, `database`, `strace`, `replay`, and Phase 4 `pubsub`): Domain-agnostic capability packages — 1 capability per package, never a monolithic `runtime` junk drawer.
+   - `packages/canonical` (`integrena_canonical`): 100% pure Python domain models (`Result[T, E]`, IEC 62056 OBIS + IEC 61968-9) with ZERO framework, ORM, HTTP, Kafka, Temporal, or storage imports.
+   - `packages/ami` (`integrena_ami`): 100% source- and sink-agnostic columnar Pre-VEE engine, Arrow schemas, codecs, coalescer, and hexagonal ports — depends ONLY on `integrena_canonical` (never vendor parsers, storage SDKs, SQLAlchemy, FastAPI, or Temporal).
+   - `packages/connectors` (`integrena_connectors`): Concrete cloud-agnostic source, storage, OLAP, sink, and query adapters (HES parsers, `obstore`, POSIX, Parquet, Iceberg REST, ClickHouse, DuckDB) implementing `integrena_canonical` and `integrena_ami` ports (never SQLAlchemy, FastAPI, or Temporal).
+   - `apps/api` (`integrena_api`): Pure HTTP serving Composition Root — zero background loops or queue pollers inside FastAPI lifespan.
 3. **Strict Typing & Error Discipline:**
    - `mypy --strict` with zero `# type: ignore` and zero `typing.Any`.
    - Use `Result[T, E]` for expected domain and operational failures; never swallow exceptions with bare `except Exception:`.

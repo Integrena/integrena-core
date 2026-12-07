@@ -1,7 +1,7 @@
 # 03 — High-Volume AMI Columnar Engine, DST Normalization & Pre-VEE Quarantine
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Package:** `integrena-ami` (**Polars + PyArrow** for Bronze→Silver streaming; **DuckDB** strictly for read-only Ops/Quarantine queries; **Apache Iceberg** default Silver sink, swappable to **ClickHouse**)  
+**Packages:** `packages/ami` (`integrena-ami` — 100% source- & sink-agnostic Polars + PyArrow engine, codecs, coalescer, and hexagonal ports) + `packages/connectors` (`integrena-connectors` — concrete vendor parsers, `obstore`/POSIX storage, Parquet/PyIceberg/ClickHouse sinks, and read-only DuckDB query adapter)  
 **Scale Target:** 10M Smart Meters × 96 15-min Intervals = **~960M–1B Rows/Day** with Bounded Worker Memory (<2 GB RAM per worker)
 
 ---
@@ -47,7 +47,7 @@ sequenceDiagram
 
 ## 3. Vendor Parser Architecture (Streaming & Memory-Bounded)
 
-Every vendor parser implements a pure protocol in `integrena_ami.parsers`:
+Every concrete vendor parser in `packages/connectors` (`integrena_connectors.parsers`) implements the pure hexagonal protocol declared in `packages/ami` (`integrena_ami.ports.parsers`) and registers into `VendorParserRegistry` (Open-Closed Principle):
 
 ```python
 @dataclass(frozen=True)
@@ -55,7 +55,7 @@ class BatchIngestContext:
     """Envelope metadata carried alongside raw bytes (handles payloads like ZONOS that omit meter_serial)."""
 
     batch_id: str
-    hes_vendor: HesVendor
+    hes_vendor: HesVendor | str
     hes_endpoint_key: str
     source_filename: str
     default_meter_serial: str | None = None    # From HTTP request / SFTP filename when omitted in body
@@ -66,15 +66,16 @@ class BatchIngestContext:
 class AmiVendorParserPort(Protocol):
     """Streams raw Bronze bytes into uniform PyArrow RecordBatches (never loads full file in RAM)."""
 
-    vendor: HesVendor
+    @property
+    def vendor_key(self) -> str: ...
 
-    def iter_arrow_batches(
+    def parse_stream(
         self,
         stream: BinaryIO,
         context: BatchIngestContext,
         *,
-        batch_rows: int = 250_000,
-    ) -> Iterator[pa.RecordBatch]: ...
+        chunk_size: int = 50_000,
+    ) -> Result[Iterator[pa.RecordBatch], DomainError]: ...
 ```
 
 | HES Vendor | Native Wire Format | Streaming Strategy |
@@ -113,37 +114,58 @@ All normalization rules execute as vectorized Polars expressions (`integrena_ami
 
 ## 5. Swappable Silver/Gold Storage Ports (Apache Iceberg Default, ClickHouse Drop-In)
 
-`integrena-ami` NEVER hardcodes Iceberg or ClickHouse inside parsers or VEE logic. All normalized Arrow RecordBatches flow through two narrow hexagonal ports:
+`packages/ami` (`integrena_ami`) NEVER imports `pyiceberg`, `duckdb`, `obstore`, `httpx`, or vendor parsers. All normalized Arrow tables flow through narrow async hexagonal ports in `integrena_ami.ports.sinks`, while concrete sink and query adapters live in `packages/connectors` (`integrena_connectors.sinks`):
 
 ```python
 class SilverReadingsSinkPort(Protocol):
-    """Pluggable columnar sink accepting canonical Arrow RecordBatches."""
+    """Pluggable columnar sink accepting canonical Arrow tables."""
 
-    def commit_batch(
+    @property
+    def sink_name(self) -> str: ...
+
+    async def write_silver(
         self,
-        batch_id: str,
-        arrow_table: pa.Table,
-    ) -> SilverCommitReceipt: ...
+        table: pa.Table,
+        context: BatchIngestContext,
+    ) -> Result[SilverCommitReceipt, DomainError]: ...
+
+    async def write_quarantine(
+        self,
+        table: pa.Table,
+        context: BatchIngestContext,
+    ) -> Result[str | None, DomainError]: ...
 
 
 class SilverReadingsQueryPort(Protocol):
-    """Pluggable analytical query reader used by api and downstream MDM egress."""
+    """Pluggable read-only analytical query port over Silver & Quarantine Parquet datasets."""
 
-    def read_batch_arrow(self, batch_id: str) -> pa.Table: ...
-
-    def query_meter_range(
+    async def query_silver(
         self,
-        meter_serial: str,
-        start_utc: datetime,
-        end_utc: datetime,
-    ) -> Sequence[CanonicalMeterReading]: ...
+        parquet_uris: tuple[str, ...],
+        query_filter: SilverQueryFilter,
+    ) -> Result[pa.Table, DomainError]: ...
+
+    async def query_quarantine(
+        self,
+        parquet_uris: tuple[str, ...],
+        query_filter: QuarantineQueryFilter,
+    ) -> Result[pa.Table, DomainError]: ...
+
+    async def fetch_raw_bronze_snippet(
+        self,
+        *,
+        bronze_uri: str,
+        raw_byte_offset: int,
+        raw_byte_length: int,
+    ) -> Result[str, DomainError]: ...
 ```
 
-| Adapter | When to Plug In | How It Integrates |
+| Adapter (`integrena_connectors.sinks`) | When to Plug In | How It Integrates |
 | :--- | :--- | :--- |
-| **`IcebergSilverAdapter` (Default)** | Every utility (cheap ACID 7-year Silver lakehouse on S3/MinIO via **Iceberg REST Catalog / Polaris**) | `pyiceberg` ACID append/upsert + daily Temporal compaction (`rewrite_data_files`) & snapshot expiry. Queried by **DuckDB** in `api`. |
-| **`ClickHouseSilverAdapter` (Optional Swap / Dual-Sink)** | Utilities needing **sub-50ms interactive time-series serving** (live Customer Portal usage graphs, instant multi-year meter drill-downs, real-time feeder rollups) | Streams the **exact same Arrow table** directly via native `INSERT INTO silver_meter_readings FORMAT ArrowStream` (5M+ rows/sec) with `ReplacingMergeTree(revision)` for automatic cross-batch revision deduplication! |
-| **`CompositeSilverSink` (Recommended for Large IOUs)** | Best of both worlds | Writes Silver once to **S3 Iceberg** (cheap 7-year regulatory archive & Spark/Snowflake interop) **and** streams hot 13–24 month retention to **ClickHouse** for instant UI/API serving. |
+| **`ParquetSilverSink`** | Local/lightweight cells & Quarantine companion sink | Writes partitioned ZSTD Parquet objects via `ObjectStoragePort`. |
+| **`IcebergRestSilverSink` (Default)** | Every utility (cheap ACID 7-year Silver lakehouse on S3/MinIO via **Iceberg REST Catalog / Polaris**) | `pyiceberg` ACID `Table.append` with `integrena.batch_id` snapshot idempotency + daily Temporal compaction (`rewrite_data_files`) & snapshot expiry. Queried by **`DuckDbSilverQueryAdapter`** in `apps/api`. |
+| **`ClickHouseSilverSink` (Optional Swap / Dual-Sink)** | Utilities needing **sub-50ms interactive time-series serving** (live Customer Portal usage graphs, instant multi-year meter drill-downs, real-time feeder rollups) | Streams chunked Arrow IPC directly via `ArrowStreamTransportPort` (`ClickHouseHttpAdapter` with `insert_deduplication_token`) into `ReplacingMergeTree(revision)`! |
+| **`CompositeSilverSink` (Recommended for Large IOUs)** | Best of both worlds | Writes Silver once to **S3 Iceberg** (cheap 7-year regulatory archive & Spark/Snowflake interop) **and** streams hot 13–24 month retention to **ClickHouse**, with automatic Parquet-only compensating rollback on partial failure. |
 
 ---
 

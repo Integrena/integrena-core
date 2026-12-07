@@ -1,4 +1,4 @@
-"""Enforces per-package branch + statement coverage (>=90% pure business logic, >=80% all packages)."""
+"""Enforces per-package branch + statement coverage (>=90% pure domain, >=80% all packages)."""
 
 from __future__ import annotations
 
@@ -20,10 +20,15 @@ class PackageCoverageTarget:
 
 
 _TARGETS: tuple[PackageCoverageTarget, ...] = (
-    PackageCoverageTarget("integrena-canonical", "packages/integrena-canonical/src/", 90.0),
-    PackageCoverageTarget("integrena-ami", "packages/integrena-ami/src/", 80.0),
-    PackageCoverageTarget("integrena-connectors", "packages/integrena-connectors/src/", 80.0),
-    PackageCoverageTarget("integrena-runtime", "packages/integrena-runtime/src/", 80.0),
+    PackageCoverageTarget("integrena-canonical", "packages/canonical/src/", 90.0),
+    PackageCoverageTarget("integrena-ami", "packages/ami/src/", 80.0),
+    PackageCoverageTarget("integrena-connectors", "packages/connectors/src/", 80.0),
+    PackageCoverageTarget("integrena-config", "platform/config/src/", 80.0),
+    PackageCoverageTarget("integrena-observability", "platform/observability/src/", 80.0),
+    PackageCoverageTarget("integrena-secrets", "platform/secrets/src/", 80.0),
+    PackageCoverageTarget("integrena-database", "platform/database/src/", 80.0),
+    PackageCoverageTarget("integrena-strace", "platform/strace/src/", 80.0),
+    PackageCoverageTarget("integrena-replay", "platform/replay/src/", 80.0),
     PackageCoverageTarget("integrena-api", "apps/api/src/", 80.0),
 )
 

@@ -1,16 +1,45 @@
 exact = false
 forbid_circular_dependencies = true
 source_roots = [
-    "packages/integrena-canonical/src",
-    "packages/integrena-ami/src",
-    "packages/integrena-connectors/src",
-    "packages/integrena-runtime/src",
+    "platform/config/src",
+    "platform/observability/src",
+    "platform/secrets/src",
+    "platform/database/src",
+    "platform/strace/src",
+    "platform/replay/src",
+    "packages/canonical/src",
+    "packages/ami/src",
+    "packages/connectors/src",
     "apps/api/src",
 ]
 
 [[modules]]
+path = "integrena_config"
+depends_on = []
+
+[[modules]]
+path = "integrena_observability"
+depends_on = []
+
+[[modules]]
 path = "integrena_canonical"
 depends_on = []
+
+[[modules]]
+path = "integrena_secrets"
+depends_on = ["integrena_canonical"]
+
+[[modules]]
+path = "integrena_database"
+depends_on = ["integrena_canonical"]
+
+[[modules]]
+path = "integrena_strace"
+depends_on = ["integrena_canonical", "integrena_database"]
+
+[[modules]]
+path = "integrena_replay"
+depends_on = ["integrena_canonical", "integrena_database"]
 
 [[modules]]
 path = "integrena_ami"
@@ -18,21 +47,18 @@ depends_on = ["integrena_canonical"]
 
 [[modules]]
 path = "integrena_connectors"
-depends_on = ["integrena_canonical"]
-
-[[modules]]
-path = "integrena_runtime"
-depends_on = [
-    "integrena_canonical",
-    "integrena_ami",
-    "integrena_connectors",
-]
+depends_on = ["integrena_canonical", "integrena_ami", "integrena_secrets"]
 
 [[modules]]
 path = "integrena_api"
 depends_on = [
+    "integrena_config",
+    "integrena_observability",
+    "integrena_secrets",
+    "integrena_database",
+    "integrena_strace",
+    "integrena_replay",
     "integrena_canonical",
     "integrena_ami",
     "integrena_connectors",
-    "integrena_runtime",
 ]

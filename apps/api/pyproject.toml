@@ -4,19 +4,29 @@ version = "0.1.0"
 description = "Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)"
 requires-python = ">=3.13"
 dependencies = [
+    "integrena-config",
     "integrena-canonical",
     "integrena-ami",
     "integrena-connectors",
-    "integrena-runtime",
+    "integrena-database",
+    "integrena-observability",
+    "integrena-secrets",
+    "integrena-strace",
+    "integrena-replay",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
 ]
 
 [tool.uv.sources]
+integrena-config = { workspace = true }
 integrena-canonical = { workspace = true }
 integrena-ami = { workspace = true }
 integrena-connectors = { workspace = true }
-integrena-runtime = { workspace = true }
+integrena-database = { workspace = true }
+integrena-observability = { workspace = true }
+integrena-secrets = { workspace = true }
+integrena-strace = { workspace = true }
+integrena-replay = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

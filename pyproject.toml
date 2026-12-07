@@ -1,9 +1,14 @@
 [tool.uv.workspace]
 members = [
-    "packages/integrena-canonical",
-    "packages/integrena-ami",
-    "packages/integrena-connectors",
-    "packages/integrena-runtime",
+    "platform/config",
+    "platform/observability",
+    "platform/secrets",
+    "platform/database",
+    "platform/strace",
+    "platform/replay",
+    "packages/canonical",
+    "packages/ami",
+    "packages/connectors",
     "apps/api",
 ]
 
@@ -24,6 +29,9 @@ dev = [
     "ruff>=0.9.0",
     "tach>=0.24.0",
     "httpx>=0.28.0",
+    "lxml-stubs>=0.5.1",
+    "pyarrow-stubs>=19.0",
+    "sqlalchemy>=2.0.36",
 ]
 
 [tool.ruff]
@@ -43,18 +51,28 @@ select = [
     "ASYNC",
     "RUF",
     "T20",
+    "S101",
+    "BLE001",
 ]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["S101"]
 
 [tool.ruff.lint.pep8-naming]
 classmethod-decorators = ["sqlalchemy.orm.declared_attr"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "integrena_config",
+    "integrena_observability",
+    "integrena_secrets",
+    "integrena_database",
+    "integrena_strace",
+    "integrena_replay",
     "integrena_canonical",
     "integrena_ami",
     "integrena_connectors",
-    "integrena_runtime",
     "integrena_api",
 ]
 
@@ -70,10 +88,15 @@ no_implicit_optional = true
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = [
-    "packages/integrena-canonical/src",
-    "packages/integrena-ami/src",
-    "packages/integrena-connectors/src",
-    "packages/integrena-runtime/src",
+    "platform/config/src",
+    "platform/observability/src",
+    "platform/secrets/src",
+    "platform/database/src",
+    "platform/strace/src",
+    "platform/replay/src",
+    "packages/canonical/src",
+    "packages/ami/src",
+    "packages/connectors/src",
     "apps/api/src",
 ]
 
@@ -92,20 +115,30 @@ markers = [
     "e2e: End-to-end simulator, multi-stage replay, and storm chaos tests",
 ]
 testpaths = [
-    "packages/integrena-canonical/tests",
-    "packages/integrena-ami/tests",
-    "packages/integrena-connectors/tests",
-    "packages/integrena-runtime/tests",
+    "platform/config/tests",
+    "platform/observability/tests",
+    "platform/secrets/tests",
+    "platform/database/tests",
+    "platform/strace/tests",
+    "platform/replay/tests",
+    "packages/canonical/tests",
+    "packages/ami/tests",
+    "packages/connectors/tests",
     "apps/api/tests",
 ]
 
 [tool.coverage.run]
 branch = true
 source = [
-    "packages/integrena-canonical/src",
-    "packages/integrena-ami/src",
-    "packages/integrena-connectors/src",
-    "packages/integrena-runtime/src",
+    "platform/config/src",
+    "platform/observability/src",
+    "platform/secrets/src",
+    "platform/database/src",
+    "platform/strace/src",
+    "platform/replay/src",
+    "packages/canonical/src",
+    "packages/ami/src",
+    "packages/connectors/src",
     "apps/api/src",
 ]
 
