@@ -1,7 +1,7 @@
 # 04 — Temporal Durable Workflows, Kafka Storm Bulkheads & Reference Python Flows
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Packages:** `integrena-runtime` (Temporal worker bootstrap + Kafka harness) & `utility-<customer>/src/*/flows/` (Plain Python workflows)
+**Packages:** `platform/temporal` & `platform/pubsub` (Phase 3 single-capability platform libraries) + `platform/database` & `utility-<customer>/src/*/flows/` (Plain Python workflows)
 
 ---
 

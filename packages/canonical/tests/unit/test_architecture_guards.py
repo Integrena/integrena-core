@@ -1,0 +1,95 @@
+"""Automated architectural guard tests enforcing purity, cloud-agnosticism, and observability laws."""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_FORBIDDEN_CLOUD_SDKS: frozenset[str] = frozenset({"boto3", "botocore", "azure", "google"})
+_FORBIDDEN_OBSERVABILITY_IMPORTS: frozenset[str] = frozenset({"logging"})
+_FORBIDDEN_AMI_CONNECTOR_DEPS: frozenset[str] = frozenset(
+    {
+        "obstore",
+        "pyiceberg",
+        "duckdb",
+        "lxml",
+        "httpx",
+        "zstandard",
+        "sqlalchemy",
+        "asyncpg",
+        "integrena_connectors",
+        "integrena_database",
+        "integrena_secrets",
+    }
+)
+_STDLIB_NAMES: frozenset[str] = frozenset(sys.stdlib_module_names) | {"__future__"}
+
+
+def _iter_src_python_files() -> list[Path]:
+    files: list[Path] = []
+    for base in (_REPO_ROOT / "platform", _REPO_ROOT / "packages", _REPO_ROOT / "apps"):
+        if not base.exists():
+            continue
+        for py_file in base.rglob("*.py"):
+            if "src" in py_file.parts and "tests" not in py_file.parts:
+                files.append(py_file)
+    return sorted(files)
+
+
+def _extract_top_level_imports(py_file: Path) -> set[str]:
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    return imported
+
+
+@pytest.mark.unit
+def test_canonical_package_has_zero_third_party_imports() -> None:
+    canonical_src = _REPO_ROOT / "packages" / "canonical" / "src"
+    py_files = sorted(canonical_src.rglob("*.py"))
+    assert py_files, f"Expected canonical source files under {canonical_src}"
+    allowed = _STDLIB_NAMES | {"integrena_canonical"}
+    for py_file in py_files:
+        imported = _extract_top_level_imports(py_file)
+        violations = sorted(imported - allowed)
+        assert not violations, f"{py_file} imports non-stdlib modules: {violations}"
+
+
+@pytest.mark.unit
+def test_ami_engine_remains_source_sink_agnostic() -> None:
+    ami_src = _REPO_ROOT / "packages" / "ami" / "src"
+    py_files = sorted(ami_src.rglob("*.py"))
+    assert py_files, f"Expected AMI source files under {ami_src}"
+    for py_file in py_files:
+        imported = _extract_top_level_imports(py_file)
+        violations = sorted(imported & _FORBIDDEN_AMI_CONNECTOR_DEPS)
+        assert not violations, f"{py_file} violates Option B engine purity: {violations}"
+
+
+@pytest.mark.unit
+def test_no_cloud_vendor_sdks_imported_anywhere_in_core() -> None:
+    py_files = _iter_src_python_files()
+    assert py_files
+    for py_file in py_files:
+        imported = _extract_top_level_imports(py_file)
+        violations = sorted(imported & _FORBIDDEN_CLOUD_SDKS)
+        assert not violations, f"{py_file} violates cloud-agnostic law by importing: {violations}"
+
+
+@pytest.mark.unit
+def test_no_stdlib_logging_imported_in_core_src() -> None:
+    py_files = _iter_src_python_files()
+    assert py_files
+    for py_file in py_files:
+        imported = _extract_top_level_imports(py_file)
+        violations = sorted(imported & _FORBIDDEN_OBSERVABILITY_IMPORTS)
+        assert not violations, f"{py_file} imports forbidden stdlib logging: {violations}"

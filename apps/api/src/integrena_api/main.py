@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from integrena_runtime import CellSettings
+from integrena_config import CellSettings
 
 
 class HealthzResponse(BaseModel):

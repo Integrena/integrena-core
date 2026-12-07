@@ -2,7 +2,7 @@
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
 **Standard Alignment:** IEC 62056-61 (DLMS/COSEM OBIS), IEC 61968-9 (CIM — Meter Reading & Control) & MultiSpeak  
-**Package:** `integrena-canonical` (100% pure Python) + `integrena-runtime` (PostgreSQL repositories & Alembic schema)
+**Package:** `packages/canonical` (`integrena-canonical`, 100% pure Python) + `platform/database` (`integrena-database`, PostgreSQL 16 repositories & Alembic schema)
 
 ---
 

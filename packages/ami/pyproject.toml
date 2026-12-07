@@ -1,0 +1,21 @@
+[project]
+name = "integrena-ami"
+version = "0.1.0"
+description = "100% source- and sink-agnostic Polars/PyArrow AMI columnar engine, Pre-VEE Quarantine & hexagonal ports"
+requires-python = ">=3.13"
+dependencies = [
+    "integrena-canonical",
+    "polars>=1.24.0",
+    "pyarrow>=19.0.0",
+    "structlog>=25.1.0",
+]
+
+[tool.uv.sources]
+integrena-canonical = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/integrena_ami"]

@@ -107,27 +107,27 @@ Integrena **does NOT rebuild solved engineering from scratch**. Roughly **75–8
 
 | `soopa_mono/core/platform/packages/` | Verdict | Target in `integrena-core` | Notes / Adaptation |
 | :--- | :--- | :--- | :--- |
-| **`seedwork`** | **✅ REUSE 100%** | `integrena-canonical` | Pure `Result[T, E]`, prefix IDs, `AggregateRoot`, `JsonDict`/`JsonValue`, `DomainEvent`. |
-| **`observability`** | **✅ REUSE 100%** | `integrena-runtime/observability` | `structlog` structured logging + OpenTelemetry OTLP instrumentation + secret scrubber. |
-| **`strace`** | **✅ REUSE 100%** | `integrena-runtime` + `api` | Unified trace waterfall & lineage model powering the existing Ops UI. |
-| **`replay`** | **✅ REUSE 100%** | `integrena-runtime/replay` | Replay command/audit mechanics extended to 4-Stage Surgical Replay + Preview Diff. |
-| **`shttp`** | **✅ REUSE ~95%** | `integrena-connectors/transports` | Hardened pooled `httpx` client, 429 `Retry-After`, timeouts, egress policy. |
-| **`sftp`** | **✅ REUSE ~90%** | `integrena-connectors/transports` | Outbound SFTP delivery client (`SFTPGo` handles cloud-agnostic inbound SFTP). |
-| **`security`** | **✅ REUSE ~90%** | `integrena-connectors` + `api` | Crypto helpers, SSRF/egress validation, signature verification. |
-| **`storage`** | **✅ REUSE ~90%** | `integrena-ami/storage` | S3-compatible object storage adapter (works on AWS S3 & On-Prem MinIO; add Byte-Range GET). |
-| **`webhooks`** | **✅ REUSE ~85%** | `integrena-connectors` + `api` | Inbound webhook verification & idempotent Bronze capture. |
-| **`cache`** | **✅ REUSE ~80%** | `integrena-runtime` | L1 in-memory TTL cache (OIDC JWKS, secrets, topology snapshots). |
-| **`secret-store`** | **✅ REUSE ~80%** | `integrena-runtime/secrets` | Keep abstract `SecretStorePort` + Vault/File/Env adapters; integrate K8s External Secrets Operator (zero AWS lock-in). |
-| **`schemas`** | **✅ REUSE ~75%** | `integrena-canonical` / `ami` | Shared JSON Schema / payload validation helpers. |
-| **`database`** | **✅ REUSE ~70%** | `integrena-runtime/db` | Keep centralized SQLAlchemy async engine, UoW, explicit mappers & Alembic discipline; **drop multi-tenant shard router**. |
-| **`notification`** | **✅ OPTIONAL (~70%)** | `integrena-runtime` (optional) | Reuse if utilities want built-in email/Slack/Teams/PagerDuty alerting for Quarantine spikes, Cert expiry, or SLA breaches. |
+| **`seedwork`** | **✅ REUSE 100%** | `packages/canonical` (`integrena-canonical`) | Pure `Result[T, E]`, prefix IDs, `AggregateRoot`, `JsonDict`/`JsonValue`, `DomainEvent`. |
+| **`observability`** | **✅ REUSE 100%** | `platform/observability` (`integrena-observability`) | `structlog` structured logging + OpenTelemetry OTLP instrumentation + secret scrubber. |
+| **`strace`** | **✅ REUSE 100%** | `platform/strace` (`integrena-strace`) + `apps/api` | Unified trace waterfall & lineage model powering the existing Ops UI. |
+| **`replay`** | **✅ REUSE 100%** | `platform/replay` (`integrena-replay`) | Replay command/audit mechanics extended to 4-Stage Surgical Replay + Preview Diff. |
+| **`shttp`** | **✅ REUSE ~95%** | `packages/connectors/transports` | Hardened pooled `httpx` client, 429 `Retry-After`, timeouts, egress policy. |
+| **`sftp`** | **✅ REUSE ~90%** | `packages/connectors/transports` | Outbound SFTP delivery client (`SFTPGo` handles cloud-agnostic inbound SFTP). |
+| **`security`** | **✅ REUSE ~90%** | `packages/connectors` + `apps/api` | Crypto helpers, SSRF/egress validation, signature verification. |
+| **`storage`** | **✅ REUSE ~90%** | `packages/connectors/storage` (`obstore` + POSIX) | S3/MinIO/ADLS/GCS-compatible object storage adapter implementing `integrena_ami.ports.ObjectStoragePort` with Byte-Range GET. |
+| **`webhooks`** | **✅ REUSE ~85%** | `packages/connectors` + `apps/api` | Inbound webhook verification & idempotent Bronze capture. |
+| **`cache`** | **✅ REUSE ~80%** | `platform/cache` (planned) | L1 in-memory TTL cache (OIDC JWKS, secrets, topology snapshots). |
+| **`secret-store`** | **✅ REUSE ~80%** | `platform/secrets` (`integrena-secrets`) | Keep abstract `SecretProviderPort` + K8s External Secrets Operator `..data` symlink-safe tmpfs loader (zero AWS lock-in). |
+| **`schemas`** | **✅ REUSE ~75%** | `packages/canonical` / `packages/ami` | Shared Arrow/JSON Schema & payload validation helpers. |
+| **`database`** | **✅ REUSE ~70%** | `platform/database` (`integrena-database`) | Keep centralized SQLAlchemy async engine, UoW, explicit mappers & single V1 Alembic migration; **drop multi-tenant shard router**. |
+| **`notification`** | **✅ OPTIONAL (~70%)** | `platform/notification` (optional) | Reuse if utilities want built-in email/Slack/Teams/PagerDuty alerting for Quarantine spikes, Cert expiry, or SLA breaches. |
 | **`sharding`** | **❌ DROP (0%)** | — | Multi-tenant DB sharding — eliminated by Single-Tenant Utility Cells (1 Postgres DB per utility). |
 | **`config-sync`** | **❌ DROP (0%)** | — | Control-Plane → Data-Plane SSE replication — eliminated by Single-Tenant Utility Cells. |
-| **`orchestration`** | **🔄 SWAP TO TEMPORAL** | Temporal Python SDK | Replaced by Temporal (native multi-hour workflows, signals, live `@workflow.query`, `Replayer`, Web UI). |
+| **`orchestration`** | **🔄 SWAP TO TEMPORAL** | `platform/temporal` (Temporal Python SDK) | Replaced by Temporal (native multi-hour workflows, signals, live `@workflow.query`, `Replayer`, Web UI). |
 | **`scheduler`** | **🔄 SWAP TO TEMPORAL** | Temporal Schedules | Replaced by native Temporal Schedules (Iceberg compaction, Cert expiry, Feeder outage sweep). |
-| **`pubsub` (`db://`)** | **🔄 SWAP TO KAFKA** | `aiokafka` (Kafka / Redpanda / Strimzi) | Postgres pub/sub cannot absorb 500K storm Last-Gasp events/2 min; Kafka handles it natively. |
+| **`pubsub` (`db://`)** | **🔄 SWAP TO KAFKA** | `platform/pubsub` (`aiokafka` / Redpanda / Strimzi) | Postgres pub/sub cannot absorb 500K storm Last-Gasp events/2 min; Kafka handles it natively. |
 | **`outbox`** | **🔄 SIMPLIFY** | Temporal + `delivery_ledger` | Mostly superseded by Temporal durability + Two-Phase `delivery_ledger` (only retain tiny outbox if transactional CDC→Kafka atomicity is needed). |
-| **`identity`** (4-Layer Local PDP + `ltree`) | **✅ REUSE AUTHZ (~70%)** | `integrena-runtime/authz` + `api/auth` | **Keep** the 4-Layer Local PDP (`ltree` utility Region/Circle/Division hierarchy + fail-closed `503` capability checks); **drop** multi-tenant SaaS signup & Casdoor-specific admin coupling — authenticate purely via standard OIDC (`Entra ID` / `Okta` / `Keycloak`). |
+| **`identity`** (4-Layer Local PDP + `ltree`) | **✅ REUSE AUTHZ (~70%)** | `platform/authz` + `apps/api/auth` | **Keep** the 4-Layer Local PDP (`ltree` utility Region/Circle/Division hierarchy + fail-closed `503` capability checks); **drop** multi-tenant SaaS signup & Casdoor-specific admin coupling — authenticate purely via standard OIDC (`Entra ID` / `Okta` / `Keycloak`). |
 
 **Scorecard:** **15 of 21 `soopa core` packages** carry directly over into `integrena-core`!
 
@@ -136,7 +136,7 @@ Integrena **does NOT rebuild solved engineering from scratch**. Roughly **75–8
 | Integrena Target Module | Source in `/Users/apple/soopa_mono` | Reuse % | Required Adaptation for Integrena |
 | :--- | :--- | :--- | :--- |
 | **`apps/web` + `packages/ui`** | `apps/ip/packages/ui` (`VisualStitchPipeline`, `EntityRecordDetailPage`, `IpTraceDetailPage`, `ReplayDialog`, `ConnectionOverviewTab`, `<ConnectorIcon>`) + `@soopa/ui` | **~80%** | Remove `CreateStitchPage`, Blueprint picker, Field Mapper authoring; wire Global Search, Slice Tracker, Quarantine Workbench, and Preview Diff Replay. |
-| **`packages/integrena-ami`** | `apps/ip/packages/ip/src/ip/engine/` Gear 2 columnar ingestion (`BufferRawIntervalBatchUseCase`, `ProcessIntervalBatchUseCase`, `BatchManifest`, Polars/DuckDB pipeline) | **~75%** | Add `BatchIngestContext`, ZONOS DLMS/OBIS parser, S3 SCD-2 snapshot join, S3 Byte-Range pointers, and `SilverReadingsSinkPort` (Apache Iceberg REST + ClickHouse). |
-| **`packages/integrena-canonical`** | `apps/ip/packages/ip/src/ip/solutions/domains/energy/canonical.py` | **~80%** | Upgrade to IEC 62056-61 OBIS + IEC 61968-9 (`obis_code`, `tariff_tier`, `capturedAt`/`measuredAt`, `revision`, `statusWord`) + SCD-2 `MeterAsset` + `HesVendor.ZONOS`. |
-| **`packages/integrena-connectors`** | `apps/ip/packages/ip/src/ip/solutions/domains/energy/{landis,itron,siemens}` + Two-Phase Outbound Ledger + 429 handling | **~85%** | Strip multi-tenant `tenant_id` lookups; add ZONOS adapter, SOAP WS-Security/mTLS, and Kafka Schema Registry. |
+| **`packages/ami`** | `apps/ip/packages/ip/src/ip/engine/` Gear 2 columnar ingestion (`BufferRawIntervalBatchUseCase`, `ProcessIntervalBatchUseCase`, `BatchManifest`, Polars/Arrow pipeline) | **~75%** | Keep 100% source-/sink-agnostic: add `BatchIngestContext`, SCD-2 snapshot join, DST 23h/25h + exact `Decimal(38, 12)` Pre-VEE engine, native PyArrow C++ codecs, and hexagonal `ObjectStoragePort` / `AmiVendorParserPort` / `SilverReadingsSinkPort`. |
+| **`packages/canonical`** | `apps/ip/packages/ip/src/ip/solutions/domains/energy/canonical.py` | **~80%** | Upgrade to IEC 62056-61 OBIS + IEC 61968-9 (`obis_code`, `tariff_tier`, `capturedAt`/`measuredAt`, `revision`, `statusWord`) + SCD-2 `MeterAsset` + `HesVendor.ZONOS`. |
+| **`packages/connectors`** | `apps/ip/packages/ip/src/ip/solutions/domains/energy/{landis,itron,siemens}` + Two-Phase Outbound Ledger + 429 handling | **~85%** | Strip multi-tenant `tenant_id` lookups; add concrete streaming parsers (`zonos`, `landis_gyr`, `itron`, `siemens`, `canonical_generic`), `obstore`/POSIX storage, Parquet/PyIceberg/ClickHouse/DuckDB sinks & queries, SOAP WS-Security/mTLS, and Kafka Schema Registry. |
 | **Explicitly Left Behind (NOT Copied)** | `Stitches`, `BlueprintManifest`, `stitch_connection_bindings`, `config_sync`, TMS/Shopify demos | **0%** | Replaced cleanly by `2 + N` repos and plain Python Temporal flows in `utility-<customer>`. |
