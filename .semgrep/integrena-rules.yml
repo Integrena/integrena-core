@@ -3,18 +3,7 @@ rules:
     languages: [python]
     severity: ERROR
     message: "Cloud-vendor SDKs (boto3, botocore, azure, google.cloud) are forbidden in integrena-core. Use open wire protocol ports (obstore, K8s ESO, Polaris, Kafka)."
-    pattern-either:
-      - pattern: import boto3
-      - pattern: import botocore
-      - pattern: from boto3 import ...
-      - pattern: from botocore import ...
-      - pattern: import azure
-      - pattern: import azure.$MOD
-      - pattern: from azure import ...
-      - pattern: from azure.$MOD import ...
-      - pattern: import google.cloud.$MOD
-      - pattern: from google.cloud import ...
-      - pattern: from google.cloud.$MOD import ...
+    pattern-regex: '^\s*(?:from|import)\s+(?:boto3|botocore|azure|google\.cloud)(?:\.|\b)'
 
   - id: integrena-no-stdlib-logging
     languages: [python]
@@ -22,7 +11,7 @@ rules:
     message: "Stdlib logging is forbidden. Use structlog with structured key-value context."
     pattern-either:
       - pattern: import logging
-      - pattern: from logging import ...
+      - pattern: from logging import $SYM
 
   - id: integrena-no-dynamic-exec-eval
     languages: [python]
@@ -62,9 +51,9 @@ rules:
       - pattern: import xml.etree.ElementTree
       - pattern: import xml.etree.cElementTree
       - pattern: from xml.etree import ElementTree
-      - pattern: from xml.etree.ElementTree import ...
+      - pattern: from xml.etree.ElementTree import $SYM
       - pattern: import xml.dom.minidom
       - pattern: from xml.dom import minidom
-      - pattern: from xml.dom.minidom import ...
+      - pattern: from xml.dom.minidom import $SYM
       - pattern: import xml.sax
-      - pattern: from xml.sax import ...
+      - pattern: from xml.sax import $SYM
