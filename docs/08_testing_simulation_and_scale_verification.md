@@ -52,9 +52,14 @@ Included inside `integrena-core` so engineers and CI never depend on live utilit
 
 ### Python (`integrena-core` & `utility-<customer>`)
 1. `uv run ruff check .` & `uv run ruff format --check .` (zero warnings, zero file-level `# ruff: noqa`)
-2. `uv run mypy --strict .` (zero `# type: ignore`, zero `typing.Any`)
-3. `uv run tach check` (strict package DAG + pure domain verification)
-4. `uv run pytest` (Layer 1–4 tests, SRP test naming — one invariant per test function)
+2. `uv run mypy packages apps scripts` (`--strict`, zero `# type: ignore`, zero `typing.Any`)
+3. `uv run tach check` (strict package DAG + AST cloud-agnostic/pure-domain/no-logging guards)
+4. `semgrep --config=.semgrep/integrena-rules.yml --error` (enterprise static security & architecture analysis)
+5. `pytest` Pyramid Markers (`unit`, `narrow_integration`, `integration`, `e2e`) with **Enforced Per-Package Coverage Thresholds (`scripts/check_coverage.py`)**:
+   * **Pure Business Logic (`integrena-canonical`):** **≥ 90%**
+   * **All Other Core Packages (`integrena-ami`, `integrena-connectors`, `integrena-runtime`, `ops-api`):** **≥ 80%**
+   * **Utility Customer Repos (`utility-<customer>`):** **≥ 85%**
+6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.ops-api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).
 
 ### TypeScript (`apps/ops-ui`)
 1. `pnpm --filter @integrena/ops-ui typecheck` (`tsc --noEmit`)

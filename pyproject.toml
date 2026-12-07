@@ -20,6 +20,7 @@ dev = [
     "mypy>=1.14.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
+    "pytest-cov>=6.0.0",
     "ruff>=0.9.0",
     "tach>=0.24.0",
     "httpx>=0.28.0",
@@ -76,10 +77,35 @@ mypy_path = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "unit: Pure domain and helper unit tests (zero mocks, zero external I/O)",
+    "narrow_integration: Narrow integration tests against local Postgres SAVEPOINT, MinIO, Redpanda, or Temporal time-skipping",
+    "integration: Multi-service Utility Cell workflow integration tests",
+    "e2e: End-to-end simulator, multi-stage replay, and storm chaos tests",
+]
 testpaths = [
     "packages/integrena-canonical/tests",
     "packages/integrena-ami/tests",
     "packages/integrena-connectors/tests",
     "packages/integrena-runtime/tests",
     "apps/ops-api/tests",
+]
+
+[tool.coverage.run]
+branch = true
+source = [
+    "packages/integrena-canonical/src",
+    "packages/integrena-ami/src",
+    "packages/integrena-connectors/src",
+    "packages/integrena-runtime/src",
+    "apps/ops-api/src",
+]
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "^\\s*\\.\\.\\.\\s*$",
+    "class .*\\bProtocol\\):",
 ]
