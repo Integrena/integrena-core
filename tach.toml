@@ -1,0 +1,38 @@
+exact = false
+forbid_circular_dependencies = true
+source_roots = [
+    "packages/integrena-canonical/src",
+    "packages/integrena-ami/src",
+    "packages/integrena-connectors/src",
+    "packages/integrena-runtime/src",
+    "apps/ops-api/src",
+]
+
+[[modules]]
+path = "integrena_canonical"
+depends_on = []
+
+[[modules]]
+path = "integrena_ami"
+depends_on = ["integrena_canonical"]
+
+[[modules]]
+path = "integrena_connectors"
+depends_on = ["integrena_canonical"]
+
+[[modules]]
+path = "integrena_runtime"
+depends_on = [
+    "integrena_canonical",
+    "integrena_ami",
+    "integrena_connectors",
+]
+
+[[modules]]
+path = "integrena_ops_api"
+depends_on = [
+    "integrena_canonical",
+    "integrena_ami",
+    "integrena_connectors",
+    "integrena_runtime",
+]

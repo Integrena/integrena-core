@@ -1,0 +1,28 @@
+name: Python CI
+
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main]
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: uv sync --all-packages --dev
+      - name: Lint & Format Check (ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Strict Type Check (mypy)
+        run: uv run mypy packages apps
+      - name: Architecture Boundary Check (tach)
+        run: uv run tach check
+      - name: Unit Tests (pytest)
+        run: uv run pytest

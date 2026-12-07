@@ -1,0 +1,7 @@
+{
+  "name": "@integrena/ops-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Integrena Energy Operations Cockpit UI (React 19 + TanStack Router/Query/Table + Tailwind v4 — ported in Phase 4)"
+}
