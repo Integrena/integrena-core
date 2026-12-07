@@ -16,6 +16,10 @@ class IdPrefix(StrEnum):
     DELIVERY_LEDGER = "ig_dlv"
     OUTAGE = "ig_out"
     AUDIT_LOG = "ig_aud"
+    DOMAIN_EVENT = "ig_evt"
+    TRACE = "ig_trc"
+    TRACE_EVENT = "ig_tev"
+    REPLAY = "ig_rpl"
 
 
 def generate_id(prefix: IdPrefix | str, *, byte_length: int = 12) -> str:

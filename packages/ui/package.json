@@ -3,5 +3,5 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Shared Radix UI + shadcn + Tailwind v4 component primitives (ported from @soopa/ui in Phase 4)"
+  "description": "Shared Radix UI + shadcn + Tailwind v4 component primitives"
 }
