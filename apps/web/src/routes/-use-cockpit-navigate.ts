@@ -1,0 +1,54 @@
+import { useNavigate } from '@tanstack/react-router';
+import { useCallback } from 'react';
+import type { CockpitNavigateFn, CockpitNavTarget } from '../presentation/shared';
+
+/**
+ * Strongly-typed TanStack Router navigation bridge — zero `as '/'` or `as never` casts.
+ */
+export function useCockpitNavigate(): CockpitNavigateFn {
+  const navigate = useNavigate();
+
+  return useCallback(
+    (target: CockpitNavTarget) => {
+      switch (target.to) {
+        case '/':
+          void navigate({ to: '/' });
+          return;
+        case '/lineage':
+          void navigate({ to: '/lineage', search: target.q ? { q: target.q } : {} });
+          return;
+        case '/extractions':
+          void navigate({ to: '/extractions' });
+          return;
+        case '/extractions/$jobId':
+          void navigate({ to: '/extractions/$jobId', params: { jobId: target.jobId } });
+          return;
+        case '/quarantine':
+          void navigate({
+            to: '/quarantine',
+            search: target.batchId ? { batchId: target.batchId } : {},
+          });
+          return;
+        case '/deliveries':
+          void navigate({
+            to: '/deliveries',
+            search: target.correlationId ? { correlationId: target.correlationId } : {},
+          });
+          return;
+        case '/outages':
+          void navigate({
+            to: '/outages',
+            search: target.feederId ? { feederId: target.feederId } : {},
+          });
+          return;
+        case '/connections':
+          void navigate({ to: '/connections' });
+          return;
+        case '/audit-log':
+          void navigate({ to: '/audit-log' });
+          return;
+      }
+    },
+    [navigate],
+  );
+}

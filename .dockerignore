@@ -9,9 +9,13 @@
 .mypy_cache/
 .ruff_cache/
 .turbo/
+**/.turbo/
+**/.tanstack/
 .coverage
 coverage.json
 node_modules/
+**/node_modules/
+**/dist/
 docs/
 simulators/
 scripts/
