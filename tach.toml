@@ -19,6 +19,7 @@ source_roots = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "simulators/src",
 ]
 
 [[modules]]
@@ -346,4 +347,61 @@ depends_on = [
     "canonical",
     "ami",
     "connectors",
+]
+
+# Non-production simulator & chaos harness with strict intra-package submodule boundaries:
+# NO production module may ever depend on simulators (strict test/prod separation).
+[[modules]]
+path = "simulators.common"
+depends_on = ["canonical", "connectors.ports", "connectors.transports.http_retry"]
+
+[[modules]]
+path = "simulators.landis_sim"
+depends_on = ["canonical", "ami", "simulators.common"]
+
+[[modules]]
+path = "simulators.itron_sim"
+depends_on = ["canonical", "ami", "connectors.transports", "simulators.common"]
+
+[[modules]]
+path = "simulators.zonos_sim"
+depends_on = ["canonical", "simulators.common"]
+
+[[modules]]
+path = "simulators.siemens_sim"
+depends_on = ["canonical", "simulators.common"]
+
+[[modules]]
+path = "simulators.mdm_sap_sim"
+depends_on = ["canonical", "ami", "connectors.ports", "simulators.common"]
+
+[[modules]]
+path = "simulators.replay_gate"
+depends_on = ["canonical", "temporal", "energy.workers", "energy.workflows"]
+
+[[modules]]
+path = "simulators.storm_chaos_bench"
+depends_on = [
+    "canonical",
+    "ami",
+    "connectors",
+    "pubsub",
+    "energy.contracts",
+    "energy.storm_worker",
+    "simulators.common",
+    "simulators.landis_sim",
+    "simulators.mdm_sap_sim",
+]
+
+[[modules]]
+path = "simulators"
+depends_on = [
+    "simulators.common",
+    "simulators.landis_sim",
+    "simulators.itron_sim",
+    "simulators.zonos_sim",
+    "simulators.siemens_sim",
+    "simulators.mdm_sap_sim",
+    "simulators.replay_gate",
+    "simulators.storm_chaos_bench",
 ]

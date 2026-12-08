@@ -36,6 +36,7 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("strace", "platform/strace/src/", 80.0),
     PackageCoverageTarget("replay", "platform/replay/src/", 80.0),
     PackageCoverageTarget("api", "apps/api/src/", 80.0),
+    PackageCoverageTarget("simulators", "simulators/src/", 80.0),
 )
 
 

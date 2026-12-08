@@ -1,0 +1,182 @@
+"""Immutable configuration and telemetry DTOs for the Storm Chaos & Scale Benchmark."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import StrEnum
+
+from canonical import JsonDict
+
+
+class StormChaosPreset(StrEnum):
+    """Pre-defined scale and storm chaos certification profiles."""
+
+    CI_FAST = "ci"
+    FULL_STORM = "full-storm"
+    TEN_MILLION_SCALE = "10m-scale"
+
+
+def _require_pos_int(name: str, value: int) -> None:
+    if isinstance(value, bool) or value < 1:
+        raise ValueError(f"{name} must be an int >= 1, got {value!r}")
+
+
+def _require_non_neg_int(name: str, value: int) -> None:
+    if isinstance(value, bool) or value < 0:
+        raise ValueError(f"{name} must be an int >= 0, got {value!r}")
+
+
+@dataclass(frozen=True)
+class StormChaosConfig:
+    """Validated benchmark parameters for concurrent Storm + AMI Backfill chaos testing."""
+
+    storm_event_count: int = 5_000
+    storm_feeder_count: int = 50
+    storm_batch_size: int = 500
+    storm_poison_pill_count: int = 10
+    storm_duplicate_count: int = 50
+    ami_meter_count: int = 100
+    ami_meters_per_batch: int = 2_000
+    ami_intervals_per_meter: int = 96
+    ami_corrupt_rows: int = 10
+    ami_unknown_meter_rows: int = 10
+    ami_negative_non_solar_rows: int = 5
+    ami_chunk_size: int = 25_000
+    storm_sla_p99_ms: float = 5_000.0
+    max_peak_ram_mb: float = 2_048.0
+    verify_crash_recovery: bool = True
+
+    def __post_init__(self) -> None:
+        _require_pos_int("storm_event_count", self.storm_event_count)
+        _require_pos_int("storm_feeder_count", self.storm_feeder_count)
+        _require_pos_int("storm_batch_size", self.storm_batch_size)
+        _require_non_neg_int("storm_poison_pill_count", self.storm_poison_pill_count)
+        _require_non_neg_int("storm_duplicate_count", self.storm_duplicate_count)
+        _require_pos_int("ami_meter_count", self.ami_meter_count)
+        _require_pos_int("ami_meters_per_batch", self.ami_meters_per_batch)
+        _require_pos_int("ami_intervals_per_meter", self.ami_intervals_per_meter)
+        _require_non_neg_int("ami_corrupt_rows", self.ami_corrupt_rows)
+        _require_non_neg_int("ami_unknown_meter_rows", self.ami_unknown_meter_rows)
+        _require_non_neg_int("ami_negative_non_solar_rows", self.ami_negative_non_solar_rows)
+        _require_pos_int("ami_chunk_size", self.ami_chunk_size)
+        if (
+            isinstance(self.storm_sla_p99_ms, bool)
+            or not math.isfinite(self.storm_sla_p99_ms)
+            or self.storm_sla_p99_ms <= 0.0
+        ):
+            raise ValueError(f"storm_sla_p99_ms must be finite > 0, got {self.storm_sla_p99_ms!r}")
+        if (
+            isinstance(self.max_peak_ram_mb, bool)
+            or not math.isfinite(self.max_peak_ram_mb)
+            or self.max_peak_ram_mb <= 0.0
+        ):
+            raise ValueError(f"max_peak_ram_mb must be finite > 0, got {self.max_peak_ram_mb!r}")
+
+    @property
+    def effective_duplicate_count(self) -> int:
+        return min(self.storm_duplicate_count, self.storm_event_count)
+
+    @classmethod
+    def for_preset(cls, preset: StormChaosPreset) -> StormChaosConfig:
+        if preset is StormChaosPreset.CI_FAST:
+            return cls()
+        if preset is StormChaosPreset.FULL_STORM:
+            return cls(
+                storm_event_count=500_000,
+                storm_feeder_count=100,
+                storm_batch_size=2_000,
+                storm_poison_pill_count=100,
+                storm_duplicate_count=2_500,
+                ami_meter_count=5_000,
+                ami_meters_per_batch=1_000,
+                ami_intervals_per_meter=96,
+                ami_corrupt_rows=100,
+                ami_unknown_meter_rows=100,
+                ami_negative_non_solar_rows=50,
+                ami_chunk_size=50_000,
+            )
+        return cls(
+            storm_event_count=500_000,
+            storm_feeder_count=200,
+            storm_batch_size=2_500,
+            storm_poison_pill_count=250,
+            storm_duplicate_count=5_000,
+            ami_meter_count=25_000,
+            ami_meters_per_batch=1_000,
+            ami_intervals_per_meter=96,
+            ami_corrupt_rows=100,
+            ami_unknown_meter_rows=100,
+            ami_negative_non_solar_rows=50,
+            ami_chunk_size=50_000,
+        )
+
+
+@dataclass(frozen=True)
+class StormBenchmarkReport:
+    """Certified telemetry and SLA verification report for one Storm Chaos benchmark run."""
+
+    storm_events_published: int
+    storm_unique_outages_persisted: int
+    storm_oms_outages_delivered: int
+    storm_poison_pills_dlq: int
+    storm_elapsed_seconds: float
+    storm_throughput_eps: float
+    storm_e2e_latency_p50_ms: float
+    storm_e2e_latency_p95_ms: float
+    storm_e2e_latency_p99_ms: float
+    storm_e2e_latency_max_ms: float
+    storm_batch_proc_p99_ms: float
+    ami_batches_processed: int
+    ami_raw_rows: int
+    ami_valid_rows: int
+    ami_quarantined_rows: int
+    ami_duplicate_rows: int
+    ami_elapsed_seconds: float
+    ami_throughput_rps: float
+    ami_zero_loss_verified: bool
+    crash_recovery_verified: bool
+    peak_rss_mb: float
+    peak_arrow_pool_mb: float
+    sla_passed: bool
+    failure_reasons: tuple[str, ...] = ()
+    baseline_rss_mb: float = 0.0
+    rss_growth_mb: float = 0.0
+    arrow_pool_growth_mb: float = 0.0
+
+    def to_json_dict(self) -> JsonDict:
+        return {
+            "storm": {
+                "events_published": self.storm_events_published,
+                "unique_outages_persisted": self.storm_unique_outages_persisted,
+                "oms_outages_delivered": self.storm_oms_outages_delivered,
+                "poison_pills_dlq": self.storm_poison_pills_dlq,
+                "elapsed_seconds": round(self.storm_elapsed_seconds, 4),
+                "throughput_eps": round(self.storm_throughput_eps, 2),
+                "e2e_latency_p50_ms": round(self.storm_e2e_latency_p50_ms, 3),
+                "e2e_latency_p95_ms": round(self.storm_e2e_latency_p95_ms, 3),
+                "e2e_latency_p99_ms": round(self.storm_e2e_latency_p99_ms, 3),
+                "e2e_latency_max_ms": round(self.storm_e2e_latency_max_ms, 3),
+                "batch_proc_p99_ms": round(self.storm_batch_proc_p99_ms, 3),
+            },
+            "ami_backfill": {
+                "batches_processed": self.ami_batches_processed,
+                "raw_rows": self.ami_raw_rows,
+                "valid_rows": self.ami_valid_rows,
+                "quarantined_rows": self.ami_quarantined_rows,
+                "duplicate_rows": self.ami_duplicate_rows,
+                "elapsed_seconds": round(self.ami_elapsed_seconds, 4),
+                "throughput_rps": round(self.ami_throughput_rps, 2),
+                "zero_loss_verified": self.ami_zero_loss_verified,
+            },
+            "resilience": {
+                "crash_recovery_verified": self.crash_recovery_verified,
+                "baseline_rss_mb": round(self.baseline_rss_mb, 3),
+                "peak_rss_mb": round(self.peak_rss_mb, 3),
+                "rss_growth_mb": round(self.rss_growth_mb, 3),
+                "peak_arrow_pool_mb": round(self.peak_arrow_pool_mb, 3),
+                "arrow_pool_growth_mb": round(self.arrow_pool_growth_mb, 3),
+            },
+            "sla_passed": self.sla_passed,
+            "failure_reasons": list(self.failure_reasons),
+        }
