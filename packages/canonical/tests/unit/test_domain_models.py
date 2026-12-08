@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import ClassVar
 
-from integrena_canonical import (
+from canonical import (
     UNSET,
     AggregateRoot,
     BatchManifest,

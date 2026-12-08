@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from integrena_config import CellEnvironment, CellSettings
+from config import CellEnvironment, CellSettings
 
 
 def test_cell_settings_loads_local_defaults_in_local_env() -> None:

@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from integrena_connectors.olap import (
+from connectors.olap import (
     ClickHouseHttpAdapter,
     OlapConnectionError,
     OlapQueryError,

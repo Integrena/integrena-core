@@ -16,8 +16,8 @@ import httpcore
 import httpx
 import pytest
 
-from integrena_ami import StorageLayer
-from integrena_canonical import (
+from ami import StorageLayer
+from canonical import (
     DeliveryClaimOutcome,
     DeliveryClaimResult,
     DeliveryLedgerEntry,
@@ -40,13 +40,13 @@ from integrena_canonical import (
     TargetSystem,
     WorkOrder,
 )
-from integrena_connectors.enterprise import (
+from connectors.enterprise import (
     ItronEeMdmEgressAdapter,
     OmsHttpPublisher,
     OracleMdmEgressAdapter,
     SapIsuErpConnector,
 )
-from integrena_connectors.hes import (
+from connectors.hes import (
     HesConnectorRegistry,
     ItronOpenWayHesConnector,
     LandisGyrHesConnector,
@@ -54,13 +54,13 @@ from integrena_connectors.hes import (
     SiemensEnergyIpHesConnector,
     ZonosHesConnector,
 )
-from integrena_connectors.ledger import (
+from connectors.ledger import (
     DeliveryExecutionRequest,
     DeliveryTransportFailure,
     DeliveryTransportOutcome,
     TwoPhaseDeliveryExecutor,
 )
-from integrena_connectors.ports import (
+from connectors.ports import (
     BatchDeliveryMetadata,
     ClaimCheckEnvelope,
     ClaimCheckMode,
@@ -69,8 +69,8 @@ from integrena_connectors.ports import (
     SftpTransferError,
     SoapElement,
 )
-from integrena_connectors.storage import ObstoreObjectStorage
-from integrena_connectors.transports import (
+from connectors.storage import ObstoreObjectStorage
+from connectors.transports import (
     CircuitBreakerConfig,
     CircuitState,
     ClaimCheckRouter,
@@ -94,12 +94,12 @@ from integrena_connectors.transports import (
     validate_endpoint_url_format,
     validate_reserved_headers,
 )
-from integrena_connectors.transports.http_rest import (
+from connectors.transports.http_rest import (
     _map_httpcore_exceptions,
     _SocketOption,
     _SsrfPinnedConnectionError,
 )
-from integrena_security import REDACTED_VALUE, IpAddress, SsrfPolicy
+from security import REDACTED_VALUE, IpAddress, SsrfPolicy
 
 
 class _StaticResolver:

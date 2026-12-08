@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from integrena_canonical import (
+from canonical import (
     BatchManifest,
     BatchStatus,
     ObisMapping,

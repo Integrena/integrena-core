@@ -1,10 +1,10 @@
-"""Pure unit tests for integrena-canonical primitives."""
+"""Pure unit tests for canonical primitives."""
 
 from __future__ import annotations
 
 import pytest
 
-from integrena_canonical import (
+from canonical import (
     DomainError,
     HesVendor,
     IdPrefix,

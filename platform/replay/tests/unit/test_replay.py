@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from integrena_canonical import DomainError, JsonDict, Result
-from integrena_replay import (
+from canonical import DomainError, JsonDict, Result
+from replay import (
     ExecuteReplayCommandDTO,
     ReplayAuditRecord,
     ReplayLedgerRepositoryPort,

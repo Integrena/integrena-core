@@ -20,17 +20,20 @@ class PackageCoverageTarget:
 
 
 _TARGETS: tuple[PackageCoverageTarget, ...] = (
-    PackageCoverageTarget("integrena-canonical", "packages/canonical/src/", 90.0),
-    PackageCoverageTarget("integrena-ami", "packages/ami/src/", 80.0),
-    PackageCoverageTarget("integrena-connectors", "packages/connectors/src/", 80.0),
-    PackageCoverageTarget("integrena-config", "platform/config/src/", 80.0),
-    PackageCoverageTarget("integrena-observability", "platform/observability/src/", 80.0),
-    PackageCoverageTarget("integrena-secrets", "platform/secrets/src/", 80.0),
-    PackageCoverageTarget("integrena-security", "platform/security/src/", 80.0),
-    PackageCoverageTarget("integrena-database", "platform/database/src/", 80.0),
-    PackageCoverageTarget("integrena-strace", "platform/strace/src/", 80.0),
-    PackageCoverageTarget("integrena-replay", "platform/replay/src/", 80.0),
-    PackageCoverageTarget("integrena-api", "apps/api/src/", 80.0),
+    PackageCoverageTarget("canonical", "packages/canonical/src/", 90.0),
+    PackageCoverageTarget("ami", "packages/ami/src/", 80.0),
+    PackageCoverageTarget("connectors", "packages/connectors/src/", 80.0),
+    PackageCoverageTarget("energy", "solutions/energy/src/", 80.0),
+    PackageCoverageTarget("config", "platform/config/src/", 80.0),
+    PackageCoverageTarget("observability", "platform/observability/src/", 80.0),
+    PackageCoverageTarget("secret-store", "platform/secret_store/src/", 80.0),
+    PackageCoverageTarget("security", "platform/security/src/", 80.0),
+    PackageCoverageTarget("database", "platform/database/src/", 80.0),
+    PackageCoverageTarget("pubsub", "platform/pubsub/src/", 80.0),
+    PackageCoverageTarget("temporal", "platform/temporal/src/", 80.0),
+    PackageCoverageTarget("strace", "platform/strace/src/", 80.0),
+    PackageCoverageTarget("replay", "platform/replay/src/", 80.0),
+    PackageCoverageTarget("api", "apps/api/src/", 80.0),
 )
 
 

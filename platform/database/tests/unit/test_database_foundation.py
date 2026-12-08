@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
-from integrena_database import (
+from database import (
     Base,
     BaseSqlAlchemyUnitOfWork,
     DatabaseConfigurationError,
@@ -29,8 +29,8 @@ from integrena_database import (
     rewrite_dsn_to_test_db,
     validate_sql_identifier,
 )
-from integrena_database.bulk_ingestor import build_staging_copy_ddl, build_staging_table_name
-from integrena_database.interceptors import extract_postgres_error_metadata
+from database.bulk_ingestor import build_staging_copy_ddl, build_staging_table_name
+from database.interceptors import extract_postgres_error_metadata
 
 
 class _FakeDriverError(Exception):

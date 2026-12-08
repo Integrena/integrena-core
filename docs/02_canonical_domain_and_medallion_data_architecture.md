@@ -2,7 +2,7 @@
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
 **Standard Alignment:** IEC 62056-61 (DLMS/COSEM OBIS), IEC 61968-9 (CIM — Meter Reading & Control) & MultiSpeak  
-**Package:** `packages/canonical` (`integrena-canonical`, 100% pure Python) + `platform/database` (`integrena-database`, PostgreSQL 16 repositories & Alembic schema)
+**Package:** `packages/canonical` (`canonical`, 100% pure Python) + `platform/database` (`database`, PostgreSQL 16 repositories & Alembic schema)
 
 ---
 
@@ -47,7 +47,7 @@ s3://<utility>-integrena-data-<env>/
 
 ---
 
-## 3. Pure Canonical Domain Models (`integrena-canonical`)
+## 3. Pure Canonical Domain Models (`canonical`)
 
 Zero framework, ORM, Pydantic, or AWS SDK imports. All domain objects are immutable `@dataclass(frozen=True)` with explicit `StrEnum` constants, prefix-based IDs (`ig_mtr_`, `ig_bat_`, `ig_job_`, `ig_slc_`, `ig_out_`, `ig_dlv_`), and `Result[T, E]` error handling.
 

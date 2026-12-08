@@ -1,13 +1,13 @@
 [project]
-name = "integrena-connectors"
+name = "connectors"
 version = "0.1.0"
 description = "Hexagonal cloud-agnostic HES source parsers, object storage, ClickHouse OLAP & lakehouse sink adapters"
 requires-python = ">=3.13"
 dependencies = [
-    "integrena-canonical",
-    "integrena-ami",
-    "integrena-secrets",
-    "integrena-security",
+    "canonical",
+    "ami",
+    "secret-store",
+    "security",
     "obstore>=0.5.0",
     "lxml>=5.3.0",
     "pyiceberg>=0.9.0",
@@ -18,14 +18,14 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-integrena-canonical = { workspace = true }
-integrena-ami = { workspace = true }
-integrena-secrets = { workspace = true }
-integrena-security = { workspace = true }
+canonical = { workspace = true }
+ami = { workspace = true }
+secret-store = { workspace = true }
+security = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/integrena_connectors"]
+packages = ["src/connectors"]

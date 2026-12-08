@@ -56,7 +56,7 @@ Included inside `integrena-core` so engineers and CI never depend on live utilit
 3. `uv run tach check` (strict 10-package DAG + AST pure-domain, Option B engine purity, cloud-agnostic, and no-logging guards)
 4. `semgrep --config=.semgrep/integrena-rules.yml --error platform packages apps scripts` (enterprise static security & architecture analysis)
 5. `pytest -W error::ResourceWarning` Pyramid Markers (`unit`, `narrow_integration`, `integration`, `e2e`) with **Enforced Per-Package Coverage Thresholds (`scripts/check_coverage.py`)**:
-   * **Pure Business Logic (`packages/canonical` — `integrena-canonical`):** **≥ 90%**
+   * **Pure Business Logic (`packages/canonical` — `canonical`):** **≥ 90%**
    * **All Other Core Packages (`packages/ami`, `packages/connectors`, `platform/{config,observability,secrets,database,strace,replay}`, `apps/api`):** **≥ 80%**
    * **Utility Customer Repos (`utility-<customer>`):** **≥ 85%**
 6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).

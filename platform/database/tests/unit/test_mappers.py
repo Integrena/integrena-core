@@ -12,8 +12,8 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from integrena_canonical import BatchManifest, BatchStatus, HesVendor, MeterAsset
-from integrena_database import (
+from canonical import BatchManifest, BatchStatus, HesVendor, MeterAsset
+from database import (
     BatchManifestRecord,
     SqlAlchemyBatchManifestRepository,
     batch_manifest_to_domain,

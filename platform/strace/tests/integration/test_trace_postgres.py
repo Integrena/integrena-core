@@ -9,8 +9,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from integrena_database import DatabaseProvider
-from integrena_strace import SqlAlchemyTraceRepository, TraceEvent
+from database import DatabaseProvider
+from strace import SqlAlchemyTraceRepository, TraceEvent
 
 
 @pytest_asyncio.fixture

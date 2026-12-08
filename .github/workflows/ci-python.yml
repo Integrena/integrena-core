@@ -34,11 +34,11 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
       - name: Strict Type Check (mypy)
-        run: uv run mypy platform packages apps scripts
+        run: uv run mypy platform packages solutions apps scripts
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
       - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
-        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages apps scripts
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages solutions apps scripts
 
   test-pyramid:
     name: Unit + Postgres Narrow Integration & Coverage Gate (>=90% Domain / >=80% Packages)
@@ -98,7 +98,7 @@ jobs:
           tags: integrena-runtime:ci
           cache-from: type=gha,scope=integrena-runtime
           cache-to: type=gha,mode=max,scope=integrena-runtime
-      - name: Build integrena-api OCI image
+      - name: Build api OCI image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -106,8 +106,8 @@ jobs:
           push: false
           load: true
           tags: integrena-api:ci
-          cache-from: type=gha,scope=integrena-api
-          cache-to: type=gha,mode=max,scope=integrena-api
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
       - name: Trivy Security Scan — integrena-runtime (CRITICAL CVEs block merge)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -116,7 +116,7 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
           severity: CRITICAL
-      - name: Trivy Security Scan — integrena-api (CRITICAL CVEs block merge)
+      - name: Trivy Security Scan — api (CRITICAL CVEs block merge)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: integrena-api:ci

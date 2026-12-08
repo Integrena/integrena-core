@@ -8,7 +8,7 @@ description: Enterprise QA & Testing Engineer for Integrena — enforces TDD (Re
 ## Mandatory 5-Layer Testing Pyramid
 1. **Layer 1 — Pure Domain & VEE Unit Tests (Zero Mocks):**
    - Test `Result[T, E]`, IEC 62056 OBIS parsing, DST Spring-Forward (23h / 92 intervals), DST Fall-Back (25h / 100 intervals & ambiguous offset quarantine), CT/PT multipliers, solar bi-directional flow vs. negative consumption quarantine, 5/6-digit register rollovers, and `remediation_hint` completeness directly without mocks.
-   - Maintain automated AST architectural guards (`test_architecture_guards.py`) proving zero cloud SDK imports, zero stdlib `logging`, and pure `integrena_canonical`.
+   - Maintain automated AST architectural guards (`test_architecture_guards.py`) proving zero cloud SDK imports, zero stdlib `logging`, and pure `canonical`.
 2. **Layer 2 — Golden-File Parser Contract Tests:**
    - Validate Polars/PyArrow parsers against anonymized Landis CMEP, Itron MultiSpeak XML, ZONOS OBIS JSON (dual `capturedAt`/`measuredAt` + `revision` superseding), and Siemens EnergyIP fixtures.
 3. **Layer 3 — Temporal Time-Skipping & `Replayer` Gates:**

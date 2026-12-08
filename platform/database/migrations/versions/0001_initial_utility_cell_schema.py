@@ -134,6 +134,28 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "status IN ('RUNNING', 'COMPLETED', 'PARTIAL_SLA', 'FAILED')",
+            name="ck_extraction_jobs_status",
+        ),
+        sa.CheckConstraint(
+            "delivery_mode IN ('STREAMING', 'CONSOLIDATED')",
+            name="ck_extraction_jobs_delivery_mode",
+        ),
+        sa.CheckConstraint(
+            "range_end_utc >= range_start_utc",
+            name="ck_extraction_jobs_range",
+        ),
+        sa.CheckConstraint(
+            "total_slices >= 0 AND completed_slices >= 0 AND failed_slices >= 0 "
+            "AND completed_slices + failed_slices <= total_slices",
+            name="ck_extraction_jobs_counts",
+        ),
+        sa.CheckConstraint(
+            "(status = 'RUNNING' AND completed_at_utc IS NULL) "
+            "OR (status <> 'RUNNING' AND completed_at_utc IS NOT NULL)",
+            name="ck_extraction_jobs_completion",
+        ),
     )
     op.create_index("ix_extraction_jobs_status", "extraction_jobs", ["status"])
 
@@ -162,6 +184,20 @@ def upgrade() -> None:
         sa.Column("last_error_detail", sa.Text(), nullable=True),
         sa.Column("dispatched_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "status IN ('PENDING', 'DISPATCHED', 'RECEIVED', 'DELIVERED', 'FAILED')",
+            name="ck_extraction_slices_status",
+        ),
+        sa.CheckConstraint(
+            "slice_end_utc >= slice_start_utc",
+            name="ck_extraction_slices_range",
+        ),
+        sa.CheckConstraint("meter_count >= 0", name="ck_extraction_slices_meter_count"),
+        sa.CheckConstraint(
+            "(status IN ('DELIVERED', 'FAILED') AND completed_at_utc IS NOT NULL) "
+            "OR (status NOT IN ('DELIVERED', 'FAILED') AND completed_at_utc IS NULL)",
+            name="ck_extraction_slices_completion",
+        ),
     )
     op.create_index("ix_extraction_slices_job_id", "extraction_slices", ["job_id"])
     op.create_index("ix_extraction_slices_status", "extraction_slices", ["status"])
@@ -169,6 +205,12 @@ def upgrade() -> None:
         "ix_extraction_slices_batch_manifest_id",
         "extraction_slices",
         ["batch_manifest_id"],
+    )
+    op.create_index(
+        "ix_extraction_slices_open_window",
+        "extraction_slices",
+        ["hes_vendor", "hes_endpoint_key", "slice_start_utc", "slice_end_utc"],
+        postgresql_where=sa.text("status IN ('PENDING', 'DISPATCHED')"),
     )
 
     op.create_table(
@@ -263,15 +305,52 @@ def upgrade() -> None:
         sa.Column("severity", sa.String(length=32), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("escalation_group_workflow_id", sa.String(length=256), nullable=True),
+        sa.Column("escalation_lease_expires_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("detected_at_utc", sa.DateTime(timezone=True), nullable=False),
         sa.Column("escalated_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("restored_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "status IN ('OPEN', 'ESCALATING', 'ESCALATED', 'RESTORED')",
+            name="ck_outages_status",
+        ),
+        sa.CheckConstraint(
+            "severity IN ('SINGLE_METER', 'TRANSFORMER', 'FEEDER')",
+            name="ck_outages_severity",
+        ),
+        sa.CheckConstraint(
+            "(status = 'ESCALATING' AND escalation_group_workflow_id IS NOT NULL "
+            "AND escalation_lease_expires_at_utc IS NOT NULL) "
+            "OR (status <> 'ESCALATING' AND escalation_lease_expires_at_utc IS NULL)",
+            name="ck_outages_lease",
+        ),
+        sa.CheckConstraint(
+            "(status = 'ESCALATED' AND escalation_group_workflow_id IS NOT NULL AND escalated_at_utc IS NOT NULL) "
+            "OR (status = 'OPEN' AND escalation_group_workflow_id IS NULL AND escalated_at_utc IS NULL) "
+            "OR (status = 'ESCALATING' AND escalated_at_utc IS NULL) "
+            "OR status = 'RESTORED'",
+            name="ck_outages_escalation",
+        ),
+        sa.CheckConstraint(
+            "(status = 'RESTORED' AND restored_at_utc IS NOT NULL) "
+            "OR (status <> 'RESTORED' AND restored_at_utc IS NULL)",
+            name="ck_outages_restoration",
+        ),
+        sa.CheckConstraint(
+            "restored_at_utc IS NULL OR restored_at_utc >= detected_at_utc",
+            name="ck_outages_restore_after_detect",
+        ),
     )
     op.create_index(
         "ix_outages_open_escalation_sweep",
         "outages",
-        ["detected_at_utc"],
-        postgresql_where=sa.text("status = 'OPEN'"),
+        ["detected_at_utc", "id"],
+        postgresql_where=sa.text("status IN ('OPEN', 'ESCALATING')"),
+    )
+    op.create_index(
+        "ix_outages_escalating_lease",
+        "outages",
+        ["escalation_lease_expires_at_utc"],
+        postgresql_where=sa.text("status = 'ESCALATING'"),
     )
     op.create_index("ix_outages_meter_serial", "outages", ["meter_serial"])
     op.create_index("ix_outages_service_point_id", "outages", ["service_point_id"])

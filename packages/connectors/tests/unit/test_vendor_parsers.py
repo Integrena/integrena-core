@@ -10,10 +10,10 @@ from typing import BinaryIO
 import pyarrow as pa
 import pytest
 
-from integrena_ami import BatchIngestContext
-from integrena_ami.schemas import RAW_PARSED_SCHEMA, table_to_parquet_bytes
-from integrena_canonical import DomainError, HesVendor, ProfileType, QualityFlag, Result
-from integrena_connectors.parsers import (
+from ami import BatchIngestContext
+from ami.schemas import RAW_PARSED_SCHEMA, table_to_parquet_bytes
+from canonical import DomainError, HesVendor, ProfileType, QualityFlag, Result
+from connectors.parsers import (
     GENERIC_VENDOR_KEY,
     CanonicalGenericParser,
     ItronOpenWayParser,

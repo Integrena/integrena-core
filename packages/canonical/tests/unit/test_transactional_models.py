@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from integrena_canonical import (
+from canonical import (
     INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES,
     DeliveryLedgerEntry,
     DeliverySourceRefType,

@@ -10,7 +10,7 @@
 
 | Repo Name | Count | Owner | Purpose & Publishing Artifacts |
 | :--- | :--- | :--- | :--- |
-| **`integrena-core`** | **1** | Core App Engineering | Reusable Energy Application IP: 10 Python workspace packages (`packages/*`, `platform/*`, `apps/api`), React 19 `apps/web` + `packages/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
+| **`integrena-core`** | **1** | Core App Engineering | Reusable Energy Application IP: 14 Python workspace packages (`packages/*`, `platform/*`, `solutions/*`, `apps/api`), React 19 `apps/web` + `packages/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
 | **`integrena-infra`** | **1** | Cloud & Platform Security | Universal Cloud-Agnostic **Kubernetes Helm Chart (`charts/integrena-cell`)**, thin provider bootstraps (`providers/{aws,azure,gcp,onprem}`), Air-Gap Offline Bundle toolkit, and internal `shared-services` registry. |
 | **`utility-<customer>`** *(e.g. `utility-acme-power`)* | **N** *(1 per utility)* | Utility Delivery Team (+ optional utility engineers) | Single-tenant utility flows (plain Python Temporal workflows), custom SAP/MDM mappings, Helm values (`dev`/`qa`/`uat`/`prod`), and thin provider infra pinning `integrena-infra==1.x.y`. |
 | **`utility-reference-sandbox`** | **1** | Core Platform Engineering (CI) | Golden cookiecutter template & E2E/10M-meter release-certification repo matching `utility-<customer>` 1:1. |
@@ -46,9 +46,9 @@ integrena-core/
 │   └── 11_cloud_agnostic_and_onprem_deployment_architecture.md
 │
 ├── packages/                                        # DOMAIN, COLUMNAR ENGINE, CONNECTORS & UI
-│   ├── canonical/                                   # LAYER 0: integrena-canonical — 100% Pure Stdlib (ZERO external deps)
+│   ├── canonical/                                   # LAYER 0: canonical — 100% Pure Stdlib (ZERO external deps)
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_canonical/
+│   │   ├── src/canonical/
 │   │   │   ├── __init__.py
 │   │   │   ├── py.typed
 │   │   │   ├── aggregate.py                         # AggregateRoot base + domain event collector
@@ -70,9 +70,9 @@ integrena-core/
 │   │   │       └── domain_events.py                 # Pure frozen dataclass domain events
 │   │   └── tests/unit/                              # Zero-mock pure domain, OBIS & AST architecture guard tests
 │   │
-│   ├── ami/                                         # LAYER 1A: integrena-ami — 100% Source- & Sink-Agnostic Polars/PyArrow Engine
-│   │   ├── pyproject.toml                           # ONLY deps: integrena-canonical, polars, pyarrow, structlog
-│   │   ├── src/integrena_ami/
+│   ├── ami/                                         # LAYER 1A: ami — 100% Source- & Sink-Agnostic Polars/PyArrow Engine
+│   │   ├── pyproject.toml                           # ONLY deps: canonical, polars, pyarrow, structlog
+│   │   ├── src/ami/
 │   │   │   ├── __init__.py
 │   │   │   ├── py.typed
 │   │   │   ├── ports/                               # Hexagonal Ports (ZERO concrete storage/parser/sink imports)
@@ -97,9 +97,9 @@ integrena-core/
 │   │   │       └── reprocess_quarantine.py          #   Surgical Quarantine replay (ReprocessMode, SchemaErrorPolicy, preview/commit)
 │   │   └── tests/unit/                              # Pure unit tests + subprocess zero-connector isolation guard
 │   │
-│   ├── connectors/                                  # LAYER 1B: integrena-connectors — Concrete Parsers, Storage, Sinks & Protocols
-│   │   ├── pyproject.toml                           # Deps: integrena-canonical, integrena-ami, integrena-secrets, obstore, pyiceberg, duckdb, lxml, httpx
-│   │   ├── src/integrena_connectors/
+│   ├── connectors/                                  # LAYER 1B: connectors — Concrete Parsers, Storage, Sinks & Protocols
+│   │   ├── pyproject.toml                           # Deps: canonical, ami, secret-store, obstore, pyiceberg, duckdb, lxml, httpx
+│   │   ├── src/connectors/
 │   │   │   ├── __init__.py
 │   │   │   ├── py.typed
 │   │   │   ├── storage/                             # Cloud-Agnostic Object Storage Adapters (zero cloud SDKs)
@@ -134,49 +134,74 @@ integrena-core/
 │       └── src/
 │
 ├── platform/                                        # SINGLE-CAPABILITY INFRASTRUCTURE LIBRARIES
-│   ├── config/                                      # integrena-config: Typed Utility Cell env & YAML config (zero runtime cloud discovery)
+│   ├── config/                                      # config: Typed Utility Cell env & YAML config (zero runtime cloud discovery)
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_config/settings.py
+│   │   ├── src/config/settings.py
 │   │   └── tests/unit/
-│   ├── observability/                               # integrena-observability: OTel traces/metrics + structlog + PII/secret scrubber
+│   ├── observability/                               # observability: OTel traces/metrics + structlog + PII/secret scrubber
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_observability/
+│   │   ├── src/observability/
 │   │   │   ├── ports/outbound/{logger_port,metrics_port,tracer_port}.py
 │   │   │   ├── adapters/outbound/{structlog_logger,otel_metrics,otel_tracer,noop}.py
 │   │   │   └── provider.py
 │   │   └── tests/unit/
-│   ├── secrets/                                     # integrena-secrets: SecretProviderPort + K8s ESO ..data symlink-safe tmpfs loader
+│   ├── secrets/                                     # secret-store: SecretProviderPort + K8s ESO ..data symlink-safe tmpfs loader
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_secrets/{ports,mounted_secrets_provider}.py
+│   │   ├── src/secret_store/{ports,mounted_secrets_provider}.py
 │   │   └── tests/unit/
-│   ├── database/                                    # integrena-database: Centralized SQLAlchemy async engine, UoW, PG16 repos, Alembic
+│   ├── security/                                    # security: SSRF URL policy, HMAC-SHA256 webhooks, O(N) PII/secret scrubber
+│   │   ├── pyproject.toml
+│   │   ├── src/security/
+│   │   └── tests/unit/
+│   ├── database/                                    # database: Centralized SQLAlchemy async engine, UoW, PG16 repos, Alembic
 │   │   ├── pyproject.toml
 │   │   ├── alembic.ini
 │   │   ├── migrations/
 │   │   │   ├── env.py
 │   │   │   └── versions/0001_initial_utility_cell_schema.py   # Single V1 development migration file
-│   │   ├── src/integrena_database/
+│   │   ├── src/database/
 │   │   │   ├── {constants,exceptions,interceptors,models,provider,uow,utils,bulk_ingestor}.py
-│   │   │   └── repositories/{meter_asset_repository,batch_manifest_repository}.py
+│   │   │   └── repositories/{meter_asset,batch_manifest,crosswalk,delivery_ledger,extraction_job,outage,service_order,work_order}_repository.py
 │   │   └── tests/{unit,integration}/                # Unit mapper/state-machine tests + real PG16 SAVEPOINT integration tests
-│   ├── strace/                                      # integrena-strace: Unified trace events, lineage aggregation & chunked retention
+│   ├── strace/                                      # strace: Unified trace events, lineage aggregation & chunked retention
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_strace/
+│   │   ├── src/strace/
 │   │   │   ├── domain/{enums,lineage,replay,trace_event}.py
 │   │   │   └── {orm,ports,repository,retention}.py
 │   │   └── tests/{unit,integration}/
-│   └── replay/                                      # integrena-replay: Audited surgical replay coordinator & PostgreSQL repository
+│   ├── replay/                                      # replay: Audited surgical replay coordinator & PostgreSQL repository
+│   │   ├── pyproject.toml
+│   │   ├── src/replay/
+│   │   │   ├── domain/{dtos,enums,exceptions}.py
+│   │   │   └── {ports,repository,coordinator}.py
+│   │   └── tests/{unit,integration}/
+│   ├── pubsub/                                      # pubsub: 100% domain-agnostic multi-broker ports, registry, kafka:// (librdkafka) & memory://
+│   │   ├── pyproject.toml
+│   │   ├── src/pubsub/
+│   │   │   ├── {domain,ports,registry,topics}.py
+│   │   │   └── adapters/{kafka/{_auth,publisher,consumer,plugin}.py,memory.py}
+│   │   └── tests/unit/
+│   └── temporal/                                    # temporal: 100% domain-agnostic Temporal runtime, worker pool, 2 MB guard & Replayer
 │       ├── pyproject.toml
-│       ├── src/integrena_replay/
-│       │   ├── domain/{dtos,enums,exceptions}.py
-│       │   └── {ports,repository,coordinator}.py
-│       └── tests/{unit,integration}/
-│   # (Phase 3/4 Platform Additions: platform/temporal, platform/pubsub, platform/authz)
+│       ├── src/temporal/
+│       │   └── {contracts,errors,runtime,replayer}.py
+│       └── tests/unit/
+│
+├── solutions/                                       # REUSABLE VERTICAL SOLUTION ACCELERATORS (Engine -> Solution Boundary)
+│   └── energy/                                      # energy: Reusable Energy flows imported/extended by Solution Engineers
+│       ├── pyproject.toml
+│       ├── src/energy/
+│       │   ├── contracts/                           #   UtilityTopic, UtilityTaskQueue, per-flow DTOs, PipelineGraphSpec
+│       │   ├── workflows/                           #   100% deterministic workflows (MdmHesExtract, HesVendorExtractChild, OutageEscalationSweep, ServiceOrderSync, WorkOrderSync, MeterAssetSync)
+│       │   ├── activities/                          #   ISP-segregated DI activities + 3-tier Bronze/Slice correlation resolver
+│       │   ├── storm_worker/                        #   StormOutageMicroBatchProcessor (zero per-meter Temporal starts)
+│       │   └── workers/                             #   Physically isolated bulkhead worker pool builders (per-HES rate limits)
+│       └── tests/{unit,integration}/                #   Pure unit tests + Temporal time-skipping & Replayer integration tests
 │
 ├── apps/
 │   ├── api/                                         # Pure HTTP Energy Operations Cockpit API (Composition Root — zero loops)
 │   │   ├── pyproject.toml
-│   │   ├── src/integrena_api/
+│   │   ├── src/api/
 │   │   │   ├── main.py                              # FastAPI app factory + OTel middleware
 │   │   │   ├── dependencies.py                      # (Phase 4) DI Composition Root assembling packages/* & platform/*
 │   │   │   ├── auth/                                # (Phase 4) OIDC JWKS verifier + fail-closed 503 hierarchical RBAC
@@ -199,7 +224,7 @@ integrena-core/
 │           └── testing/                             # In-memory fakes & Vitest fixtures
 │
 ├── scripts/
-│   └── check_coverage.py                            # Per-package coverage enforcer (>=90% canonical, >=80% all other 9 packages)
+│   └── check_coverage.py                            # Per-package coverage enforcer (>=90% canonical, >=80% all other packages)
 │
 ├── simulators/                                      # Zero-external-dependency utility simulators & chaos benchmarks
 │   ├── landis_sim/                                  # REST + CMEP CSV generator
@@ -218,7 +243,7 @@ integrena-core/
 ├── .env.example                                     # Single Source of Truth local & CI environment config
 ├── pyproject.toml                                   # uv workspace root + ruff + mypy --strict + pytest config
 ├── pnpm-workspace.yaml                              # pnpm workspace for apps/web + packages/ui
-└── tach.toml                                        # Enforced acyclic dependency graph across all 10 Python packages
+└── tach.toml                                        # Enforced acyclic dependency graph across all 14 Python packages
 ```
 
 ---
@@ -298,8 +323,8 @@ utility-acme-power/
 
 ## 5. Strict Placement & Anti-Entropy Rules (Enforced in CI)
 
-1. **Zero Circular Imports (`tach.toml`):** `packages/canonical` → `{packages/ami, platform/secrets, platform/database}` → `{packages/connectors, platform/strace, platform/replay}` → `apps/api`. Never import upward; `packages/ami` MUST NEVER depend on `packages/connectors` or any concrete storage/parser/sink library.
-2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`packages/ami/src/integrena_ami/pipeline/*.py`, `apps/api/src/integrena_api/use_cases/*.py`) — never create a monolithic `dto.py` god file.
+1. **Zero Circular Imports (`tach.toml`):** `packages/canonical` → `{packages/ami, platform/secret_store, platform/database}` → `{packages/connectors, platform/strace, platform/replay}` → `apps/api`. Never import upward; `packages/ami` MUST NEVER depend on `packages/connectors` or any concrete storage/parser/sink library.
+2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`packages/ami/src/ami/pipeline/*.py`, `apps/api/src/api/use_cases/*.py`) — never create a monolithic `dto.py` god file.
 3. **Zero Utility-Specific Hardcoding in `integrena-core`:** Custom SAP Z-tables, customer-specific tariff schedules, and customer sample meter data belong **strictly** inside `utility-<customer>`, never in `integrena-core`.
 4. **One Single Development Migration File:** Keep a single clean `0001_initial_utility_cell_schema.py` inside `platform/database/migrations/versions/` during active V1 development, amended in place until first production utility cutover.
 5. **Single Image per Utility, Multiple Entrypoints:** `utility-<customer>/Dockerfile` builds **one** immutable Cosign-signed OCI image per release, deployed as physically isolated Kubernetes Deployments via distinct command entrypoints (`storm_outage_worker`, `ami_bulk_worker`, `command_erp_worker`).

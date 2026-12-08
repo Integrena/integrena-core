@@ -1,0 +1,59 @@
+"""Temporal time-skipping & Replayer determinism tests for MeterAssetSyncWorkflow."""
+
+from __future__ import annotations
+
+import pytest
+from temporalio.testing import WorkflowEnvironment
+
+from canonical import HesVendor
+from connectors.enterprise import ErpConnectorRegistry
+from energy.activities import GemCrosswalkActivities, MeterAssetSyncActivities
+from energy.contracts import MeterAssetSyncInput, UtilityTaskQueue
+from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_command_erp_worker
+from energy.workflows import MeterAssetSyncWorkflow
+from temporal import replay_workflow_history_json
+
+from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryMeterAssetRepo, make_meter_asset
+
+
+@pytest.mark.narrow_integration
+async def test_meter_asset_sync_workflow_delivers_directly_without_parent() -> None:
+    asset = make_meter_asset("M-WF-1", HesVendor.ITRON, "itron-north")
+    erp = FakeErpConnector()
+    gem_acts = GemCrosswalkActivities(gem_repo=InMemoryGemRepo())
+    mtr_acts = MeterAssetSyncActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo([asset]),
+        erp_registry=ErpConnectorRegistry((erp,)),
+    )
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        worker = build_command_erp_worker(
+            client=env.client,
+            gem_activities=gem_acts,
+            meter_asset_activities=mtr_acts,
+        )
+        async with worker:
+            handle = await env.client.start_workflow(
+                MeterAssetSyncWorkflow.run,
+                MeterAssetSyncInput(
+                    meter_serial="M-WF-1",
+                    target_system="sap_isu",
+                    idempotency_key="idem:mtr:wf-1",
+                    correlation_id="corr-mtr-wf-1",
+                ),
+                id="mtr-sync-wf-1",
+                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+            )
+            outcome = await handle.result()
+            assert not outcome.parent_wait_timed_out
+            assert outcome.external_entity_id == "SAP-MTR-M-WF-1"
+            assert erp.synced_calls[-1] == ("METER_ASSET", "M-WF-1", None)
+
+            history = await handle.fetch_history()
+            replay_res = await replay_workflow_history_json(
+                workflows=(MeterAssetSyncWorkflow,),
+                workflow_id="mtr-sync-wf-1",
+                history_json=history.to_json(),
+                passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
+            )
+            assert replay_res.is_ok

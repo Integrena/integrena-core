@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import CheckConstraint
 
-from integrena_canonical import (
+from canonical import (
     DeliveryClaimOutcome,
     DeliveryLedgerEntry,
     DeliverySourceRefType,
@@ -31,7 +31,7 @@ from integrena_canonical import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from integrena_database import (
+from database import (
     Base,
     delivery_ledger_to_domain,
     delivery_ledger_to_record,
@@ -44,7 +44,7 @@ from integrena_database import (
     work_order_to_domain,
     work_order_to_record,
 )
-from integrena_database.repositories.meter_asset_repository import (
+from database.repositories.meter_asset_repository import (
     build_current_meter_stmt,
     build_effective_at_meter_stmt,
     build_list_current_meters_stmt,
@@ -53,7 +53,7 @@ from integrena_database.repositories.meter_asset_repository import (
     meter_asset_to_record,
     validate_scd2_transition,
 )
-from integrena_database.repositories.transactional_repositories import (
+from database.repositories.transactional_repositories import (
     apply_delivery_final_update,
     apply_delivery_reclaim_update,
     apply_gem_reassignment,

@@ -1,0 +1,164 @@
+"""Domain-agnostic Temporal connection configs, worker pool specs, and Claim-Check payload guards."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from temporalio.converter import DataConverter
+
+from canonical import DomainError, Result
+
+# Safe ceiling below Temporal Server's hard 2 MiB gRPC blob payload limit (Claim-Check Law).
+MAX_TEMPORAL_PAYLOAD_BYTES = 1_500_000
+HARD_TEMPORAL_GRPC_PAYLOAD_BYTES = 2_000_000
+# Safe ceiling well below Temporal's 50,000-event workflow history limit.
+DEFAULT_HISTORY_CONTINUE_AS_NEW_EVENTS = 10_000
+
+
+def _reject_blank_optional(value: str | None, *, field_name: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} cannot be blank whitespace")
+    return cleaned
+
+
+def validate_temporal_payload_size(
+    payload_obj: object,
+    *,
+    max_bytes: int = MAX_TEMPORAL_PAYLOAD_BYTES,
+    data_converter: DataConverter | None = None,
+) -> Result[int, DomainError]:
+    """Verify a Temporal workflow/activity DTO stays under the Claim-Check wire payload ceiling."""
+    if (
+        isinstance(max_bytes, bool)
+        or max_bytes <= 0
+        or max_bytes > HARD_TEMPORAL_GRPC_PAYLOAD_BYTES
+    ):
+        raise ValueError(
+            f"max_bytes must be an int between 1 and {HARD_TEMPORAL_GRPC_PAYLOAD_BYTES}"
+        )
+    converter = data_converter or DataConverter.default
+    try:
+        wire_payload = converter.payload_converter.to_payload(payload_obj)
+    except (TypeError, ValueError) as exc:
+        return Result.fail(
+            DomainError(
+                code="TEMPORAL_PAYLOAD_NOT_SERIALIZABLE",
+                message=f"Temporal payload cannot be serialized by PayloadConverter: {exc}",
+                remediation_hint="Pass JSON/dataclass-serializable DTOs across Temporal boundaries.",
+                retryable=False,
+            )
+        )
+
+    size_bytes = wire_payload.ByteSize()
+    if size_bytes > max_bytes:
+        return Result.fail(
+            DomainError(
+                code="TEMPORAL_PAYLOAD_TOO_LARGE",
+                message=(
+                    f"Temporal wire payload ({size_bytes} bytes) exceeds Claim-Check ceiling "
+                    f"({max_bytes} bytes)."
+                ),
+                remediation_hint=(
+                    "Persist bulk data to Object Storage / Iceberg and pass only lightweight "
+                    "URI/batch_id references inside Temporal workflow inputs and outputs."
+                ),
+                retryable=False,
+            )
+        )
+    return Result.ok(size_bytes)
+
+
+@dataclass(frozen=True)
+class TemporalTlsConfig:
+    """Pure mTLS certificate path configuration (file I/O performed off-loop in runtime.py)."""
+
+    ca_cert_path: str | None = None
+    client_cert_path: str | None = None
+    client_key_path: str | None = None
+    domain: str | None = None
+
+    def __post_init__(self) -> None:
+        ca = _reject_blank_optional(self.ca_cert_path, field_name="ca_cert_path")
+        cert = _reject_blank_optional(self.client_cert_path, field_name="client_cert_path")
+        key = _reject_blank_optional(self.client_key_path, field_name="client_key_path")
+        dom = _reject_blank_optional(self.domain, field_name="domain")
+        if bool(cert) != bool(key):
+            raise ValueError("client_cert_path and client_key_path must both be set for mTLS")
+        object.__setattr__(self, "ca_cert_path", ca)
+        object.__setattr__(self, "client_cert_path", cert)
+        object.__setattr__(self, "client_key_path", key)
+        object.__setattr__(self, "domain", dom)
+
+
+@dataclass(frozen=True)
+class TemporalConnectionConfig:
+    """Validated connection parameters for a Single-Tenant Utility Cell Temporal Server."""
+
+    target_host: str
+    namespace: str = "default"
+    tls: TemporalTlsConfig | None = None
+    identity: str | None = None
+
+    def __post_init__(self) -> None:
+        host = self.target_host.strip()
+        ns = self.namespace.strip()
+        if not host:
+            raise ValueError("target_host must be non-empty")
+        if not ns:
+            raise ValueError("namespace must be non-empty")
+        ident = _reject_blank_optional(self.identity, field_name="identity")
+        object.__setattr__(self, "target_host", host)
+        object.__setattr__(self, "namespace", ns)
+        object.__setattr__(self, "identity", ident)
+
+
+@dataclass(frozen=True)
+class WorkerPoolSpec:
+    """Bulkhead worker specification enforcing per-queue rate limits and graceful SIGTERM drain."""
+
+    task_queue: str
+    max_concurrent_activities: int = 32
+    max_concurrent_workflow_tasks: int = 32
+    max_task_queue_activities_per_second: float | None = None
+    max_activities_per_second: float | None = None
+    graceful_shutdown_timeout_seconds: float = 30.0
+    max_cached_workflows: int = 1000
+    build_id: str | None = None
+    identity: str | None = None
+
+    def __post_init__(self) -> None:
+        tq = self.task_queue.strip()
+        if not tq:
+            raise ValueError("task_queue must be non-empty")
+        if isinstance(self.max_concurrent_activities, bool) or self.max_concurrent_activities <= 0:
+            raise ValueError("max_concurrent_activities must be positive")
+        if (
+            isinstance(self.max_concurrent_workflow_tasks, bool)
+            or self.max_concurrent_workflow_tasks <= 0
+        ):
+            raise ValueError("max_concurrent_workflow_tasks must be positive")
+        if isinstance(self.max_cached_workflows, bool) or self.max_cached_workflows < 0:
+            raise ValueError("max_cached_workflows must be >= 0")
+        if (
+            isinstance(self.graceful_shutdown_timeout_seconds, bool)
+            or not math.isfinite(self.graceful_shutdown_timeout_seconds)
+            or self.graceful_shutdown_timeout_seconds < 0.0
+        ):
+            raise ValueError("graceful_shutdown_timeout_seconds must be finite and >= 0")
+        for rate_name, rate_val in (
+            ("max_task_queue_activities_per_second", self.max_task_queue_activities_per_second),
+            ("max_activities_per_second", self.max_activities_per_second),
+        ):
+            if rate_val is not None and (
+                isinstance(rate_val, bool) or not math.isfinite(rate_val) or rate_val <= 0.0
+            ):
+                raise ValueError(f"{rate_name} must be finite and > 0")
+        bid = _reject_blank_optional(self.build_id, field_name="build_id")
+        ident = _reject_blank_optional(self.identity, field_name="identity")
+        object.__setattr__(self, "task_queue", tq)
+        object.__setattr__(self, "build_id", bid)
+        object.__setattr__(self, "identity", ident)

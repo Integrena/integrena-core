@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import SQLColumnExpression
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from integrena_database.models import TraceEventRecord
-from integrena_database.provider import DatabaseProvider
-from integrena_strace import (
+from database.models import TraceEventRecord
+from database.provider import DatabaseProvider
+from strace import (
     DEAD_LETTERED_TRACE_STATUS,
     CleanTraceRetentionCommand,
     CleanTraceRetentionUseCase,

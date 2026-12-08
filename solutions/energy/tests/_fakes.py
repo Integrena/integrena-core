@@ -1,0 +1,731 @@
+"""Shared protocol-compliant in-memory fakes for Energy Solution unit & workflow tests."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+
+from ami import CompressionCodec, StorageLayer
+from canonical import (
+    DeliveryTransport,
+    DomainError,
+    ExtractionJob,
+    ExtractionSlice,
+    ExtractionSliceStatus,
+    GemEntityType,
+    GlobalEntityMapEntry,
+    HesVendor,
+    IdPrefix,
+    MeterAsset,
+    MeterStatus,
+    OutageRecord,
+    OutageStatus,
+    Result,
+    ServiceOrder,
+    WorkOrder,
+    generate_id,
+)
+from connectors.ports import (
+    BatchDeliveryMetadata,
+    DeliveryReceipt,
+    DeviceControlCommand,
+    ErpSyncResult,
+    HesDispatchAck,
+    HesSliceDispatchSpec,
+    OutageAlertReceipt,
+)
+
+
+def make_meter_asset(
+    serial: str,
+    vendor: HesVendor,
+    endpoint: str,
+    *,
+    feeder_id: str | None = "FDR-10",
+    transformer_id: str | None = "TX-10",
+    service_point_id: str | None = "SP-10",
+) -> MeterAsset:
+    return MeterAsset(
+        id=generate_id(IdPrefix.METER_ASSET),
+        meter_serial=serial,
+        hes_vendor=vendor,
+        hes_endpoint_key=endpoint,
+        hes_device_id=f"dev-{serial}",
+        service_point_id=service_point_id,
+        transformer_id=transformer_id,
+        feeder_id=feeder_id,
+        iana_timezone="America/New_York",
+        status=MeterStatus.ACTIVE,
+        effective_from_utc=datetime(2025, 1, 1, 0, 0, tzinfo=UTC),
+    )
+
+
+class InMemoryMeterAssetRepo:
+    def __init__(self, assets: Sequence[MeterAsset] = ()) -> None:
+        self._assets: dict[str, MeterAsset] = {a.meter_serial: a for a in assets}
+        self.batch_lookup_calls: int = 0
+
+    async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None:
+        return self._assets.get(meter_serial)
+
+    async def get_current_by_serials(self, meter_serials: Sequence[str]) -> dict[str, MeterAsset]:
+        self.batch_lookup_calls += 1
+        return {serial: self._assets[serial] for serial in meter_serials if serial in self._assets}
+
+    async def get_effective_at(self, meter_serial: str, at_utc: datetime) -> MeterAsset | None:
+        _ = at_utc
+        return self._assets.get(meter_serial)
+
+    async def upsert_scd2(self, asset: MeterAsset) -> Result[MeterAsset, DomainError]:
+        self._assets[asset.meter_serial] = asset
+        return Result.ok(asset)
+
+    async def list_current_by_hes(
+        self,
+        hes_vendor: str,
+        hes_endpoint_key: str | None = None,
+        *,
+        limit: int = 5000,
+        after_id: str | None = None,
+    ) -> Sequence[MeterAsset]:
+        _ = (limit, after_id)
+        return [
+            a
+            for a in self._assets.values()
+            if str(a.hes_vendor) == hes_vendor
+            and (hes_endpoint_key is None or a.hes_endpoint_key == hes_endpoint_key)
+        ]
+
+
+class InMemoryExtractionJobRepo:
+    def __init__(self) -> None:
+        self.jobs: dict[str, ExtractionJob] = {}
+        self.slices: dict[str, ExtractionSlice] = {}
+
+    async def save_job(self, job: ExtractionJob) -> Result[ExtractionJob, DomainError]:
+        self.jobs[job.id] = job
+        return Result.ok(job)
+
+    async def get_job_by_id(self, job_id: str) -> ExtractionJob | None:
+        return self.jobs.get(job_id)
+
+    async def get_job_by_correlation_id(self, correlation_id: str) -> ExtractionJob | None:
+        return next((j for j in self.jobs.values() if j.correlation_id == correlation_id), None)
+
+    async def save_slices(
+        self, slices: Sequence[ExtractionSlice]
+    ) -> Result[tuple[ExtractionSlice, ...], DomainError]:
+        for slc in slices:
+            self.slices[slc.id] = slc
+        return Result.ok(tuple(slices))
+
+    async def list_slices_by_job_id(self, job_id: str) -> Sequence[ExtractionSlice]:
+        return [
+            slc
+            for slc in sorted(
+                self.slices.values(),
+                key=lambda s: (s.hes_vendor, s.hes_endpoint_key, s.slice_start_utc, s.id),
+            )
+            if slc.job_id == job_id
+        ]
+
+    async def update_slice_status(
+        self,
+        *,
+        slice_id: str,
+        status: ExtractionSliceStatus,
+        batch_manifest_id: str | None = None,
+        error_code: str | None = None,
+        error_detail: str | None = None,
+        updated_at_utc: datetime | None = None,
+    ) -> Result[ExtractionSlice, DomainError]:
+        existing = self.slices.get(slice_id)
+        if existing is None:
+            return Result.fail(
+                DomainError(code="EXTRACTION_SLICE_NOT_FOUND", message=f"Missing {slice_id}")
+            )
+        if (
+            existing.status is ExtractionSliceStatus.DELIVERED
+            and status is not ExtractionSliceStatus.DELIVERED
+        ):
+            return Result.fail(
+                DomainError(
+                    code="INVALID_EXTRACTION_SLICE_TRANSITION",
+                    message="Cannot transition DELIVERED slice.",
+                    remediation_hint="DELIVERED slices are immutable.",
+                    retryable=False,
+                )
+            )
+        updated = ExtractionSlice(
+            id=existing.id,
+            job_id=existing.job_id,
+            hes_vendor=existing.hes_vendor,
+            hes_endpoint_key=existing.hes_endpoint_key,
+            slice_start_utc=existing.slice_start_utc,
+            slice_end_utc=existing.slice_end_utc,
+            meter_count=existing.meter_count,
+            status=status,
+            batch_manifest_id=batch_manifest_id or existing.batch_manifest_id,
+            last_error_code=error_code or existing.last_error_code,
+            last_error_detail=error_detail or existing.last_error_detail,
+            dispatched_at_utc=(
+                updated_at_utc
+                if status is ExtractionSliceStatus.DISPATCHED
+                else existing.dispatched_at_utc
+            ),
+            completed_at_utc=(
+                updated_at_utc
+                if status in (ExtractionSliceStatus.DELIVERED, ExtractionSliceStatus.FAILED)
+                else existing.completed_at_utc
+            ),
+        )
+        self.slices[slice_id] = updated
+        return Result.ok(updated)
+
+    async def find_open_slices_for_window(
+        self,
+        *,
+        hes_vendor: str,
+        hes_endpoint_key: str,
+        window_start_utc: datetime,
+        window_end_utc: datetime,
+        limit: int = 500,
+    ) -> Sequence[ExtractionSlice]:
+        matches = [
+            slc
+            for slc in self.slices.values()
+            if slc.hes_vendor == hes_vendor.lower()
+            and slc.hes_endpoint_key == hes_endpoint_key
+            and slc.status in (ExtractionSliceStatus.PENDING, ExtractionSliceStatus.DISPATCHED)
+            and (
+                (slc.slice_start_utc < window_end_utc and slc.slice_end_utc > window_start_utc)
+                if (window_start_utc < window_end_utc and slc.slice_start_utc < slc.slice_end_utc)
+                else (
+                    slc.slice_start_utc <= window_end_utc and slc.slice_end_utc >= window_start_utc
+                )
+            )
+        ]
+        return matches[:limit]
+
+
+class FakeHesConnector:
+    def __init__(self, vendor: str, *, fail_error: DomainError | None = None) -> None:
+        self._vendor = vendor
+        self._fail_error = fail_error
+        self.dispatched: list[HesSliceDispatchSpec] = []
+
+    @property
+    def vendor_key(self) -> str:
+        return self._vendor
+
+    async def dispatch_interval_extract(
+        self, slice_spec: HesSliceDispatchSpec
+    ) -> Result[HesDispatchAck, DomainError]:
+        if self._fail_error is not None:
+            return Result.fail(self._fail_error)
+        self.dispatched.append(slice_spec)
+        return Result.ok(
+            HesDispatchAck(
+                vendor_key=self._vendor,
+                external_request_id=f"ext-{self._vendor}-{slice_spec.slice_id}",
+                accepted_at_utc=datetime.now(UTC),
+                http_status_code=202,
+                delivery_ledger_id=generate_id(IdPrefix.DELIVERY_LEDGER),
+            )
+        )
+
+    async def send_device_command(
+        self, command: DeviceControlCommand
+    ) -> Result[HesDispatchAck, DomainError]:
+        _ = command
+        return Result.fail(DomainError(code="UNSUPPORTED", message="Not used"))
+
+
+class InMemoryObjectStorage:
+    def __init__(self, blobs: dict[str, bytes] | None = None) -> None:
+        self.blobs: dict[str, bytes] = dict(blobs or {})
+
+    async def get_bytes(self, uri: str) -> Result[bytes, DomainError]:
+        data = self.blobs.get(uri)
+        if data is None:
+            return Result.fail(DomainError(code="NOT_FOUND", message=f"Missing {uri}"))
+        return Result.ok(data)
+
+    async def get_byte_range(
+        self, uri: str, *, offset: int, length: int
+    ) -> Result[bytes, DomainError]:
+        res = await self.get_bytes(uri)
+        if res.is_err:
+            return res
+        return Result.ok(res.unwrap()[offset : offset + length])
+
+    async def open_read_stream(self, uri: str) -> Result[AsyncIterator[bytes], DomainError]:
+        res = await self.get_bytes(uri)
+        if res.is_err:
+            return Result.fail(res.unwrap_err())
+        payload = res.unwrap()
+
+        async def _gen() -> AsyncIterator[bytes]:
+            yield payload
+
+        return Result.ok(_gen())
+
+    async def put_bytes(
+        self, uri: str, data: bytes, *, content_type: str = "application/octet-stream"
+    ) -> Result[str, DomainError]:
+        _ = content_type
+        self.blobs[uri] = data
+        return Result.ok(uri)
+
+    async def put_partitioned(
+        self,
+        *,
+        layer: StorageLayer,
+        stream_name: str,
+        batch_id: str,
+        data: bytes,
+        extension: str = "raw",
+        compression: CompressionCodec = CompressionCodec.NONE,
+        content_type: str = "application/octet-stream",
+        partition_date_utc: datetime | None = None,
+    ) -> Result[str, DomainError]:
+        _ = (compression, content_type, partition_date_utc)
+        uri = f"{layer.value}/{stream_name}/{batch_id}.{extension}"
+        self.blobs[uri] = data
+        return Result.ok(uri)
+
+    async def delete(self, uri: str) -> Result[bool, DomainError]:
+        return Result.ok(self.blobs.pop(uri, None) is not None)
+
+    async def exists(self, uri: str) -> Result[bool, DomainError]:
+        return Result.ok(uri in self.blobs)
+
+    async def iter_keys(
+        self, prefix: str, *, limit: int = 10_000
+    ) -> Result[tuple[str, ...], DomainError]:
+        return Result.ok(tuple(k for k in self.blobs if k.startswith(prefix))[:limit])
+
+    def build_partitioned_key(
+        self,
+        *,
+        layer: StorageLayer,
+        stream_name: str,
+        batch_id: str,
+        extension: str = "raw",
+        compression: CompressionCodec = CompressionCodec.NONE,
+        partition_date_utc: datetime | None = None,
+    ) -> Result[str, DomainError]:
+        _ = (compression, partition_date_utc)
+        return Result.ok(f"{layer.value}/{stream_name}/{batch_id}.{extension}")
+
+
+class FakeMdmEgress:
+    def __init__(
+        self,
+        target_system: str = "oracle_mdm",
+        *,
+        fail_batch_ids: set[str] | None = None,
+    ) -> None:
+        self._target_system = target_system
+        self.deliveries: list[tuple[str, BatchDeliveryMetadata, bytes]] = []
+        self.fail_batch_ids: set[str] = set(fail_batch_ids or ())
+
+    @property
+    def target_system(self) -> str:
+        return self._target_system
+
+    async def deliver_silver_batch(
+        self,
+        *,
+        payload_bytes: bytes,
+        idempotency_key: str,
+        metadata: BatchDeliveryMetadata,
+    ) -> Result[DeliveryReceipt, DomainError]:
+        if metadata.batch_id in self.fail_batch_ids:
+            return Result.fail(
+                DomainError(
+                    code="MDM_SCHEMA_REJECTED",
+                    message=f"MDM rejected batch {metadata.batch_id}",
+                    retryable=False,
+                )
+            )
+        self.deliveries.append((idempotency_key, metadata, payload_bytes))
+        return Result.ok(
+            DeliveryReceipt(
+                delivery_ledger_id=generate_id(IdPrefix.DELIVERY_LEDGER),
+                idempotency_key=idempotency_key,
+                target_system=self.target_system,
+                transport=DeliveryTransport.OBJECT_CLAIM_CHECK,
+                external_ack_id=f"mdm-ack-{metadata.batch_id}",
+                http_status_code=200,
+            )
+        )
+
+
+class InMemoryOutageRepo:
+    def __init__(self, *, fail_upsert: bool = False, fail_confirm: bool = False) -> None:
+        self.records: dict[str, OutageRecord] = {}
+        self.fail_upsert = fail_upsert
+        self.fail_confirm = fail_confirm
+
+    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
+        return self.records.get(external_outage_id)
+
+    async def bulk_upsert(
+        self, records: Sequence[OutageRecord]
+    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        if self.fail_upsert:
+            return Result.fail(DomainError(code="DB_UNAVAILABLE", message="PG connection lost"))
+        deduped: dict[str, OutageRecord] = {}
+        for rec in records:
+            existing = self.records.get(rec.external_outage_id)
+            if existing is not None and existing.status in (
+                OutageStatus.ESCALATING,
+                OutageStatus.ESCALATED,
+                OutageStatus.RESTORED,
+            ):
+                deduped[rec.external_outage_id] = existing
+                continue
+            self.records[rec.external_outage_id] = rec
+            deduped[rec.external_outage_id] = rec
+        return Result.ok(tuple(deduped.values()))
+
+    async def claim_overdue_open_outages(
+        self,
+        *,
+        older_than_utc: datetime,
+        escalation_workflow_id: str,
+        now_utc: datetime,
+        lease_expires_at_utc: datetime,
+        limit: int = 500,
+    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        claimed: list[OutageRecord] = []
+        for ext_id, rec in sorted(
+            self.records.items(), key=lambda kv: (kv[1].detected_at_utc, kv[1].id)
+        ):
+            if len(claimed) >= limit:
+                break
+            is_open_due = rec.status is OutageStatus.OPEN and rec.detected_at_utc <= older_than_utc
+            is_expired_lease = (
+                rec.status is OutageStatus.ESCALATING
+                and rec.detected_at_utc <= older_than_utc
+                and rec.escalation_lease_expires_at_utc is not None
+                and rec.escalation_lease_expires_at_utc <= now_utc
+            )
+            if is_open_due or is_expired_lease:
+                updated = OutageRecord(
+                    id=rec.id,
+                    external_outage_id=rec.external_outage_id,
+                    meter_serial=rec.meter_serial,
+                    hes_vendor=rec.hes_vendor,
+                    severity=rec.severity,
+                    status=OutageStatus.ESCALATING,
+                    detected_at_utc=rec.detected_at_utc,
+                    service_point_id=rec.service_point_id,
+                    transformer_id=rec.transformer_id,
+                    feeder_id=rec.feeder_id,
+                    escalation_group_workflow_id=escalation_workflow_id,
+                    escalation_lease_expires_at_utc=lease_expires_at_utc,
+                )
+                self.records[ext_id] = updated
+                claimed.append(updated)
+        return Result.ok(tuple(claimed))
+
+    async def confirm_escalated(
+        self,
+        *,
+        outage_ids: Sequence[str],
+        escalation_workflow_id: str,
+        escalated_at_utc: datetime,
+    ) -> Result[int, DomainError]:
+        if self.fail_confirm:
+            return Result.fail(DomainError(code="DB_UNAVAILABLE", message="Confirm failed"))
+        id_set = set(outage_ids)
+        count = 0
+        for ext_id, rec in list(self.records.items()):
+            if (
+                rec.id in id_set
+                and rec.status is OutageStatus.ESCALATING
+                and rec.escalation_group_workflow_id == escalation_workflow_id
+            ):
+                self.records[ext_id] = OutageRecord(
+                    id=rec.id,
+                    external_outage_id=rec.external_outage_id,
+                    meter_serial=rec.meter_serial,
+                    hes_vendor=rec.hes_vendor,
+                    severity=rec.severity,
+                    status=OutageStatus.ESCALATED,
+                    detected_at_utc=rec.detected_at_utc,
+                    service_point_id=rec.service_point_id,
+                    transformer_id=rec.transformer_id,
+                    feeder_id=rec.feeder_id,
+                    escalation_group_workflow_id=escalation_workflow_id,
+                    escalation_lease_expires_at_utc=None,
+                    escalated_at_utc=escalated_at_utc,
+                )
+                count += 1
+        return Result.ok(count)
+
+    async def release_escalation_claim(
+        self,
+        *,
+        outage_ids: Sequence[str],
+        escalation_workflow_id: str,
+    ) -> Result[int, DomainError]:
+        id_set = set(outage_ids)
+        count = 0
+        for ext_id, rec in list(self.records.items()):
+            if (
+                rec.id in id_set
+                and rec.status is OutageStatus.ESCALATING
+                and rec.escalation_group_workflow_id == escalation_workflow_id
+            ):
+                self.records[ext_id] = OutageRecord(
+                    id=rec.id,
+                    external_outage_id=rec.external_outage_id,
+                    meter_serial=rec.meter_serial,
+                    hes_vendor=rec.hes_vendor,
+                    severity=rec.severity,
+                    status=OutageStatus.OPEN,
+                    detected_at_utc=rec.detected_at_utc,
+                    service_point_id=rec.service_point_id,
+                    transformer_id=rec.transformer_id,
+                    feeder_id=rec.feeder_id,
+                    escalation_group_workflow_id=None,
+                    escalation_lease_expires_at_utc=None,
+                    escalated_at_utc=None,
+                )
+                count += 1
+        return Result.ok(count)
+
+    async def mark_restored(
+        self, *, external_outage_id: str, restored_at_utc: datetime
+    ) -> Result[OutageRecord, DomainError]:
+        rec = self.records.get(external_outage_id)
+        if rec is None:
+            return Result.fail(DomainError(code="OUTAGE_NOT_FOUND", message="Not found"))
+        if rec.status is OutageStatus.RESTORED:
+            return Result.ok(rec)
+        updated = OutageRecord(
+            id=rec.id,
+            external_outage_id=rec.external_outage_id,
+            meter_serial=rec.meter_serial,
+            hes_vendor=rec.hes_vendor,
+            severity=rec.severity,
+            status=OutageStatus.RESTORED,
+            detected_at_utc=rec.detected_at_utc,
+            service_point_id=rec.service_point_id,
+            transformer_id=rec.transformer_id,
+            feeder_id=rec.feeder_id,
+            restored_at_utc=restored_at_utc,
+        )
+        self.records[external_outage_id] = updated
+        return Result.ok(updated)
+
+
+class FakeOmsPublisher:
+    def __init__(
+        self,
+        *,
+        fail_publish: bool = False,
+        fail_after_n_calls: int | None = None,
+    ) -> None:
+        self.fail_publish = fail_publish
+        self.fail_after_n_calls = fail_after_n_calls
+        self.call_count = 0
+        self.published: list[tuple[str, str | None, tuple[OutageRecord, ...]]] = []
+
+    @property
+    def target_system(self) -> str:
+        return "oms"
+
+    async def publish_outages(
+        self,
+        outages: tuple[OutageRecord, ...],
+        *,
+        idempotency_key: str,
+        correlation_id: str | None = None,
+        cluster_ref_id: str | None = None,
+    ) -> Result[OutageAlertReceipt, DomainError]:
+        _ = correlation_id
+        self.call_count += 1
+        if self.fail_publish or (
+            self.fail_after_n_calls is not None and self.call_count > self.fail_after_n_calls
+        ):
+            return Result.fail(DomainError(code="OMS_UNAVAILABLE", message="OMS timeout"))
+        self.published.append((idempotency_key, cluster_ref_id, outages))
+        return Result.ok(
+            OutageAlertReceipt(
+                delivery_ledger_id=generate_id(IdPrefix.DELIVERY_LEDGER),
+                idempotency_key=idempotency_key,
+                target_system="oms",
+                published_count=len(outages),
+                external_ack_id=f"oms-ack-{len(self.published)}",
+            )
+        )
+
+
+class InMemoryGemRepo:
+    def __init__(self, entries: Sequence[GlobalEntityMapEntry] = ()) -> None:
+        self._entries = list(entries)
+
+    async def resolve_canonical_id(
+        self, *, entity_type: GemEntityType, external_system: str, external_id: str
+    ) -> GlobalEntityMapEntry | None:
+        return next(
+            (
+                e
+                for e in self._entries
+                if e.entity_type is entity_type
+                and e.external_system == external_system
+                and e.external_id == external_id
+            ),
+            None,
+        )
+
+    async def resolve_external_id(
+        self, *, entity_type: GemEntityType, canonical_id: str, external_system: str
+    ) -> GlobalEntityMapEntry | None:
+        return next(
+            (
+                e
+                for e in self._entries
+                if e.entity_type is entity_type
+                and e.canonical_id == canonical_id
+                and e.external_system == external_system
+            ),
+            None,
+        )
+
+    async def list_for_canonical(
+        self, *, entity_type: GemEntityType, canonical_id: str
+    ) -> Sequence[GlobalEntityMapEntry]:
+        return [
+            e
+            for e in self._entries
+            if e.entity_type is entity_type and e.canonical_id == canonical_id
+        ]
+
+    async def upsert(
+        self, entry: GlobalEntityMapEntry
+    ) -> Result[GlobalEntityMapEntry, DomainError]:
+        self._entries.append(entry)
+        return Result.ok(entry)
+
+    async def reassign_external_id(
+        self,
+        *,
+        entity_type: GemEntityType,
+        canonical_id: str,
+        external_system: str,
+        new_external_id: str,
+        updated_at_utc: datetime,
+    ) -> Result[GlobalEntityMapEntry, DomainError]:
+        _ = (entity_type, canonical_id, external_system, new_external_id, updated_at_utc)
+        return Result.fail(DomainError(code="UNSUPPORTED", message="Not used"))
+
+
+class InMemoryServiceOrderRepo:
+    def __init__(self, orders: Sequence[ServiceOrder] = ()) -> None:
+        self._orders = {o.id: o for o in orders}
+
+    async def get_by_id(self, order_id: str) -> ServiceOrder | None:
+        return self._orders.get(order_id)
+
+    async def get_by_external_id(self, external_order_id: str) -> ServiceOrder | None:
+        return next(
+            (o for o in self._orders.values() if o.external_order_id == external_order_id), None
+        )
+
+    async def upsert(self, order: ServiceOrder) -> Result[ServiceOrder, DomainError]:
+        self._orders[order.id] = order
+        return Result.ok(order)
+
+
+class InMemoryWorkOrderRepo:
+    def __init__(self, orders: Sequence[WorkOrder] = ()) -> None:
+        self._orders = {o.id: o for o in orders}
+
+    async def get_by_id(self, work_order_id: str) -> WorkOrder | None:
+        return self._orders.get(work_order_id)
+
+    async def get_by_external_id(self, external_work_order_id: str) -> WorkOrder | None:
+        return next(
+            (
+                o
+                for o in self._orders.values()
+                if o.external_work_order_id == external_work_order_id
+            ),
+            None,
+        )
+
+    async def upsert(self, order: WorkOrder) -> Result[WorkOrder, DomainError]:
+        self._orders[order.id] = order
+        return Result.ok(order)
+
+
+class FakeErpConnector:
+    def __init__(
+        self,
+        *,
+        target_system: str = "sap_isu",
+        fail_error: DomainError | None = None,
+    ) -> None:
+        self._target_system = target_system
+        self._fail_error = fail_error
+        self.synced_calls: list[tuple[str, str, str | None]] = []
+
+    @property
+    def target_system(self) -> str:
+        return self._target_system
+
+    def _ok(self, key: str, ext_id: str) -> Result[ErpSyncResult, DomainError]:
+        if self._fail_error is not None:
+            return Result.fail(self._fail_error)
+        return Result.ok(
+            ErpSyncResult(
+                delivery_receipt=DeliveryReceipt(
+                    delivery_ledger_id=generate_id(IdPrefix.DELIVERY_LEDGER),
+                    idempotency_key=key,
+                    target_system=self._target_system,
+                    transport=DeliveryTransport.REST,
+                    external_ack_id=ext_id,
+                    http_status_code=200,
+                ),
+                external_entity_id=ext_id,
+                payload_sha256="a" * 64,
+                skipped_unchanged=False,
+            )
+        )
+
+    async def sync_service_order(
+        self,
+        order: ServiceOrder,
+        *,
+        idempotency_key: str,
+        external_service_point_id: str | None = None,
+    ) -> Result[ErpSyncResult, DomainError]:
+        self.synced_calls.append(("SERVICE_ORDER", order.id, external_service_point_id))
+        return self._ok(idempotency_key, f"SAP-SO-{order.id}")
+
+    async def sync_work_order(
+        self,
+        order: WorkOrder,
+        *,
+        idempotency_key: str,
+        external_service_point_id: str | None = None,
+    ) -> Result[ErpSyncResult, DomainError]:
+        self.synced_calls.append(("WORK_ORDER", order.id, external_service_point_id))
+        return self._ok(idempotency_key, f"SAP-WO-{order.id}")
+
+    async def sync_meter_asset(
+        self,
+        asset: MeterAsset,
+        *,
+        idempotency_key: str,
+        external_service_point_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> Result[ErpSyncResult, DomainError]:
+        _ = correlation_id
+        self.synced_calls.append(("METER_ASSET", asset.meter_serial, external_service_point_id))
+        return self._ok(idempotency_key, f"SAP-MTR-{asset.meter_serial}")

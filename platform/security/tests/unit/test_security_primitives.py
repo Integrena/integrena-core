@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from integrena_canonical import JsonDict
-from integrena_security import (
+from canonical import JsonDict
+from security import (
     MAX_DEPTH_PLACEHOLDER,
     MAX_SCRUB_DEPTH,
     REDACTED_VALUE,

@@ -1,4 +1,4 @@
-"""Pure unit tests for integrena-ami hexagonal ports, key builders, and import isolation."""
+"""Pure unit tests for ami hexagonal ports, key builders, and import isolation."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from integrena_ami import (
+from ami import (
     BatchIngestContext,
     CompressionCodec,
     DecompressionLimits,
@@ -16,7 +16,7 @@ from integrena_ami import (
     StorageLayer,
     build_partitioned_key,
 )
-from integrena_canonical import HesVendor, ProfileType
+from canonical import HesVendor, ProfileType
 
 
 @pytest.mark.unit
@@ -125,10 +125,10 @@ def test_ami_engine_imports_zero_connector_adapters() -> None:
             sys.executable,
             "-c",
             (
-                "import sys, integrena_ami, integrena_ami.ports, integrena_ami.vee, "
-                "integrena_ami.pipeline; "
+                "import sys, ami, ami.ports, ami.vee, "
+                "ami.pipeline; "
                 "forbidden = ('obstore', 'pyiceberg', 'duckdb', 'lxml', 'httpx', 'zstandard', "
-                "'sqlalchemy', 'integrena_connectors'); "
+                "'sqlalchemy', 'connectors'); "
                 "loaded = [m for m in forbidden if m in sys.modules]; "
                 "assert not loaded, f'Unexpected connector imports: {loaded}'"
             ),

@@ -9,9 +9,9 @@ from decimal import Decimal
 import pyarrow as pa
 import pytest
 
-from integrena_ami.ports.storage import BatchIngestContext
-from integrena_ami.schemas import RAW_PARSED_SCHEMA
-from integrena_ami.vee import (
+from ami.ports.storage import BatchIngestContext
+from ami.schemas import RAW_PARSED_SCHEMA
+from ami.vee import (
     DstAmbiguousPolicy,
     PolarsPreVeeEngine,
     StormOutagePolicy,
@@ -20,7 +20,7 @@ from integrena_ami.vee import (
     register_modulus,
     resolve_timestamp,
 )
-from integrena_canonical import (
+from canonical import (
     HesVendor,
     MeterAsset,
     OutageSeverity,
