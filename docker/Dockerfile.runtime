@@ -1,23 +1,62 @@
-FROM python:3.13-slim AS base
+# syntax=docker/dockerfile:1.7
+
+FROM python:3.13.3-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
-    PATH="/app/.venv/bin:$PATH"
+    UV_LINK_MODE=copy
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.3 /uv /usr/local/bin/uv
 
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
+
+# Copy workspace manifests first for deterministic dependency layer caching
+COPY pyproject.toml uv.lock README.md ./
+COPY platform/config/pyproject.toml ./platform/config/pyproject.toml
+COPY platform/observability/pyproject.toml ./platform/observability/pyproject.toml
+COPY platform/secret_store/pyproject.toml ./platform/secret_store/pyproject.toml
+COPY platform/security/pyproject.toml ./platform/security/pyproject.toml
+COPY platform/authz/pyproject.toml ./platform/authz/pyproject.toml
+COPY platform/database/pyproject.toml ./platform/database/pyproject.toml
+COPY platform/pubsub/pyproject.toml ./platform/pubsub/pyproject.toml
+COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
+COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
+COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
+COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
+COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
+COPY packages/connectors/pyproject.toml ./packages/connectors/pyproject.toml
+COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
+COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
+
+RUN uv sync --frozen --all-packages --no-dev --no-install-workspace --no-cache
+
 COPY platform/ ./platform/
 COPY packages/ ./packages/
 COPY solutions/ ./solutions/
 COPY apps/api/ ./apps/api/
 
-RUN uv sync --frozen --all-packages --no-dev \
-    && groupadd --gid 10001 integrena \
-    && useradd --create-home --uid 10001 --gid 10001 integrena \
-    && chown -R 10001:10001 /app
+RUN uv sync --frozen --all-packages --no-dev --no-cache \
+    && chmod -R a-w /app/.venv /app/platform /app/packages /app/solutions /app/apps/api
+
+
+FROM python:3.13.3-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
+
+RUN groupadd --gid 10001 integrena \
+    && useradd --create-home --uid 10001 --gid 10001 integrena
+
+WORKDIR /app
+
+# Immutable read-only runtime code owned by root:10001 (avoids OverlayFS copy-up)
+COPY --from=builder --chown=root:10001 /app/.venv /app/.venv
+COPY --from=builder --chown=root:10001 /app/platform /app/platform
+COPY --from=builder --chown=root:10001 /app/packages /app/packages
+COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
+COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
 ENTRYPOINT ["python", "-m"]

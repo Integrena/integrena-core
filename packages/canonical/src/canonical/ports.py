@@ -13,6 +13,7 @@ from canonical.enums import (
     ExtractionSliceStatus,
     GemEntityType,
 )
+from canonical.models.audit import OperatorAuditEntry
 from canonical.models.batch_manifest import BatchManifest
 from canonical.models.extraction import ExtractionJob, ExtractionSlice
 from canonical.models.meter_asset import MeterAsset
@@ -256,3 +257,35 @@ class ExtractionJobRepositoryPort(Protocol):
         window_end_utc: datetime,
         limit: int = 500,
     ) -> Sequence[ExtractionSlice]: ...
+
+
+class AuditLogRepositoryPort(Protocol):
+    """Append-only immutable operator audit trail repository port."""
+
+    async def append(
+        self, entry: OperatorAuditEntry
+    ) -> Result[OperatorAuditEntry, DomainError]: ...
+
+    async def list_recent(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[OperatorAuditEntry, ...]: ...
+
+    async def count_recent(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+    ) -> int: ...

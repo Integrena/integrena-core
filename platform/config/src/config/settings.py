@@ -34,6 +34,10 @@ def _require_env(
     raise ValueError(f"Missing required environment variable '{key}' for non-local environment.")
 
 
+def _parse_csv_tuple(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
 @dataclass(frozen=True)
 class CellSettings:
     """Explicit runtime configuration for one isolated Utility Cell (fail-closed in non-local)."""
@@ -52,6 +56,13 @@ class CellSettings:
     oidc_issuer_url: str
     oidc_jwks_uri: str
     secrets_dir: Path
+    oidc_allowed_audiences: tuple[str, ...] = ("integrena-api",)
+    trusted_proxy_cidrs: tuple[str, ...] = ()
+    cell_org_unit_id: str = "opco_root"
+    authz_manifest_path: Path | None = None
+    object_store_access_key: str = ""
+    object_store_secret_key: str = ""
+    object_store_allow_http: bool = False
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CellSettings:
@@ -79,66 +90,92 @@ class CellSettings:
             if clickhouse_enabled
             else env_map.get("INTEGRENA_CLICKHOUSE_URL", "").strip()
         )
+        raw_authz_manifest = env_map.get("INTEGRENA_AUTHZ_MANIFEST_PATH", "").strip()
+        cell_org_unit_id = (
+            env_map.get("INTEGRENA_CELL_ORG_UNIT_ID", "opco_root").strip() or "opco_root"
+        )
+        raw_allow_http = env_map.get(
+            "INTEGRENA_OBJECT_STORE_ALLOW_HTTP",
+            "true" if is_local else "false",
+        )
+        utility_id = _require_env(
+            env_map,
+            "INTEGRENA_UTILITY_ID",
+            local_default="reference-sandbox",
+            is_local=is_local,
+        )
+        database_url = _require_env(
+            env_map,
+            "INTEGRENA_DATABASE_URL",
+            local_default="postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena",
+            is_local=is_local,
+        )
+        temporal_address = _require_env(
+            env_map,
+            "INTEGRENA_TEMPORAL_ADDRESS",
+            local_default="localhost:7233",
+            is_local=is_local,
+        )
+        kafka_bootstrap_servers = _require_env(
+            env_map,
+            "INTEGRENA_KAFKA_BOOTSTRAP_SERVERS",
+            local_default="localhost:19092",
+            is_local=is_local,
+        )
+        object_store_endpoint = _require_env(
+            env_map,
+            "INTEGRENA_OBJECT_STORE_ENDPOINT",
+            local_default="http://localhost:9000",
+            is_local=is_local,
+        )
+        object_store_bucket = _require_env(
+            env_map,
+            "INTEGRENA_OBJECT_STORE_BUCKET",
+            local_default="integrena-data",
+            is_local=is_local,
+        )
+        iceberg_rest_uri = _require_env(
+            env_map,
+            "INTEGRENA_ICEBERG_REST_URI",
+            local_default="http://localhost:8181/api/catalog",
+            is_local=is_local,
+        )
+        oidc_issuer_url = _require_env(
+            env_map,
+            "INTEGRENA_OIDC_ISSUER_URL",
+            local_default="http://localhost:8088/realms/integrena",
+            is_local=is_local,
+        )
+        oidc_jwks_uri = _require_env(
+            env_map,
+            "INTEGRENA_OIDC_JWKS_URI",
+            local_default="http://localhost:8088/realms/integrena/protocol/openid-connect/certs",
+            is_local=is_local,
+        )
+        raw_audiences = _require_env(
+            env_map,
+            "INTEGRENA_OIDC_AUDIENCE",
+            local_default="integrena-api",
+            is_local=is_local,
+        )
+        oidc_allowed_audiences = _parse_csv_tuple(raw_audiences)
+        if not oidc_allowed_audiences:
+            raise ValueError("INTEGRENA_OIDC_AUDIENCE must contain at least one non-empty value.")
         return cls(
             env=env,
-            utility_id=_require_env(
-                env_map,
-                "INTEGRENA_UTILITY_ID",
-                local_default="reference-sandbox",
-                is_local=is_local,
-            ),
-            database_url=_require_env(
-                env_map,
-                "INTEGRENA_DATABASE_URL",
-                local_default="postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena",
-                is_local=is_local,
-            ),
-            temporal_address=_require_env(
-                env_map,
-                "INTEGRENA_TEMPORAL_ADDRESS",
-                local_default="localhost:7233",
-                is_local=is_local,
-            ),
+            utility_id=utility_id,
+            database_url=database_url,
+            temporal_address=temporal_address,
             temporal_namespace=env_map.get("INTEGRENA_TEMPORAL_NAMESPACE", "default").strip()
             or "default",
-            kafka_bootstrap_servers=_require_env(
-                env_map,
-                "INTEGRENA_KAFKA_BOOTSTRAP_SERVERS",
-                local_default="localhost:19092",
-                is_local=is_local,
-            ),
-            object_store_endpoint=_require_env(
-                env_map,
-                "INTEGRENA_OBJECT_STORE_ENDPOINT",
-                local_default="http://localhost:9000",
-                is_local=is_local,
-            ),
-            object_store_bucket=_require_env(
-                env_map,
-                "INTEGRENA_OBJECT_STORE_BUCKET",
-                local_default="integrena-data",
-                is_local=is_local,
-            ),
-            iceberg_rest_uri=_require_env(
-                env_map,
-                "INTEGRENA_ICEBERG_REST_URI",
-                local_default="http://localhost:8181/api/catalog",
-                is_local=is_local,
-            ),
+            kafka_bootstrap_servers=kafka_bootstrap_servers,
+            object_store_endpoint=object_store_endpoint,
+            object_store_bucket=object_store_bucket,
+            iceberg_rest_uri=iceberg_rest_uri,
             clickhouse_enabled=clickhouse_enabled,
             clickhouse_url=clickhouse_url,
-            oidc_issuer_url=_require_env(
-                env_map,
-                "INTEGRENA_OIDC_ISSUER_URL",
-                local_default="http://localhost:8088/realms/integrena",
-                is_local=is_local,
-            ),
-            oidc_jwks_uri=_require_env(
-                env_map,
-                "INTEGRENA_OIDC_JWKS_URI",
-                local_default="http://localhost:8088/realms/integrena/protocol/openid-connect/certs",
-                is_local=is_local,
-            ),
+            oidc_issuer_url=oidc_issuer_url,
+            oidc_jwks_uri=oidc_jwks_uri,
             secrets_dir=Path(
                 _require_env(
                     env_map,
@@ -147,4 +184,17 @@ class CellSettings:
                     is_local=is_local,
                 )
             ),
+            oidc_allowed_audiences=oidc_allowed_audiences,
+            trusted_proxy_cidrs=_parse_csv_tuple(env_map.get("INTEGRENA_TRUSTED_PROXY_CIDRS", "")),
+            cell_org_unit_id=cell_org_unit_id,
+            authz_manifest_path=Path(raw_authz_manifest) if raw_authz_manifest else None,
+            object_store_access_key=env_map.get(
+                "INTEGRENA_OBJECT_STORE_ACCESS_KEY",
+                "minioadmin" if is_local else "",
+            ).strip(),
+            object_store_secret_key=env_map.get(
+                "INTEGRENA_OBJECT_STORE_SECRET_KEY",
+                "minioadmin" if is_local else "",
+            ).strip(),
+            object_store_allow_http=raw_allow_http.strip().lower() == "true",
         )

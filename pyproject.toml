@@ -4,6 +4,7 @@ members = [
     "platform/observability",
     "platform/secret_store",
     "platform/security",
+    "platform/authz",
     "platform/database",
     "platform/pubsub",
     "platform/temporal",
@@ -57,11 +58,12 @@ select = [
     "T20",
     "S101",
     "BLE001",
+    "SLF",
 ]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**/*.py" = ["S101"]
+"**/tests/**/*.py" = ["S101", "SLF001"]
 
 [tool.ruff.lint.pep8-naming]
 classmethod-decorators = ["sqlalchemy.orm.declared_attr"]
@@ -72,6 +74,7 @@ known-first-party = [
     "observability",
     "secret_store",
     "security",
+    "authz",
     "database",
     "pubsub",
     "temporal",
@@ -100,6 +103,7 @@ mypy_path = [
     "platform/observability/src",
     "platform/secret_store/src",
     "platform/security/src",
+    "platform/authz/src",
     "platform/database/src",
     "platform/pubsub/src",
     "platform/temporal/src",
@@ -131,6 +135,7 @@ testpaths = [
     "platform/observability/tests",
     "platform/secret_store/tests",
     "platform/security/tests",
+    "platform/authz/tests",
     "platform/database/tests",
     "platform/pubsub/tests",
     "platform/temporal/tests",
@@ -150,6 +155,7 @@ source = [
     "platform/observability/src",
     "platform/secret_store/src",
     "platform/security/src",
+    "platform/authz/src",
     "platform/database/src",
     "platform/pubsub/src",
     "platform/temporal/src",

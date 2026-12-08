@@ -99,6 +99,11 @@ class BatchManifestRecord(Base):
             "OR raw_row_count = (valid_row_count + quarantined_row_count + duplicate_row_count)",
             name="ck_batch_zero_loss",
         ),
+        Index(
+            "ix_batch_manifests_received_at_id",
+            text("received_at_utc DESC"),
+            text("id DESC"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -153,6 +158,11 @@ class ExtractionJobRecord(Base):
             "(status = 'RUNNING' AND completed_at_utc IS NULL) "
             "OR (status <> 'RUNNING' AND completed_at_utc IS NOT NULL)",
             name="ck_extraction_jobs_completion",
+        ),
+        Index(
+            "ix_extraction_jobs_created_at_id",
+            text("created_at_utc DESC"),
+            text("id DESC"),
         ),
     )
 
@@ -266,10 +276,16 @@ class DeliveryLedgerRecord(Base):
             "source_ref_id",
             "created_at_utc",
         ),
+        Index("ix_delivery_ledger_source_ref_id", "source_ref_id"),
         Index(
             "ix_delivery_ledger_inflight_lease",
             "lease_expires_at_utc",
             postgresql_where=text("status = 'IN_FLIGHT'"),
+        ),
+        Index(
+            "ix_delivery_ledger_created_at_id",
+            text("created_at_utc DESC"),
+            text("id DESC"),
         ),
     )
 
@@ -358,6 +374,11 @@ class OutageRecordOrm(Base):
             "escalation_lease_expires_at_utc",
             postgresql_where=text("status = 'ESCALATING'"),
         ),
+        Index(
+            "ix_outages_detected_at_id",
+            text("detected_at_utc DESC"),
+            text("id DESC"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -382,11 +403,23 @@ class AuditLogRecord(Base):
     """Immutable operator audit trail for replays, overrides, and administrative actions."""
 
     __tablename__ = "audit_log"
+    __table_args__ = (
+        CheckConstraint("btrim(actor_subject) <> ''", name="ck_audit_log_actor_non_blank"),
+        CheckConstraint("btrim(action) <> ''", name="ck_audit_log_action_non_blank"),
+        CheckConstraint("btrim(resource_type) <> ''", name="ck_audit_log_resource_type_non_blank"),
+        CheckConstraint("btrim(resource_id) <> ''", name="ck_audit_log_resource_id_non_blank"),
+        CheckConstraint("btrim(reason) <> ''", name="ck_audit_log_reason_non_blank"),
+        Index(
+            "ix_audit_log_created_at_id",
+            text("created_at_utc DESC"),
+            text("id DESC"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     actor_subject: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     resource_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     metadata_json: Mapped[dict[str, str]] = mapped_column(

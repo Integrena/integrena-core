@@ -12,8 +12,10 @@ dependencies = [
     "observability",
     "secret-store",
     "security",
+    "authz",
     "strace",
     "replay",
+    "cryptography>=44.0.0,<47.0.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
 ]
@@ -27,6 +29,7 @@ database = { workspace = true }
 observability = { workspace = true }
 secret-store = { workspace = true }
 security = { workspace = true }
+authz = { workspace = true }
 strace = { workspace = true }
 replay = { workspace = true }
 

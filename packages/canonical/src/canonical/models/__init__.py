@@ -1,5 +1,10 @@
 """Pure canonical domain models exported by canonical."""
 
+from canonical.models.audit import (
+    OperatorAuditAction,
+    OperatorAuditEntry,
+    OpsHealthMetricsSnapshot,
+)
 from canonical.models.batch_manifest import BatchManifest
 from canonical.models.extraction import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
@@ -54,6 +59,9 @@ __all__ = [
     "GlobalEntityMapEntry",
     "MdmExtractCommand",
     "MeterAsset",
+    "OperatorAuditAction",
+    "OperatorAuditEntry",
+    "OpsHealthMetricsSnapshot",
     "OutageEvent",
     "OutageRecord",
     "PipelineEdge",

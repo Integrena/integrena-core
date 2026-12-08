@@ -113,6 +113,11 @@ def upgrade() -> None:
     op.create_index("ix_batch_manifests_hes_vendor", "batch_manifests", ["hes_vendor"])
     op.create_index("ix_batch_manifests_correlation_id", "batch_manifests", ["correlation_id"])
     op.create_index("ix_batch_manifests_status", "batch_manifests", ["status"])
+    op.create_index(
+        "ix_batch_manifests_received_at_id",
+        "batch_manifests",
+        [sa.text("received_at_utc DESC"), sa.text("id DESC")],
+    )
 
     op.create_table(
         "extraction_jobs",
@@ -158,6 +163,11 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_extraction_jobs_status", "extraction_jobs", ["status"])
+    op.create_index(
+        "ix_extraction_jobs_created_at_id",
+        "extraction_jobs",
+        [sa.text("created_at_utc DESC"), sa.text("id DESC")],
+    )
 
     op.create_table(
         "extraction_slices",
@@ -282,6 +292,7 @@ def upgrade() -> None:
         "delivery_ledger",
         ["source_ref_type", "source_ref_id", "created_at_utc"],
     )
+    op.create_index("ix_delivery_ledger_source_ref_id", "delivery_ledger", ["source_ref_id"])
     op.create_index("ix_delivery_ledger_correlation_id", "delivery_ledger", ["correlation_id"])
     op.create_index("ix_delivery_ledger_status", "delivery_ledger", ["status"])
     op.create_index("ix_delivery_ledger_external_ack_id", "delivery_ledger", ["external_ack_id"])
@@ -291,6 +302,11 @@ def upgrade() -> None:
         "delivery_ledger",
         ["lease_expires_at_utc"],
         postgresql_where=sa.text("status = 'IN_FLIGHT'"),
+    )
+    op.create_index(
+        "ix_delivery_ledger_created_at_id",
+        "delivery_ledger",
+        [sa.text("created_at_utc DESC"), sa.text("id DESC")],
     )
 
     op.create_table(
@@ -357,6 +373,11 @@ def upgrade() -> None:
     op.create_index("ix_outages_transformer_id", "outages", ["transformer_id"])
     op.create_index("ix_outages_feeder_id", "outages", ["feeder_id"])
     op.create_index("ix_outages_status", "outages", ["status"])
+    op.create_index(
+        "ix_outages_detected_at_id",
+        "outages",
+        [sa.text("detected_at_utc DESC"), sa.text("id DESC")],
+    )
 
     op.create_table(
         "audit_log",
@@ -378,11 +399,50 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.CheckConstraint("btrim(actor_subject) <> ''", name="ck_audit_log_actor_non_blank"),
+        sa.CheckConstraint("btrim(action) <> ''", name="ck_audit_log_action_non_blank"),
+        sa.CheckConstraint(
+            "btrim(resource_type) <> ''", name="ck_audit_log_resource_type_non_blank"
+        ),
+        sa.CheckConstraint("btrim(resource_id) <> ''", name="ck_audit_log_resource_id_non_blank"),
+        sa.CheckConstraint("btrim(reason) <> ''", name="ck_audit_log_reason_non_blank"),
     )
     op.create_index("ix_audit_log_actor_subject", "audit_log", ["actor_subject"])
     op.create_index("ix_audit_log_action", "audit_log", ["action"])
+    op.create_index("ix_audit_log_resource_type", "audit_log", ["resource_type"])
     op.create_index("ix_audit_log_resource_id", "audit_log", ["resource_id"])
     op.create_index("ix_audit_log_created_at_utc", "audit_log", ["created_at_utc"])
+    op.create_index(
+        "ix_audit_log_created_at_id",
+        "audit_log",
+        [sa.text("created_at_utc DESC"), sa.text("id DESC")],
+    )
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
+        RETURNS TRIGGER AS $$
+        BEGIN
+            RAISE EXCEPTION 'audit_log is append-only and immutable';
+        END;
+        $$ LANGUAGE plpgsql;
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_audit_log_immutable
+        BEFORE UPDATE OR DELETE ON audit_log
+        FOR EACH ROW
+        EXECUTE FUNCTION prevent_audit_log_mutation();
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_audit_log_no_truncate
+        BEFORE TRUNCATE ON audit_log
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION prevent_audit_log_mutation();
+        """
+    )
 
     op.create_table(
         "trace_events",
@@ -638,6 +698,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON audit_log")
+    op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
+    op.execute("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()")
     op.drop_table("work_orders")
     op.drop_table("service_orders")
     op.drop_table("global_entity_map")

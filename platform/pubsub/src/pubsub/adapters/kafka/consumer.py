@@ -211,7 +211,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
             for raw_msg in raw_messages:
                 msg_err = raw_msg.error()
                 if msg_err is not None:
-                    if msg_err.code() == KafkaError._PARTITION_EOF:
+                    if msg_err.code() == KafkaError._PARTITION_EOF:  # noqa: SLF001  # confluent-kafka C-extension constant name
                         continue
                     if first_poll_error is None:
                         safe_err = scrub_string_value(str(msg_err))

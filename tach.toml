@@ -8,6 +8,7 @@ source_roots = [
     "platform/observability/src",
     "platform/secret_store/src",
     "platform/security/src",
+    "platform/authz/src",
     "platform/database/src",
     "platform/pubsub/src",
     "platform/temporal/src",
@@ -39,6 +40,50 @@ depends_on = ["canonical"]
 [[modules]]
 path = "security"
 depends_on = ["canonical"]
+
+# Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
+[[modules]]
+path = "authz.domain"
+depends_on = ["canonical"]
+
+[[modules]]
+path = "authz.ports"
+depends_on = ["canonical", "authz.domain"]
+
+[[modules]]
+path = "authz.engine"
+depends_on = ["authz.domain", "authz.ports"]
+
+[[modules]]
+path = "authz.adapters.l1_cache"
+depends_on = ["authz.domain"]
+
+[[modules]]
+path = "authz.adapters.in_memory"
+depends_on = ["authz.domain"]
+
+[[modules]]
+path = "authz.adapters.oidc_jwks"
+depends_on = ["canonical", "security", "authz.domain", "authz.ports"]
+
+[[modules]]
+path = "authz.adapters"
+depends_on = [
+    "authz.adapters.l1_cache",
+    "authz.adapters.in_memory",
+    "authz.adapters.oidc_jwks",
+]
+
+[[modules]]
+path = "authz"
+depends_on = [
+    "canonical",
+    "security",
+    "authz.domain",
+    "authz.ports",
+    "authz.engine",
+    "authz.adapters",
+]
 
 [[modules]]
 path = "database"
@@ -189,8 +234,63 @@ path = "connectors.ports"
 depends_on = ["canonical", "security"]
 
 [[modules]]
+path = "connectors.transports.http_tls"
+depends_on = []
+
+[[modules]]
+path = "connectors.transports.http_retry"
+depends_on = []
+
+[[modules]]
+path = "connectors.transports.http_circuit_breaker"
+depends_on = []
+
+[[modules]]
+path = "connectors.transports.http_ssrf"
+depends_on = ["canonical", "security"]
+
+[[modules]]
+path = "connectors.transports.response_parsing"
+depends_on = ["canonical", "security", "connectors.ports"]
+
+[[modules]]
+path = "connectors.transports.http_oauth2"
+depends_on = [
+    "canonical",
+    "security",
+    "connectors.transports.http_retry",
+    "connectors.transports.http_ssrf",
+    "connectors.transports.response_parsing",
+]
+
+[[modules]]
+path = "connectors.transports.http_rest"
+depends_on = [
+    "canonical",
+    "security",
+    "connectors.ports",
+    "connectors.transports.http_circuit_breaker",
+    "connectors.transports.http_oauth2",
+    "connectors.transports.http_retry",
+    "connectors.transports.http_ssrf",
+    "connectors.transports.http_tls",
+]
+
+[[modules]]
 path = "connectors.transports"
-depends_on = ["canonical", "ami", "security", "connectors.ports"]
+depends_on = [
+    "canonical",
+    "ami",
+    "security",
+    "connectors.ports",
+    "connectors.transports.http_tls",
+    "connectors.transports.http_retry",
+    "connectors.transports.http_circuit_breaker",
+    "connectors.transports.http_ssrf",
+    "connectors.transports.response_parsing",
+    "connectors.transports.http_oauth2",
+    "connectors.transports.http_rest",
+]
 
 [[modules]]
 path = "connectors.ledger"
@@ -203,6 +303,7 @@ depends_on = [
     "security",
     "connectors.ports",
     "connectors.transports",
+    "connectors.transports.response_parsing",
     "connectors.ledger",
 ]
 
@@ -213,6 +314,7 @@ depends_on = [
     "security",
     "connectors.ports",
     "connectors.transports",
+    "connectors.transports.response_parsing",
     "connectors.ledger",
 ]
 
@@ -237,6 +339,7 @@ depends_on = [
     "observability",
     "secret_store",
     "security",
+    "authz",
     "database",
     "strace",
     "replay",

@@ -28,6 +28,8 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("observability", "platform/observability/src/", 80.0),
     PackageCoverageTarget("secret-store", "platform/secret_store/src/", 80.0),
     PackageCoverageTarget("security", "platform/security/src/", 80.0),
+    PackageCoverageTarget("authz-domain", "platform/authz/src/authz/domain/", 90.0),
+    PackageCoverageTarget("authz", "platform/authz/src/", 80.0),
     PackageCoverageTarget("database", "platform/database/src/", 80.0),
     PackageCoverageTarget("pubsub", "platform/pubsub/src/", 80.0),
     PackageCoverageTarget("temporal", "platform/temporal/src/", 80.0),

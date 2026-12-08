@@ -132,6 +132,7 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
                     target_stage=existing.target_stage,
                     status=existing.status,
                     initiated_at_utc=existing.created_at,
+                    was_idempotency_hit=True,
                 )
             )
 
@@ -183,6 +184,7 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
                         target_stage=winner.target_stage,
                         status=winner.status,
                         initiated_at_utc=winner.created_at,
+                        was_idempotency_hit=True,
                     )
                 )
             return Result.fail(create_res.unwrap_err())

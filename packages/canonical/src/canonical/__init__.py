@@ -52,6 +52,9 @@ from canonical.models import (
     GlobalEntityMapEntry,
     MdmExtractCommand,
     MeterAsset,
+    OperatorAuditAction,
+    OperatorAuditEntry,
+    OpsHealthMetricsSnapshot,
     OutageEvent,
     OutageRecord,
     PipelineEdge,
@@ -63,6 +66,7 @@ from canonical.models import (
 )
 from canonical.obis import ObisCode, ObisMapping, ObisMappingRegistry
 from canonical.ports import (
+    AuditLogRepositoryPort,
     BatchManifestRepositoryPort,
     DeliveryClaimResult,
     DeliveryLedgerRepositoryPort,
@@ -96,6 +100,7 @@ __all__ = [
     "TERMINAL_WORK_ORDER_STATUSES",
     "UNSET",
     "AggregateRoot",
+    "AuditLogRepositoryPort",
     "BatchManifest",
     "BatchManifestNormalized",
     "BatchManifestRepositoryPort",
@@ -134,6 +139,9 @@ __all__ = [
     "ObisCode",
     "ObisMapping",
     "ObisMappingRegistry",
+    "OperatorAuditAction",
+    "OperatorAuditEntry",
+    "OpsHealthMetricsSnapshot",
     "OutageEvent",
     "OutageRecord",
     "OutageRepositoryPort",
