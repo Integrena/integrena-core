@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 
 
 class HesVendor(StrEnum):
@@ -154,6 +154,12 @@ class DeliverySourceRefType(StrEnum):
     BATCH = "BATCH"
     METER_EVENT = "METER_EVENT"
     OUTAGE = "OUTAGE"
+    OUTAGE_CLUSTER = "OUTAGE_CLUSTER"
+    METER_ASSET = "METER_ASSET"
+    SERVICE_ORDER = "SERVICE_ORDER"
+    WORK_ORDER = "WORK_ORDER"
+    EXTRACTION_SLICE = "EXTRACTION_SLICE"
+    DEVICE_COMMAND = "DEVICE_COMMAND"
 
 
 class DeliveryStatus(StrEnum):
@@ -163,6 +169,105 @@ class DeliveryStatus(StrEnum):
     DELIVERED = "DELIVERED"
     RETRYING = "RETRYING"
     FAILED = "FAILED"
+
+
+class DeliveryClaimOutcome(StrEnum):
+    """Explicit outcome of a Phase 1 atomic Two-Phase Delivery Ledger claim."""
+
+    CLAIMED_NEW = "CLAIMED_NEW"
+    RECLAIMED_AFTER_FAILURE = "RECLAIMED_AFTER_FAILURE"
+    STALE_IN_FLIGHT_REQUIRES_RECONCILIATION = "STALE_IN_FLIGHT_REQUIRES_RECONCILIATION"
+    ALREADY_IN_FLIGHT = "ALREADY_IN_FLIGHT"
+    ALREADY_DELIVERED = "ALREADY_DELIVERED"
+
+
+class RawEventStatus(StrEnum):
+    """Lifecycle status of an inbound transactional raw_event_audit record."""
+
+    RECEIVED = "RECEIVED"
+    NORMALIZED = "NORMALIZED"
+    QUARANTINED = "QUARANTINED"
+    FAILED = "FAILED"
+
+
+class GemEntityType(StrEnum):
+    """Canonical entity types tracked in the Global Entity Map (GEM) crosswalk table."""
+
+    METER_ASSET = "METER_ASSET"
+    SERVICE_POINT = "SERVICE_POINT"
+    PREMISE = "PREMISE"
+    SERVICE_ORDER = "SERVICE_ORDER"
+    WORK_ORDER = "WORK_ORDER"
+    OUTAGE = "OUTAGE"
+
+
+class ServiceOrderType(StrEnum):
+    """Utility CIS service order operations synchronized across CIS, MDM, ERP, and HES."""
+
+    MOVE_IN = "MOVE_IN"
+    MOVE_OUT = "MOVE_OUT"
+    METER_INSTALL = "METER_INSTALL"
+    METER_SWAP = "METER_SWAP"
+    METER_RETIRE = "METER_RETIRE"
+    REMOTE_CONNECT = "REMOTE_CONNECT"
+    REMOTE_DISCONNECT = "REMOTE_DISCONNECT"
+
+
+class ServiceOrderStatus(StrEnum):
+    """Lifecycle status of a canonical utility ServiceOrder."""
+
+    RECEIVED = "RECEIVED"
+    VALIDATED = "VALIDATED"
+    DISPATCHED = "DISPATCHED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class WorkOrderStatus(StrEnum):
+    """Lifecycle status of a canonical field service WorkOrder."""
+
+    OPEN = "OPEN"
+    ASSIGNED = "ASSIGNED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class WorkOrderPriority(IntEnum):
+    """Standard utility field work-order urgency scale (1=Emergency .. 5=Routine)."""
+
+    EMERGENCY = 1
+    URGENT = 2
+    NORMAL = 3
+    LOW = 4
+    ROUTINE = 5
+
+
+class DeviceCommandType(StrEnum):
+    """Remote smart-meter device control commands dispatched to Head-End Systems."""
+
+    REMOTE_DISCONNECT = "REMOTE_DISCONNECT"
+    REMOTE_RECONNECT = "REMOTE_RECONNECT"
+    ON_DEMAND_READ = "ON_DEMAND_READ"
+    PING = "PING"
+
+
+class TargetSystem(StrEnum):
+    """Well-known external utility systems for delivery ledger and GEM tracking."""
+
+    SAP_ISU = "sap_isu"
+    ORACLE_MDM = "oracle_mdm"
+    ORACLE_CCB = "oracle_ccb"
+    IBM_MAXIMO = "ibm_maximo"
+    ITRON_EE = "itron_ee"
+    OMS = "oms"
+    LANDIS_GYR = "landis_gyr"
+    ITRON = "itron"
+    SIEMENS = "siemens"
+    ZONOS = "zonos"
+    SENSUS = "sensus"
 
 
 class OutageSeverity(StrEnum):

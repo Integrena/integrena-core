@@ -152,6 +152,14 @@ async def test_batch_manifest_repository_inserts_updates_enforces_state_machine(
     assert blocked.is_err
     assert blocked.unwrap_err().code == "ILLEGAL_BATCH_TRANSITION"
 
+    # Different bronze_sha256 for existing batch_id is rejected
+    wrong_sha = replace(saved_norm, bronze_sha256="f" * 64)
+    assert (await repo.save(wrong_sha)).unwrap_err().code == "BATCH_ID_CONFLICT"
+
+    # NORMALIZED -> DELIVERED transitions cleanly
+    delivered = replace(saved_norm, status=BatchStatus.DELIVERED)
+    assert (await repo.save(delivered)).unwrap().status is BatchStatus.DELIVERED
+
 
 @pytest.mark.unit
 async def test_batch_manifest_repository_rejects_negative_unbalanced_metrics() -> None:

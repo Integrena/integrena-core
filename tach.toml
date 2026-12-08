@@ -1,9 +1,13 @@
+# tach 0.35.x checks cross-source-root imports separately from intra-source-root modules;
+# exact=false avoids multi-source-root false positives while enforcing all forbidden edges
+# and intra-package hexagonal boundaries below.
 exact = false
 forbid_circular_dependencies = true
 source_roots = [
     "platform/config/src",
     "platform/observability/src",
     "platform/secrets/src",
+    "platform/security/src",
     "platform/database/src",
     "platform/strace/src",
     "platform/replay/src",
@@ -30,6 +34,10 @@ path = "integrena_secrets"
 depends_on = ["integrena_canonical"]
 
 [[modules]]
+path = "integrena_security"
+depends_on = ["integrena_canonical"]
+
+[[modules]]
 path = "integrena_database"
 depends_on = ["integrena_canonical"]
 
@@ -45,9 +53,53 @@ depends_on = ["integrena_canonical", "integrena_database"]
 path = "integrena_ami"
 depends_on = ["integrena_canonical"]
 
+# Intra-package hexagonal boundaries inside integrena_connectors:
+# zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
+[[modules]]
+path = "integrena_connectors.ports"
+depends_on = ["integrena_canonical", "integrena_security"]
+
+[[modules]]
+path = "integrena_connectors.transports"
+depends_on = ["integrena_canonical", "integrena_ami", "integrena_security", "integrena_connectors.ports"]
+
+[[modules]]
+path = "integrena_connectors.ledger"
+depends_on = ["integrena_canonical", "integrena_ami", "integrena_security", "integrena_connectors.ports"]
+
+[[modules]]
+path = "integrena_connectors.hes"
+depends_on = [
+    "integrena_canonical",
+    "integrena_security",
+    "integrena_connectors.ports",
+    "integrena_connectors.transports",
+    "integrena_connectors.ledger",
+]
+
+[[modules]]
+path = "integrena_connectors.enterprise"
+depends_on = [
+    "integrena_canonical",
+    "integrena_security",
+    "integrena_connectors.ports",
+    "integrena_connectors.transports",
+    "integrena_connectors.ledger",
+]
+
 [[modules]]
 path = "integrena_connectors"
-depends_on = ["integrena_canonical", "integrena_ami", "integrena_secrets"]
+depends_on = [
+    "integrena_canonical",
+    "integrena_ami",
+    "integrena_secrets",
+    "integrena_security",
+    "integrena_connectors.ports",
+    "integrena_connectors.transports",
+    "integrena_connectors.ledger",
+    "integrena_connectors.hes",
+    "integrena_connectors.enterprise",
+]
 
 [[modules]]
 path = "integrena_api"
@@ -55,6 +107,7 @@ depends_on = [
     "integrena_config",
     "integrena_observability",
     "integrena_secrets",
+    "integrena_security",
     "integrena_database",
     "integrena_strace",
     "integrena_replay",

@@ -20,6 +20,11 @@ class IdPrefix(StrEnum):
     TRACE = "ig_trc"
     TRACE_EVENT = "ig_tev"
     REPLAY = "ig_rpl"
+    RAW_EVENT_AUDIT = "ig_raw"
+    GLOBAL_ENTITY_MAP = "ig_gem"
+    SERVICE_ORDER = "ig_sro"
+    WORK_ORDER = "ig_wko"
+    DEVICE_COMMAND = "ig_cmd"
 
 
 def generate_id(prefix: IdPrefix | str, *, byte_length: int = 12) -> str:

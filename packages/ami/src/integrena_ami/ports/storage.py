@@ -42,11 +42,13 @@ class CompressionCodec(StrEnum):
 
 
 class StorageLayer(StrEnum):
-    """Medallion object storage layers inside a single-tenant Utility Cell."""
+    """Medallion & operational object storage layers inside a single-tenant Utility Cell."""
 
     BRONZE = "bronze"
     SILVER = "silver"
     QUARANTINE = "quarantine"
+    CLAIM_CHECK = "claim-check"
+    AUDIT = "audit"
 
 
 @dataclass(frozen=True)
