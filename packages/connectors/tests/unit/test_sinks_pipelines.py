@@ -14,14 +14,14 @@ import pyarrow as pa
 import pytest
 from pyiceberg.catalog.sql import SqlCatalog
 
-from integrena_ami import (
+from ami import (
     BatchIngestContext,
     CompressionCodec,
     QuarantineQueryFilter,
     SilverQueryFilter,
     StorageLayer,
 )
-from integrena_ami.pipeline import (
+from ami.pipeline import (
     InMemoryMeterAssetSnapshot,
     ProcessBronzeBatchCommand,
     ProcessBronzeBatchCoordinator,
@@ -30,10 +30,10 @@ from integrena_ami.pipeline import (
     ReprocessQuarantineCoordinator,
     SchemaErrorPolicy,
 )
-from integrena_ami.registry import VendorParserRegistry
-from integrena_ami.schemas import arrow_ipc_stream_to_table, table_to_parquet_bytes
-from integrena_ami.vee import PolarsPreVeeEngine
-from integrena_canonical import (
+from ami.registry import VendorParserRegistry
+from ami.schemas import arrow_ipc_stream_to_table, table_to_parquet_bytes
+from ami.vee import PolarsPreVeeEngine
+from canonical import (
     BatchManifest,
     BatchStatus,
     DomainError,
@@ -43,8 +43,8 @@ from integrena_canonical import (
     QuarantineReasonCode,
     Result,
 )
-from integrena_connectors.parsers import default_vendor_parser_registry
-from integrena_connectors.sinks import (
+from connectors.parsers import default_vendor_parser_registry
+from connectors.sinks import (
     ClickHouseSilverSink,
     CompositeSilverSink,
     DuckDbSilverQueryAdapter,
@@ -52,7 +52,7 @@ from integrena_connectors.sinks import (
     IcebergRestSilverSink,
     ParquetSilverSink,
 )
-from integrena_connectors.storage import ObstoreObjectStorage
+from connectors.storage import ObstoreObjectStorage
 
 
 class _InMemoryManifestRepo:

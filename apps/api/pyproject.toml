@@ -1,38 +1,38 @@
 [project]
-name = "integrena-api"
+name = "api"
 version = "0.1.0"
 description = "Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)"
 requires-python = ">=3.13"
 dependencies = [
-    "integrena-config",
-    "integrena-canonical",
-    "integrena-ami",
-    "integrena-connectors",
-    "integrena-database",
-    "integrena-observability",
-    "integrena-secrets",
-    "integrena-security",
-    "integrena-strace",
-    "integrena-replay",
+    "config",
+    "canonical",
+    "ami",
+    "connectors",
+    "database",
+    "observability",
+    "secret-store",
+    "security",
+    "strace",
+    "replay",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
 ]
 
 [tool.uv.sources]
-integrena-config = { workspace = true }
-integrena-canonical = { workspace = true }
-integrena-ami = { workspace = true }
-integrena-connectors = { workspace = true }
-integrena-database = { workspace = true }
-integrena-observability = { workspace = true }
-integrena-secrets = { workspace = true }
-integrena-security = { workspace = true }
-integrena-strace = { workspace = true }
-integrena-replay = { workspace = true }
+config = { workspace = true }
+canonical = { workspace = true }
+ami = { workspace = true }
+connectors = { workspace = true }
+database = { workspace = true }
+observability = { workspace = true }
+secret-store = { workspace = true }
+security = { workspace = true }
+strace = { workspace = true }
+replay = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/integrena_api"]
+packages = ["src/api"]

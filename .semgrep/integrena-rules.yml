@@ -57,3 +57,19 @@ rules:
       - pattern: from xml.dom.minidom import $SYM
       - pattern: import xml.sax
       - pattern: from xml.sax import $SYM
+
+  - id: integrena-no-nondeterministic-workflow-calls
+    languages: [python]
+    severity: ERROR
+    paths:
+      include:
+        - "**/workflows/**"
+    message: "Temporal workflows must remain 100% deterministic. Use workflow.now(), workflow.sleep(), and workflow.uuid4() instead of wall-clock/random/uuid calls."
+    pattern-either:
+      - pattern: datetime.now(...)
+      - pattern: datetime.utcnow()
+      - pattern: time.time()
+      - pattern: time.monotonic()
+      - pattern: time.sleep(...)
+      - pattern: uuid.uuid4()
+      - pattern: random.$FUNC(...)

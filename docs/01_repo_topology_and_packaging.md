@@ -17,18 +17,18 @@
 
 ## 2. Repo 1: `integrena-core` (Core Product Monorepo — Zero Cloud/IaC Lock-In)
 
-Owned by Core Application Engineering. Publishes versioned SemVer Python wheels (Private PyPI / OCI registry) and signed container images (`integrena-runtime` base worker image, `integrena-api`, `integrena-web`). **Contains zero cloud-vendor SDKs, zero cloud IaC, and zero live customer infra.** *(For `integrena-infra`, see [11_cloud_agnostic_and_onprem_deployment_architecture.md](./11_cloud_agnostic_and_onprem_deployment_architecture.md).)*
+Owned by Core Application Engineering. Publishes versioned SemVer Python wheels (Private PyPI / OCI registry) and signed container images (`integrena-runtime` base worker image, `api`, `integrena-web`). **Contains zero cloud-vendor SDKs, zero cloud IaC, and zero live customer infra.** *(For `integrena-infra`, see [11_cloud_agnostic_and_onprem_deployment_architecture.md](./11_cloud_agnostic_and_onprem_deployment_architecture.md).)*
 
-Directory names under `packages/` and `platform/` omit the redundant `integrena-` prefix while keeping `integrena-*` distribution names in `pyproject.toml` and `integrena_*` Python import namespaces.
+Directory names, distribution names in `pyproject.toml`, and Python import namespaces under `packages/`, `platform/`, `solutions/`, and `apps/` omit the redundant `integrena-` / `integrena_` prefix (using clean capability names like `canonical`, `pubsub`, `secret_store`, `energy`).
 
 ```text
 integrena-core/
 ├── packages/                        # Domain, Engine, Connectors & UI Libraries
-│   ├── canonical/                   # Distribution: integrena-canonical (import: integrena_canonical)
-│   │   ├── src/integrena_canonical/ #   100% pure IEC 62056-61 OBIS + IEC 61968-9 CIM models,
+│   ├── canonical/                   # Distribution: canonical (import: canonical)
+│   │   ├── src/canonical/ #   100% pure IEC 62056-61 OBIS + IEC 61968-9 CIM models,
 │   │   └── tests/unit/              #   Result[T, E], prefix IDs (ig_*), zero third-party deps
-│   ├── ami/                         # Distribution: integrena-ami (import: integrena_ami)
-│   │   ├── src/integrena_ami/       #   100% source- & sink-agnostic Polars + PyArrow Pre-VEE engine:
+│   ├── ami/                         # Distribution: ami (import: ami)
+│   │   ├── src/ami/       #   100% source- & sink-agnostic Polars + PyArrow Pre-VEE engine:
 │   │   │   ├── ports/               #   ObjectStoragePort, AmiVendorParserPort, SilverReadingsSinkPort
 │   │   │   ├── schemas/             #   Arrow RAW/SILVER/QUARANTINE schemas & Parquet/IPC bomb guards
 │   │   │   ├── vee/                 #   DST 23h/25h normalizer, exact Decimal rollover, storm clusterer
@@ -37,30 +37,43 @@ integrena-core/
 │   │   │   ├── coalescer.py         #   Lock-free-flush MicroBatchCoalescer
 │   │   │   └── registry.py          #   Pure vendor-agnostic VendorParserRegistry
 │   │   └── tests/unit/
-│   ├── connectors/                  # Distribution: integrena-connectors (import: integrena_connectors)
-│   │   ├── src/integrena_connectors/
+│   ├── connectors/                  # Distribution: connectors (import: connectors)
+│   │   ├── src/connectors/
 │   │   │   ├── storage/             #   ObstoreObjectStorage (S3/MinIO/ADLS/GCS) & FileSystemObjectStorage
 │   │   │   ├── parsers/             #   Streaming ZONOS, Landis+Gyr, Itron, Siemens & Canonical Generic parsers
 │   │   │   ├── sinks/               #   Parquet, PyIceberg REST, ClickHouse ArrowStream, Composite & DuckDB
 │   │   │   ├── olap/                #   ClickHouse HTTP ArrowStream transport adapter
-│   │   │   ├── transports/          #   (Phase 3) http_rest, soap_wssec_mtls, sftp, kafka, claim-check
-│   │   │   ├── hes/                 #   (Phase 3) outbound HES command adapters
-│   │   │   └── enterprise/          #   (Phase 3) oracle_mdm, sap_isu, itron_ee, oms
+│   │   │   ├── transports/          #   http_rest, soap_mtls, sftp_outbound, claim_check
+│   │   │   ├── hes/                 #   Outbound HES adapters (landis_gyr, itron, zonos, siemens, sensus)
+│   │   │   ├── enterprise/          #   oracle_mdm, sap_isu, itron_ee, oms_generic
+│   │   │   └── ledger/              #   TwoPhaseDeliveryExecutor
 │   │   └── tests/unit/
 │   └── ui/                          # @integrena/ui — React 19 + Radix UI + Tailwind v4 primitives
 │
-├── platform/                        # Single-Capability Infrastructure Libraries (Zero Monolithic "runtime" Bag)
-│   ├── config/                      # Distribution: integrena-config (CellSettings)
-│   ├── observability/               # Distribution: integrena-observability (OTel traces/metrics + structlog)
-│   ├── secrets/                     # Distribution: integrena-secrets (SecretProviderPort + K8s ..data tmpfs)
-│   ├── database/                    # Distribution: integrena-database (SQLAlchemy async UoW, PG16 repos, Alembic V1)
-│   ├── strace/                      # Distribution: integrena-strace (Trace lineage, multi-stage specs, retention)
-│   └── replay/                      # Distribution: integrena-replay (Audited replay coordinator & repo)
-│                                    # (Phase 3 additions: platform/temporal, platform/pubsub, platform/authz)
+├── platform/                        # 100% Domain-Agnostic Single-Capability Infrastructure Libraries
+│   ├── config/                      # Distribution: config (CellSettings)
+│   ├── observability/               # Distribution: observability (OTel traces/metrics + structlog)
+│   ├── secret_store/                # Distribution: secret-store (SecretProviderPort + K8s ..data tmpfs)
+│   ├── security/                    # Distribution: security (SSRF policy, HMAC-SHA256, O(N) scrubber)
+│   ├── database/                    # Distribution: database (SQLAlchemy async UoW, PG16 repos, Alembic V1)
+│   ├── pubsub/                      # Distribution: pubsub (Broker-agnostic ports, registry, kafka://, memory://)
+│   ├── temporal/                    # Distribution: temporal (Temporal runtime, worker factory, 2 MB guard, Replayer)
+│   ├── strace/                      # Distribution: strace (Trace lineage, multi-stage specs, retention)
+│   └── replay/                      # Distribution: replay (Audited replay coordinator & repo)
+│
+├── solutions/                       # Reusable Vertical Solution Accelerators (Composes platform/* + packages/*)
+│   └── energy/                      # Distribution: energy (import: energy)
+│       ├── src/energy/
+│       │   ├── contracts/           #   UtilityTopic, UtilityTaskQueue, workflow/activity DTOs, PipelineGraphSpec
+│       │   ├── workflows/           #   100% deterministic Temporal workflows (MdmHesExtract, HesVendorExtractChild, OutageEscalationSweep, ServiceOrderSync, WorkOrderSync, MeterAssetSync)
+│       │   ├── activities/          #   DI-injected activities + 3-tier Bronze/Slice correlation resolver
+│       │   ├── storm_worker/        #   Hot-path micro-batch outage consumer (zero per-meter Temporal starts)
+│       │   └── workers/             #   Physically isolated bulkhead worker pool builders (per-HES rate limits)
+│       └── tests/{unit,integration}/#   Pure unit tests + Temporal time-skipping/Replayer integration tests
 │
 ├── apps/
 │   ├── api/                         # Pure HTTP FastAPI Energy Operations Cockpit API (Composition Root)
-│   │   ├── src/integrena_api/       #   OIDC JWKS + Hierarchical Local PDP, Lineage, Slice Tracker, Replay
+│   │   ├── src/api/       #   OIDC JWKS + Hierarchical Local PDP, Lineage, Slice Tracker, Replay
 │   │   └── tests/
 │   └── web/                         # React 19 + TS + TanStack + Tailwind v4 Cockpit UI
 │       ├── src/
@@ -75,7 +88,7 @@ integrena-core/
 │   └── docker-compose.local.yml     # Postgres 16 + Temporal + Redpanda + MinIO + Polaris + ClickHouse + LGTM
 ├── pyproject.toml                   # uv workspace root + ruff + mypy --strict + pytest
 ├── pnpm-workspace.yaml              # pnpm workspace for apps/web + packages/ui
-└── tach.toml                        # Strict acyclic import-boundary enforcement across all 10 packages
+└── tach.toml                        # Strict acyclic import-boundary enforcement across all 14 Python packages
 ```
 
 ---
@@ -84,20 +97,29 @@ integrena-core/
 
 ```mermaid
 flowchart TD
-    CAN["packages/canonical<br/>(integrena-canonical — 100% Pure Stdlib)"]
-    CFG["platform/config<br/>(integrena-config)"]
-    OBS["platform/observability<br/>(integrena-observability)"]
-    SEC["platform/secrets<br/>(integrena-secrets)"]
-    DB["platform/database<br/>(integrena-database — SQLAlchemy, Alembic)"]
-    STR["platform/strace<br/>(integrena-strace)"]
-    REP["platform/replay<br/>(integrena-replay)"]
-    AMI["packages/ami<br/>(integrena-ami — Pure Polars + PyArrow Engine)"]
-    CONN["packages/connectors<br/>(integrena-connectors — obstore, PyIceberg, DuckDB, lxml, httpx)"]
-    API["apps/api<br/>(integrena-api — Composition Root, FastAPI)"]
+    CAN["packages/canonical<br/>(canonical — 100% Pure Stdlib)"]
+    CFG["platform/config<br/>(config)"]
+    OBS["platform/observability<br/>(observability)"]
+    SEC["platform/secret_store<br/>(secret-store)"]
+    SECU["platform/security<br/>(security)"]
+    DB["platform/database<br/>(database — SQLAlchemy, Alembic)"]
+    PUB["platform/pubsub<br/>(pubsub — librdkafka + memory)"]
+    TMP["platform/temporal<br/>(temporal — Runtime + Replayer)"]
+    STR["platform/strace<br/>(strace)"]
+    REP["platform/replay<br/>(replay)"]
+    AMI["packages/ami<br/>(ami — Pure Polars + PyArrow Engine)"]
+    CONN["packages/connectors<br/>(connectors — obstore, PyIceberg, DuckDB, lxml, httpx)"]
+    ENG["solutions/energy<br/>(energy — Reusable Energy Workflows, Activities & Bulkheads)"]
+    API["apps/api<br/>(api — Composition Root, FastAPI)"]
     CUST["utility-<customer><br/>(Plain Python Temporal Flows & Mappers)"]
 
     SEC --> CAN
+    SECU --> CAN
     DB --> CAN
+    PUB --> CAN
+    PUB --> SECU
+    TMP --> CAN
+    TMP --> SECU
     STR --> CAN
     STR --> DB
     REP --> CAN
@@ -106,27 +128,36 @@ flowchart TD
     CONN --> CAN
     CONN --> AMI
     CONN --> SEC
+    CONN --> SECU
+    ENG --> CAN
+    ENG --> AMI
+    ENG --> CONN
+    ENG --> PUB
+    ENG --> TMP
     API --> CAN
     API --> AMI
     API --> CONN
     API --> CFG
     API --> OBS
     API --> SEC
+    API --> SECU
     API --> DB
     API --> STR
     API --> REP
     CUST --> CAN
     CUST --> AMI
     CUST --> CONN
+    CUST --> ENG
     CUST --> DB
 ```
 
 **Non-Negotiable Architectural Rules (CI-Enforced via `tach check` & AST Guards):**
 1. **`packages/canonical`** MUST have **zero** third-party framework, ORM, HTTP, Kafka, Temporal, or cloud SDK imports.
-2. **`packages/ami`** MUST remain **100% source- and sink-agnostic** — zero `obstore`, `pyiceberg`, `duckdb`, `lxml`, `httpx`, `zstandard`, `sqlalchemy`, `fastapi`, `temporal`, or vendor parser imports. It depends exclusively on `integrena_canonical`, `polars`, `pyarrow`, and `structlog`.
-3. **`packages/connectors`** implements the hexagonal ports declared in `packages/ami` and `platform/secrets` — it MUST NOT import SQLAlchemy, FastAPI, or Temporal.
-4. **`platform/*`** libraries own single, cohesive infrastructure capabilities with zero circular dependencies and zero references to domain adapters in `packages/connectors`.
-5. Strict typing & observability across every package: `mypy --strict`, zero `# type: ignore`, zero `typing.Any`, zero `# noqa`, zero stdlib `logging` (`structlog` + OTel only).
+2. **`packages/ami`** MUST remain **100% source- and sink-agnostic** — zero `obstore`, `pyiceberg`, `duckdb`, `lxml`, `httpx`, `zstandard`, `sqlalchemy`, `fastapi`, `temporal`, or vendor parser imports. It depends exclusively on `canonical`, `polars`, `pyarrow`, and `structlog`.
+3. **`packages/connectors`** implements the hexagonal ports declared in `packages/ami` and `platform/secret_store` — it MUST NOT import SQLAlchemy, FastAPI, or Temporal.
+4. **`platform/*`** libraries own single, cohesive, **100% domain-agnostic** infrastructure capabilities with zero circular dependencies and zero references to domain adapters in `packages/connectors` or vertical workflows in `solutions/*`.
+5. **`solutions/*`** packages (e.g., `solutions/energy`) compose `platform/*` and `packages/*` into reusable vertical blueprints imported by Solution Engineers in `utility-<customer>`. Inside `solutions/*`, `workflows/` MUST remain 100% deterministic (`tach`-enforced: zero imports of `database`, `connectors`, `pubsub`, or `ami`).
+6. Strict typing & observability across every package: `mypy --strict`, zero `# type: ignore`, zero `typing.Any`, zero `# noqa`, zero stdlib `logging` (`structlog` + OTel only).
 
 ---
 
@@ -145,9 +176,9 @@ utility-acme-power/
 │   ├── mappers/                     # Utility-specific SAP Z-tables & business rules
 │   │   └── sap_isu_z_mappings.py
 │   └── workers/                     # Physically isolated bulkhead entrypoints
-│       ├── storm_outage_worker.py   #   Queue: storm-outages (low latency, <5s SLA)
+│       ├── storm_outage_worker.py   #   Kafka micro-batch + Queue: storm-escalations (low latency, <5s SLA)
 │       ├── ami_bulk_worker.py       #   Queue: ami-bulk (high RAM Polars/Arrow)
-│       └── command_worker.py        #   Queues: commands-erp, hes-landis, hes-itron
+│       └── command_worker.py        #   Queues: commands-erp, hes-landis_gyr, hes-itron
 ├── config/                          # Non-secret declarative config per environment
 │   ├── dev.yaml                     #   Endpoints, Kafka topics, HES concurrency caps, SLAs
 │   ├── qa.yaml
@@ -192,7 +223,7 @@ A dedicated internal repo structured **identically** to `utility-<customer>`, wi
 1. **Core Release (`integrena-core`):**
    * Merge to `main` → CI runs `ruff`, `mypy --strict`, `tach check`, Semgrep, unit + Postgres Narrow Integration tests, `scripts/check_coverage.py`, `web` (`tsc`, `oxlint`, `vitest`), and `utility-reference-sandbox` E2E suite.
    * Tagging `v1.4.2` publishes:
-     * Python wheels (`integrena-canonical`, `integrena-ami`, `integrena-connectors`, `integrena-config`, `integrena-observability`, `integrena-secrets`, `integrena-database`, `integrena-strace`, `integrena-replay`) to private PyPI / OCI registry.
+     * Python wheels (`canonical`, `ami`, `connectors`, `config`, `observability`, `secret-store`, `security`, `database`, `pubsub`, `temporal`, `strace`, `replay`, `energy`) to private PyPI / OCI registry.
      * Immutable Docker images (`integrena-runtime:1.4.2` base worker image, `integrena-api:1.4.2`, `integrena-web:1.4.2`) signed with Cosign + SBOM to private OCI registry (and offline air-gap bundle via `integrena-infra`).
 2. **Utility Promotion & Safe Temporal Workflow Rollouts (`utility-<customer>`):**
    * Utility upgrades are explicit 1-line version bumps in `pyproject.toml` + `Dockerfile` reviewed via PR.

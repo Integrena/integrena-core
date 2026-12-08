@@ -10,8 +10,8 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from integrena_database.models import Base
-from integrena_database.utils import is_postgres_dsn, normalize_to_asyncpg
+from database.models import Base
+from database.utils import is_postgres_dsn, normalize_to_asyncpg
 
 config = context.config
 target_metadata = Base.metadata

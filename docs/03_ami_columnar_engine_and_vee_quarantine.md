@@ -1,7 +1,7 @@
 # 03 — High-Volume AMI Columnar Engine, DST Normalization & Pre-VEE Quarantine
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Packages:** `packages/ami` (`integrena-ami` — 100% source- & sink-agnostic Polars + PyArrow engine, codecs, coalescer, and hexagonal ports) + `packages/connectors` (`integrena-connectors` — concrete vendor parsers, `obstore`/POSIX storage, Parquet/PyIceberg/ClickHouse sinks, and read-only DuckDB query adapter)  
+**Packages:** `packages/ami` (`ami` — 100% source- & sink-agnostic Polars + PyArrow engine, codecs, coalescer, and hexagonal ports) + `packages/connectors` (`connectors` — concrete vendor parsers, `obstore`/POSIX storage, Parquet/PyIceberg/ClickHouse sinks, and read-only DuckDB query adapter)  
 **Scale Target:** 10M Smart Meters × 96 15-min Intervals = **~960M–1B Rows/Day** with Bounded Worker Memory (<2 GB RAM per worker)
 
 ---
@@ -23,7 +23,7 @@ sequenceDiagram
     participant SFTP as SFTPGo / Managed SFTP<br/>-> Bronze Object Storage
     participant Bronze as Bronze Object Store<br/>(S3 / MinIO WORM)
     participant Temp as Temporal Activity<br/>(ami-bulk queue)
-    participant Polars as integrena-ami<br/>(Polars + PyArrow Engine)
+    participant Polars as ami<br/>(Polars + PyArrow Engine)
     participant Snap as Asset Snapshot<br/>(SCD-2 Parquet on S3/MinIO)
     participant PG as PostgreSQL 16<br/>(BatchManifest Only)
     participant Silver as SilverReadingsSinkPort<br/>(Iceberg REST / ClickHouse) + Quarantine
@@ -47,7 +47,7 @@ sequenceDiagram
 
 ## 3. Vendor Parser Architecture (Streaming & Memory-Bounded)
 
-Every concrete vendor parser in `packages/connectors` (`integrena_connectors.parsers`) implements the pure hexagonal protocol declared in `packages/ami` (`integrena_ami.ports.parsers`) and registers into `VendorParserRegistry` (Open-Closed Principle):
+Every concrete vendor parser in `packages/connectors` (`connectors.parsers`) implements the pure hexagonal protocol declared in `packages/ami` (`ami.ports.parsers`) and registers into `VendorParserRegistry` (Open-Closed Principle):
 
 ```python
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class AmiVendorParserPort(Protocol):
 
 ## 4. Real Utility Normalization Edge Cases (Deterministic & Pure)
 
-All normalization rules execute as vectorized Polars expressions (`integrena_ami.vee`) — zero magic strings, 100% unit-tested without mocks:
+All normalization rules execute as vectorized Polars expressions (`ami.vee`) — zero magic strings, 100% unit-tested without mocks:
 
 ### 4.1 Timezone & Daylight Saving Time (23-Hour & 25-Hour Days)
 * **Spring Forward (23-hour day, e.g., 02:00–02:59 does not exist in `America/Chicago`):**
@@ -114,7 +114,7 @@ All normalization rules execute as vectorized Polars expressions (`integrena_ami
 
 ## 5. Swappable Silver/Gold Storage Ports (Apache Iceberg Default, ClickHouse Drop-In)
 
-`packages/ami` (`integrena_ami`) NEVER imports `pyiceberg`, `duckdb`, `obstore`, `httpx`, or vendor parsers. All normalized Arrow tables flow through narrow async hexagonal ports in `integrena_ami.ports.sinks`, while concrete sink and query adapters live in `packages/connectors` (`integrena_connectors.sinks`):
+`packages/ami` (`ami`) NEVER imports `pyiceberg`, `duckdb`, `obstore`, `httpx`, or vendor parsers. All normalized Arrow tables flow through narrow async hexagonal ports in `ami.ports.sinks`, while concrete sink and query adapters live in `packages/connectors` (`connectors.sinks`):
 
 ```python
 class SilverReadingsSinkPort(Protocol):
@@ -160,7 +160,7 @@ class SilverReadingsQueryPort(Protocol):
     ) -> Result[str, DomainError]: ...
 ```
 
-| Adapter (`integrena_connectors.sinks`) | When to Plug In | How It Integrates |
+| Adapter (`connectors.sinks`) | When to Plug In | How It Integrates |
 | :--- | :--- | :--- |
 | **`ParquetSilverSink`** | Local/lightweight cells & Quarantine companion sink | Writes partitioned ZSTD Parquet objects via `ObjectStoragePort`. |
 | **`IcebergRestSilverSink` (Default)** | Every utility (cheap ACID 7-year Silver lakehouse on S3/MinIO via **Iceberg REST Catalog / Polaris**) | `pyiceberg` ACID `Table.append` with `integrena.batch_id` snapshot idempotency + daily Temporal compaction (`rewrite_data_files`) & snapshot expiry. Queried by **`DuckDbSilverQueryAdapter`** in `apps/api`. |

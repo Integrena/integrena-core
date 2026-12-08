@@ -11,6 +11,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY platform/ ./platform/
 COPY packages/ ./packages/
+COPY solutions/ ./solutions/
 COPY apps/api/ ./apps/api/
 
 RUN uv sync --frozen --all-packages --no-dev \

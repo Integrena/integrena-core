@@ -32,7 +32,7 @@ sequenceDiagram
         WF->>WF: await workflow.wait_condition(parent_linked) [Temporal Signal]
     end
     WF->>Ledger: Phase 1: Claim idempotency_key + store compressed outbound wire payload on S3
-    WF->>Dest: Deliver via integrena-connectors (mTLS / OAuth2 / 429 Retry-After)
+    WF->>Dest: Deliver via connectors (mTLS / OAuth2 / 429 Retry-After)
     Dest-->>WF: 200 OK (external_ack_id)
     WF->>Ledger: Phase 2: Mark DELIVERED + persist external_ack_id
     WF->>PG: Link source_id <-> external_ack_id in Crosswalk (wakes any waiting child flows!)
@@ -107,25 +107,25 @@ Integrena **does NOT rebuild solved engineering from scratch**. Roughly **75–8
 
 | `soopa_mono/core/platform/packages/` | Verdict | Target in `integrena-core` | Notes / Adaptation |
 | :--- | :--- | :--- | :--- |
-| **`seedwork`** | **✅ REUSE 100%** | `packages/canonical` (`integrena-canonical`) | Pure `Result[T, E]`, prefix IDs, `AggregateRoot`, `JsonDict`/`JsonValue`, `DomainEvent`. |
-| **`observability`** | **✅ REUSE 100%** | `platform/observability` (`integrena-observability`) | `structlog` structured logging + OpenTelemetry OTLP instrumentation + secret scrubber. |
-| **`strace`** | **✅ REUSE 100%** | `platform/strace` (`integrena-strace`) + `apps/api` | Unified trace waterfall & lineage model powering the existing Ops UI. |
-| **`replay`** | **✅ REUSE 100%** | `platform/replay` (`integrena-replay`) | Replay command/audit mechanics extended to 4-Stage Surgical Replay + Preview Diff. |
+| **`seedwork`** | **✅ REUSE 100%** | `packages/canonical` (`canonical`) | Pure `Result[T, E]`, prefix IDs, `AggregateRoot`, `JsonDict`/`JsonValue`, `DomainEvent`. |
+| **`observability`** | **✅ REUSE 100%** | `platform/observability` (`observability`) | `structlog` structured logging + OpenTelemetry OTLP instrumentation + secret scrubber. |
+| **`strace`** | **✅ REUSE 100%** | `platform/strace` (`strace`) + `apps/api` | Unified trace waterfall & lineage model powering the existing Ops UI. |
+| **`replay`** | **✅ REUSE 100%** | `platform/replay` (`replay`) | Replay command/audit mechanics extended to 4-Stage Surgical Replay + Preview Diff. |
 | **`shttp`** | **✅ REUSE ~95%** | `packages/connectors/transports` | Hardened pooled `httpx` client, 429 `Retry-After`, timeouts, egress policy. |
 | **`sftp`** | **✅ REUSE ~90%** | `packages/connectors/transports` | Outbound SFTP delivery client (`SFTPGo` handles cloud-agnostic inbound SFTP). |
 | **`security`** | **✅ REUSE ~90%** | `packages/connectors` + `apps/api` | Crypto helpers, SSRF/egress validation, signature verification. |
-| **`storage`** | **✅ REUSE ~90%** | `packages/connectors/storage` (`obstore` + POSIX) | S3/MinIO/ADLS/GCS-compatible object storage adapter implementing `integrena_ami.ports.ObjectStoragePort` with Byte-Range GET. |
+| **`storage`** | **✅ REUSE ~90%** | `packages/connectors/storage` (`obstore` + POSIX) | S3/MinIO/ADLS/GCS-compatible object storage adapter implementing `ami.ports.ObjectStoragePort` with Byte-Range GET. |
 | **`webhooks`** | **✅ REUSE ~85%** | `packages/connectors` + `apps/api` | Inbound webhook verification & idempotent Bronze capture. |
 | **`cache`** | **✅ REUSE ~80%** | `platform/cache` (planned) | L1 in-memory TTL cache (OIDC JWKS, secrets, topology snapshots). |
-| **`secret-store`** | **✅ REUSE ~80%** | `platform/secrets` (`integrena-secrets`) | Keep abstract `SecretProviderPort` + K8s External Secrets Operator `..data` symlink-safe tmpfs loader (zero AWS lock-in). |
+| **`secret-store`** | **✅ REUSE ~80%** | `platform/secret_store` (`secret-store`) | Keep abstract `SecretProviderPort` + K8s External Secrets Operator `..data` symlink-safe tmpfs loader (zero AWS lock-in). |
 | **`schemas`** | **✅ REUSE ~75%** | `packages/canonical` / `packages/ami` | Shared Arrow/JSON Schema & payload validation helpers. |
-| **`database`** | **✅ REUSE ~70%** | `platform/database` (`integrena-database`) | Keep centralized SQLAlchemy async engine, UoW, explicit mappers & single V1 Alembic migration; **drop multi-tenant shard router**. |
+| **`database`** | **✅ REUSE ~70%** | `platform/database` (`database`) | Keep centralized SQLAlchemy async engine, UoW, explicit mappers & single V1 Alembic migration; **drop multi-tenant shard router**. |
 | **`notification`** | **✅ OPTIONAL (~70%)** | `platform/notification` (optional) | Reuse if utilities want built-in email/Slack/Teams/PagerDuty alerting for Quarantine spikes, Cert expiry, or SLA breaches. |
 | **`sharding`** | **❌ DROP (0%)** | — | Multi-tenant DB sharding — eliminated by Single-Tenant Utility Cells (1 Postgres DB per utility). |
 | **`config-sync`** | **❌ DROP (0%)** | — | Control-Plane → Data-Plane SSE replication — eliminated by Single-Tenant Utility Cells. |
 | **`orchestration`** | **🔄 SWAP TO TEMPORAL** | `platform/temporal` (Temporal Python SDK) | Replaced by Temporal (native multi-hour workflows, signals, live `@workflow.query`, `Replayer`, Web UI). |
 | **`scheduler`** | **🔄 SWAP TO TEMPORAL** | Temporal Schedules | Replaced by native Temporal Schedules (Iceberg compaction, Cert expiry, Feeder outage sweep). |
-| **`pubsub` (`db://`)** | **🔄 SWAP TO KAFKA** | `platform/pubsub` (`aiokafka` / Redpanda / Strimzi) | Postgres pub/sub cannot absorb 500K storm Last-Gasp events/2 min; Kafka handles it natively. |
+| **`pubsub` (`db://`)** | **🔄 SWAP TO KAFKA** | `platform/pubsub` (`confluent-kafka` / `librdkafka` + Redpanda / Strimzi) | Postgres pub/sub cannot absorb 500K storm Last-Gasp events/2 min; Kafka handles it natively. |
 | **`outbox`** | **🔄 SIMPLIFY** | Temporal + `delivery_ledger` | Mostly superseded by Temporal durability + Two-Phase `delivery_ledger` (only retain tiny outbox if transactional CDC→Kafka atomicity is needed). |
 | **`identity`** (4-Layer Local PDP + `ltree`) | **✅ REUSE AUTHZ (~70%)** | `platform/authz` + `apps/api/auth` | **Keep** the 4-Layer Local PDP (`ltree` utility Region/Circle/Division hierarchy + fail-closed `503` capability checks); **drop** multi-tenant SaaS signup & Casdoor-specific admin coupling — authenticate purely via standard OIDC (`Entra ID` / `Okta` / `Keycloak`). |
 

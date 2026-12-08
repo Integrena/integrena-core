@@ -11,13 +11,14 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY platform/ ./platform/
 COPY packages/ ./packages/
+COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
 COPY apps/api/ ./apps/api/
 
-RUN uv sync --frozen --package integrena-api --no-dev \
+RUN uv sync --frozen --package api --no-dev \
     && groupadd --gid 10001 integrena \
     && useradd --create-home --uid 10001 --gid 10001 integrena \
     && chown -R 10001:10001 /app
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "integrena_api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

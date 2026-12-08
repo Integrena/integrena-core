@@ -14,7 +14,7 @@ Real electric, gas, and water utilities operate across wildly different hosting 
 
 To serve every utility from **one single codebase** without forks or rewrites, Integrena enforces a strict **Open-Wire-Protocol Law**:
 
-> **Hard Architectural Law:** Application code in `integrena-core` and `utility-<customer>` MUST NEVER import cloud-vendor SDKs (`boto3`, `azure-*`, `google-cloud-*`) for core runtime paths. Every integration runs exclusively over open wire protocols and standard Kubernetes primitives.
+> **Hard Architectural Law:** Core application packages in `integrena-core` MUST NEVER import cloud-vendor SDKs (`boto3`, `azure-*`, `google-cloud-*`) for core runtime paths. Every core integration runs exclusively over open wire protocols (`kafka://`, S3-compatible HTTP, Iceberg REST, PostgreSQL, OIDC, OTLP) and standard Kubernetes primitives. If a specific utility mandates a cloud-proprietary broker (e.g., AWS SQS/SNS or GCP Pub/Sub), it plugs in via a thin optional adapter package (`pubsub-aws` / `pubsub-gcp`) registered into `BrokerTransportRegistry` — keeping air-gapped on-prem and cross-cloud OCI images 100% free of third-party cloud SDKs.
 
 ---
 
@@ -23,9 +23,9 @@ To serve every utility from **one single codebase** without forks or rewrites, I
 | Platform Capability | Open Wire Protocol Used by App Code | AWS Target | Microsoft Azure Target | Private Cloud / Air-Gapped On-Prem |
 | :--- | :--- | :--- | :--- | :--- |
 | **Compute & Bulkheads** | **Kubernetes (1 Universal Helm Chart)** | Amazon EKS | Azure AKS | Red Hat OpenShift / Rancher RKE2 / Bare-Metal K8s |
-| **Object Storage (Bronze / Silver / Claim-Check)** | **S3-Compatible HTTP API** (`object_store` / `fsspec`) | Amazon S3 (Object Lock WORM) | Azure Blob / ADLS Gen2 (via S3 Gateway or `ObjectStoragePort`) | **MinIO** or **Ceph RGW** (native S3 Object Lock WORM!) |
+| **Object Storage (Bronze / Silver / Claim-Check)** | **S3-Compatible HTTP API** (`obstore` / Rust `object_store`) | Amazon S3 (Object Lock WORM) | Azure Blob / ADLS Gen2 (native `obstore` or S3 Gateway) | **MinIO** or **Ceph RGW** (native S3 Object Lock WORM!) |
 | **Lakehouse Table Format** | **Apache Iceberg REST Catalog** (Open HTTP Spec) | **Apache Polaris** / Lakekeeper *(or Glue Iceberg REST)* | **Apache Polaris** / Lakekeeper on AKS | **Apache Polaris** / Lakekeeper on K8s |
-| **Event Streaming & Storm Bus** | **Apache Kafka Wire Protocol** + Schema Registry | Amazon MSK / Confluent | Azure Event Hubs (Kafka API) / Confluent | **Strimzi Kafka** or **Redpanda** on K8s |
+| **Event Streaming & Storm Bus** | **Apache Kafka Wire Protocol** (`confluent-kafka` / `librdkafka`) | Amazon MSK / Confluent | Azure Event Hubs (Kafka API) / Confluent | **Strimzi Kafka** or **Redpanda** on K8s |
 | **Operational Database** | **PostgreSQL 16 Wire Protocol** | Amazon RDS / Aurora Multi-AZ | Azure Database for PostgreSQL Flexible | **CloudNativePG** Operator on K8s (HA + PITR) |
 | **Inbound SFTP Drop** | **SFTP → S3 API + Webhook/Kafka Event** | **SFTPGo** on EKS *(or optional AWS Transfer Family)* | **SFTPGo** on AKS | **SFTPGo** on K8s (100% air-gap compatible) |
 | **Secrets & mTLS Certs** | **K8s External Secrets Operator (ESO)** → mounted files / env | AWS Secrets Manager + KMS | Azure Key Vault | **HashiCorp Vault** or **OpenBao** (OSS) |

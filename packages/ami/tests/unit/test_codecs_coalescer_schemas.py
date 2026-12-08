@@ -12,14 +12,14 @@ from typing import BinaryIO
 import pyarrow as pa
 import pytest
 
-from integrena_ami import (
+from ami import (
     BatchIngestContext,
     CompressionCodec,
 )
-from integrena_ami.coalescer import MicroBatchCoalescer
-from integrena_ami.codecs import StorageCodec
-from integrena_ami.registry import VendorParserRegistry
-from integrena_ami.schemas import (
+from ami.coalescer import MicroBatchCoalescer
+from ami.codecs import StorageCodec
+from ami.registry import VendorParserRegistry
+from ami.schemas import (
     METER_ASSET_SNAPSHOT_SCHEMA,
     arrow_ipc_stream_to_table,
     meter_assets_to_arrow_table,
@@ -27,7 +27,7 @@ from integrena_ami.schemas import (
     table_to_arrow_ipc_stream,
     table_to_parquet_bytes,
 )
-from integrena_canonical import DomainError, HesVendor, MeterAsset, Result
+from canonical import DomainError, HesVendor, MeterAsset, Result
 
 
 class _ControlledFlusher:

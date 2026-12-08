@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from integrena_ami import CompressionCodec, StorageLayer
-from integrena_ami.codecs import StorageCodec
-from integrena_connectors.storage import FileSystemObjectStorage, ObstoreObjectStorage
+from ami import CompressionCodec, StorageLayer
+from ami.codecs import StorageCodec
+from connectors.storage import FileSystemObjectStorage, ObstoreObjectStorage
 
 
 @pytest.mark.unit

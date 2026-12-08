@@ -1,13 +1,13 @@
 # 05 — Connectors, Legacy Utility Protocols & Outbound Delivery Ledger
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Package:** `integrena-connectors` (Hexagonal Ports & Stateless Protocol Adapters)
+**Package:** `connectors` (Hexagonal Ports & Stateless Protocol Adapters)
 
 ---
 
 ## 1. Hexagonal Connector Architecture (`N + M`, Never `N × M`)
 
-Every external system adapter in `packages/connectors` (`integrena-connectors`) translates strictly between **Vendor Wire Dialect ↔ `integrena-canonical` / `integrena-ami` ports**. Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters assembled and injected at the Composition Root (`apps/api` or worker entrypoints).
+Every external system adapter in `packages/connectors` (`connectors`) translates strictly between **Vendor Wire Dialect ↔ `canonical` / `ami` ports**. Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters assembled and injected at the Composition Root (`apps/api` or worker entrypoints).
 
 ```python
 class HesConnectorPort(Protocol):
@@ -59,12 +59,12 @@ class ErpConnectorPort(Protocol):
 | **Inbound SFTP Ingress** | **SFTPGo (OSS in K8s → S3/MinIO)** *(or optional AWS Transfer Family on AWS)* | Landis+Gyr CMEP drops, Itron SFTP batches, Sensus exports | 100% cloud-agnostic & air-gap compatible; SSH key + IP allowlist per vendor; direct S3/MinIO Bronze write triggers Webhook/Kafka → Temporal automatically. |
 | **SOAP 1.1/1.2 + MultiSpeak + WS-Security** | `httpx` + `lxml` + `zeep` | Itron OpenWay/Riva, Oracle Utilities MDM, SAP IS-U, OMS | X.509 WS-Security signing, mutual TLS (mTLS) client certs mounted via K8s External Secrets (Vault / Key Vault / AWS SM), strict XML schema validation, zero XXE (`resolve_entities=False`). |
 | **REST + OAuth2** | `httpx.AsyncClient` (pooled HTTP/2) | Landis+Gyr Gridstream REST, modern MDM/CIS APIs | Automatic OAuth2 token refresh with single-flight lock, explicit connect/read timeouts, circuit breaker per endpoint, exact `Retry-After` header parsing on `429`/`503`. |
-| **Apache Kafka** | `aiokafka` / `confluent-kafka` (SASL/SCRAM + IAM + TLS) + **Schema Registry** | MDM real-time interval streaming, OMS outage bus | Partitioned strictly by `meter_serial` for per-meter ordering; `acks="all"`, `enable_idempotence=True`, Protobuf/JSON Schema compatibility checks via Schema Registry (blocks breaking producer changes in CI). |
+| **Apache Kafka** | `confluent-kafka` (`librdkafka`: SASL/SCRAM + OAUTHBEARER + mTLS + Cooperative Sticky) + **Schema Registry** | MDM real-time interval streaming, OMS outage bus | Partitioned strictly by `meter_serial` for per-meter ordering; `acks="all"`, `enable_idempotence=True`, Protobuf/JSON Schema compatibility checks via Schema Registry (blocks breaking producer changes in CI). |
 | **Object / SFTP Claim-Check Spillover** | `obstore` (Rust `object_store` — S3/MinIO/ADLS/GCS, zero `boto3`) + `asyncssh` | Huge MDM/ERP batches (>10 MB) | Automatic protocol switching: batches ≤10 MB stream over Kafka; batches >10 MB write a ZSTD Parquet/CSV artifact to `claim-check/outbound/` (or MDM SFTP) and publish only a lightweight signed claim-check pointer event to Kafka. |
 
 ---
 
-## 3. Supported Utility Adapter Suite (`integrena-connectors`)
+## 3. Supported Utility Adapter Suite (`connectors`)
 
 ### Head-End Systems (`hes/`)
 1. **`landis_gyr`:** REST API extract requests (OAuth2 + mTLS) + CMEP / CSV SFTP ingress parser pairing.

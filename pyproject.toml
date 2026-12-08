@@ -2,14 +2,17 @@
 members = [
     "platform/config",
     "platform/observability",
-    "platform/secrets",
+    "platform/secret_store",
     "platform/security",
     "platform/database",
+    "platform/pubsub",
+    "platform/temporal",
     "platform/strace",
     "platform/replay",
     "packages/canonical",
     "packages/ami",
     "packages/connectors",
+    "solutions/energy",
     "apps/api",
 ]
 
@@ -65,17 +68,20 @@ classmethod-decorators = ["sqlalchemy.orm.declared_attr"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "integrena_config",
-    "integrena_observability",
-    "integrena_secrets",
-    "integrena_security",
-    "integrena_database",
-    "integrena_strace",
-    "integrena_replay",
-    "integrena_canonical",
-    "integrena_ami",
-    "integrena_connectors",
-    "integrena_api",
+    "config",
+    "observability",
+    "secret_store",
+    "security",
+    "database",
+    "pubsub",
+    "temporal",
+    "strace",
+    "replay",
+    "canonical",
+    "ami",
+    "connectors",
+    "energy",
+    "api",
 ]
 
 [tool.mypy]
@@ -92,14 +98,17 @@ explicit_package_bases = true
 mypy_path = [
     "platform/config/src",
     "platform/observability/src",
-    "platform/secrets/src",
+    "platform/secret_store/src",
     "platform/security/src",
     "platform/database/src",
+    "platform/pubsub/src",
+    "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
     "packages/ami/src",
     "packages/connectors/src",
+    "solutions/energy/src",
     "apps/api/src",
 ]
 
@@ -120,14 +129,17 @@ markers = [
 testpaths = [
     "platform/config/tests",
     "platform/observability/tests",
-    "platform/secrets/tests",
+    "platform/secret_store/tests",
     "platform/security/tests",
     "platform/database/tests",
+    "platform/pubsub/tests",
+    "platform/temporal/tests",
     "platform/strace/tests",
     "platform/replay/tests",
     "packages/canonical/tests",
     "packages/ami/tests",
     "packages/connectors/tests",
+    "solutions/energy/tests",
     "apps/api/tests",
 ]
 
@@ -136,14 +148,17 @@ branch = true
 source = [
     "platform/config/src",
     "platform/observability/src",
-    "platform/secrets/src",
+    "platform/secret_store/src",
     "platform/security/src",
     "platform/database/src",
+    "platform/pubsub/src",
+    "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
     "packages/ami/src",
     "packages/connectors/src",
+    "solutions/energy/src",
     "apps/api/src",
 ]
 

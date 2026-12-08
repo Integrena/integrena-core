@@ -9,8 +9,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from integrena_database import DatabaseProvider
-from integrena_replay import (
+from database import DatabaseProvider
+from replay import (
     ExecuteReplayCommandDTO,
     ReplayStage,
     ReplayStatus,

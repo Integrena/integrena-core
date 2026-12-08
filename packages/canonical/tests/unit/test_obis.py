@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from integrena_canonical import (
+from canonical import (
     ObisCode,
     ObisMapping,
     ObisMappingRegistry,

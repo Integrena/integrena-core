@@ -6,7 +6,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from integrena_observability import (
+from observability import (
     NoOpLogger,
     NoOpMetrics,
     NoOpTracer,
@@ -82,7 +82,7 @@ def test_structlog_logger_scrubs_nested_secrets() -> None:
     assert scrubbed["database_url"] == "[REDACTED]"
     assert scrubbed["nested"] == {"client_secret": "[REDACTED]", "hes": "itron"}
 
-    logger = StructlogLogger(name="test", log_level="DEBUG", service_name="integrena-api")
+    logger = StructlogLogger(name="test", log_level="DEBUG", service_name="api")
     bound = logger.bind(batch_id="ig_bat_01")
     bound.debug("dbg")
     bound.info("ok")
@@ -97,7 +97,7 @@ def test_observability_container_supports_di_factories() -> None:
     assert isinstance(noop_container.logger("ami"), NoOpLogger)
 
     env_container = ObservabilityContainer.from_env(
-        "integrena-api",
+        "api",
         environ={"INTEGRENA_LOG_LEVEL": "INFO"},
     )
     assert isinstance(env_container.tracer, OtelTracer)

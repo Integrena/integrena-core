@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from integrena_canonical import (
+from canonical import (
     BatchManifest,
     DeliveryClaimOutcome,
     DeliveryLedgerEntry,
@@ -34,8 +31,7 @@ from integrena_canonical import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from integrena_database import (
-    DatabaseProvider,
+from database import (
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyDeliveryLedgerRepository,
     SqlAlchemyGlobalEntityMapRepository,
@@ -44,31 +40,6 @@ from integrena_database import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,
 )
-
-
-@pytest_asyncio.fixture
-async def db_session() -> AsyncIterator[AsyncSession]:
-    """Yield an AsyncSession wrapped in a rolled-back outer transaction + SAVEPOINT."""
-    url = os.environ.get(
-        "INTEGRENA_DATABASE_URL",
-        "postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena",
-    )
-    provider = DatabaseProvider.from_url(url)
-    try:
-        async with provider.engine.connect() as connection:
-            outer_tx = await connection.begin()
-            session = AsyncSession(
-                bind=connection,
-                expire_on_commit=False,
-                join_transaction_mode="create_savepoint",
-            )
-            try:
-                yield session
-            finally:
-                await session.close()
-                await outer_tx.rollback()
-    finally:
-        await provider.close()
 
 
 @pytest.mark.narrow_integration

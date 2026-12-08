@@ -6,112 +6,241 @@ forbid_circular_dependencies = true
 source_roots = [
     "platform/config/src",
     "platform/observability/src",
-    "platform/secrets/src",
+    "platform/secret_store/src",
     "platform/security/src",
     "platform/database/src",
+    "platform/pubsub/src",
+    "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
     "packages/ami/src",
     "packages/connectors/src",
+    "solutions/energy/src",
     "apps/api/src",
 ]
 
 [[modules]]
-path = "integrena_config"
+path = "config"
 depends_on = []
 
 [[modules]]
-path = "integrena_observability"
+path = "observability"
 depends_on = []
 
 [[modules]]
-path = "integrena_canonical"
+path = "canonical"
 depends_on = []
 
 [[modules]]
-path = "integrena_secrets"
-depends_on = ["integrena_canonical"]
+path = "secret_store"
+depends_on = ["canonical"]
 
 [[modules]]
-path = "integrena_security"
-depends_on = ["integrena_canonical"]
+path = "security"
+depends_on = ["canonical"]
 
 [[modules]]
-path = "integrena_database"
-depends_on = ["integrena_canonical"]
+path = "database"
+depends_on = ["canonical"]
+
+# Intra-package hexagonal boundaries inside pubsub:
+# domain/ports/topics/registry are 100% adapter-agnostic; memory and kafka adapters are isolated.
+[[modules]]
+path = "pubsub.topics"
+depends_on = []
 
 [[modules]]
-path = "integrena_strace"
-depends_on = ["integrena_canonical", "integrena_database"]
+path = "pubsub.domain"
+depends_on = ["canonical"]
 
 [[modules]]
-path = "integrena_replay"
-depends_on = ["integrena_canonical", "integrena_database"]
+path = "pubsub.ports"
+depends_on = ["canonical", "pubsub.domain"]
 
 [[modules]]
-path = "integrena_ami"
-depends_on = ["integrena_canonical"]
+path = "pubsub.registry"
+depends_on = ["canonical", "pubsub.ports", "pubsub.topics"]
 
-# Intra-package hexagonal boundaries inside integrena_connectors:
+[[modules]]
+path = "pubsub.adapters.memory"
+depends_on = [
+    "canonical",
+    "security",
+    "pubsub.domain",
+    "pubsub.ports",
+    "pubsub.registry",
+    "pubsub.topics",
+]
+
+[[modules]]
+path = "pubsub.adapters.kafka"
+depends_on = [
+    "canonical",
+    "security",
+    "pubsub.domain",
+    "pubsub.ports",
+    "pubsub.registry",
+    "pubsub.topics",
+]
+
+[[modules]]
+path = "pubsub.adapters"
+depends_on = ["pubsub.adapters.memory", "pubsub.adapters.kafka"]
+
+[[modules]]
+path = "pubsub"
+depends_on = [
+    "canonical",
+    "security",
+    "pubsub.topics",
+    "pubsub.domain",
+    "pubsub.ports",
+    "pubsub.registry",
+    "pubsub.adapters",
+]
+
+# 100% domain-agnostic Temporal runtime engine: isolate deterministic contracts/errors from I/O runtime!
+[[modules]]
+path = "temporal.contracts"
+depends_on = ["canonical"]
+
+[[modules]]
+path = "temporal.errors"
+depends_on = ["security"]
+
+[[modules]]
+path = "temporal.runtime"
+depends_on = ["temporal.contracts"]
+
+[[modules]]
+path = "temporal.replayer"
+depends_on = ["canonical", "security", "temporal.runtime"]
+
+[[modules]]
+path = "temporal"
+depends_on = [
+    "canonical",
+    "security",
+    "temporal.contracts",
+    "temporal.errors",
+    "temporal.runtime",
+    "temporal.replayer",
+]
+
+# Reusable Energy Solution layer: workflows MUST remain 100% deterministic (zero I/O imports).
+[[modules]]
+path = "energy.contracts"
+depends_on = ["canonical"]
+
+[[modules]]
+path = "energy.workflows"
+depends_on = ["canonical", "temporal.contracts", "temporal.errors", "energy.contracts"]
+
+[[modules]]
+path = "energy.activities"
+depends_on = [
+    "canonical",
+    "ami",
+    "connectors",
+    "temporal",
+    "energy.contracts",
+]
+
+[[modules]]
+path = "energy.storm_worker"
+depends_on = [
+    "canonical",
+    "connectors",
+    "pubsub",
+    "energy.contracts",
+]
+
+[[modules]]
+path = "energy.workers"
+depends_on = [
+    "canonical",
+    "temporal",
+    "energy.contracts",
+    "energy.workflows",
+    "energy.activities",
+]
+
+[[modules]]
+path = "energy"
+depends_on = []
+
+[[modules]]
+path = "strace"
+depends_on = ["canonical", "database"]
+
+[[modules]]
+path = "replay"
+depends_on = ["canonical", "database"]
+
+[[modules]]
+path = "ami"
+depends_on = ["canonical"]
+
+# Intra-package hexagonal boundaries inside connectors:
 # zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
 [[modules]]
-path = "integrena_connectors.ports"
-depends_on = ["integrena_canonical", "integrena_security"]
+path = "connectors.ports"
+depends_on = ["canonical", "security"]
 
 [[modules]]
-path = "integrena_connectors.transports"
-depends_on = ["integrena_canonical", "integrena_ami", "integrena_security", "integrena_connectors.ports"]
+path = "connectors.transports"
+depends_on = ["canonical", "ami", "security", "connectors.ports"]
 
 [[modules]]
-path = "integrena_connectors.ledger"
-depends_on = ["integrena_canonical", "integrena_ami", "integrena_security", "integrena_connectors.ports"]
+path = "connectors.ledger"
+depends_on = ["canonical", "ami", "security", "connectors.ports"]
 
 [[modules]]
-path = "integrena_connectors.hes"
+path = "connectors.hes"
 depends_on = [
-    "integrena_canonical",
-    "integrena_security",
-    "integrena_connectors.ports",
-    "integrena_connectors.transports",
-    "integrena_connectors.ledger",
+    "canonical",
+    "security",
+    "connectors.ports",
+    "connectors.transports",
+    "connectors.ledger",
 ]
 
 [[modules]]
-path = "integrena_connectors.enterprise"
+path = "connectors.enterprise"
 depends_on = [
-    "integrena_canonical",
-    "integrena_security",
-    "integrena_connectors.ports",
-    "integrena_connectors.transports",
-    "integrena_connectors.ledger",
+    "canonical",
+    "security",
+    "connectors.ports",
+    "connectors.transports",
+    "connectors.ledger",
 ]
 
 [[modules]]
-path = "integrena_connectors"
+path = "connectors"
 depends_on = [
-    "integrena_canonical",
-    "integrena_ami",
-    "integrena_secrets",
-    "integrena_security",
-    "integrena_connectors.ports",
-    "integrena_connectors.transports",
-    "integrena_connectors.ledger",
-    "integrena_connectors.hes",
-    "integrena_connectors.enterprise",
+    "canonical",
+    "ami",
+    "secret_store",
+    "security",
+    "connectors.ports",
+    "connectors.transports",
+    "connectors.ledger",
+    "connectors.hes",
+    "connectors.enterprise",
 ]
 
 [[modules]]
-path = "integrena_api"
+path = "api"
 depends_on = [
-    "integrena_config",
-    "integrena_observability",
-    "integrena_secrets",
-    "integrena_security",
-    "integrena_database",
-    "integrena_strace",
-    "integrena_replay",
-    "integrena_canonical",
-    "integrena_ami",
-    "integrena_connectors",
+    "config",
+    "observability",
+    "secret_store",
+    "security",
+    "database",
+    "strace",
+    "replay",
+    "canonical",
+    "ami",
+    "connectors",
 ]
