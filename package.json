@@ -16,10 +16,14 @@
     "test:e2e": "uv run pytest -q -m e2e",
     "test:cov": "uv run pytest -q --cov --cov-report=term-missing --cov-report=json:coverage.json && uv run python scripts/check_coverage.py",
     "test:py": "pnpm run test:cov",
-    "lint": "pnpm run lint:py && turbo run lint",
-    "typecheck": "pnpm run typecheck:py && turbo run typecheck",
-    "test": "pnpm run test:py && turbo run test",
-    "build": "turbo run build",
+    "lint:web": "turbo run lint",
+    "typecheck:web": "turbo run typecheck",
+    "test:web": "turbo run test",
+    "build:web": "turbo run build",
+    "lint": "pnpm run lint:py && pnpm run lint:web",
+    "typecheck": "pnpm run typecheck:py && pnpm run typecheck:web",
+    "test": "pnpm run test:py && pnpm run test:web",
+    "build": "pnpm run build:web",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run arch:py && pnpm run test",
     "cell:up": "docker compose -f docker/docker-compose.local.yml up -d",
     "cell:up:full": "docker compose -f docker/docker-compose.local.yml --profile full up -d",
@@ -28,5 +32,10 @@
   },
   "devDependencies": {
     "turbo": "^2.5.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   }
 }
