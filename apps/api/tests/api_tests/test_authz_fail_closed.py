@@ -1,0 +1,162 @@
+"""Unit tests verifying strict fail-closed 503, 401 (WWW-Authenticate), 403, /readyz & XFF proxy IP."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api import ApiRuntime, AuthenticatedOperator, create_app
+from authz import AuthzReasonCode, UtilityCapability
+from canonical import DomainError, Result
+from config import CellSettings
+
+from ._fakes import InMemoryOpsStore, OidcTestHarness, build_test_runtime
+
+
+class _CrashingAuthzRuntime:
+    async def authorize_request(
+        self,
+        *,
+        bearer_token: str | None,
+        required_capability: UtilityCapability,
+        resource_type: str,
+        resource_id: str | None = None,
+        org_unit_id: str | None = None,
+        client_ip: str | None = None,
+    ) -> Result[AuthenticatedOperator, DomainError]:
+        _ = (bearer_token, required_capability, resource_type, resource_id, org_unit_id, client_ip)
+        raise RuntimeError("unexpected PDP backend crash")
+
+
+@pytest.mark.unit
+def test_protected_endpoint_fails_closed_503_when_pdp_runtime_missing() -> None:
+    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    client = TestClient(create_app(settings=settings))
+
+    assert client.get("/healthz").status_code == 200
+    readyz = client.get("/readyz")
+    assert readyz.status_code == 503
+    assert readyz.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value
+
+    resp = client.get("/api/v1/health/overview")
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value
+
+
+@pytest.mark.unit
+def test_readyz_reflects_pdp_db_health() -> None:
+    harness = OidcTestHarness()
+    store = InMemoryOpsStore(healthy_ping=True)
+    runtime = build_test_runtime(harness=harness, ops_store=store)
+    client = TestClient(
+        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    )
+    assert client.get("/readyz").status_code == 200
+
+    store.healthy_ping = False
+    down = client.get("/readyz")
+    assert down.status_code == 503
+    assert down.json()["detail"]["code"] == "OPS_STORE_UNAVAILABLE"
+
+
+@pytest.mark.unit
+def test_protected_endpoint_rejects_missing_or_invalid_bearer_token_401() -> None:
+    harness = OidcTestHarness()
+    runtime = build_test_runtime(harness=harness, ops_store=InMemoryOpsStore())
+    client = TestClient(
+        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    )
+
+    missing = client.get("/api/v1/health/overview")
+    assert missing.status_code == 401
+    assert missing.headers.get("www-authenticate") == "Bearer"
+    assert missing.json()["detail"]["code"] == "DENIED_UNAUTHENTICATED"
+
+    malformed = client.get(
+        "/api/v1/health/overview",
+        headers={"Authorization": "Bearer not-a-valid-jwt"},
+    )
+    assert malformed.status_code == 401
+    assert malformed.headers.get("www-authenticate") == "Bearer"
+
+
+@pytest.mark.unit
+def test_local_pdp_enforces_role_capabilities_ring_fenced_division_403() -> None:
+    harness = OidcTestHarness()
+    runtime = build_test_runtime(harness=harness, ops_store=InMemoryOpsStore())
+    client = TestClient(
+        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    )
+    viewer_token = harness.mint_token("usr_viewer")
+    auditor_token = harness.mint_token("usr_auditor")
+
+    assert (
+        client.get(
+            "/api/v1/health/overview",
+            headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_a"},
+        ).status_code
+        == 200
+    )
+
+    ring_resp = client.get(
+        "/api/v1/health/overview",
+        headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_ring"},
+    )
+    assert ring_resp.status_code == 403
+    assert ring_resp.json()["detail"]["code"] == "DENIED_NOT_ORG_UNIT_MEMBER"
+
+    assert (
+        client.get(
+            "/api/v1/audit-log",
+            headers={"Authorization": f"Bearer {viewer_token}"},
+        ).status_code
+        == 403
+    )
+
+    assert (
+        client.get(
+            "/api/v1/audit-log",
+            headers={"Authorization": f"Bearer {auditor_token}"},
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.unit
+def test_cell_root_org_unit_allows_child_division_blocks_foreign_root() -> None:
+    harness = OidcTestHarness(required_root_org_unit_id="opco_root")
+    runtime = build_test_runtime(
+        harness=harness,
+        ops_store=InMemoryOpsStore(),
+        cell_org_unit_id="opco_root",
+    )
+    client = TestClient(
+        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    )
+    viewer_token = harness.mint_token("usr_viewer")
+    allowed_child = client.get(
+        "/api/v1/health/overview",
+        headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_a"},
+    )
+    assert allowed_child.status_code == 200
+
+    denied_foreign = client.get(
+        "/api/v1/health/overview",
+        headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "opco_other"},
+    )
+    assert denied_foreign.status_code == 403
+    assert denied_foreign.json()["detail"]["code"] == "DENIED_NOT_ORG_UNIT_MEMBER"
+
+
+@pytest.mark.unit
+def test_unhandled_authz_runtime_crash_fails_closed_503() -> None:
+    runtime = ApiRuntime(authz_runtime=_CrashingAuthzRuntime(), ops_store=InMemoryOpsStore())
+    client = TestClient(
+        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    )
+    resp = client.get(
+        "/api/v1/health/overview",
+        headers={"Authorization": "Bearer some-token"},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value

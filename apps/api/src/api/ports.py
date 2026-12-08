@@ -1,0 +1,358 @@
+"""Hexagonal Ports and immutable boundary DTOs for the Pure HTTP Energy Operations Cockpit API."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+
+from ami import ObjectStoragePort
+from authz import ActorType, AuthzDecision, UtilityCapability
+from canonical import (
+    BatchManifest,
+    BatchStatus,
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+    DomainError,
+    ExtractionJob,
+    ExtractionJobStatus,
+    ExtractionSlice,
+    JsonDict,
+    MeterAsset,
+    OperatorAuditEntry,
+    OpsHealthMetricsSnapshot,
+    OutageRecord,
+    OutageStatus,
+    PipelineGraphSpec,
+    Result,
+    ServiceOrder,
+    WorkOrder,
+)
+from replay import ReplayCoordinatorPort
+from strace import TraceLineageItemDTO
+
+
+class CircuitBreakerState(StrEnum):
+    """Canonical HTTP circuit breaker state reported by endpoint health probes."""
+
+    CLOSED = "CLOSED"
+    HALF_OPEN = "HALF_OPEN"
+    OPEN = "OPEN"
+
+
+class CertExpiryStatus(StrEnum):
+    """X.509 mTLS certificate health state (30d warning / 7d critical / expired)."""
+
+    HEALTHY = "HEALTHY"
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+    EXPIRED = "EXPIRED"
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+    ERROR = "ERROR"
+
+
+@dataclass(frozen=True)
+class OpsPage[TItem]:
+    """Paginated read-only result returned by OpsStorePort list queries."""
+
+    items: tuple[TItem, ...]
+    total_count: int
+
+
+@dataclass(frozen=True)
+class LineageDbSnapshot:
+    """Single-session consistent DB snapshot returned for <2s global lineage search."""
+
+    meter_asset: MeterAsset | None = None
+    batches: tuple[BatchManifest, ...] = ()
+    extraction_job: ExtractionJob | None = None
+    deliveries: tuple[DeliveryLedgerEntry, ...] = ()
+    outages: tuple[OutageRecord, ...] = ()
+    service_order: ServiceOrder | None = None
+    work_order: WorkOrder | None = None
+    traces: tuple[TraceLineageItemDTO, ...] = ()
+
+
+@dataclass(frozen=True)
+class AuthenticatedOperator:
+    """Verified caller identity injected into protected FastAPI routes after Local PDP approval."""
+
+    subject: str
+    org_unit_id: str
+    actor_type: ActorType
+    decision: AuthzDecision
+    email: str | None = None
+    mfa_verified: bool = False
+    client_ip: str | None = None
+
+    def audit_context_metadata(self) -> dict[str, str]:
+        """Build structured operator context fields recorded on every NERC CIP audit_log row."""
+        ctx: dict[str, str] = {
+            "org_unit_id": self.org_unit_id,
+            "actor_type": self.actor_type.value,
+            "mfa_verified": "true" if self.mfa_verified else "false",
+        }
+        if self.email:
+            ctx["email"] = self.email
+        if self.client_ip:
+            ctx["client_ip"] = self.client_ip
+        return ctx
+
+
+class AuthzRuntimePort(Protocol):
+    """Fail-closed authentication + 4-Layer Local PDP authorization runtime port."""
+
+    async def authorize_request(
+        self,
+        *,
+        bearer_token: str | None,
+        required_capability: UtilityCapability,
+        resource_type: str,
+        resource_id: str | None = None,
+        org_unit_id: str | None = None,
+        client_ip: str | None = None,
+    ) -> Result[AuthenticatedOperator, DomainError]: ...
+
+
+@dataclass(frozen=True)
+class LiveExtractionProgressDto:
+    """Real-time Temporal @workflow.query snapshot of an active multi-HES extraction."""
+
+    correlation_id: str
+    total_slices: int
+    dispatched_slices: int
+    completed_slices: int
+    failed_slices: int
+    timed_out_slices: int
+
+
+class TemporalOpsPort(Protocol):
+    """Outbound port querying live Temporal extraction workflows & triggering audited replays."""
+
+    async def query_extraction_progress(
+        self, workflow_id: str
+    ) -> Result[LiveExtractionProgressDto | None, DomainError]: ...
+
+    async def trigger_slice_replay(
+        self,
+        *,
+        job_id: str,
+        slice_id: str,
+        correlation_id: str,
+        actor_subject: str,
+        reason: str,
+    ) -> Result[str, DomainError]: ...
+
+    async def trigger_quarantine_reprocess(
+        self,
+        *,
+        batch_id: str,
+        quarantine_uri: str,
+        actor_subject: str,
+        reason: str,
+    ) -> Result[str, DomainError]: ...
+
+
+@dataclass(frozen=True)
+class QuarantineRowDto:
+    """Single quarantined interval row enriched with canonical plain-English remediation hint."""
+
+    meter_serial: str
+    reason_code: str
+    remediation_hint: str
+    interval_start_utc: str | None = None
+    obis_code: str | None = None
+    raw_value: str | None = None
+    detail: str | None = None
+    raw_byte_offset: int | None = None
+    raw_byte_length: int | None = None
+
+
+@dataclass(frozen=True)
+class QuarantinePageResultDto:
+    """Paginated Quarantine Workbench response."""
+
+    batch_id: str
+    total_count: int
+    rows: tuple[QuarantineRowDto, ...]
+
+
+class QuarantineQueryPort(Protocol):
+    """Read-only port reading Quarantine Parquet rows with bounded pagination."""
+
+    async def query_quarantine_rows(
+        self,
+        *,
+        batch_id: str,
+        quarantine_uri: str,
+        reason_code: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Result[QuarantinePageResultDto, DomainError]: ...
+
+
+@dataclass(frozen=True)
+class PipelineStageStatusDto:
+    """Live per-stage operational metrics merged onto PipelineGraphSpec nodes."""
+
+    stage_id: str
+    processed_24h: int = 0
+    failed_24h: int = 0
+    lag_count: int = 0
+
+
+@dataclass(frozen=True)
+class PipelineWithLiveMetricsDto:
+    """Declarative Git-engineered PipelineGraphSpec combined with live stage counters."""
+
+    spec: PipelineGraphSpec
+    stage_metrics: tuple[PipelineStageStatusDto, ...] = ()
+
+
+class PipelineCatalogPort(Protocol):
+    """Read-only port returning Git-configured PipelineGraphSpec definitions and live counts."""
+
+    async def list_pipelines(self) -> tuple[PipelineWithLiveMetricsDto, ...]: ...
+
+
+@dataclass(frozen=True)
+class ConnectionEndpointSpec:
+    """Declarative utility endpoint descriptor inspected for reachability and mTLS expiry."""
+
+    connection_id: str
+    name: str
+    vendor: str
+    protocol: str
+    endpoint_url: str
+    cert_path: str | None = None
+
+
+@dataclass(frozen=True)
+class ConnectionHealthDto:
+    """Live endpoint reachability, circuit-breaker state, and X.509 certificate countdown."""
+
+    connection_id: str
+    name: str
+    vendor: str
+    protocol: str
+    endpoint_url: str
+    reachable: bool
+    circuit_state: CircuitBreakerState
+    cert_status: CertExpiryStatus
+    cert_expires_at_utc: datetime | None = None
+    cert_days_remaining: int | None = None
+    cert_subject: str | None = None
+    detail: str | None = None
+
+
+class ConnectionHealthPort(Protocol):
+    """Read-only port inspecting HES/MDM/SAP/OMS endpoint reachability and mTLS cert expiry."""
+
+    async def list_connection_health(self) -> tuple[ConnectionHealthDto, ...]: ...
+
+
+class OpsStorePort(Protocol):
+    """Operational PostgreSQL persistence & read-model port backing the Operations Cockpit API."""
+
+    async def ping(self) -> bool: ...
+
+    async def get_24h_health_metrics(self, *, since_utc: datetime) -> OpsHealthMetricsSnapshot: ...
+
+    async def list_batches(
+        self,
+        *,
+        status: BatchStatus | str | None = None,
+        hes_vendor: str | None = None,
+        correlation_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[BatchManifest]: ...
+
+    async def get_batch_by_id(self, batch_id: str) -> BatchManifest | None: ...
+
+    async def list_extraction_jobs(
+        self,
+        *,
+        status: ExtractionJobStatus | str | None = None,
+        requested_by_system: str | None = None,
+        hes_vendor: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ExtractionJob]: ...
+
+    async def get_extraction_job_by_id(self, job_id: str) -> ExtractionJob | None: ...
+
+    async def get_extraction_job_with_slices(
+        self, job_id: str
+    ) -> tuple[ExtractionJob, tuple[ExtractionSlice, ...]] | None: ...
+
+    async def get_extraction_slice_by_id(self, slice_id: str) -> ExtractionSlice | None: ...
+
+    async def list_deliveries(
+        self,
+        *,
+        target_system: str | None = None,
+        status: DeliveryStatus | str | None = None,
+        correlation_id: str | None = None,
+        external_ack_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeliveryLedgerEntry]: ...
+
+    async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None: ...
+
+    async def list_outages(
+        self,
+        *,
+        status: OutageStatus | str | None = None,
+        feeder_id: str | None = None,
+        transformer_id: str | None = None,
+        meter_serial: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> OpsPage[OutageRecord]: ...
+
+    async def search_lineage_snapshot(self, query: str) -> LineageDbSnapshot: ...
+
+    async def append_audit_log(
+        self, entry: OperatorAuditEntry
+    ) -> Result[OperatorAuditEntry, DomainError]: ...
+
+    async def list_audit_log(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> OpsPage[OperatorAuditEntry]: ...
+
+
+@dataclass(frozen=True)
+class ApiRuntime:
+    """Explicit DI container attached to FastAPI app.state (zero global mutable singletons)."""
+
+    authz_runtime: AuthzRuntimePort | None
+    ops_store: OpsStorePort | None = None
+    object_storage: ObjectStoragePort | None = None
+    replay_coordinator: ReplayCoordinatorPort | None = None
+    temporal_ops: TemporalOpsPort | None = None
+    quarantine_query: QuarantineQueryPort | None = None
+    pipeline_catalog: PipelineCatalogPort | None = None
+    connection_health: ConnectionHealthPort | None = None
+    trusted_proxy_cidrs: tuple[str, ...] = ()
+    cell_org_unit_id: str | None = None
+    extra_metadata: JsonDict = field(default_factory=dict)

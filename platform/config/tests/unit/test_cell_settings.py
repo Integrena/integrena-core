@@ -49,6 +49,10 @@ def test_cell_settings_loads_explicit_prod_configuration() -> None:
             "INTEGRENA_CLICKHOUSE_URL": "http://clickhouse.internal:8123",
             "INTEGRENA_OIDC_ISSUER_URL": "https://login.microsoftonline.com/tenant/v2.0",
             "INTEGRENA_OIDC_JWKS_URI": "https://login.microsoftonline.com/tenant/discovery/v2.0/keys",
+            "INTEGRENA_OIDC_AUDIENCE": "integrena-api,integrena-ops",
+            "INTEGRENA_TRUSTED_PROXY_CIDRS": "10.0.0.0/8,172.16.0.0/12",
+            "INTEGRENA_CELL_ORG_UNIT_ID": "opco_acme",
+            "INTEGRENA_AUTHZ_MANIFEST_PATH": "/var/run/integrena/authz.json",
             "INTEGRENA_SECRETS_DIR": "/var/run/integrena/secrets",
         }
     )
@@ -56,4 +60,8 @@ def test_cell_settings_loads_explicit_prod_configuration() -> None:
     assert settings.utility_id == "acme-power"
     assert settings.clickhouse_enabled is True
     assert settings.clickhouse_url == "http://clickhouse.internal:8123"
+    assert settings.oidc_allowed_audiences == ("integrena-api", "integrena-ops")
+    assert settings.trusted_proxy_cidrs == ("10.0.0.0/8", "172.16.0.0/12")
+    assert settings.cell_org_unit_id == "opco_acme"
+    assert str(settings.authz_manifest_path) == "/var/run/integrena/authz.json"
     assert str(settings.secrets_dir) == "/var/run/integrena/secrets"

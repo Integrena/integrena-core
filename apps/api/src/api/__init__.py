@@ -1,5 +1,48 @@
-"""Pure HTTP FastAPI Energy Operations Cockpit API."""
+"""Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)."""
 
-from api.main import create_app
+from api.main import create_app, create_production_app
+from api.ports import (
+    ApiRuntime,
+    AuthenticatedOperator,
+    AuthzRuntimePort,
+    CertExpiryStatus,
+    CircuitBreakerState,
+    ConnectionEndpointSpec,
+    ConnectionHealthDto,
+    ConnectionHealthPort,
+    LineageDbSnapshot,
+    LiveExtractionProgressDto,
+    OpsPage,
+    OpsStorePort,
+    PipelineCatalogPort,
+    PipelineStageStatusDto,
+    PipelineWithLiveMetricsDto,
+    QuarantinePageResultDto,
+    QuarantineQueryPort,
+    QuarantineRowDto,
+    TemporalOpsPort,
+)
 
-__all__ = ["create_app"]
+__all__ = [
+    "ApiRuntime",
+    "AuthenticatedOperator",
+    "AuthzRuntimePort",
+    "CertExpiryStatus",
+    "CircuitBreakerState",
+    "ConnectionEndpointSpec",
+    "ConnectionHealthDto",
+    "ConnectionHealthPort",
+    "LineageDbSnapshot",
+    "LiveExtractionProgressDto",
+    "OpsPage",
+    "OpsStorePort",
+    "PipelineCatalogPort",
+    "PipelineStageStatusDto",
+    "PipelineWithLiveMetricsDto",
+    "QuarantinePageResultDto",
+    "QuarantineQueryPort",
+    "QuarantineRowDto",
+    "TemporalOpsPort",
+    "create_app",
+    "create_production_app",
+]

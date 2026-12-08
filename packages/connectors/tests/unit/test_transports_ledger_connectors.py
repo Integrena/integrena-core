@@ -94,10 +94,10 @@ from connectors.transports import (
     validate_endpoint_url_format,
     validate_reserved_headers,
 )
-from connectors.transports.http_rest import (
-    _map_httpcore_exceptions,
-    _SocketOption,
-    _SsrfPinnedConnectionError,
+from connectors.transports.http_ssrf import (
+    SocketOption,
+    SsrfPinnedConnectionError,
+    map_httpcore_exceptions,
 )
 from security import REDACTED_VALUE, IpAddress, SsrfPolicy
 
@@ -359,7 +359,7 @@ class _DualStackBackend(httpcore.AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,  # noqa: ASYNC109  # Required by httpcore.AsyncNetworkBackend LSP signature
         local_address: str | None = None,
-        socket_options: Iterable[_SocketOption] | None = None,
+        socket_options: Iterable[SocketOption] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         _ = (port, timeout, local_address, socket_options)
         self.attempted_hosts.append(host)
@@ -371,7 +371,7 @@ class _DualStackBackend(httpcore.AsyncNetworkBackend):
         self,
         path: str,
         timeout: float | None = None,  # noqa: ASYNC109  # Required by httpcore.AsyncNetworkBackend LSP signature
-        socket_options: Iterable[_SocketOption] | None = None,
+        socket_options: Iterable[SocketOption] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         _ = (path, timeout, socket_options)
         raise httpcore.ConnectError("unix disabled")
@@ -418,11 +418,11 @@ def test_is_retryable_transport_error_includes_oauth2_fetch_failure() -> None:
 
 @pytest.mark.unit
 def test_map_httpcore_exceptions_translates_timeouts_unwraps_ssl_errors() -> None:
-    with pytest.raises(httpx.ConnectTimeout), _map_httpcore_exceptions():
+    with pytest.raises(httpx.ConnectTimeout), map_httpcore_exceptions():
         raise httpcore.ConnectTimeout("timed out")
 
     ssl_cause = ssl.SSLCertVerificationError("cert expired")
-    with pytest.raises(ssl.SSLError) as exc_info, _map_httpcore_exceptions():
+    with pytest.raises(ssl.SSLError) as exc_info, map_httpcore_exceptions():
         raise httpcore.ConnectError("tls failed") from ssl_cause
     assert exc_info.value is ssl_cause
 
@@ -454,9 +454,9 @@ async def test_ssrf_pinned_backend_blocks_imds_unix_sockets() -> None:
         ssrf_policy=SsrfPolicy(),
         resolver=_StaticResolver(),
     )
-    with pytest.raises(_SsrfPinnedConnectionError, match="restricted IP"):
+    with pytest.raises(SsrfPinnedConnectionError, match="restricted IP"):
         await backend.connect_tcp("imds.evil.example", 443)
-    with pytest.raises(_SsrfPinnedConnectionError, match="Unix domain socket"):
+    with pytest.raises(SsrfPinnedConnectionError, match="Unix domain socket"):
         await backend.connect_unix_socket("/var/run/docker.sock")
 
 
@@ -493,11 +493,66 @@ async def test_circuit_breaker_isolates_closed_cancellations_open_timer() -> Non
 
     # Releasing the HALF_OPEN probe permit frees it cleanly
     if probe_permit.is_half_open_probe:
-        await cb.release_probe()
+        await cb.release_probe(probe_permit)
     next_probe = await cb.acquire_permit()
     assert next_probe.allowed is True
-    await cb.record_success()
+    await cb.record_success(next_probe)
     assert _state(cb) is CircuitState.CLOSED
+
+
+@pytest.mark.unit
+async def test_circuit_breaker_ignores_stale_permit_success_when_open() -> None:
+    now = [100.0]
+    cb = EndpointCircuitBreaker(
+        CircuitBreakerConfig(failure_threshold=1, recovery_timeout_seconds=10.0),
+        clock=lambda: now[0],
+    )
+    stale_closed_permit = await cb.acquire_permit()
+    failing_permit = await cb.acquire_permit()
+    await cb.record_failure(failing_permit)
+    assert cb.state is CircuitState.OPEN
+
+    # Stale pre-OPEN permit completing late MUST NOT close the OPEN circuit!
+    await cb.record_success(stale_closed_permit)
+    assert cb.state is CircuitState.OPEN
+
+
+@pytest.mark.unit
+async def test_resilient_http_client_oauth2_tls_failure_maps_to_non_retryable_tls_error() -> None:
+    def _tls_fail(req: httpx.Request) -> httpx.Response:
+        cause = ssl.SSLCertVerificationError("idp cert expired")
+        raise httpx.ConnectError("TLS handshake failed", request=req) from cause
+
+    async with ResilientHttpClient(
+        resolver=_StaticResolver(),
+        oauth2_config=OAuth2ClientCredentialsConfig(
+            token_url="https://auth.utility.example/oauth/token",
+            client_id="integrena",
+            client_secret="super-secret",
+        ),
+        transport=httpx.MockTransport(_tls_fail),
+    ) as client:
+        res = await client.request("GET", "https://hes.utility.example/api")
+    err = res.unwrap_err()
+    assert err.code == "HTTP_TLS_ERROR"
+    assert err.retryable is False
+
+
+@pytest.mark.unit
+async def test_resilient_http_client_oauth2_503_marks_error_retryable() -> None:
+    async with ResilientHttpClient(
+        resolver=_StaticResolver(),
+        oauth2_config=OAuth2ClientCredentialsConfig(
+            token_url="https://auth.utility.example/oauth/token",
+            client_id="integrena",
+            client_secret="super-secret",
+        ),
+        transport=httpx.MockTransport(lambda req: httpx.Response(503, text="idp overloaded")),
+    ) as client:
+        res = await client.request("GET", "https://hes.utility.example/api")
+    err = res.unwrap_err()
+    assert err.code == "OAUTH2_TOKEN_REJECTED"
+    assert err.retryable is True
 
 
 @pytest.mark.unit
@@ -529,13 +584,13 @@ async def test_circuit_breaker_releases_half_open_probe_on_task_cancel() -> None
         task = asyncio.create_task(client.request("GET", "https://hes.utility.example/ping"))
         await started.wait()
         assert _state(cb) is CircuitState.HALF_OPEN
-        assert await cb.allow_request() is False
+        assert (await cb.acquire_permit()).allowed is False
 
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
-        assert await cb.allow_request() is True
+        assert (await cb.acquire_permit()).allowed is True
         await cb.record_success()
         assert _state(cb) is CircuitState.CLOSED
 

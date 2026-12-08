@@ -61,6 +61,7 @@ class ReplayExecutionResultDTO:
     target_stage: ReplayStage
     status: ReplayStatus
     initiated_at_utc: datetime
+    was_idempotency_hit: bool = False
 
 
 @dataclass(kw_only=True)
