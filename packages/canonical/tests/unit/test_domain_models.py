@@ -13,7 +13,6 @@ from integrena_canonical import (
     BatchManifest,
     BatchStatus,
     CanonicalMeterReading,
-    CrosswalkLink,
     DeliveryMode,
     DomainEvent,
     ExtractionJob,
@@ -21,6 +20,8 @@ from integrena_canonical import (
     ExtractionSlice,
     ExtractionSliceStatus,
     FeederOutageGroup,
+    GemEntityType,
+    GlobalEntityMapEntry,
     HesVendor,
     IdPrefix,
     MdmExtractCommand,
@@ -37,6 +38,7 @@ from integrena_canonical import (
     QualityFlag,
     ReadingKind,
     ServiceOrder,
+    ServiceOrderType,
     WorkOrder,
     resolve_unset,
 )
@@ -330,14 +332,25 @@ def test_workflow_domain_models_construct_cleanly() -> None:
     group = FeederOutageGroup(feeder_id="FDR-1", outage_ids=(record.id,))
     assert group.affected_count == 1
 
-    link = CrosswalkLink(
-        entity_type="service_point",
-        internal_id="SP-1",
+    link = GlobalEntityMapEntry.create(
+        entity_type=GemEntityType.SERVICE_POINT,
+        canonical_id="SP-1",
         external_system="sap_isu",
         external_id="SAP-9001",
-    )
-    wo = WorkOrder(work_order_id="WO-1", service_point_id="SP-1", status="OPEN", payload={})
-    so = ServiceOrder(service_order_id="SO-1", service_point_id="SP-1", order_type="MOVE_IN")
+        now_utc=_utc(2026, 10, 2),
+    ).unwrap()
+    wo = WorkOrder.create(
+        external_work_order_id="WO-1",
+        service_point_id="SP-1",
+        work_type="METER_CHECK",
+        created_at_utc=_utc(2026, 10, 2),
+    ).unwrap()
+    so = ServiceOrder.create(
+        external_order_id="SO-1",
+        service_point_id="SP-1",
+        order_type=ServiceOrderType.MOVE_IN,
+        requested_at_utc=_utc(2026, 10, 2),
+    ).unwrap()
     assert link.external_system == "sap_isu"
     assert wo.service_point_id == so.service_point_id
 

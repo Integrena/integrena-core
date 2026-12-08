@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from integrena_canonical import (
@@ -70,6 +70,86 @@ def meter_asset_to_record(asset: MeterAsset) -> MeterAssetRecord:
     )
 
 
+def build_current_meter_stmt(meter_serial: str) -> Select[MeterAssetRecord]:
+    return select(MeterAssetRecord).where(
+        MeterAssetRecord.meter_serial == meter_serial,
+        MeterAssetRecord.is_current.is_(True),
+    )
+
+
+def build_lock_current_meter_stmt(meter_serial: str) -> Select[MeterAssetRecord]:
+    return (
+        select(MeterAssetRecord)
+        .where(
+            MeterAssetRecord.meter_serial == meter_serial,
+            MeterAssetRecord.is_current.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def build_effective_at_meter_stmt(meter_serial: str, at_utc: datetime) -> Select[MeterAssetRecord]:
+    return (
+        select(MeterAssetRecord)
+        .where(
+            MeterAssetRecord.meter_serial == meter_serial,
+            MeterAssetRecord.effective_from_utc <= at_utc,
+            or_(
+                MeterAssetRecord.effective_to_utc.is_(None),
+                MeterAssetRecord.effective_to_utc > at_utc,
+            ),
+        )
+        .order_by(MeterAssetRecord.effective_from_utc.desc())
+        .limit(1)
+    )
+
+
+def build_list_current_meters_stmt(
+    hes_vendor: str,
+    hes_endpoint_key: str | None = None,
+    *,
+    limit: int = 5000,
+    after_id: str | None = None,
+) -> Select[MeterAssetRecord]:
+    if limit <= 0 or limit > 10_000:
+        raise ValueError("limit must be between 1 and 10000 for bounded keyset pagination.")
+    conditions = [
+        MeterAssetRecord.hes_vendor == hes_vendor,
+        MeterAssetRecord.is_current.is_(True),
+    ]
+    if hes_endpoint_key is not None:
+        conditions.append(MeterAssetRecord.hes_endpoint_key == hes_endpoint_key)
+    if after_id is not None:
+        conditions.append(MeterAssetRecord.id > after_id)
+    return (
+        select(MeterAssetRecord)
+        .where(and_(*conditions))
+        .order_by(MeterAssetRecord.id.asc())
+        .limit(limit)
+    )
+
+
+def validate_scd2_transition(
+    existing: MeterAssetRecord, incoming: MeterAsset
+) -> DomainError | None:
+    if incoming.effective_from_utc <= existing.effective_from_utc:
+        return DomainError(
+            code="INVALID_SCD2_TRANSITION",
+            message=(
+                f"New effective_from_utc ({incoming.effective_from_utc.isoformat()}) "
+                f"must be after existing active version ({existing.effective_from_utc.isoformat()})."
+            ),
+            remediation_hint="Ensure meter swap events carry strictly increasing UTC effective timestamps.",
+        )
+    return None
+
+
+def close_scd2_record(existing: MeterAssetRecord, incoming: MeterAsset) -> None:
+    existing.effective_to_utc = incoming.effective_from_utc
+    existing.is_current = False
+
+
 class SqlAlchemyMeterAssetRepository(MeterAssetRepositoryPort):
     """PostgreSQL SCD Type-2 repository for the Meter-to-HES Asset Directory."""
 
@@ -77,54 +157,26 @@ class SqlAlchemyMeterAssetRepository(MeterAssetRepositoryPort):
         self._session = session
 
     async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None:
-        stmt = select(MeterAssetRecord).where(
-            MeterAssetRecord.meter_serial == meter_serial,
-            MeterAssetRecord.is_current.is_(True),
-        )
-        record = (await self._session.execute(stmt)).scalar_one_or_none()
+        record = (
+            await self._session.execute(build_current_meter_stmt(meter_serial))
+        ).scalar_one_or_none()
         return None if record is None else meter_asset_to_domain(record)
 
     async def get_effective_at(self, meter_serial: str, at_utc: datetime) -> MeterAsset | None:
-        stmt = (
-            select(MeterAssetRecord)
-            .where(
-                MeterAssetRecord.meter_serial == meter_serial,
-                MeterAssetRecord.effective_from_utc <= at_utc,
-                or_(
-                    MeterAssetRecord.effective_to_utc.is_(None),
-                    MeterAssetRecord.effective_to_utc > at_utc,
-                ),
-            )
-            .order_by(MeterAssetRecord.effective_from_utc.desc())
-            .limit(1)
-        )
-        record = (await self._session.execute(stmt)).scalar_one_or_none()
+        record = (
+            await self._session.execute(build_effective_at_meter_stmt(meter_serial, at_utc))
+        ).scalar_one_or_none()
         return None if record is None else meter_asset_to_domain(record)
 
     async def upsert_scd2(self, asset: MeterAsset) -> Result[MeterAsset, DomainError]:
-        current_stmt = (
-            select(MeterAssetRecord)
-            .where(
-                MeterAssetRecord.meter_serial == asset.meter_serial,
-                MeterAssetRecord.is_current.is_(True),
-            )
-            .with_for_update()
-        )
-        existing = (await self._session.execute(current_stmt)).scalar_one_or_none()
+        existing = (
+            await self._session.execute(build_lock_current_meter_stmt(asset.meter_serial))
+        ).scalar_one_or_none()
         if existing is not None:
-            if asset.effective_from_utc <= existing.effective_from_utc:
-                return Result.fail(
-                    DomainError(
-                        code="INVALID_SCD2_TRANSITION",
-                        message=(
-                            f"New effective_from_utc ({asset.effective_from_utc.isoformat()}) "
-                            f"must be after existing active version ({existing.effective_from_utc.isoformat()})."
-                        ),
-                        remediation_hint="Ensure meter swap events carry strictly increasing UTC effective timestamps.",
-                    )
-                )
-            existing.effective_to_utc = asset.effective_from_utc
-            existing.is_current = False
+            err = validate_scd2_transition(existing, asset)
+            if err is not None:
+                return Result.fail(err)
+            close_scd2_record(existing, asset)
             await self._session.flush()
 
         new_record = meter_asset_to_record(asset)
@@ -150,21 +202,11 @@ class SqlAlchemyMeterAssetRepository(MeterAssetRepositoryPort):
         limit: int = 5000,
         after_id: str | None = None,
     ) -> Sequence[MeterAsset]:
-        if limit <= 0 or limit > 10_000:
-            raise ValueError("limit must be between 1 and 10000 for bounded keyset pagination.")
-        conditions = [
-            MeterAssetRecord.hes_vendor == hes_vendor,
-            MeterAssetRecord.is_current.is_(True),
-        ]
-        if hes_endpoint_key is not None:
-            conditions.append(MeterAssetRecord.hes_endpoint_key == hes_endpoint_key)
-        if after_id is not None:
-            conditions.append(MeterAssetRecord.id > after_id)
-        stmt = (
-            select(MeterAssetRecord)
-            .where(and_(*conditions))
-            .order_by(MeterAssetRecord.id.asc())
-            .limit(limit)
+        stmt = build_list_current_meters_stmt(
+            hes_vendor,
+            hes_endpoint_key,
+            limit=limit,
+            after_id=after_id,
         )
         records = (await self._session.execute(stmt)).scalars().all()
         return tuple(meter_asset_to_domain(rec) for rec in records)

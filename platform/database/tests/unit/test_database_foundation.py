@@ -29,6 +29,8 @@ from integrena_database import (
     rewrite_dsn_to_test_db,
     validate_sql_identifier,
 )
+from integrena_database.bulk_ingestor import build_staging_copy_ddl, build_staging_table_name
+from integrena_database.interceptors import extract_postgres_error_metadata
 
 
 class _FakeDriverError(Exception):
@@ -38,22 +40,50 @@ class _FakeDriverError(Exception):
         self.constraint_name = constraint_name
 
 
+class _FakePgCodeError(Exception):
+    def __init__(self, pgcode: str, constraint_name: str | None = None) -> None:
+        super().__init__(pgcode)
+        self.pgcode = pgcode
+        self.constraint_name = constraint_name
+
+
 @pytest.mark.unit
 def test_dsn_utilities_normalize_postgres_urls() -> None:
     raw = "postgresql://integrena:secret@localhost:5432/integrena"
     assert is_postgres_dsn(raw) is True
     assert is_postgres_dsn("") is False
+    assert is_postgres_dsn("://bad-url") is False
     assert is_postgres_dsn("mysql://localhost/db") is False
-    assert (
-        normalize_to_asyncpg(raw)
-        == "postgresql+asyncpg://integrena:secret@localhost:5432/integrena"
-    )
-    assert normalize_to_standard_postgres(normalize_to_asyncpg(raw)) == raw
+    asyncpg_dsn = normalize_to_asyncpg(raw)
+    assert asyncpg_dsn == "postgresql+asyncpg://integrena:secret@localhost:5432/integrena"
+    assert normalize_to_asyncpg("") == ""
+    assert normalize_to_asyncpg(asyncpg_dsn) == asyncpg_dsn
+    assert normalize_to_standard_postgres(asyncpg_dsn) == raw
+    assert normalize_to_standard_postgres(raw) == raw
+    assert normalize_to_standard_postgres("") == ""
+    assert normalize_to_standard_postgres("mysql://localhost/db") == "mysql://localhost/db"
     assert extract_database_name(raw) == "integrena"
+    assert extract_database_name("") == ""
+    assert rewrite_dsn_to_test_db("") == ""
     assert rewrite_dsn_to_test_db(raw).endswith("/integrena_test")
     assert rewrite_dsn_to_test_db(rewrite_dsn_to_test_db(raw)).endswith("/integrena_test")
+    assert build_maintenance_dsn("") == ""
     assert build_maintenance_dsn(raw).endswith("/postgres")
     assert pgbouncer_transaction_connect_args()["statement_cache_size"] == 0
+
+
+@pytest.mark.unit
+def test_extract_postgres_error_metadata_handles_pgcode_nested_cause() -> None:
+    inner = _FakePgCodeError(PostgresErrorCodes.UNIQUE_VIOLATION.value, "uq_nested")
+    wrapper = RuntimeError("wrapped")
+    wrapper.__cause__ = inner
+    assert extract_postgres_error_metadata(wrapper) == ("23505", "uq_nested")
+    assert extract_postgres_error_metadata(RuntimeError("plain")) == (None, None)
+    direct = _FakePgCodeError(PostgresErrorCodes.FOREIGN_KEY_VIOLATION.value, "fk_direct")
+    assert extract_postgres_error_metadata(direct) == ("23503", "fk_direct")
+    wrapper_with_code = _FakeDriverError("23505", None)
+    wrapper_with_code.__cause__ = _FakePgCodeError("23505", "uq_from_cause")
+    assert extract_postgres_error_metadata(wrapper_with_code) == ("23505", "uq_from_cause")
 
 
 @pytest.mark.unit
@@ -70,7 +100,14 @@ async def test_database_provider_creates_postgres_engine() -> None:
         statement_cache_size=0,
         server_settings={"search_path": "public"},
     )
+    async with provider.session() as sess:
+        assert isinstance(sess, AsyncSession)
     await provider.close()
+
+    default_provider = DatabaseProvider.from_url(
+        "postgresql://integrena:local@localhost:5432/integrena",
+    )
+    await default_provider.close()
 
 
 @pytest.mark.unit
@@ -194,6 +231,19 @@ async def test_bulk_ingestor_validates_batch_inputs() -> None:
     assert await ingestor.ingest_batch(table_name="outages", columns=["id"], records=[]) == 0
     with pytest.raises(ValueError, match="columns must be non-empty"):
         await ingestor.ingest_batch(table_name="outages", columns=[], records=[("ig_out_1",)])
+
+    staging = build_staging_table_name("outages")
+    assert staging.startswith("_stage_outages_")
+    assert len(staging) <= 63
+    create_sql, insert_sql, drop_sql = build_staging_copy_ddl(
+        safe_schema="public",
+        safe_table="outages",
+        staging_table=staging,
+        safe_columns=("id", "meter_serial"),
+    )
+    assert f'CREATE TEMP TABLE "{staging}"' in create_sql
+    assert 'INSERT INTO "public"."outages"' in insert_sql
+    assert f'DROP TABLE IF EXISTS "{staging}"' == drop_sql
 
 
 @pytest.mark.unit

@@ -26,6 +26,7 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("integrena-config", "platform/config/src/", 80.0),
     PackageCoverageTarget("integrena-observability", "platform/observability/src/", 80.0),
     PackageCoverageTarget("integrena-secrets", "platform/secrets/src/", 80.0),
+    PackageCoverageTarget("integrena-security", "platform/security/src/", 80.0),
     PackageCoverageTarget("integrena-database", "platform/database/src/", 80.0),
     PackageCoverageTarget("integrena-strace", "platform/strace/src/", 80.0),
     PackageCoverageTarget("integrena-replay", "platform/replay/src/", 80.0),

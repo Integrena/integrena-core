@@ -181,10 +181,16 @@ def upgrade() -> None:
         sa.Column("source_ref_id", sa.String(length=128), nullable=False),
         sa.Column("correlation_id", sa.String(length=128), nullable=True),
         sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="1"),
+        sa.Column("lease_expires_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("http_status_code", sa.Integer(), nullable=True),
         sa.Column("external_ack_id", sa.String(length=256), nullable=True),
         sa.Column("payload_sha256", sa.String(length=64), nullable=False),
+        sa.Column("request_payload_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("response_payload_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("outbound_payload_uri", sa.String(length=1024), nullable=True),
+        sa.Column("error_code", sa.String(length=64), nullable=True),
+        sa.Column("error_detail", sa.Text(), nullable=True),
         sa.Column("record_count", sa.BigInteger(), nullable=False, server_default="0"),
         sa.Column(
             "created_at_utc",
@@ -192,13 +198,58 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
         sa.Column("delivered_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "status IN ('IN_FLIGHT', 'DELIVERED', 'RETRYING', 'FAILED')",
+            name="ck_delivery_ledger_status",
+        ),
+        sa.CheckConstraint(
+            "transport IN ('KAFKA', 'OBJECT_CLAIM_CHECK', 'SOAP', 'REST', 'SFTP')",
+            name="ck_delivery_ledger_transport",
+        ),
+        sa.CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
+        sa.CheckConstraint("attempt_count >= 1", name="ck_delivery_ledger_attempt_count"),
+        sa.CheckConstraint(
+            "http_status_code IS NULL OR (http_status_code >= 100 AND http_status_code <= 599)",
+            name="ck_delivery_ledger_http_status",
+        ),
+        sa.CheckConstraint(
+            "request_payload_json IS NOT NULL OR outbound_payload_uri IS NOT NULL",
+            name="ck_delivery_ledger_payload_ref",
+        ),
+        sa.CheckConstraint(
+            "(status = 'IN_FLIGHT' AND lease_expires_at_utc IS NOT NULL) "
+            "OR (status <> 'IN_FLIGHT' AND lease_expires_at_utc IS NULL)",
+            name="ck_delivery_ledger_lease",
+        ),
+        sa.CheckConstraint(
+            "(status = 'DELIVERED' AND delivered_at_utc IS NOT NULL) "
+            "OR (status <> 'DELIVERED' AND delivered_at_utc IS NULL)",
+            name="ck_delivery_ledger_completion",
+        ),
     )
     op.create_index("ix_delivery_ledger_target_system", "delivery_ledger", ["target_system"])
-    op.create_index("ix_delivery_ledger_source_ref_id", "delivery_ledger", ["source_ref_id"])
+    op.create_index(
+        "ix_delivery_ledger_source_ref",
+        "delivery_ledger",
+        ["source_ref_type", "source_ref_id", "created_at_utc"],
+    )
     op.create_index("ix_delivery_ledger_correlation_id", "delivery_ledger", ["correlation_id"])
     op.create_index("ix_delivery_ledger_status", "delivery_ledger", ["status"])
     op.create_index("ix_delivery_ledger_external_ack_id", "delivery_ledger", ["external_ack_id"])
+    op.create_index("ix_delivery_ledger_created_at_utc", "delivery_ledger", ["created_at_utc"])
+    op.create_index(
+        "ix_delivery_ledger_inflight_lease",
+        "delivery_ledger",
+        ["lease_expires_at_utc"],
+        postgresql_where=sa.text("status = 'IN_FLIGHT'"),
+    )
 
     op.create_table(
         "outages",
@@ -310,8 +361,208 @@ def upgrade() -> None:
     op.create_index("ix_replay_ledger_status", "replay_ledger", ["status"])
     op.create_index("ix_replay_ledger_created_at_utc", "replay_ledger", ["created_at_utc"])
 
+    op.create_table(
+        "raw_event_audit",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("source_system", sa.String(length=64), nullable=False),
+        sa.Column("event_type", sa.String(length=128), nullable=False),
+        sa.Column("external_dedup_key", sa.String(length=256), nullable=True),
+        sa.Column("correlation_id", sa.String(length=128), nullable=True),
+        sa.Column("payload_sha256", sa.String(length=64), nullable=False),
+        sa.Column("payload_bytes", sa.BigInteger(), nullable=False, server_default="0"),
+        sa.Column("http_status_code", sa.Integer(), nullable=True),
+        sa.Column("request_payload_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("response_payload_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("bronze_uri", sa.String(length=1024), nullable=True),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("quarantine_reason_code", sa.String(length=64), nullable=True),
+        sa.Column(
+            "received_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column("processed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "status IN ('RECEIVED', 'NORMALIZED', 'QUARANTINED', 'FAILED')",
+            name="ck_raw_event_audit_status",
+        ),
+        sa.CheckConstraint("payload_bytes >= 0", name="ck_raw_event_audit_payload_bytes"),
+        sa.CheckConstraint(
+            "http_status_code IS NULL OR (http_status_code >= 100 AND http_status_code <= 599)",
+            name="ck_raw_event_audit_http_status",
+        ),
+        sa.CheckConstraint(
+            "request_payload_json IS NOT NULL OR bronze_uri IS NOT NULL",
+            name="ck_raw_event_audit_payload_ref",
+        ),
+    )
+    op.create_index("ix_raw_event_audit_source_system", "raw_event_audit", ["source_system"])
+    op.create_index("ix_raw_event_audit_event_type", "raw_event_audit", ["event_type"])
+    op.create_index("ix_raw_event_audit_correlation_id", "raw_event_audit", ["correlation_id"])
+    op.create_index("ix_raw_event_audit_payload_sha256", "raw_event_audit", ["payload_sha256"])
+    op.create_index("ix_raw_event_audit_status", "raw_event_audit", ["status"])
+    op.create_index("ix_raw_event_audit_received_at_utc", "raw_event_audit", ["received_at_utc"])
+    op.create_index(
+        "uq_raw_event_audit_dedup_key",
+        "raw_event_audit",
+        ["source_system", "event_type", "external_dedup_key"],
+        unique=True,
+        postgresql_where=sa.text("external_dedup_key IS NOT NULL"),
+    )
+
+    op.create_table(
+        "global_entity_map",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("entity_type", sa.String(length=64), nullable=False),
+        sa.Column("canonical_id", sa.String(length=128), nullable=False),
+        sa.Column("external_system", sa.String(length=64), nullable=False),
+        sa.Column("external_id", sa.String(length=256), nullable=False),
+        sa.Column("last_synced_hash", sa.String(length=64), nullable=True),
+        sa.Column("last_synced_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'PREMISE', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
+            name="ck_gem_entity_type",
+        ),
+    )
+    op.create_index(
+        "uq_gem_external_lookup",
+        "global_entity_map",
+        ["entity_type", "external_system", "external_id"],
+        unique=True,
+    )
+    op.create_index(
+        "uq_gem_canonical_lookup",
+        "global_entity_map",
+        ["entity_type", "canonical_id", "external_system"],
+        unique=True,
+    )
+    op.create_index("ix_global_entity_map_canonical_id", "global_entity_map", ["canonical_id"])
+    op.create_index(
+        "ix_global_entity_map_external_system", "global_entity_map", ["external_system"]
+    )
+
+    op.create_table(
+        "service_orders",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("external_order_id", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("service_point_id", sa.String(length=128), nullable=False),
+        sa.Column("order_type", sa.String(length=64), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("meter_serial", sa.String(length=128), nullable=True),
+        sa.Column("premise_id", sa.String(length=128), nullable=True),
+        sa.Column("correlation_id", sa.String(length=128), nullable=True),
+        sa.Column(
+            "source_event_id",
+            sa.String(length=64),
+            sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "payload_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("requested_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("scheduled_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "status IN ('RECEIVED', 'VALIDATED', 'DISPATCHED', 'COMPLETED', 'FAILED', 'CANCELLED')",
+            name="ck_service_orders_status",
+        ),
+        sa.CheckConstraint(
+            "order_type IN ('MOVE_IN', 'MOVE_OUT', 'METER_INSTALL', 'METER_SWAP', 'METER_RETIRE', 'REMOTE_CONNECT', 'REMOTE_DISCONNECT')",
+            name="ck_service_orders_type",
+        ),
+        sa.CheckConstraint(
+            "(status = 'COMPLETED' AND completed_at_utc IS NOT NULL) "
+            "OR (status <> 'COMPLETED' AND completed_at_utc IS NULL)",
+            name="ck_service_orders_completion",
+        ),
+    )
+    op.create_index("ix_service_orders_service_point_id", "service_orders", ["service_point_id"])
+    op.create_index("ix_service_orders_order_type", "service_orders", ["order_type"])
+    op.create_index("ix_service_orders_status", "service_orders", ["status"])
+    op.create_index("ix_service_orders_meter_serial", "service_orders", ["meter_serial"])
+    op.create_index("ix_service_orders_correlation_id", "service_orders", ["correlation_id"])
+    op.create_index("ix_service_orders_source_event_id", "service_orders", ["source_event_id"])
+    op.create_index("ix_service_orders_requested_at_utc", "service_orders", ["requested_at_utc"])
+
+    op.create_table(
+        "work_orders",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("external_work_order_id", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("service_point_id", sa.String(length=128), nullable=False),
+        sa.Column("work_type", sa.String(length=64), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("priority", sa.Integer(), nullable=False, server_default="3"),
+        sa.Column("meter_serial", sa.String(length=128), nullable=True),
+        sa.Column("premise_id", sa.String(length=128), nullable=True),
+        sa.Column("assigned_crew", sa.String(length=128), nullable=True),
+        sa.Column("correlation_id", sa.String(length=128), nullable=True),
+        sa.Column(
+            "source_event_id",
+            sa.String(length=64),
+            sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "payload_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("created_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "status IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'CANCELLED')",
+            name="ck_work_orders_status",
+        ),
+        sa.CheckConstraint("priority >= 1 AND priority <= 5", name="ck_work_orders_priority"),
+        sa.CheckConstraint(
+            "(status = 'COMPLETED' AND completed_at_utc IS NOT NULL) "
+            "OR (status <> 'COMPLETED' AND completed_at_utc IS NULL)",
+            name="ck_work_orders_completion",
+        ),
+    )
+    op.create_index("ix_work_orders_service_point_id", "work_orders", ["service_point_id"])
+    op.create_index("ix_work_orders_status", "work_orders", ["status"])
+    op.create_index("ix_work_orders_meter_serial", "work_orders", ["meter_serial"])
+    op.create_index("ix_work_orders_correlation_id", "work_orders", ["correlation_id"])
+    op.create_index("ix_work_orders_source_event_id", "work_orders", ["source_event_id"])
+    op.create_index("ix_work_orders_created_at_utc", "work_orders", ["created_at_utc"])
+
 
 def downgrade() -> None:
+    op.drop_table("work_orders")
+    op.drop_table("service_orders")
+    op.drop_table("global_entity_map")
+    op.drop_table("raw_event_audit")
     op.drop_table("replay_ledger")
     op.drop_table("trace_events")
     op.drop_table("audit_log")

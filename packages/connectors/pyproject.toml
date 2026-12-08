@@ -7,11 +7,13 @@ dependencies = [
     "integrena-canonical",
     "integrena-ami",
     "integrena-secrets",
+    "integrena-security",
     "obstore>=0.5.0",
     "lxml>=5.3.0",
     "pyiceberg>=0.9.0",
     "duckdb>=1.2.0",
     "httpx>=0.28.0",
+    "httpcore>=1.0.0",
     "structlog>=25.1.0",
 ]
 
@@ -19,6 +21,7 @@ dependencies = [
 integrena-canonical = { workspace = true }
 integrena-ami = { workspace = true }
 integrena-secrets = { workspace = true }
+integrena-security = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
