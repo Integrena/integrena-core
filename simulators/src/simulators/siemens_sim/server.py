@@ -1,0 +1,239 @@
+"""FastAPI ASGI simulator for Siemens EnergyIP REST extract & command endpoints."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import structlog
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse, Response
+
+from canonical import HesVendor, Result
+from simulators.common.chaos import ChaosEngine, ChaosPolicy
+from simulators.common.http_helpers import (
+    IDEMPOTENCY_KEY_HEADER,
+    IdempotencyTracker,
+    evaluate_rest_chaos_response,
+    parse_json_object,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+def _parse_optional_str(raw: object, *, field_name: str) -> Result[str, JSONResponse]:
+    if raw is None:
+        return Result.ok("")
+    if not isinstance(raw, str):
+        return Result.fail(
+            JSONResponse(
+                status_code=400,
+                content={
+                    "error": f"INVALID_{field_name.upper()}",
+                    "message": f"Field '{field_name}' must be a string.",
+                },
+            )
+        )
+    return Result.ok(raw.strip())
+
+
+def _parse_optional_str_list(
+    raw: object, *, field_name: str
+) -> Result[tuple[str, ...], JSONResponse]:
+    if raw is None:
+        return Result.ok(())
+    if not isinstance(raw, list) or any(
+        not isinstance(item, str) or not item.strip() for item in raw
+    ):
+        return Result.fail(
+            JSONResponse(
+                status_code=400,
+                content={
+                    "error": f"INVALID_{field_name.upper()}",
+                    "message": f"Field '{field_name}' must be a list of non-empty strings.",
+                },
+            )
+        )
+    return Result.ok(tuple(item.strip() for item in raw))
+
+
+@dataclass(frozen=True)
+class SiemensExtractRecord:
+    """Recorded extract slice dispatched to the Siemens EnergyIP simulator."""
+
+    request_id: str
+    idempotency_key: str
+    slice_id: str
+    meter_identifiers: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SiemensCommandRecord:
+    """Recorded device command dispatched to the Siemens EnergyIP simulator."""
+
+    request_id: str
+    idempotency_key: str
+    command_id: str
+    meter_identifier: str
+    operation: str
+
+
+@dataclass
+class SiemensSimulatorState:
+    """Inspectable per-instance Siemens EnergyIP simulator state."""
+
+    chaos: ChaosEngine = field(default_factory=ChaosEngine)
+    idempotency: IdempotencyTracker = field(default_factory=IdempotencyTracker)
+    extract_requests: list[SiemensExtractRecord] = field(default_factory=list)
+    command_requests: list[SiemensCommandRecord] = field(default_factory=list)
+
+    @property
+    def duplicate_delivery_attempts(self) -> int:
+        return self.idempotency.duplicate_attempts
+
+
+def create_siemens_simulator_app(
+    *,
+    chaos_policy: ChaosPolicy | None = None,
+) -> tuple[FastAPI, SiemensSimulatorState]:
+    """Build a standalone Siemens EnergyIP ASGI simulator matching ``SiemensEnergyIpHesConnector``."""
+    state = SiemensSimulatorState(chaos=ChaosEngine(chaos_policy))
+    app = FastAPI(title="Integrena Siemens EnergyIP Simulator")
+
+    @app.post("/energyip/v1/reads/extract")
+    async def dispatch_extract(
+        request: Request,
+        idempotency_key: str = Header(default="", alias=IDEMPOTENCY_KEY_HEADER),
+    ) -> Response:
+        fault = evaluate_rest_chaos_response(state.chaos, vendor_label="SIEMENS")
+        if fault is not None:
+            return fault
+
+        body_res = await parse_json_object(request)
+        if body_res.is_err:
+            return body_res.unwrap_err()
+        raw_body = body_res.unwrap()
+
+        slice_res = _parse_optional_str(raw_body.get("slice_id"), field_name="slice_id")
+        if slice_res.is_err:
+            return slice_res.unwrap_err()
+        meters_res = _parse_optional_str_list(
+            raw_body.get("meter_identifiers"), field_name="meter_identifiers"
+        )
+        if meters_res.is_err:
+            return meters_res.unwrap_err()
+        meters = meters_res.unwrap()
+
+        reservation = await state.idempotency.reserve(
+            idempotency_key=idempotency_key,
+            prefix="sie-ext",
+        )
+        if reservation.is_duplicate:
+            return JSONResponse(
+                status_code=202,
+                content={"requestId": reservation.ack_id, "duplicate": True},
+            )
+
+        try:
+            state.extract_requests.append(
+                SiemensExtractRecord(
+                    request_id=reservation.ack_id,
+                    idempotency_key=idempotency_key,
+                    slice_id=slice_res.unwrap(),
+                    meter_identifiers=meters,
+                )
+            )
+            await state.idempotency.commit(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+            )
+        except BaseException:
+            await state.idempotency.release_on_failure(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+            )
+            raise
+
+        logger.info(
+            "siemens_sim_extract_accepted",
+            request_id=reservation.ack_id,
+            meter_count=len(meters),
+        )
+        return JSONResponse(
+            status_code=202, content={"requestId": reservation.ack_id, "status": "ACCEPTED"}
+        )
+
+    @app.post("/energyip/v1/commands")
+    async def dispatch_command(
+        request: Request,
+        idempotency_key: str = Header(default="", alias=IDEMPOTENCY_KEY_HEADER),
+    ) -> Response:
+        fault = evaluate_rest_chaos_response(state.chaos, vendor_label="SIEMENS")
+        if fault is not None:
+            return fault
+
+        body_res = await parse_json_object(request)
+        if body_res.is_err:
+            return body_res.unwrap_err()
+        raw_body = body_res.unwrap()
+
+        cmd_id_res = _parse_optional_str(raw_body.get("command_id"), field_name="command_id")
+        if cmd_id_res.is_err:
+            return cmd_id_res.unwrap_err()
+        meter_res = _parse_optional_str(
+            raw_body.get("meter_identifier"), field_name="meter_identifier"
+        )
+        if meter_res.is_err:
+            return meter_res.unwrap_err()
+        op_res = _parse_optional_str(raw_body.get("operation"), field_name="operation")
+        if op_res.is_err:
+            return op_res.unwrap_err()
+
+        reservation = await state.idempotency.reserve(
+            idempotency_key=idempotency_key,
+            prefix="sie-cmd",
+        )
+        if reservation.is_duplicate:
+            return JSONResponse(
+                status_code=202,
+                content={"requestId": reservation.ack_id, "duplicate": True},
+            )
+
+        try:
+            state.command_requests.append(
+                SiemensCommandRecord(
+                    request_id=reservation.ack_id,
+                    idempotency_key=idempotency_key,
+                    command_id=cmd_id_res.unwrap(),
+                    meter_identifier=meter_res.unwrap(),
+                    operation=op_res.unwrap(),
+                )
+            )
+            await state.idempotency.commit(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+            )
+        except BaseException:
+            await state.idempotency.release_on_failure(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+            )
+            raise
+
+        return JSONResponse(
+            status_code=202, content={"requestId": reservation.ack_id, "status": "QUEUED"}
+        )
+
+    @app.get("/sim/stats")
+    async def stats() -> JSONResponse:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "vendor": HesVendor.SIEMENS.value,
+                "extract_requests": len(state.extract_requests),
+                "command_requests": len(state.command_requests),
+                "duplicate_delivery_attempts": state.duplicate_delivery_attempts,
+                "chaos": state.chaos.snapshot_counts(),
+            },
+        )
+
+    return app, state

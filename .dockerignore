@@ -17,7 +17,8 @@ node_modules/
 **/node_modules/
 **/dist/
 docs/
-simulators/
+simulators/*
+!simulators/pyproject.toml
 scripts/
 **/tests/
 **/__pycache__/

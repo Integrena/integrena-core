@@ -15,6 +15,7 @@ members = [
     "packages/connectors",
     "solutions/energy",
     "apps/api",
+    "simulators",
 ]
 
 [project]
@@ -85,6 +86,7 @@ known-first-party = [
     "connectors",
     "energy",
     "api",
+    "simulators",
 ]
 
 [tool.mypy]
@@ -114,6 +116,7 @@ mypy_path = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "simulators/src",
 ]
 
 [[tool.mypy.overrides]]
@@ -122,6 +125,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = ["--strict-markers"]
+filterwarnings = ["error::ResourceWarning"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
@@ -146,6 +150,7 @@ testpaths = [
     "packages/connectors/tests",
     "solutions/energy/tests",
     "apps/api/tests",
+    "simulators/tests",
 ]
 
 [tool.coverage.run]
@@ -166,6 +171,7 @@ source = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "simulators/src",
 ]
 
 [tool.coverage.report]

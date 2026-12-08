@@ -24,6 +24,7 @@ members = [
     "replay",
     "secret-store",
     "security",
+    "simulators",
     "strace",
     "temporal",
 ]
@@ -2324,6 +2325,39 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "canonical", editable = "packages/canonical" }]
+
+[[package]]
+name = "simulators"
+version = "0.1.0"
+source = { editable = "simulators" }
+dependencies = [
+    { name = "ami" },
+    { name = "canonical" },
+    { name = "connectors" },
+    { name = "energy" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "lxml" },
+    { name = "pubsub" },
+    { name = "pyarrow" },
+    { name = "structlog" },
+    { name = "temporal" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ami", editable = "packages/ami" },
+    { name = "canonical", editable = "packages/canonical" },
+    { name = "connectors", editable = "packages/connectors" },
+    { name = "energy", editable = "solutions/energy" },
+    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "lxml", specifier = ">=5.3.0" },
+    { name = "pubsub", editable = "platform/pubsub" },
+    { name = "pyarrow", specifier = ">=18.1.0" },
+    { name = "structlog", specifier = ">=24.4.0" },
+    { name = "temporal", editable = "platform/temporal" },
+]
 
 [[package]]
 name = "smmap"

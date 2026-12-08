@@ -1,9 +1,29 @@
-# Utility Simulators & Chaos Benchmark Suite
+# Utility Simulators, Replay Gate & Storm Chaos Benchmark Suite
 
-Placeholder for Phase 3–5 zero-dependency utility simulators:
-* `landis_sim/` — Landis+Gyr REST + CMEP CSV generator
-* `itron_sim/` — Itron MultiSpeak SOAP 1.2 + streaming XML generator
-* `zonos_sim/` — ZONOS DLMS/OBIS JSON profile generator
-* `siemens_sim/` — Siemens EnergyIP simulator
-* `mdm_sap_sim/` — Oracle MDM / SAP IS-U receiver + 429/503 chaos injector
-* `storm_chaos_bench/` — 10M-meter backfill + simultaneous 500K Last-Gasp storm benchmark
+Zero-external-dependency utility simulators and scale verification harness for `integrena-core`
+(strictly excluded from production runtime OCI images and enforced non-importable from production
+packages via `tach.toml`).
+
+## Packages
+
+- `simulators.common` — Deterministic `ChaosEngine` (429 `Retry-After`, 503 brownouts, vendor faults, malformed bodies), `MeterFleetSpec`, `ErrorInjectionProfile`, and `AsgiHttpClientAdapter`.
+- `simulators.landis_sim` — Landis+Gyr Gridstream REST extract/command ASGI server + streaming CMEP CSV generator (with optional Bronze drop).
+- `simulators.itron_sim` — Itron OpenWay MultiSpeak SOAP 1.1/1.2 + WS-Security ASGI server + streaming MultiSpeak XML generator.
+- `simulators.zonos_sim` — ZONOS DBRead DLMS/OBIS JSON billing profile generator (TOU tiers, dual `capturedAt`/`measuredAt`, revision superseding, power-fail status word) + ASGI server.
+- `simulators.siemens_sim` — Siemens EnergyIP REST ASGI server + streaming Wh/kWh NDJSON generator.
+- `simulators.mdm_sap_sim` — Oracle MDM (Inline + S3 Claim-Check), SAP IS-U OData v2/v4 (`POST`/`PATCH` + `OData-EntityId`), and OMS outage receiver with latency telemetry and chaos injection.
+- `simulators.storm_chaos_bench` — Concurrent Storm Outage + AMI Backfill chaos runner proving `<5s` P99 storm SLA, exact `raw == valid + quarantined + duplicate` reconciliation, bounded RAM, and SIGKILL crash recovery.
+- `simulators.replay_gate` — Temporal `Replayer` non-determinism CI gate for archived Energy workflow histories.
+
+## CLI Usage
+
+```bash
+# Fast CI certification preset (5K storm events + 9,625 AMI rows + 3-way crash recovery)
+uv run python -m simulators.storm_chaos_bench.cli --preset ci
+
+# Full hurricane stress profile (500K storm events + sharded simultaneous AMI backfill)
+uv run python -m simulators.storm_chaos_bench.cli --preset full-storm --output-json /tmp/storm_report.json
+
+# Temporal Replay Non-Determinism CI Gate (all 6 golden Energy workflow histories)
+uv run python -m simulators.replay_gate.cli --history-dir simulators/fixtures/temporal_histories --require-all-workflows
+```

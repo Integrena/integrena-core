@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 
-COPY --from=ghcr.io/astral-sh/uv:0.6.3 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.24@sha256:99ea34acedc870ba4ad11a1f540a1c04267c9f30aadc465a94406f52dfda2c36 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
@@ -28,6 +28,8 @@ COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
 COPY packages/connectors/pyproject.toml ./packages/connectors/pyproject.toml
 COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
 COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
+# Manifest-only copy for uv workspace lockfile resolution; simulators are NEVER installed into api images.
+COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
 RUN uv sync --frozen --package api --no-dev --no-install-workspace --no-cache
 
@@ -61,6 +63,8 @@ COPY --from=builder --chown=root:10001 /app/packages /app/packages
 COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
+# Enforce strict test/prod separation at image build time: simulators MUST NOT exist in api image.
+RUN python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('simulators') is None else 1)"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

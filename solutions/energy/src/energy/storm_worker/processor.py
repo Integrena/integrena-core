@@ -286,16 +286,18 @@ class StormOutageMicroBatchProcessor:
                 cluster_refs[group_key] = cluster_ref
 
         publish_work: list[tuple[str, str | None, tuple[OutageRecord, ...]]] = [
-            (group_key, cluster_refs[group_key], tuple(group_records))
+            (
+                group_key,
+                cluster_refs[group_key],
+                tuple(sorted(group_records, key=lambda r: r.external_outage_id)),
+            )
             for group_key, group_records in sorted(grouped.items())
         ]
         # Batch unmapped single-meter outages into bounded OMS chunks to preserve <1-5s storm SLA.
         unmapped_singles.sort(key=lambda r: r.external_outage_id)
-        for chunk_idx, start in enumerate(
-            range(0, len(unmapped_singles), _UNMAPPED_OMS_CHUNK_SIZE)
-        ):
+        for start in range(0, len(unmapped_singles), _UNMAPPED_OMS_CHUNK_SIZE):
             single_chunk = tuple(unmapped_singles[start : start + _UNMAPPED_OMS_CHUNK_SIZE])
-            publish_work.append((f"singles:{chunk_idx}", None, single_chunk))
+            publish_work.append(("singles", None, single_chunk))
 
         sem = asyncio.Semaphore(_OMS_PUBLISH_CONCURRENCY)
 

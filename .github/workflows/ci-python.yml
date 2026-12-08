@@ -24,6 +24,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v5
         with:
+          version: "0.11.24"
           python-version: "3.13"
       - name: Prepare environment and install frozen dependencies
         run: |
@@ -34,11 +35,11 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
       - name: Strict Type Check (mypy)
-        run: uv run mypy platform packages solutions apps scripts
+        run: uv run mypy platform packages solutions apps simulators scripts
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
       - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
-        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages solutions apps scripts
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages solutions apps simulators scripts
 
   test-pyramid:
     name: Unit + Postgres Narrow Integration & Coverage Gate (>=90% Domain / >=80% Packages)
@@ -63,6 +64,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v5
         with:
+          version: "0.11.24"
           python-version: "3.13"
       - name: Prepare environment and install frozen dependencies
         run: |
@@ -76,8 +78,10 @@ jobs:
         env:
           INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena
         run: |
-          uv run pytest --cov --cov-report=term-missing --cov-report=json:coverage.json
+          uv run pytest -W error::ResourceWarning --cov --cov-report=term-missing --cov-report=json:coverage.json
           uv run python scripts/check_coverage.py
+      - name: Temporal Replay Non-Determinism CI Gate (Golden Histories)
+        run: uv run python -m simulators.replay_gate.cli --history-dir simulators/fixtures/temporal_histories --require-all-workflows
 
   build-docker:
     name: Docker Build & Trivy Security Scan
