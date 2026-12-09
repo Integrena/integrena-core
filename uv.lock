@@ -769,8 +769,11 @@ source = { editable = "solutions/energy" }
 dependencies = [
     { name = "ami" },
     { name = "canonical" },
+    { name = "config" },
     { name = "connectors" },
+    { name = "database" },
     { name = "pubsub" },
+    { name = "security" },
     { name = "structlog" },
     { name = "temporal" },
     { name = "temporalio" },
@@ -780,8 +783,11 @@ dependencies = [
 requires-dist = [
     { name = "ami", editable = "packages/ami" },
     { name = "canonical", editable = "packages/canonical" },
+    { name = "config", editable = "platform/config" },
     { name = "connectors", editable = "packages/connectors" },
+    { name = "database", editable = "platform/database" },
     { name = "pubsub", editable = "platform/pubsub" },
+    { name = "security", editable = "platform/security" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },

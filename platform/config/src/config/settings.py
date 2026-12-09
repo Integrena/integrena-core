@@ -19,6 +19,14 @@ class CellEnvironment(StrEnum):
     PROD = "prod"
 
 
+class ObjectStoreScheme(StrEnum):
+    """Supported cloud-agnostic object storage protocols (Rust obstore native dispatch)."""
+
+    S3 = "s3"
+    AZBLOB = "azblob"
+    GCS = "gcs"
+
+
 def _require_env(
     environ: Mapping[str, str],
     key: str,
@@ -63,6 +71,8 @@ class CellSettings:
     object_store_access_key: str = ""
     object_store_secret_key: str = ""
     object_store_allow_http: bool = False
+    object_store_scheme: ObjectStoreScheme = ObjectStoreScheme.S3
+    object_store_region: str = ""
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CellSettings:
@@ -98,6 +108,18 @@ class CellSettings:
             "INTEGRENA_OBJECT_STORE_ALLOW_HTTP",
             "true" if is_local else "false",
         )
+        raw_scheme = (
+            env_map.get("INTEGRENA_OBJECT_STORE_SCHEME", ObjectStoreScheme.S3.value).strip().lower()
+            or ObjectStoreScheme.S3.value
+        )
+        try:
+            object_store_scheme = ObjectStoreScheme(raw_scheme)
+        except ValueError as exc:
+            valid_schemes = ", ".join(member.value for member in ObjectStoreScheme)
+            raise ValueError(
+                f"Unsupported INTEGRENA_OBJECT_STORE_SCHEME '{raw_scheme}'. "
+                f"Expected one of: {valid_schemes}."
+            ) from exc
         utility_id = _require_env(
             env_map,
             "INTEGRENA_UTILITY_ID",
@@ -197,4 +219,9 @@ class CellSettings:
                 "minioadmin" if is_local else "",
             ).strip(),
             object_store_allow_http=raw_allow_http.strip().lower() == "true",
+            object_store_scheme=object_store_scheme,
+            object_store_region=(
+                env_map.get("INTEGRENA_OBJECT_STORE_REGION", "").strip()
+                or env_map.get("AWS_REGION", "").strip()
+            ),
         )

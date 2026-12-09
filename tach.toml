@@ -197,15 +197,25 @@ depends_on = [
 path = "energy.storm_worker"
 depends_on = [
     "canonical",
+    "config",
+    "database",
+    "security",
     "connectors",
     "pubsub",
+    "temporal",
     "energy.contracts",
+    "energy.activities",
+    "energy.workers",
 ]
 
 [[modules]]
 path = "energy.workers"
 depends_on = [
     "canonical",
+    "config",
+    "database",
+    "security",
+    "connectors",
     "temporal",
     "energy.contracts",
     "energy.workflows",

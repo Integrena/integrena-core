@@ -1,0 +1,450 @@
+"""Concurrency-safe DatabaseProvider repository adapters for Energy bulkhead workers.
+
+Every method opens an isolated SQLAlchemy AsyncSession from ``DatabaseProvider`` so
+concurrent Temporal activities and Kafka micro-batch handlers never share a session.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from canonical import (
+    DeliveryClaimResult,
+    DeliveryLedgerEntry,
+    DeliveryLedgerRepositoryPort,
+    DeliverySourceRefType,
+    DomainError,
+    ExtractionJob,
+    ExtractionJobRepositoryPort,
+    ExtractionSlice,
+    ExtractionSliceStatus,
+    GemEntityType,
+    GlobalEntityMapEntry,
+    GlobalEntityMapRepositoryPort,
+    MeterAsset,
+    MeterAssetRepositoryPort,
+    OutageRecord,
+    OutageRepositoryPort,
+    Result,
+    ServiceOrder,
+    ServiceOrderRepositoryPort,
+    WorkOrder,
+    WorkOrderRepositoryPort,
+)
+from database import (
+    DatabaseProvider,
+    SqlAlchemyDeliveryLedgerRepository,
+    SqlAlchemyExtractionJobRepository,
+    SqlAlchemyGlobalEntityMapRepository,
+    SqlAlchemyMeterAssetRepository,
+    SqlAlchemyOutageRepository,
+    SqlAlchemyServiceOrderRepository,
+    SqlAlchemyWorkOrderRepository,
+)
+
+
+async def _run_read[T](
+    db_provider: DatabaseProvider,
+    fn: Callable[[AsyncSession], Awaitable[T]],
+) -> T:
+    async with db_provider.session() as session:
+        return await fn(session)
+
+
+async def _run_write_result[T](
+    db_provider: DatabaseProvider,
+    fn: Callable[[AsyncSession], Awaitable[Result[T, DomainError]]],
+) -> Result[T, DomainError]:
+    async with db_provider.session() as session:
+        res = await fn(session)
+        if res.is_err:
+            await session.rollback()
+            return res
+        await session.commit()
+        return res
+
+
+class DatabaseProviderMeterAssetRepository(MeterAssetRepositoryPort):
+    """Session-per-operation MeterAssetRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyMeterAssetRepository(s).get_current_by_serial(meter_serial),
+        )
+
+    async def get_current_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Mapping[str, MeterAsset]:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyMeterAssetRepository(s).get_current_by_serials(meter_serials),
+        )
+
+    async def get_effective_at(self, meter_serial: str, at_utc: datetime) -> MeterAsset | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyMeterAssetRepository(s).get_effective_at(meter_serial, at_utc),
+        )
+
+    async def upsert_scd2(self, asset: MeterAsset) -> Result[MeterAsset, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyMeterAssetRepository(s).upsert_scd2(asset)
+        )
+
+    async def list_current_by_hes(
+        self,
+        hes_vendor: str,
+        hes_endpoint_key: str | None = None,
+        *,
+        limit: int = 5000,
+        after_id: str | None = None,
+    ) -> Sequence[MeterAsset]:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyMeterAssetRepository(s).list_current_by_hes(
+                hes_vendor, hes_endpoint_key, limit=limit, after_id=after_id
+            ),
+        )
+
+
+class DatabaseProviderOutageRepository(OutageRepositoryPort):
+    """Session-per-operation OutageRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).get_by_external_id(external_outage_id),
+        )
+
+    async def bulk_upsert(
+        self, records: Sequence[OutageRecord]
+    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyOutageRepository(s).bulk_upsert(records)
+        )
+
+    async def claim_overdue_open_outages(
+        self,
+        *,
+        older_than_utc: datetime,
+        escalation_workflow_id: str,
+        now_utc: datetime,
+        lease_expires_at_utc: datetime,
+        limit: int = 500,
+    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).claim_overdue_open_outages(
+                older_than_utc=older_than_utc,
+                escalation_workflow_id=escalation_workflow_id,
+                now_utc=now_utc,
+                lease_expires_at_utc=lease_expires_at_utc,
+                limit=limit,
+            ),
+        )
+
+    async def confirm_escalated(
+        self,
+        *,
+        outage_ids: Sequence[str],
+        escalation_workflow_id: str,
+        escalated_at_utc: datetime,
+    ) -> Result[int, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).confirm_escalated(
+                outage_ids=outage_ids,
+                escalation_workflow_id=escalation_workflow_id,
+                escalated_at_utc=escalated_at_utc,
+            ),
+        )
+
+    async def release_escalation_claim(
+        self,
+        *,
+        outage_ids: Sequence[str],
+        escalation_workflow_id: str,
+    ) -> Result[int, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).release_escalation_claim(
+                outage_ids=outage_ids,
+                escalation_workflow_id=escalation_workflow_id,
+            ),
+        )
+
+    async def mark_restored(
+        self,
+        *,
+        external_outage_id: str,
+        restored_at_utc: datetime,
+    ) -> Result[OutageRecord, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).mark_restored(
+                external_outage_id=external_outage_id,
+                restored_at_utc=restored_at_utc,
+            ),
+        )
+
+
+class DatabaseProviderExtractionJobRepository(ExtractionJobRepositoryPort):
+    """Session-per-operation ExtractionJobRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def save_job(self, job: ExtractionJob) -> Result[ExtractionJob, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyExtractionJobRepository(s).save_job(job)
+        )
+
+    async def get_job_by_id(self, job_id: str) -> ExtractionJob | None:
+        return await _run_read(
+            self._db, lambda s: SqlAlchemyExtractionJobRepository(s).get_job_by_id(job_id)
+        )
+
+    async def get_job_by_correlation_id(self, correlation_id: str) -> ExtractionJob | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyExtractionJobRepository(s).get_job_by_correlation_id(
+                correlation_id
+            ),
+        )
+
+    async def list_slices_by_job_id(self, job_id: str) -> Sequence[ExtractionSlice]:
+        return await _run_read(
+            self._db, lambda s: SqlAlchemyExtractionJobRepository(s).list_slices_by_job_id(job_id)
+        )
+
+    async def save_slices(
+        self, slices: Sequence[ExtractionSlice]
+    ) -> Result[tuple[ExtractionSlice, ...], DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyExtractionJobRepository(s).save_slices(slices)
+        )
+
+    async def update_slice_status(
+        self,
+        *,
+        slice_id: str,
+        status: ExtractionSliceStatus,
+        batch_manifest_id: str | None = None,
+        error_code: str | None = None,
+        error_detail: str | None = None,
+        updated_at_utc: datetime | None = None,
+    ) -> Result[ExtractionSlice, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyExtractionJobRepository(s).update_slice_status(
+                slice_id=slice_id,
+                status=status,
+                batch_manifest_id=batch_manifest_id,
+                error_code=error_code,
+                error_detail=error_detail,
+                updated_at_utc=updated_at_utc,
+            ),
+        )
+
+    async def find_open_slices_for_window(
+        self,
+        *,
+        hes_vendor: str,
+        hes_endpoint_key: str,
+        window_start_utc: datetime,
+        window_end_utc: datetime,
+        limit: int = 500,
+    ) -> Sequence[ExtractionSlice]:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyExtractionJobRepository(s).find_open_slices_for_window(
+                hes_vendor=hes_vendor,
+                hes_endpoint_key=hes_endpoint_key,
+                window_start_utc=window_start_utc,
+                window_end_utc=window_end_utc,
+                limit=limit,
+            ),
+        )
+
+
+class DatabaseProviderGlobalEntityMapRepository(GlobalEntityMapRepositoryPort):
+    """Session-per-operation GlobalEntityMapRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def resolve_canonical_id(
+        self,
+        *,
+        entity_type: GemEntityType,
+        external_system: str,
+        external_id: str,
+    ) -> GlobalEntityMapEntry | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyGlobalEntityMapRepository(s).resolve_canonical_id(
+                entity_type=entity_type,
+                external_system=external_system,
+                external_id=external_id,
+            ),
+        )
+
+    async def resolve_external_id(
+        self,
+        *,
+        entity_type: GemEntityType,
+        canonical_id: str,
+        external_system: str,
+    ) -> GlobalEntityMapEntry | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyGlobalEntityMapRepository(s).resolve_external_id(
+                entity_type=entity_type,
+                canonical_id=canonical_id,
+                external_system=external_system,
+            ),
+        )
+
+    async def list_for_canonical(
+        self,
+        *,
+        entity_type: GemEntityType,
+        canonical_id: str,
+    ) -> Sequence[GlobalEntityMapEntry]:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyGlobalEntityMapRepository(s).list_for_canonical(
+                entity_type=entity_type,
+                canonical_id=canonical_id,
+            ),
+        )
+
+    async def upsert(
+        self, entry: GlobalEntityMapEntry
+    ) -> Result[GlobalEntityMapEntry, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyGlobalEntityMapRepository(s).upsert(entry)
+        )
+
+    async def reassign_external_id(
+        self,
+        *,
+        entity_type: GemEntityType,
+        canonical_id: str,
+        external_system: str,
+        new_external_id: str,
+        updated_at_utc: datetime,
+    ) -> Result[GlobalEntityMapEntry, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyGlobalEntityMapRepository(s).reassign_external_id(
+                entity_type=entity_type,
+                canonical_id=canonical_id,
+                external_system=external_system,
+                new_external_id=new_external_id,
+                updated_at_utc=updated_at_utc,
+            ),
+        )
+
+
+class DatabaseProviderDeliveryLedgerRepository(DeliveryLedgerRepositoryPort):
+    """Session-per-operation DeliveryLedgerRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_by_idempotency_key(self, idempotency_key: str) -> DeliveryLedgerEntry | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyDeliveryLedgerRepository(s).get_by_idempotency_key(idempotency_key),
+        )
+
+    async def list_by_source_ref(
+        self,
+        *,
+        source_ref_type: DeliverySourceRefType,
+        source_ref_id: str,
+        limit: int = 500,
+    ) -> Sequence[DeliveryLedgerEntry]:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyDeliveryLedgerRepository(s).list_by_source_ref(
+                source_ref_type=source_ref_type,
+                source_ref_id=source_ref_id,
+                limit=limit,
+            ),
+        )
+
+    async def claim_in_flight(
+        self,
+        entry: DeliveryLedgerEntry,
+        *,
+        now_utc: datetime | None = None,
+    ) -> Result[DeliveryClaimResult, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyDeliveryLedgerRepository(s).claim_in_flight(entry, now_utc=now_utc),
+        )
+
+    async def update_final(
+        self, entry: DeliveryLedgerEntry
+    ) -> Result[DeliveryLedgerEntry, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyDeliveryLedgerRepository(s).update_final(entry)
+        )
+
+
+class DatabaseProviderServiceOrderRepository(ServiceOrderRepositoryPort):
+    """Session-per-operation ServiceOrderRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_by_id(self, order_id: str) -> ServiceOrder | None:
+        return await _run_read(
+            self._db, lambda s: SqlAlchemyServiceOrderRepository(s).get_by_id(order_id)
+        )
+
+    async def get_by_external_id(self, external_order_id: str) -> ServiceOrder | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyServiceOrderRepository(s).get_by_external_id(external_order_id),
+        )
+
+    async def upsert(self, order: ServiceOrder) -> Result[ServiceOrder, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyServiceOrderRepository(s).upsert(order)
+        )
+
+
+class DatabaseProviderWorkOrderRepository(WorkOrderRepositoryPort):
+    """Session-per-operation WorkOrderRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_by_id(self, work_order_id: str) -> WorkOrder | None:
+        return await _run_read(
+            self._db, lambda s: SqlAlchemyWorkOrderRepository(s).get_by_id(work_order_id)
+        )
+
+    async def get_by_external_id(self, external_work_order_id: str) -> WorkOrder | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyWorkOrderRepository(s).get_by_external_id(external_work_order_id),
+        )
+
+    async def upsert(self, order: WorkOrder) -> Result[WorkOrder, DomainError]:
+        return await _run_write_result(
+            self._db, lambda s: SqlAlchemyWorkOrderRepository(s).upsert(order)
+        )

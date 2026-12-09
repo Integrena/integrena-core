@@ -17,7 +17,6 @@ import json
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import structlog
 
@@ -58,9 +57,6 @@ from replay import (
     ReplayStatus,
     SqlAlchemyReplayLedgerRepository,
 )
-
-if TYPE_CHECKING:
-    from obstore.store import ClientConfig, S3Config
 
 logger = structlog.get_logger(__name__)
 
@@ -417,19 +413,12 @@ def load_cell_authz_directory(
 
 def build_object_storage_from_settings(settings: CellSettings) -> ObjectStoragePort:
     """Build cloud-agnostic ObstoreObjectStorage strictly from CellSettings (zero vendor SDKs)."""
-    endpoint = settings.object_store_endpoint.strip()
-    lower = endpoint.lower()
-    if lower.startswith(("memory://", "file://")):
-        return ObstoreObjectStorage.from_url(endpoint)
-
-    s3_config: S3Config = {"endpoint": endpoint}
-    if settings.object_store_access_key:
-        s3_config["access_key_id"] = settings.object_store_access_key
-    if settings.object_store_secret_key:
-        s3_config["secret_access_key"] = settings.object_store_secret_key
-    client_options: ClientConfig = {"allow_http": settings.object_store_allow_http}
-    return ObstoreObjectStorage.from_url(
-        f"s3://{settings.object_store_bucket.strip()}",
-        config=s3_config,
-        client_options=client_options,
+    return ObstoreObjectStorage.from_cell_config(
+        scheme=settings.object_store_scheme.value,
+        endpoint=settings.object_store_endpoint,
+        bucket=settings.object_store_bucket,
+        access_key=settings.object_store_access_key,
+        secret_key=settings.object_store_secret_key,
+        allow_http=settings.object_store_allow_http,
+        region=settings.object_store_region,
     )

@@ -44,10 +44,14 @@ function buildCurrentRelativeLocation(): string {
 
 function OidcSessionBridge({
   apiBaseUrl,
+  utilityId,
+  defaultOrgUnitId,
   audience,
   children,
 }: {
   readonly apiBaseUrl: string;
+  readonly utilityId: string;
+  readonly defaultOrgUnitId: string;
   readonly audience?: string;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
@@ -120,7 +124,7 @@ function OidcSessionBridge({
     const primaryOrgUnit =
       typeof profile.org_unit_id === 'string' && profile.org_unit_id.trim().length > 0
         ? profile.org_unit_id.trim()
-        : (orgUnits[0] ?? 'opco_root');
+        : (orgUnits[0] ?? defaultOrgUnitId);
     const availableOrgUnits = orgUnits.includes(primaryOrgUnit)
       ? orgUnits
       : [primaryOrgUnit, ...orgUnits];
@@ -131,13 +135,13 @@ function OidcSessionBridge({
       authMode: 'oidc',
       subject: profile.sub,
       email: profile.email ?? null,
-      utilityId: import.meta.env.VITE_UTILITY_ID?.trim() || 'utility-cell',
+      utilityId,
       orgUnitId: primaryOrgUnit,
       availableOrgUnits,
       capabilities,
       accessToken: user.access_token,
     };
-  }, [user]);
+  }, [defaultOrgUnitId, user, utilityId]);
 
   // Never unmount the live cockpit during background silent renewal
   if (auth.isLoading && auth.activeNavigator !== 'signinSilent' && !user) {
@@ -196,10 +200,14 @@ function OidcSessionBridge({
 export default function OidcProviderRuntime({
   oidcConfig,
   apiBaseUrl,
+  utilityId = 'utility-cell',
+  defaultOrgUnitId = 'opco_root',
   children,
 }: {
   readonly oidcConfig: OidcRuntimeConfig;
   readonly apiBaseUrl: string;
+  readonly utilityId?: string;
+  readonly defaultOrgUnitId?: string;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   return (
@@ -227,7 +235,12 @@ export default function OidcProviderRuntime({
         );
       }}
     >
-      <OidcSessionBridge apiBaseUrl={apiBaseUrl} audience={oidcConfig.audience}>
+      <OidcSessionBridge
+        apiBaseUrl={apiBaseUrl}
+        utilityId={utilityId}
+        defaultOrgUnitId={defaultOrgUnitId}
+        audience={oidcConfig.audience}
+      >
         {children}
       </OidcSessionBridge>
     </AuthProvider>
