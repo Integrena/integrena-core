@@ -1,4 +1,4 @@
-"""Application use cases for Dry-Run Replay Preview Diff and Audited 4-Stage Surgical Replay."""
+"""Application use cases for Dry-Run Replay Preview Diff and Audited 4-Stage Pipeline Replay."""
 
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
-class ExecuteSurgicalReplayCommand:
-    """Co-located CQRS command for audited 4-stage surgical replay."""
+class ExecuteReplayCommand:
+    """Co-located CQRS command for audited 4-stage pipeline replay."""
 
     target_id: str
     target_stage: ReplayStage
@@ -49,7 +49,7 @@ class ExecuteSurgicalReplayCommand:
 
 @dataclass(frozen=True)
 class AuditedReplayOutcomeDto:
-    """Surgical replay execution outcome paired with its immutable operator audit_log ID."""
+    """Pipeline replay execution outcome paired with its immutable operator audit_log ID."""
 
     replay: ReplayExecutionResultDTO
     audit_log_id: str
@@ -77,7 +77,7 @@ class PreviewReplayUseCase:
 
 
 class ExecuteReplayUseCase:
-    """Executes an audited 4-stage surgical replay with fail-closed audit intent persisted first."""
+    """Executes an audited 4-stage pipeline replay with fail-closed audit intent persisted first."""
 
     def __init__(
         self,
@@ -89,13 +89,13 @@ class ExecuteReplayUseCase:
         self._replay_coordinator = replay_coordinator
 
     async def execute(
-        self, command: ExecuteSurgicalReplayCommand
+        self, command: ExecuteReplayCommand
     ) -> Result[AuditedReplayOutcomeDto, DomainError]:
         if not command.reason.strip():
             return Result.fail(
                 DomainError(
                     code="VALIDATION_ERROR",
-                    message="A non-empty audit reason is required to execute a surgical replay.",
+                    message="A non-empty audit reason is required to execute a pipeline replay.",
                     remediation_hint="Supply an incident ticket or justification in 'reason'.",
                     retryable=False,
                 )
@@ -121,7 +121,7 @@ class ExecuteReplayUseCase:
         meta["idempotency_key"] = idem_key
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.actor,
-            action=OperatorAuditAction.SURGICAL_REPLAY_EXECUTE.value,
+            action=OperatorAuditAction.REPLAY_EXECUTE.value,
             resource_type=command.target_type.value.lower(),
             resource_id=command.target_id,
             reason=command.reason.strip(),
@@ -130,7 +130,7 @@ class ExecuteReplayUseCase:
         audit_res = await self._ops_store.append_audit_log(audit_entry)
         if audit_res.is_err:
             logger.error(
-                "surgical_replay_audit_persist_failed",
+                "replay_audit_persist_failed",
                 target_id=command.target_id,
                 stage=command.target_stage.value,
                 actor_subject=command.actor,
@@ -153,7 +153,7 @@ class ExecuteReplayUseCase:
         if exec_res.is_err:
             err = exec_res.unwrap_err()
             logger.error(
-                "surgical_replay_failed",
+                "replay_failed",
                 target_id=command.target_id,
                 stage=command.target_stage.value,
                 audit_log_id=audit_entry.id,
@@ -177,7 +177,7 @@ class ExecuteReplayUseCase:
             )
 
         logger.info(
-            "surgical_replay_executed",
+            "replay_executed",
             target_id=command.target_id,
             stage=command.target_stage.value,
             replay_id=replay_outcome.replay_id,

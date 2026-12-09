@@ -14,9 +14,11 @@ from canonical import DomainError, JsonDict, JsonValue, Result
 from energy.workers import ENERGY_PASSTHROUGH_MODULES
 from energy.workflows import (
     HesVendorExtractChildWorkflow,
+    MasterDataSyncWorkflow,
     MdmHesExtractWorkflow,
     MeterAssetSyncWorkflow,
     OutageEscalationSweepWorkflow,
+    ReplayWorkflow,
     ServiceOrderSyncWorkflow,
     WorkOrderSyncWorkflow,
 )
@@ -29,6 +31,8 @@ ALL_ENERGY_WORKFLOWS: tuple[type[object], ...] = (
     ServiceOrderSyncWorkflow,
     WorkOrderSyncWorkflow,
     MeterAssetSyncWorkflow,
+    ReplayWorkflow,
+    MasterDataSyncWorkflow,
 )
 
 

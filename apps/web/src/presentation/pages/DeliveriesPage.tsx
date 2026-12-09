@@ -22,7 +22,7 @@ import {
   useReplayDelivery,
 } from '../../application';
 import {
-  canExecuteSurgicalReplay,
+  canExecuteReplay,
   type DeliveryLedgerItem,
   DeliveryStatus,
   type DeliveryStatusValue,
@@ -44,7 +44,7 @@ export function DeliveriesPage({
   initialCorrelationId = '',
 }: DeliveriesPageProps): React.JSX.Element {
   const { capabilities, orgUnitId } = useOperatorSession();
-  const canReplay = canExecuteSurgicalReplay(capabilities);
+  const canReplay = canExecuteReplay(capabilities);
 
   const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUS);
   const [targetSearch, setTargetSearch] = useState<string>('');

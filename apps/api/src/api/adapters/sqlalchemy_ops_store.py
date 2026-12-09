@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.ports import LineageDbSnapshot, OpsPage, OpsStorePort
+from api.ports import LineageDbSnapshot, OpsPage, OpsStorePort, RecordDetailSnapshot
 from canonical import (
     BatchManifest,
     BatchStatus,
@@ -21,11 +21,17 @@ from canonical import (
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
+    GemEntityType,
+    GlobalEntityMapEntry,
+    MeterAsset,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OutageRecord,
     OutageStatus,
+    RawEventAudit,
     Result,
+    ServiceOrder,
+    WorkOrder,
 )
 from database import (
     DatabaseError,
@@ -33,8 +39,10 @@ from database import (
     SqlAlchemyAuditLogRepository,
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyExtractionJobRepository,
+    SqlAlchemyGlobalEntityMapRepository,
     SqlAlchemyMeterAssetRepository,
     SqlAlchemyOpsReadRepository,
+    SqlAlchemyRawEventAuditRepository,
     intercept_db_errors,
 )
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
@@ -381,3 +389,171 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 to_utc=to_utc,
             )
             return OpsPage(items=items, total_count=total)
+
+    async def list_meter_assets(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterAsset]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_meter_assets(
+                query=query, hes_vendor=hes_vendor, status=status, limit=limit, offset=offset
+            )
+            total = await repo.count_meter_assets(query=query, hes_vendor=hes_vendor, status=status)
+            return OpsPage(items=items, total_count=total)
+
+    async def list_service_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServiceOrder]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_service_orders(
+                query=query, status=status, limit=limit, offset=offset
+            )
+            total = await repo.count_service_orders(query=query, status=status)
+            return OpsPage(items=items, total_count=total)
+
+    async def list_work_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[WorkOrder]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_work_orders(
+                query=query, status=status, limit=limit, offset=offset
+            )
+            total = await repo.count_work_orders(query=query, status=status)
+            return OpsPage(items=items, total_count=total)
+
+    async def get_record_detail_snapshot(
+        self, *, entity_type: str, record_id: str
+    ) -> RecordDetailSnapshot | None:
+        clean_type = entity_type.strip().lower()
+        clean_id = record_id.strip()
+        if not clean_id:
+            return None
+        async with self._read_only_snapshot_session() as session:
+            ops_repo = SqlAlchemyOpsReadRepository(session)
+            raw_repo = SqlAlchemyRawEventAuditRepository(session)
+            gem_repo = SqlAlchemyGlobalEntityMapRepository(session)
+            trace_repo = SqlAlchemyTraceRepository(session)
+
+            meter: MeterAsset | None = None
+            service_order: ServiceOrder | None = None
+            work_order: WorkOrder | None = None
+            raw_event: RawEventAudit | None = None
+            gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
+            deliveries_map: dict[str, DeliveryLedgerEntry] = {}
+            batches_map: dict[str, BatchManifest] = {}
+            correlation_key: str | None = None
+
+            if clean_type == "meter_asset":
+                meter = await ops_repo.get_meter_asset_by_id_or_serial(clean_id)
+                if meter is None:
+                    return None
+                gem_entries = tuple(
+                    await gem_repo.list_for_canonical(
+                        entity_type=GemEntityType.METER_ASSET,
+                        canonical_id=meter.id,
+                    )
+                )
+                for key in (meter.id, meter.meter_serial):
+                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
+                        deliveries_map[d.id] = d
+                # Correlate only batches explicitly linked to this meter's deliveries/correlations
+                # (never HES-wide batches that may contain unrelated meters' quarantine errors).
+                batch_repo = SqlAlchemyBatchManifestRepository(session)
+                for d in deliveries_map.values():
+                    if d.source_ref_type.value == "BATCH":
+                        linked_batch = await batch_repo.get_by_id(d.source_ref_id)
+                        if linked_batch is not None:
+                            batches_map[linked_batch.id] = linked_batch
+                for b in await ops_repo.list_batches(correlation_id=meter.meter_serial, limit=10):
+                    batches_map[b.id] = b
+                correlation_key = meter.meter_serial
+            elif clean_type == "service_order":
+                service_order = await ops_repo.get_service_order_by_id_or_external(clean_id)
+                if service_order is None:
+                    return None
+                if service_order.source_event_id:
+                    raw_event = await raw_repo.get_by_id(service_order.source_event_id)
+                gem_entries = tuple(
+                    await gem_repo.list_for_canonical(
+                        entity_type=GemEntityType.SERVICE_ORDER,
+                        canonical_id=service_order.id,
+                    )
+                )
+                for key in (
+                    service_order.id,
+                    service_order.external_order_id,
+                    service_order.correlation_id or "",
+                ):
+                    if not key:
+                        continue
+                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
+                        deliveries_map[d.id] = d
+                correlation_key = service_order.correlation_id or service_order.id
+            elif clean_type == "work_order":
+                work_order = await ops_repo.get_work_order_by_id_or_external(clean_id)
+                if work_order is None:
+                    return None
+                if work_order.source_event_id:
+                    raw_event = await raw_repo.get_by_id(work_order.source_event_id)
+                gem_entries = tuple(
+                    await gem_repo.list_for_canonical(
+                        entity_type=GemEntityType.WORK_ORDER,
+                        canonical_id=work_order.id,
+                    )
+                )
+                for key in (
+                    work_order.id,
+                    work_order.external_work_order_id,
+                    work_order.correlation_id or "",
+                ):
+                    if not key:
+                        continue
+                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
+                        deliveries_map[d.id] = d
+                correlation_key = work_order.correlation_id or work_order.id
+            else:
+                return None
+
+            traces: tuple[TraceLineageItemDTO, ...] = ()
+            if correlation_key:
+                traces = tuple(
+                    await trace_repo.find_traces_by_correlation_id(correlation_key, limit=50)
+                )
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=(
+                    meter.id
+                    if meter is not None
+                    else service_order.id
+                    if service_order is not None
+                    else work_order.id
+                    if work_order is not None
+                    else clean_id
+                ),
+                meter_asset=meter,
+                service_order=service_order,
+                work_order=work_order,
+                raw_event=raw_event,
+                batches=tuple(batches_map.values()),
+                deliveries=tuple(deliveries_map.values()),
+                gem_entries=gem_entries,
+                traces=traces,
+            )

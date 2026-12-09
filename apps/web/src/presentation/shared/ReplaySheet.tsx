@@ -19,13 +19,23 @@ import {
   SheetTitle,
   StatusBadge,
   StatusTone,
+  Switch,
   Textarea,
 } from '@integrena/ui';
-import { AlertTriangle, Eye, KeyRound, Loader2, Play, RotateCcw, ShieldAlert } from 'lucide-react';
+import {
+  AlertTriangle,
+  Code2,
+  Eye,
+  KeyRound,
+  Loader2,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+} from 'lucide-react';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useExecuteReplay, useOperatorSession, usePreviewReplay } from '../../application';
 import {
-  canExecuteSurgicalReplay,
+  canExecuteReplay,
   canOperateCockpit,
   ReplayStage,
   type ReplayStageValue,
@@ -36,16 +46,17 @@ import {
 import { ApiProblemBanner } from './ApiProblemBanner';
 import { formatInteger, formatReplayStageLabel } from './status-mapping';
 
-export interface SurgicalReplaySeed {
+export interface ReplaySeed {
   readonly targetId: string;
   readonly targetType?: ReplayTargetTypeValue;
   readonly targetStage?: ReplayStageValue;
   readonly correlationId?: string | null;
   readonly originalTraceId?: string | null;
+  readonly originalPayloadJson?: string | null;
 }
 
-export interface SurgicalReplaySheetProps {
-  readonly seed: SurgicalReplaySeed | null;
+export interface ReplaySheetProps {
+  readonly seed: ReplaySeed | null;
   readonly onClose: () => void;
 }
 
@@ -70,13 +81,10 @@ function generateIdempotencyKey(targetId: string, stage: ReplayStageValue): stri
   return `rpl-${shortStage}-${targetId.slice(0, 16)}-${stamp}-${rand}`;
 }
 
-export function SurgicalReplaySheet({
-  seed,
-  onClose,
-}: SurgicalReplaySheetProps): React.JSX.Element {
+export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Element {
   const { capabilities } = useOperatorSession();
   const canPreview = canOperateCockpit(capabilities);
-  const canExecute = canExecuteSurgicalReplay(capabilities);
+  const canExecute = canExecuteReplay(capabilities);
 
   const [targetStage, setTargetStage] = useState<ReplayStageValue>(
     seed?.targetStage ?? ReplayStage.STAGE_1_BRONZE_RAW,
@@ -85,6 +93,7 @@ export function SurgicalReplaySheet({
     seed?.targetType ?? ReplayTargetType.BATCH,
   );
   const [targetId, setTargetId] = useState<string>(seed?.targetId ?? '');
+  const [modifyPayloadEnabled, setModifyPayloadEnabled] = useState<boolean>(false);
   const [payloadJsonText, setPayloadJsonText] = useState<string>('');
   const [reason, setReason] = useState<string>('');
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
@@ -104,6 +113,7 @@ export function SurgicalReplaySheet({
   const stageTriggerId = useId();
   const typeTriggerId = useId();
   const targetIdInputId = useId();
+  const modifyToggleId = useId();
   const payloadInputId = useId();
   const reasonInputId = useId();
   const idempotencyInputId = useId();
@@ -117,6 +127,7 @@ export function SurgicalReplaySheet({
     setTargetId(seed.targetId);
     setTargetType(seed.targetType ?? ReplayTargetType.BATCH);
     setTargetStage(seed.targetStage ?? ReplayStage.STAGE_1_BRONZE_RAW);
+    setModifyPayloadEnabled(false);
     setPayloadJsonText('');
     setReason('');
     setIdempotencyKey('');
@@ -128,7 +139,8 @@ export function SurgicalReplaySheet({
     executeReset();
   }, [seed, previewReset, executeReset]);
 
-  const currentInputKey = `${targetStage}|${targetType}|${targetId.trim()}|${payloadJsonText.trim()}`;
+  const effectivePayloadText = modifyPayloadEnabled ? payloadJsonText.trim() : '';
+  const currentInputKey = `${targetStage}|${targetType}|${targetId.trim()}|${effectivePayloadText}`;
 
   const invalidatePreview = (clearAutoKey = true) => {
     previewSeqRef.current += 1;
@@ -145,6 +157,9 @@ export function SurgicalReplaySheet({
     readonly valid: boolean;
     readonly value: Readonly<Record<string, unknown>> | null;
   } => {
+    if (!modifyPayloadEnabled) {
+      return { valid: true, value: null };
+    }
     const trimmed = payloadJsonText.trim();
     if (!trimmed) {
       return { valid: true, value: null };
@@ -152,7 +167,7 @@ export function SurgicalReplaySheet({
     try {
       const parsed: unknown = JSON.parse(trimmed);
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        setJsonError('Payload override must be a JSON object (e.g. {"meter_serial": "M-100"}).');
+        setJsonError('Payload override must be a JSON object (e.g. {"meter_serial": "LG-100001"}).');
         return { valid: false, value: null };
       }
       setJsonError(null);
@@ -215,12 +230,12 @@ export function SurgicalReplaySheet({
     }
     const cleanReason = reason.trim();
     if (cleanReason.length < 3) {
-      setReasonError('Provide an operational reason or incident ticket (minimum 3 characters).');
+      setReasonError('Provide a reason or ticket reference (minimum 3 characters).');
       return;
     }
     const cleanKey = idempotencyKey.trim();
     if (previewResult.requiresIdempotencyKey && cleanKey.length === 0) {
-      setIdempotencyError('An Idempotency-Key is required for this replay scope.');
+      setIdempotencyError('An Idempotency Key is required for this replay.');
       return;
     }
     setReasonError(null);
@@ -241,6 +256,9 @@ export function SurgicalReplaySheet({
   };
 
   const parsedOverridePreview = (() => {
+    if (!modifyPayloadEnabled) {
+      return null;
+    }
     const trimmed = payloadJsonText.trim();
     if (!trimmed) {
       return null;
@@ -284,17 +302,17 @@ export function SurgicalReplaySheet({
         <SheetHeader className="border-b border-border pb-4">
           <SheetTitle className="flex items-center gap-2">
             <RotateCcw aria-hidden="true" className="h-5 w-5 text-primary" />
-            <span>Surgical Replay Workbench</span>
+            <span>Replay Pipeline Stage</span>
           </SheetTitle>
           <SheetDescription>
-            Preview exact entity blast radius before executing an audited stage-targeted replay.
+            Preview exact impact and re-run this record or batch from the selected stage.
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor={stageTriggerId}>Replay Stage</Label>
+              <Label htmlFor={stageTriggerId}>Stage to Replay</Label>
               <Select
                 value={targetStage}
                 disabled={isBusy}
@@ -306,7 +324,7 @@ export function SurgicalReplaySheet({
                   }
                 }}
               >
-                <SelectTrigger id={stageTriggerId} aria-label="Replay Stage">
+                <SelectTrigger id={stageTriggerId} aria-label="Stage to Replay">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -360,34 +378,77 @@ export function SurgicalReplaySheet({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor={payloadInputId}>Optional JSON Payload Override</Label>
-            <Textarea
-              id={payloadInputId}
-              rows={4}
-              disabled={isBusy}
-              className="font-mono text-xs"
-              placeholder='Optional JSON object override, e.g. {"tz_offset": "-05:00"}'
-              value={payloadJsonText}
-              onChange={(event) => {
-                setPayloadJsonText(event.target.value);
-                invalidatePreview(false);
-                if (jsonError) {
+          {/* Optional Modify & Replay toggle — collapsed by default for simple 1-click Replay */}
+          <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Code2 aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <Label htmlFor={modifyToggleId} className="text-xs font-medium">
+                    Edit Payload Before Replay
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Optional: override fields (e.g., fix a meter serial or order field) before re-running.
+                  </p>
+                </div>
+              </div>
+              <Switch
+                id={modifyToggleId}
+                checked={modifyPayloadEnabled}
+                disabled={isBusy}
+                onCheckedChange={(checked) => {
+                  setModifyPayloadEnabled(checked);
                   setJsonError(null);
-                }
-              }}
-            />
-            {jsonError ? (
-              <p role="alert" className="text-xs font-medium text-destructive">
-                {jsonError}
-              </p>
+                  invalidatePreview(false);
+                  if (checked && !payloadJsonText.trim() && seed?.originalPayloadJson) {
+                    setPayloadJsonText(seed.originalPayloadJson);
+                  }
+                }}
+              />
+            </div>
+
+            {modifyPayloadEnabled ? (
+              <div className="space-y-2 border-t border-border pt-3">
+                {seed?.originalPayloadJson ? (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Original Payload (Read-Only)
+                    </div>
+                    <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-xs text-muted-foreground">
+                      {seed.originalPayloadJson}
+                    </pre>
+                  </div>
+                ) : null}
+                <div className="space-y-1.5">
+                  <Label htmlFor={payloadInputId}>JSON Payload Override</Label>
+                  <Textarea
+                    id={payloadInputId}
+                    rows={5}
+                    disabled={isBusy}
+                    className="font-mono text-xs"
+                    placeholder='{"meter_serial": "LG-100001"}'
+                    value={payloadJsonText}
+                    onChange={(event) => {
+                      setPayloadJsonText(event.target.value);
+                      invalidatePreview(false);
+                      if (jsonError) {
+                        setJsonError(null);
+                      }
+                    }}
+                  />
+                  {jsonError ? (
+                    <p role="alert" className="text-xs font-medium text-destructive">
+                      {jsonError}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
             ) : null}
           </div>
 
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
             <div className="text-xs text-muted-foreground">
-              <strong>Step 1 — Dry-Run Blast Radius (Required):</strong> Zero mutations until you
-              preview impact and confirm execution.
+              <strong>Step 1 — Preview Impact:</strong> Check affected rows before replaying.
             </div>
             <Button
               type="button"
@@ -461,7 +522,7 @@ export function SurgicalReplaySheet({
               {parsedOverridePreview ? (
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
-                    Payload Override Diff Preview
+                    Payload Override Preview
                   </div>
                   <pre className="max-h-40 overflow-auto rounded-md border border-status-replay-border bg-status-replay-bg/40 p-2.5 font-mono text-xs text-foreground">
                     {parsedOverridePreview}
@@ -486,7 +547,7 @@ export function SurgicalReplaySheet({
 
           <div className="space-y-3 border-t border-border pt-4">
             <h3 className="text-sm font-semibold text-foreground">
-              Step 2 — Audited Execution
+              Step 2 — Confirm Replay
             </h3>
 
             {!canExecute ? (
@@ -499,7 +560,7 @@ export function SurgicalReplaySheet({
                   <AlertDescription className="text-xs">
                     {canPreview ? (
                       <>
-                        Executing surgical replays requires the{' '}
+                        Executing replays requires the{' '}
                         <code className="font-mono">{UtilityCapability.OPS_REPLAY_ADMIN}</code>{' '}
                         capability.
                       </>
@@ -521,16 +582,16 @@ export function SurgicalReplaySheet({
               </div>
             ) : (
               <>
-                <ApiProblemBanner problem={executeProblem} titlePrefix="Replay Execution Failed" />
+                <ApiProblemBanner problem={executeProblem} titlePrefix="Replay Failed" />
 
                 <div className="space-y-1.5">
                   <Label htmlFor={reasonInputId}>
-                    Audit Reason / Incident Ticket <span className="text-destructive">*</span>
+                    Reason / Incident Ticket <span className="text-destructive">*</span>
                   </Label>
                   <Textarea
                     id={reasonInputId}
                     rows={2}
-                    placeholder="e.g. INC-48219: Replay batch after meter asset enrollment"
+                    placeholder="e.g. INC-48219: Replay after meter registration"
                     value={reason}
                     onChange={(event) => {
                       setReason(event.target.value);
@@ -605,7 +666,7 @@ export function SurgicalReplaySheet({
                     disabled={!previewResult || isBusy || !targetId.trim()}
                     title={
                       !previewResult
-                        ? 'Run Step 1 (Preview Impact) before executing an audited replay'
+                        ? 'Run Step 1 (Preview Impact) before replaying'
                         : undefined
                     }
                     className="gap-1.5"
@@ -615,7 +676,7 @@ export function SurgicalReplaySheet({
                     ) : (
                       <Play aria-hidden="true" className="h-4 w-4" />
                     )}
-                    <span>Execute Audited Replay</span>
+                    <span>Replay</span>
                   </Button>
                 </div>
               </>

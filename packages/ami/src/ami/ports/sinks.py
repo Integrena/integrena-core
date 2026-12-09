@@ -26,6 +26,14 @@ class SilverQueryFilter:
 
 
 @dataclass(frozen=True)
+class SilverQueryPage:
+    """Paginated Silver query result preserving true pre-slice total matching row count."""
+
+    table: pa.Table
+    total_count: int
+
+
+@dataclass(frozen=True)
 class QuarantineQueryFilter:
     """Bounded read-only query predicate for quarantined AMI rows."""
 
@@ -94,6 +102,12 @@ class SilverReadingsQueryPort(Protocol):
         parquet_uris: tuple[str, ...],
         query_filter: SilverQueryFilter,
     ) -> Result[pa.Table, DomainError]: ...
+
+    async def query_silver_page(
+        self,
+        parquet_uris: tuple[str, ...],
+        query_filter: SilverQueryFilter,
+    ) -> Result[SilverQueryPage, DomainError]: ...
 
     async def query_quarantine(
         self,

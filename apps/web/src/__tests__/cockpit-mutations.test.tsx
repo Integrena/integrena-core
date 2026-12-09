@@ -87,17 +87,17 @@ describe('Energy Operations Cockpit audited mutations', () => {
     await user.click(screen.getByRole('button', { name: 'Replay Egress' }));
 
     // Execute must remain disabled until Step 1 Dry-Run Preview completes
-    expect(screen.getByRole('button', { name: 'Execute Audited Replay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeDisabled();
 
     // Step 1: Dry-run impact preview
     await user.click(await screen.findByRole('button', { name: 'Preview Impact' }));
     expect(await screen.findByText('Dry-Run Impact Summary')).toBeInTheDocument();
     expect(screen.getByText('DELIVERS TO EGRESS')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Execute Audited Replay' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeEnabled();
 
     // Step 2: Audited execution (correlationId must come from trace metadata, never raw query "M-100")
-    await user.type(screen.getByLabelText(/Audit Reason/), 'INC-51005: Approved egress replay');
-    await user.click(screen.getByRole('button', { name: 'Execute Audited Replay' }));
+    await user.type(screen.getByLabelText(/Reason \/ Incident Ticket/), 'INC-51005: Approved egress replay');
+    await user.click(screen.getByRole('button', { name: 'Replay' }));
 
     await waitFor(() => {
       expect(repo.lastSurgicalExecuteCall?.targetId).toBe('ig_dlv_01J9DLV0001');

@@ -8,7 +8,7 @@ import { expandUtilityClaimsToCapabilities, ReplayStage, ReplayTargetType } from
 import { CockpitShell } from '../presentation/layout/CockpitShell';
 import {
   RawSnippetSheet,
-  SurgicalReplaySheet,
+  ReplaySheet,
   VisualPipelineCard,
 } from '../presentation/shared';
 import { renderWithCockpit, SEED_RAW_SNIPPET } from '../testing';
@@ -104,9 +104,9 @@ describe('Phase 4B Security, Race & Workbench Hardening', () => {
     expect(onNavigate).toHaveBeenCalledWith({ to: '/quarantine' });
   });
 
-  it('invalidates SurgicalReplaySheet preview when payload override is edited and rejects invalid JSON', async () => {
+  it('invalidates ReplaySheet preview when payload override is edited and rejects invalid JSON', async () => {
     renderWithCockpit(
-      <SurgicalReplaySheet
+      <ReplaySheet
         seed={{
           targetId: 'ig_bat_01J9AMI0001',
           targetType: ReplayTargetType.BATCH,
@@ -119,12 +119,13 @@ describe('Phase 4B Security, Race & Workbench Hardening', () => {
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('button', { name: 'Preview Impact' }));
     expect(await screen.findByText('Dry-Run Impact Summary')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Execute Audited Replay' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeEnabled();
 
-    // Editing payload override must immediately invalidate the prior preview
-    const payloadInput = screen.getByLabelText('Optional JSON Payload Override');
+    // Expanding Modify & Replay and editing payload must immediately invalidate the prior preview
+    await user.click(screen.getByLabelText('Edit Payload Before Replay'));
+    const payloadInput = screen.getByLabelText('JSON Payload Override');
     await user.type(payloadInput, 'not-valid-json');
-    expect(screen.getByRole('button', { name: 'Execute Audited Replay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: 'Preview Impact' }));
     expect(await screen.findByText('Invalid JSON syntax in payload override.')).toBeInTheDocument();

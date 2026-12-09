@@ -164,6 +164,10 @@ path = "temporal.replayer"
 depends_on = ["canonical", "security", "temporal.runtime"]
 
 [[modules]]
+path = "temporal.schedules"
+depends_on = ["canonical", "temporal.contracts"]
+
+[[modules]]
 path = "temporal"
 depends_on = [
     "canonical",
@@ -172,6 +176,7 @@ depends_on = [
     "temporal.errors",
     "temporal.runtime",
     "temporal.replayer",
+    "temporal.schedules",
 ]
 
 # Reusable Energy Solution layer: workflows MUST remain 100% deterministic (zero I/O imports).
@@ -189,6 +194,7 @@ depends_on = [
     "canonical",
     "ami",
     "connectors",
+    "secret_store",
     "temporal",
     "energy.contracts",
 ]
@@ -214,6 +220,7 @@ depends_on = [
     "canonical",
     "config",
     "database",
+    "secret_store",
     "security",
     "connectors",
     "temporal",
@@ -352,6 +359,7 @@ depends_on = [
     "security",
     "authz",
     "database",
+    "temporal",
     "strace",
     "replay",
     "canonical",

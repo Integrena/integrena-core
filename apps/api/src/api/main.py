@@ -11,11 +11,17 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from api.adapters import (
+    DatabaseProviderConnectionStore,
+    DatabaseProviderRawEventStore,
     DatabaseProviderReplayLedgerAdapter,
-    DeclarativeConnectionHealthAdapter,
+    DatabaseProviderSyncRunStore,
     DeclarativePipelineCatalogAdapter,
     ParquetQuarantineQueryAdapter,
+    ParquetSilverQueryAdapter,
+    RepositoryConnectionHealthAdapter,
     SqlAlchemyOpsStore,
+    TemporalOpsAdapter,
+    build_default_stage_processors,
     build_object_storage_from_settings,
     load_cell_authz_directory,
 )
@@ -31,9 +37,13 @@ from authz import (
     TrustedIssuerDTO,
 )
 from config import CellEnvironment, CellSettings
+from connectors.discovery import GenericRestDiscoveryConnector
+from connectors.transports import ResilientHttpClient
 from database import DatabaseError, DatabaseProvider
 from replay import UniversalReplayCoordinator
+from secret_store import MountedSecretsProvider
 from security import SsrfPolicy
+from temporal import TemporalConnectionConfig
 
 logger = structlog.get_logger(__name__)
 
@@ -124,18 +134,60 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
         cell_org_unit_id = resolved.cell_org_unit_id
         db_provider: DatabaseProvider | None = None
         token_verifier: OidcJwksTokenVerifierAdapter | None = None
+        temporal_ops: TemporalOpsAdapter | None = None
+        discovery_http_client: ResilientHttpClient | None = None
         try:
             db_provider = DatabaseProvider.from_url(resolved.database_url)
             ops_store = SqlAlchemyOpsStore(db_provider=db_provider)
+            connection_repo = DatabaseProviderConnectionStore(db_provider=db_provider)
+            sync_run_repo = DatabaseProviderSyncRunStore(db_provider=db_provider)
+            raw_event_repo = DatabaseProviderRawEventStore(db_provider=db_provider)
+            discovery_http_client = ResilientHttpClient(
+                ssrf_policy=SsrfPolicy(allow_http=is_local, allow_loopback=is_local),
+                timeout_seconds=10.0,
+            )
+            discovery_connector = GenericRestDiscoveryConnector(discovery_http_client)
+            secret_provider = (
+                MountedSecretsProvider(resolved.secrets_dir)
+                if resolved.secrets_dir is not None and resolved.secrets_dir.is_dir()
+                else None
+            )
             object_storage = build_object_storage_from_settings(resolved)
             quarantine_query = ParquetQuarantineQueryAdapter(object_storage=object_storage)
+            silver_query = ParquetSilverQueryAdapter(object_storage=object_storage)
+            temporal_ops = TemporalOpsAdapter(
+                connection_config=TemporalConnectionConfig(
+                    target_host=resolved.temporal_address,
+                    namespace=resolved.temporal_namespace,
+                    identity=f"{resolved.utility_id}-ops-api",
+                )
+            )
             replay_coordinator = UniversalReplayCoordinator(
                 DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
             )
+            for processor in build_default_stage_processors(
+                ops_store=ops_store,
+                object_storage=object_storage,
+                temporal_ops=temporal_ops,
+                workflow_dispatcher=temporal_ops,
+            ):
+                replay_coordinator.register_processor(processor)
             pipeline_catalog = DeclarativePipelineCatalogAdapter(ops_store=ops_store)
-            connection_health = DeclarativeConnectionHealthAdapter(
-                allowed_cert_root=resolved.secrets_dir,
+            cert_root = resolved.mtls_dir or resolved.secrets_dir
+            connection_health = RepositoryConnectionHealthAdapter(
+                connection_repo=connection_repo,
+                allowed_cert_root=cert_root,
             )
+
+            if not is_local and resolved.authz_manifest_path is None:
+                logger.error(
+                    "ops_api_missing_authz_manifest_non_local",
+                    env=resolved.env.value,
+                    utility_id=resolved.utility_id,
+                )
+                raise RuntimeError(
+                    "INTEGRENA_AUTHZ_MANIFEST_PATH is required in non-local Utility Cells."
+                )
 
             directory, policy_rules = load_cell_authz_directory(
                 manifest_path=resolved.authz_manifest_path,
@@ -174,9 +226,19 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 ops_store=ops_store,
                 object_storage=object_storage,
                 quarantine_query=quarantine_query,
+                silver_query=silver_query,
                 replay_coordinator=replay_coordinator,
+                temporal_ops=temporal_ops,
                 pipeline_catalog=pipeline_catalog,
                 connection_health=connection_health,
+                connection_repo=connection_repo,
+                sync_run_repo=sync_run_repo,
+                raw_event_repo=raw_event_repo,
+                discovery_connector=discovery_connector,
+                sync_orchestrator=temporal_ops,
+                secret_provider=secret_provider,
+                allowed_cert_root=cert_root,
+                allow_http_endpoints=is_local,
                 trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
                 cell_org_unit_id=cell_org_unit_id,
             )
@@ -189,6 +251,10 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             yield
         finally:
             application.state.runtime = ApiRuntime(authz_runtime=None)
+            if discovery_http_client is not None:
+                await discovery_http_client.aclose()
+            if temporal_ops is not None:
+                await temporal_ops.aclose()
             if token_verifier is not None:
                 await token_verifier.aclose()
             if db_provider is not None:

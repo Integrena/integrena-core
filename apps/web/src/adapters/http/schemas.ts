@@ -1,17 +1,28 @@
 import { z } from 'zod';
 import {
   BatchStatus,
+  CanonicalSyncEntityType,
   CertExpiryStatus,
   CircuitBreakerState,
+  ConnectionAuthType,
+  ConnectionCategory,
+  ConnectionProtocol,
+  ConnectionStatus,
+  ConnectionTestStatus,
   DeliveryStatus,
   DiagnosisSeverity,
+  ExplorerEntityType,
   ExtractionJobStatus,
   ExtractionSliceStatus,
   OutageSeverity,
   OutageStatus,
+  PipelineStageStatus,
   ReplayStage,
   ReplayStatus,
   ReplayTargetType,
+  SyncMode,
+  SyncRunStatus,
+  SyncTriggerType,
 } from '../../domain';
 
 const BatchStatusSchema = z.enum([
@@ -429,4 +440,296 @@ export const ReplayExecuteWireSchema = z.object({
   initiated_at_utc: z.string(),
   audit_log_id: z.string(),
   was_idempotency_hit: z.boolean(),
+});
+
+const ExplorerEntityTypeSchema = z.enum([
+  ExplorerEntityType.METER_ASSET,
+  ExplorerEntityType.SERVICE_ORDER,
+  ExplorerEntityType.WORK_ORDER,
+  ExplorerEntityType.SILVER_INTERVAL,
+]);
+
+const PipelineStageStatusSchema = z.enum([
+  PipelineStageStatus.SUCCEEDED,
+  PipelineStageStatus.FAILED,
+  PipelineStageStatus.QUARANTINED,
+  PipelineStageStatus.IN_FLIGHT,
+  PipelineStageStatus.PENDING,
+  PipelineStageStatus.SKIPPED,
+]);
+
+export const ExplorerRecordSummaryWireSchema = z.object({
+  entity_type: ExplorerEntityTypeSchema,
+  record_id: z.string(),
+  primary_key: z.string(),
+  secondary_key: z.string().nullable(),
+  status: z.string(),
+  source_system: z.string().nullable(),
+  correlation_id: z.string().nullable(),
+  updated_at_utc: z.string().nullable(),
+  summary: z.string(),
+  attributes: z.record(z.string(), z.unknown()),
+});
+
+export const RecordsListWireSchema = z.object({
+  entity_type: ExplorerEntityTypeSchema,
+  items: z.array(ExplorerRecordSummaryWireSchema),
+  total_count: z.number(),
+});
+
+export const RecordDetailWireSchema = z.object({
+  entity_type: ExplorerEntityTypeSchema,
+  record_id: z.string(),
+  display_title: z.string(),
+  status: z.string(),
+  correlation_id: z.string().nullable(),
+  updated_at_utc: z.string().nullable(),
+  normalized_fields: z.record(z.string(), z.unknown()),
+  raw_payload: z.record(z.string(), z.unknown()).nullable(),
+  stages: z.array(
+    z.object({
+      stage_id: z.string(),
+      stage_number: z.number(),
+      label: z.string(),
+      status: PipelineStageStatusSchema,
+      summary: z.string(),
+      timestamp_utc: z.string().nullable(),
+      replay_stage: ReplayStageSchema.nullable(),
+      replay_target_type: ReplayTargetTypeSchema.nullable(),
+      replay_target_id: z.string().nullable(),
+      replayable: z.boolean(),
+      detail: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  gem_crosswalk: z.array(
+    z.object({
+      id: z.string(),
+      entity_type: z.string(),
+      canonical_id: z.string(),
+      external_system: z.string(),
+      external_id: z.string(),
+      last_synced_at_utc: z.string().nullable(),
+    }),
+  ),
+  deliveries: z.array(
+    z.object({
+      id: z.string(),
+      target_system: z.string(),
+      transport: z.string(),
+      status: z.string(),
+      attempt_count: z.number(),
+      http_status_code: z.number().nullable(),
+      external_ack_id: z.string().nullable(),
+      error_code: z.string().nullable(),
+      error_detail: z.string().nullable(),
+      created_at_utc: z.string(),
+      delivered_at_utc: z.string().nullable(),
+    }),
+  ),
+  batches: z.array(
+    z.object({
+      id: z.string(),
+      hes_vendor: z.string(),
+      status: z.string(),
+      raw_row_count: z.number(),
+      valid_row_count: z.number(),
+      quarantined_row_count: z.number(),
+      duplicate_row_count: z.number(),
+      bronze_uri: z.string(),
+      silver_uri: z.string().nullable(),
+      quarantine_uri: z.string().nullable(),
+      received_at_utc: z.string(),
+    }),
+  ),
+  traces: z.array(
+    z.object({
+      trace_id: z.string(),
+      layer: z.string(),
+      component: z.string(),
+      status: z.string(),
+      timestamp_utc: z.string(),
+      latency_ms: z.number().nullable(),
+    }),
+  ),
+});
+
+const ConnectionCategorySchema = z.enum([
+  ConnectionCategory.HES,
+  ConnectionCategory.MDM,
+  ConnectionCategory.ERP,
+  ConnectionCategory.OMS,
+  ConnectionCategory.GENERIC,
+]);
+
+const ConnectionProtocolSchema = z.enum([
+  ConnectionProtocol.REST,
+  ConnectionProtocol.SOAP,
+  ConnectionProtocol.SFTP,
+  ConnectionProtocol.WEBHOOK,
+]);
+
+const ConnectionAuthTypeSchema = z.enum([
+  ConnectionAuthType.NONE,
+  ConnectionAuthType.MTLS,
+  ConnectionAuthType.OAUTH2_CC,
+  ConnectionAuthType.API_KEY,
+  ConnectionAuthType.HMAC,
+]);
+
+const ConnectionStatusSchema = z.enum([
+  ConnectionStatus.ACTIVE,
+  ConnectionStatus.DISABLED,
+  ConnectionStatus.ERROR,
+]);
+
+const ConnectionTestStatusSchema = z.enum([
+  ConnectionTestStatus.HEALTHY,
+  ConnectionTestStatus.UNREACHABLE,
+  ConnectionTestStatus.CERT_ERROR,
+]);
+
+const CanonicalSyncEntityTypeSchema = z.enum([
+  CanonicalSyncEntityType.METER_ASSET,
+  CanonicalSyncEntityType.SERVICE_POINT,
+  CanonicalSyncEntityType.SERVICE_ORDER,
+  CanonicalSyncEntityType.WORK_ORDER,
+  CanonicalSyncEntityType.INTERVAL_READINGS,
+]);
+
+const SyncModeSchema = z.enum([SyncMode.MANUAL, SyncMode.SCHEDULED, SyncMode.WEBHOOK]);
+
+const SyncTriggerTypeSchema = z.enum([
+  SyncTriggerType.MANUAL,
+  SyncTriggerType.SCHEDULED,
+  SyncTriggerType.WEBHOOK,
+]);
+
+const SyncRunStatusSchema = z.enum([
+  SyncRunStatus.QUEUED,
+  SyncRunStatus.RUNNING,
+  SyncRunStatus.COMPLETED,
+  SyncRunStatus.FAILED,
+]);
+
+export const ConnectorCatalogItemWireSchema = z.object({
+  vendor: z.string(),
+  name: z.string(),
+  category: ConnectionCategorySchema,
+  protocol: ConnectionProtocolSchema,
+  description: z.string(),
+  default_auth_type: ConnectionAuthTypeSchema,
+  supports_discovery: z.boolean(),
+  supports_webhooks: z.boolean(),
+  sample_endpoint_url: z.string(),
+});
+
+export const ConnectorCatalogWireSchema = z.object({
+  items: z.array(ConnectorCatalogItemWireSchema),
+});
+
+export const ConnectionSpecWireSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  category: ConnectionCategorySchema,
+  vendor: z.string(),
+  protocol: ConnectionProtocolSchema,
+  endpoint_url: z.string(),
+  auth_type: ConnectionAuthTypeSchema,
+  secret_ref: z.string().nullable(),
+  mtls_cert_path: z.string().nullable(),
+  status: ConnectionStatusSchema,
+  public_config_json: z.record(z.string(), z.unknown()),
+  last_tested_at_utc: z.string().nullable(),
+  last_test_status: ConnectionTestStatusSchema.nullable(),
+  created_at_utc: z.string(),
+  updated_at_utc: z.string(),
+});
+
+export const ActiveConnectionCardWireSchema = z.object({
+  connection: ConnectionSpecWireSchema,
+  entity_count: z.number(),
+  enabled_entity_count: z.number(),
+  total_records_synced: z.number(),
+  last_synced_at_utc: z.string().nullable(),
+  health: ConnectionHealthItemWireSchema.nullable(),
+});
+
+export const ConnectionListWireSchema = z.object({
+  items: z.array(ActiveConnectionCardWireSchema),
+});
+
+export const ConnectionEntityWireSchema = z.object({
+  id: z.string(),
+  connection_id: z.string(),
+  source_entity_name: z.string(),
+  canonical_entity_type: CanonicalSyncEntityTypeSchema,
+  is_enabled: z.boolean(),
+  sync_mode: SyncModeSchema,
+  schedule_interval: z.string().nullable(),
+  temporal_schedule_id: z.string().nullable(),
+  webhook_secret_ref: z.string().nullable(),
+  webhook_url: z.string(),
+  entity_schema: z.record(z.string(), z.unknown()),
+  checkpoint_cursor: z.string().nullable(),
+  total_records_synced: z.number(),
+  last_synced_at_utc: z.string().nullable(),
+  updated_at_utc: z.string(),
+});
+
+export const ConnectionEntitiesWireSchema = z.object({
+  items: z.array(ConnectionEntityWireSchema),
+});
+
+export const SyncRunWireSchema = z.object({
+  id: z.string(),
+  connection_entity_id: z.string(),
+  trigger_type: SyncTriggerTypeSchema,
+  status: SyncRunStatusSchema,
+  temporal_workflow_id: z.string().nullable(),
+  correlation_id: z.string(),
+  records_fetched: z.number(),
+  records_synced: z.number(),
+  records_failed: z.number(),
+  error_detail: z.string().nullable(),
+  started_at_utc: z.string(),
+  completed_at_utc: z.string().nullable(),
+});
+
+export const SyncRunsListWireSchema = z.object({
+  items: z.array(SyncRunWireSchema),
+});
+
+export const ConnectionDetailWireSchema = z.object({
+  connection: ConnectionSpecWireSchema,
+  entities: z.array(ConnectionEntityWireSchema),
+  recent_runs: z.array(SyncRunWireSchema),
+  health: ConnectionHealthItemWireSchema.nullable(),
+});
+
+export const ConnectionTestWireSchema = z.object({
+  connection: ConnectionSpecWireSchema,
+  status: ConnectionTestStatusSchema,
+  detail: z.string(),
+  tested_at_utc: z.string(),
+});
+
+export const DiscoverEntitiesWireSchema = z.object({
+  connection_id: z.string(),
+  items: z.array(
+    z.object({
+      name: z.string(),
+      canonical_entity_type: CanonicalSyncEntityTypeSchema,
+      primary_key: z.string(),
+      description: z.string(),
+      fields: z.array(
+        z.object({
+          name: z.string(),
+          field_type: z.string(),
+          nullable: z.boolean(),
+        }),
+      ),
+      already_selected: z.boolean(),
+    }),
+  ),
 });

@@ -152,7 +152,13 @@ export const OperatorAuditAction = {
   QUARANTINE_REPROCESS: 'QUARANTINE_REPROCESS',
   EXTRACTION_SLICE_REPLAY: 'EXTRACTION_SLICE_REPLAY',
   DELIVERY_REPLAY: 'DELIVERY_REPLAY',
-  SURGICAL_REPLAY_EXECUTE: 'SURGICAL_REPLAY_EXECUTE',
+  REPLAY_EXECUTE: 'REPLAY_EXECUTE',
+  CONNECTION_CREATE: 'CONNECTION_CREATE',
+  CONNECTION_UPDATE: 'CONNECTION_UPDATE',
+  CONNECTION_DELETE: 'CONNECTION_DELETE',
+  CONNECTION_ENTITY_UPDATE: 'CONNECTION_ENTITY_UPDATE',
+  CONNECTION_SYNC_TRIGGER: 'CONNECTION_SYNC_TRIGGER',
+  CONNECTION_CHECKPOINT_RESET: 'CONNECTION_CHECKPOINT_RESET',
 } as const;
 
 export type OperatorAuditActionValue =
@@ -170,3 +176,107 @@ export const QuarantineReasonCode = {
 
 export type QuarantineReasonCodeValue =
   (typeof QuarantineReasonCode)[keyof typeof QuarantineReasonCode];
+
+export const ExplorerEntityType = {
+  METER_ASSET: 'meter_asset',
+  SERVICE_ORDER: 'service_order',
+  WORK_ORDER: 'work_order',
+  SILVER_INTERVAL: 'silver_interval',
+} as const;
+
+export type ExplorerEntityTypeValue =
+  (typeof ExplorerEntityType)[keyof typeof ExplorerEntityType];
+
+export const PipelineStageStatus = {
+  SUCCEEDED: 'SUCCEEDED',
+  FAILED: 'FAILED',
+  QUARANTINED: 'QUARANTINED',
+  IN_FLIGHT: 'IN_FLIGHT',
+  PENDING: 'PENDING',
+  SKIPPED: 'SKIPPED',
+} as const;
+
+export type PipelineStageStatusValue =
+  (typeof PipelineStageStatus)[keyof typeof PipelineStageStatus];
+
+export const ConnectionCategory = {
+  HES: 'HES',
+  MDM: 'MDM',
+  ERP: 'ERP',
+  OMS: 'OMS',
+  GENERIC: 'GENERIC',
+} as const;
+
+export type ConnectionCategoryValue = (typeof ConnectionCategory)[keyof typeof ConnectionCategory];
+
+export const ConnectionProtocol = {
+  REST: 'REST',
+  SOAP: 'SOAP',
+  SFTP: 'SFTP',
+  WEBHOOK: 'WEBHOOK',
+} as const;
+
+export type ConnectionProtocolValue = (typeof ConnectionProtocol)[keyof typeof ConnectionProtocol];
+
+export const ConnectionAuthType = {
+  NONE: 'NONE',
+  MTLS: 'MTLS',
+  OAUTH2_CC: 'OAUTH2_CC',
+  API_KEY: 'API_KEY',
+  HMAC: 'HMAC',
+} as const;
+
+export type ConnectionAuthTypeValue = (typeof ConnectionAuthType)[keyof typeof ConnectionAuthType];
+
+export const ConnectionStatus = {
+  ACTIVE: 'ACTIVE',
+  DISABLED: 'DISABLED',
+  ERROR: 'ERROR',
+} as const;
+
+export type ConnectionStatusValue = (typeof ConnectionStatus)[keyof typeof ConnectionStatus];
+
+export const ConnectionTestStatus = {
+  HEALTHY: 'HEALTHY',
+  UNREACHABLE: 'UNREACHABLE',
+  CERT_ERROR: 'CERT_ERROR',
+} as const;
+
+export type ConnectionTestStatusValue =
+  (typeof ConnectionTestStatus)[keyof typeof ConnectionTestStatus];
+
+export const CanonicalSyncEntityType = {
+  METER_ASSET: 'METER_ASSET',
+  SERVICE_POINT: 'SERVICE_POINT',
+  SERVICE_ORDER: 'SERVICE_ORDER',
+  WORK_ORDER: 'WORK_ORDER',
+  INTERVAL_READINGS: 'INTERVAL_READINGS',
+} as const;
+
+export type CanonicalSyncEntityTypeValue =
+  (typeof CanonicalSyncEntityType)[keyof typeof CanonicalSyncEntityType];
+
+export const SyncMode = {
+  MANUAL: 'MANUAL',
+  SCHEDULED: 'SCHEDULED',
+  WEBHOOK: 'WEBHOOK',
+} as const;
+
+export type SyncModeValue = (typeof SyncMode)[keyof typeof SyncMode];
+
+export const SyncTriggerType = {
+  MANUAL: 'MANUAL',
+  SCHEDULED: 'SCHEDULED',
+  WEBHOOK: 'WEBHOOK',
+} as const;
+
+export type SyncTriggerTypeValue = (typeof SyncTriggerType)[keyof typeof SyncTriggerType];
+
+export const SyncRunStatus = {
+  QUEUED: 'QUEUED',
+  RUNNING: 'RUNNING',
+  COMPLETED: 'COMPLETED',
+  FAILED: 'FAILED',
+} as const;
+
+export type SyncRunStatusValue = (typeof SyncRunStatus)[keyof typeof SyncRunStatus];

@@ -75,7 +75,7 @@ class GetConnectionsHealthUseCase:
                 DomainError(
                     code="CONNECTION_HEALTH_UNAVAILABLE",
                     message="Connection health adapter is not configured on ApiRuntime.",
-                    remediation_hint="Attach DeclarativeConnectionHealthAdapter to ApiRuntime.",
+                    remediation_hint="Attach RepositoryConnectionHealthAdapter to ApiRuntime.",
                     retryable=True,
                 )
             )

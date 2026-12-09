@@ -28,7 +28,13 @@
     "cell:up": "docker compose -f docker/docker-compose.local.yml up -d",
     "cell:up:full": "docker compose -f docker/docker-compose.local.yml --profile full up -d",
     "cell:down": "docker compose -f docker/docker-compose.local.yml --profile full down",
-    "cell:logs": "docker compose -f docker/docker-compose.local.yml logs -f --tail=100"
+    "cell:logs": "docker compose -f docker/docker-compose.local.yml logs -f --tail=100",
+    "db:migrate": "uv run --env-file .env alembic -c platform/database/alembic.ini upgrade head",
+    "cell:seed": "uv run --env-file .env python scripts/seed_local_cell.py",
+    "api:dev": "uv run --env-file .env uvicorn api.main:create_production_app --factory --host 127.0.0.1 --port 8000",
+    "sims:dev": "uv run --env-file .env uvicorn simulators.dev_server:create_local_simulators_app --factory --host 127.0.0.1 --port 9100",
+    "web:dev": "pnpm --filter @integrena/web dev",
+    "worker:command-erp": "uv run --env-file .env python -m energy.workers.command_erp"
   },
   "devDependencies": {
     "turbo": "^2.5.0"

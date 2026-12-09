@@ -696,11 +696,182 @@ def upgrade() -> None:
     op.create_index("ix_work_orders_source_event_id", "work_orders", ["source_event_id"])
     op.create_index("ix_work_orders_created_at_utc", "work_orders", ["created_at_utc"])
 
+    op.create_table(
+        "connections",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("slug", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("name", sa.String(length=128), nullable=False),
+        sa.Column("category", sa.String(length=32), nullable=False),
+        sa.Column("vendor", sa.String(length=64), nullable=False),
+        sa.Column("protocol", sa.String(length=32), nullable=False),
+        sa.Column("endpoint_url", sa.String(length=1024), nullable=False),
+        sa.Column("auth_type", sa.String(length=32), nullable=False, server_default="NONE"),
+        sa.Column("secret_ref", sa.String(length=256), nullable=True),
+        sa.Column("mtls_cert_path", sa.String(length=1024), nullable=True),
+        sa.Column("status", sa.String(length=32), nullable=False, server_default="ACTIVE"),
+        sa.Column(
+            "public_config_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("last_tested_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_test_status", sa.String(length=32), nullable=True),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "category IN ('HES', 'MDM', 'ERP', 'OMS', 'GENERIC')",
+            name="ck_connections_category",
+        ),
+        sa.CheckConstraint(
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK')",
+            name="ck_connections_protocol",
+        ),
+        sa.CheckConstraint(
+            "auth_type IN ('NONE', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC')",
+            name="ck_connections_auth_type",
+        ),
+        sa.CheckConstraint(
+            "status IN ('ACTIVE', 'DISABLED', 'ERROR')",
+            name="ck_connections_status",
+        ),
+        sa.CheckConstraint(
+            "last_test_status IS NULL OR last_test_status IN ('HEALTHY', 'UNREACHABLE', 'CERT_ERROR')",
+            name="ck_connections_test_status",
+        ),
+    )
+    op.create_index("ix_connections_category", "connections", ["category"])
+    op.create_index("ix_connections_vendor", "connections", ["vendor"])
+    op.create_index("ix_connections_status", "connections", ["status"])
+
+    op.create_table(
+        "connection_entities",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column(
+            "connection_id",
+            sa.String(length=64),
+            sa.ForeignKey("connections.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("source_entity_name", sa.String(length=128), nullable=False),
+        sa.Column("canonical_entity_type", sa.String(length=64), nullable=False),
+        sa.Column("is_enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("sync_mode", sa.String(length=32), nullable=False, server_default="MANUAL"),
+        sa.Column("schedule_interval", sa.String(length=64), nullable=True),
+        sa.Column("temporal_schedule_id", sa.String(length=256), nullable=True),
+        sa.Column("webhook_secret_ref", sa.String(length=256), nullable=True),
+        sa.Column(
+            "schema_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("checkpoint_cursor", sa.String(length=512), nullable=True),
+        sa.Column("total_records_synced", sa.BigInteger(), nullable=False, server_default="0"),
+        sa.Column("last_synced_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            name="ck_connection_entities_canonical_type",
+        ),
+        sa.CheckConstraint(
+            "sync_mode IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
+            name="ck_connection_entities_sync_mode",
+        ),
+        sa.CheckConstraint(
+            "(sync_mode = 'SCHEDULED' AND schedule_interval IS NOT NULL) OR sync_mode <> 'SCHEDULED'",
+            name="ck_connection_entities_schedule_interval",
+        ),
+        sa.CheckConstraint(
+            "(sync_mode = 'WEBHOOK' AND webhook_secret_ref IS NOT NULL) OR sync_mode <> 'WEBHOOK'",
+            name="ck_connection_entities_webhook_secret",
+        ),
+        sa.CheckConstraint(
+            "total_records_synced >= 0",
+            name="ck_connection_entities_total_synced",
+        ),
+    )
+    op.create_index(
+        "ix_connection_entities_connection_id", "connection_entities", ["connection_id"]
+    )
+    op.create_index(
+        "uq_connection_entities_source",
+        "connection_entities",
+        ["connection_id", "source_entity_name"],
+        unique=True,
+    )
+
+    op.create_table(
+        "sync_runs",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column(
+            "connection_entity_id",
+            sa.String(length=64),
+            sa.ForeignKey("connection_entities.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("trigger_type", sa.String(length=32), nullable=False),
+        sa.Column("temporal_workflow_id", sa.String(length=256), nullable=True),
+        sa.Column("correlation_id", sa.String(length=128), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("records_fetched", sa.BigInteger(), nullable=False, server_default="0"),
+        sa.Column("records_synced", sa.BigInteger(), nullable=False, server_default="0"),
+        sa.Column("records_failed", sa.BigInteger(), nullable=False, server_default="0"),
+        sa.Column("error_detail", sa.Text(), nullable=True),
+        sa.Column(
+            "started_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "trigger_type IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
+            name="ck_sync_runs_trigger_type",
+        ),
+        sa.CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')",
+            name="ck_sync_runs_status",
+        ),
+        sa.CheckConstraint(
+            "(status IN ('COMPLETED', 'FAILED') AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('QUEUED', 'RUNNING') AND completed_at_utc IS NULL)",
+            name="ck_sync_runs_completion",
+        ),
+        sa.CheckConstraint(
+            "records_fetched >= 0 AND records_synced >= 0 AND records_failed >= 0",
+            name="ck_sync_runs_counts",
+        ),
+    )
+    op.create_index("ix_sync_runs_connection_entity_id", "sync_runs", ["connection_entity_id"])
+    op.create_index("ix_sync_runs_temporal_workflow_id", "sync_runs", ["temporal_workflow_id"])
+    op.create_index("ix_sync_runs_correlation_id", "sync_runs", ["correlation_id"])
+    op.create_index("ix_sync_runs_status", "sync_runs", ["status"])
+    op.create_index("ix_sync_runs_started_at_utc", "sync_runs", ["started_at_utc"])
+
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON audit_log")
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
     op.execute("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()")
+    op.drop_table("sync_runs", if_exists=True)
+    op.drop_table("connection_entities", if_exists=True)
+    op.drop_table("connections", if_exists=True)
     op.drop_table("work_orders")
     op.drop_table("service_orders")
     op.drop_table("global_entity_map")

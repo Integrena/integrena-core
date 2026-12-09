@@ -1,4 +1,4 @@
-"""Dry-Run Replay Preview Diff and Audited 4-Stage Surgical Replay HTTP endpoints."""
+"""Dry-Run Replay Preview Diff and Audited 4-Stage Pipeline Replay HTTP endpoints."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
 
 from api.application import (
+    ExecuteReplayCommand,
     ExecuteReplayUseCase,
-    ExecuteSurgicalReplayCommand,
     PreviewReplayUseCase,
 )
 from api.auth import RequireCapability, get_api_runtime
@@ -124,7 +124,7 @@ async def execute_replay(
         ops_store=ops_store,
         replay_coordinator=runtime.replay_coordinator,
     ).execute(
-        ExecuteSurgicalReplayCommand(
+        ExecuteReplayCommand(
             target_id=body.target_id,
             target_stage=body.target_stage,
             target_type=body.target_type,

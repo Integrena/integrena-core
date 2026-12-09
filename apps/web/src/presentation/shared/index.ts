@@ -6,6 +6,6 @@ export * from './navigation';
 export * from './OpsCommandPalette';
 export * from './RawSnippetSheet';
 export * from './ReadOnlyFieldGrid';
+export * from './ReplaySheet';
 export * from './status-mapping';
-export * from './SurgicalReplaySheet';
 export * from './VisualPipelineCard';

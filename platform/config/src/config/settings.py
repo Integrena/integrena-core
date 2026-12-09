@@ -68,6 +68,8 @@ class CellSettings:
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str = "opco_root"
     authz_manifest_path: Path | None = None
+    connectors_manifest_path: Path | None = None
+    mtls_dir: Path | None = None
     object_store_access_key: str = ""
     object_store_secret_key: str = ""
     object_store_allow_http: bool = False
@@ -101,6 +103,8 @@ class CellSettings:
             else env_map.get("INTEGRENA_CLICKHOUSE_URL", "").strip()
         )
         raw_authz_manifest = env_map.get("INTEGRENA_AUTHZ_MANIFEST_PATH", "").strip()
+        raw_connectors_manifest = env_map.get("INTEGRENA_CONNECTORS_MANIFEST_PATH", "").strip()
+        raw_mtls_dir = env_map.get("INTEGRENA_MTLS_DIR", "").strip()
         cell_org_unit_id = (
             env_map.get("INTEGRENA_CELL_ORG_UNIT_ID", "opco_root").strip() or "opco_root"
         )
@@ -210,6 +214,10 @@ class CellSettings:
             trusted_proxy_cidrs=_parse_csv_tuple(env_map.get("INTEGRENA_TRUSTED_PROXY_CIDRS", "")),
             cell_org_unit_id=cell_org_unit_id,
             authz_manifest_path=Path(raw_authz_manifest) if raw_authz_manifest else None,
+            connectors_manifest_path=(
+                Path(raw_connectors_manifest) if raw_connectors_manifest else None
+            ),
+            mtls_dir=Path(raw_mtls_dir) if raw_mtls_dir else None,
             object_store_access_key=env_map.get(
                 "INTEGRENA_OBJECT_STORE_ACCESS_KEY",
                 "minioadmin" if is_local else "",

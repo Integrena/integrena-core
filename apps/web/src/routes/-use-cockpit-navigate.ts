@@ -17,6 +17,25 @@ export function useCockpitNavigate(): CockpitNavigateFn {
         case '/lineage':
           void navigate({ to: '/lineage', search: target.q ? { q: target.q } : {} });
           return;
+        case '/explorer':
+          void navigate({
+            to: '/explorer',
+            search: {
+              ...(target.entityType ? { entityType: target.entityType } : {}),
+              ...(target.q ? { q: target.q } : {}),
+              ...(target.batchId ? { batchId: target.batchId } : {}),
+            },
+          });
+          return;
+        case '/explorer/$entityType/$recordId':
+          void navigate({
+            to: '/explorer/$entityType/$recordId',
+            params: { entityType: target.entityType, recordId: target.recordId },
+          });
+          return;
+        case '/batches':
+          void navigate({ to: '/batches' });
+          return;
         case '/extractions':
           void navigate({ to: '/extractions' });
           return;
@@ -43,6 +62,18 @@ export function useCockpitNavigate(): CockpitNavigateFn {
           return;
         case '/connections':
           void navigate({ to: '/connections' });
+          return;
+        case '/connections/new':
+          void navigate({
+            to: '/connections/new',
+            search: target.vendor ? { vendor: target.vendor } : {},
+          });
+          return;
+        case '/connections/$connectionId':
+          void navigate({
+            to: '/connections/$connectionId',
+            params: { connectionId: target.connectionId },
+          });
           return;
         case '/audit-log':
           void navigate({ to: '/audit-log' });

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,10 +14,10 @@ from cryptography import x509
 from api.ports import (
     CertExpiryStatus,
     CircuitBreakerState,
-    ConnectionEndpointSpec,
     ConnectionHealthDto,
     ConnectionHealthPort,
 )
+from canonical import ConnectionRepositoryPort, ConnectionTestStatus
 from security import sanitize_url_for_logging
 
 logger = structlog.get_logger(__name__)
@@ -150,33 +150,28 @@ def inspect_pem_cert_file(
     )
 
 
-class DeclarativeConnectionHealthAdapter(ConnectionHealthPort):
-    """Async ConnectionHealthPort inspecting declarative endpoints, live circuit states & mTLS certs."""
+class RepositoryConnectionHealthAdapter(ConnectionHealthPort):
+    """Unified ConnectionHealthPort inspecting PostgreSQL-managed ConnectionSpec rows & mTLS certs."""
 
     def __init__(
         self,
         *,
-        endpoints: Sequence[ConnectionEndpointSpec] = (),
-        circuit_states: Mapping[str, str] | None = None,
-        circuit_state_provider: Callable[[str], str] | None = None,
+        connection_repo: ConnectionRepositoryPort,
         allowed_cert_root: Path | None = None,
+        circuit_state_provider: Callable[[str], str] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._endpoints = tuple(endpoints)
-        self._static_circuit_states = dict(circuit_states or {})
-        self._circuit_state_provider = circuit_state_provider
+        self._repo = connection_repo
         self._allowed_cert_root = allowed_cert_root
+        self._circuit_state_provider = circuit_state_provider
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
     def _resolve_circuit_state(self, connection_id: str) -> CircuitBreakerState:
-        raw = (
-            self._circuit_state_provider(connection_id)
-            if self._circuit_state_provider is not None
-            else self._static_circuit_states.get(connection_id, CircuitBreakerState.CLOSED.value)
-        )
-        normalized = raw.strip().upper()
+        if self._circuit_state_provider is None:
+            return CircuitBreakerState.CLOSED
+        raw = self._circuit_state_provider(connection_id).strip().upper()
         try:
-            return CircuitBreakerState(normalized)
+            return CircuitBreakerState(raw)
         except ValueError:
             logger.error(
                 "connection_circuit_state_invalid",
@@ -187,16 +182,24 @@ class DeclarativeConnectionHealthAdapter(ConnectionHealthPort):
 
     async def list_connection_health(self) -> tuple[ConnectionHealthDto, ...]:
         now_utc = self._clock()
+        connections = await self._repo.list_connections()
         results: list[ConnectionHealthDto] = []
-        for spec in self._endpoints:
-            circuit_state = self._resolve_circuit_state(spec.connection_id)
-            if spec.cert_path:
-                cert_info = await asyncio.to_thread(
-                    inspect_pem_cert_file,
-                    spec.cert_path,
-                    now_utc=now_utc,
-                    allowed_cert_root=self._allowed_cert_root,
-                )
+        for conn in connections:
+            circuit_state = self._resolve_circuit_state(conn.slug)
+            if conn.mtls_cert_path:
+                if self._allowed_cert_root is None:
+                    cert_info = CertInspectionResult(
+                        status=CertExpiryStatus.ERROR,
+                        detail="mTLS certificate root (INTEGRENA_MTLS_DIR) is not configured.",
+                    )
+                else:
+                    cert_target = self._allowed_cert_root / conn.mtls_cert_path
+                    cert_info = await asyncio.to_thread(
+                        inspect_pem_cert_file,
+                        cert_target,
+                        now_utc=now_utc,
+                        allowed_cert_root=self._allowed_cert_root,
+                    )
             else:
                 cert_info = CertInspectionResult(status=CertExpiryStatus.NOT_CONFIGURED)
 
@@ -207,7 +210,8 @@ class DeclarativeConnectionHealthAdapter(ConnectionHealthPort):
             ):
                 logger.error(
                     "connection_mtls_cert_unhealthy",
-                    connection_id=spec.connection_id,
+                    connection_id=conn.id,
+                    slug=conn.slug,
                     cert_status=cert_info.status.value,
                     days_remaining=cert_info.days_remaining,
                     detail=cert_info.detail,
@@ -215,22 +219,25 @@ class DeclarativeConnectionHealthAdapter(ConnectionHealthPort):
             elif cert_info.status is CertExpiryStatus.WARNING:
                 logger.info(
                     "connection_mtls_cert_expiring_soon",
-                    connection_id=spec.connection_id,
+                    connection_id=conn.id,
+                    slug=conn.slug,
                     cert_status=cert_info.status.value,
                     days_remaining=cert_info.days_remaining,
                 )
 
-            reachable = circuit_state is not CircuitBreakerState.OPEN and cert_info.status not in (
-                CertExpiryStatus.EXPIRED,
-                CertExpiryStatus.ERROR,
+            reachable = (
+                conn.last_test_status
+                not in (ConnectionTestStatus.UNREACHABLE, ConnectionTestStatus.CERT_ERROR)
+                and circuit_state is not CircuitBreakerState.OPEN
+                and cert_info.status not in (CertExpiryStatus.EXPIRED, CertExpiryStatus.ERROR)
             )
             results.append(
                 ConnectionHealthDto(
-                    connection_id=spec.connection_id,
-                    name=spec.name,
-                    vendor=spec.vendor,
-                    protocol=spec.protocol,
-                    endpoint_url=sanitize_url_for_logging(spec.endpoint_url),
+                    connection_id=conn.id,
+                    name=conn.name,
+                    vendor=conn.vendor,
+                    protocol=conn.protocol.value,
+                    endpoint_url=sanitize_url_for_logging(conn.endpoint_url),
                     reachable=reachable,
                     circuit_state=circuit_state,
                     cert_status=cert_info.status,

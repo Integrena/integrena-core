@@ -61,6 +61,8 @@ class _StubStageProcessor(StageReplayProcessorPort):
         self._should_fail = should_fail
         self.call_count = 0
         self.last_trace_id: str | None = None
+        self.last_actor: str | None = None
+        self.last_reason: str | None = None
 
     async def preview_replay(
         self,
@@ -87,10 +89,15 @@ class _StubStageProcessor(StageReplayProcessorPort):
         target_id: str,
         new_trace_id: str,
         parent_trace_id: str,
+        *,
+        actor: str,
+        reason: str,
         modified_payload: JsonDict | None = None,
     ) -> Result[bool, DomainError]:
         self.call_count += 1
         self.last_trace_id = new_trace_id
+        self.last_actor = actor
+        self.last_reason = reason
         if self._should_fail:
             return Result.fail(
                 DomainError(
@@ -130,6 +137,8 @@ async def test_replay_coordinator_executes_once_per_idempotency_key() -> None:
     assert first.is_ok and second.is_ok
     assert first.unwrap().replay_id == second.unwrap().replay_id
     assert processor.call_count == 1
+    assert processor.last_actor == "ops.engineer@utility.com"
+    assert processor.last_reason == "MeterAsset synced from CIS"
 
 
 @pytest.mark.asyncio

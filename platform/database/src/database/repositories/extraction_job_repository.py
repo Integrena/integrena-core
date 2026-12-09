@@ -488,6 +488,13 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
         rows = (await self._session.execute(stmt)).scalars().all()
         return tuple(extraction_slice_to_domain(row) for row in rows)
 
+    async def get_slice_by_id(self, slice_id: str) -> ExtractionSlice | None:
+        cleaned = slice_id.strip()
+        if not cleaned:
+            return None
+        row = await self._session.get(ExtractionSliceRecord, cleaned)
+        return None if row is None else extraction_slice_to_domain(row)
+
     async def save_slices(
         self, slices: Sequence[ExtractionSlice]
     ) -> Result[tuple[ExtractionSlice, ...], DomainError]:

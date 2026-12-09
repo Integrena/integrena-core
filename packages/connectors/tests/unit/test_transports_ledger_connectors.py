@@ -119,6 +119,9 @@ class _InMemoryDeliveryLedgerRepo:
         self.by_key: dict[str, DeliveryLedgerEntry] = {}
         self.by_id: dict[str, DeliveryLedgerEntry] = {}
 
+    async def get_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
+        return self.by_id.get(delivery_id)
+
     async def get_by_idempotency_key(self, idempotency_key: str) -> DeliveryLedgerEntry | None:
         return self.by_key.get(idempotency_key)
 

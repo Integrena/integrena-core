@@ -192,7 +192,7 @@ export function AuditLogPage(): React.JSX.Element {
         }
         emptyIcon={<ShieldCheck aria-hidden="true" className="h-6 w-6" />}
         emptyTitle="No operator audit records yet"
-        emptyDescription="Every slice replay, delivery replay, quarantine reprocess, and surgical replay is logged here."
+        emptyDescription="Every slice replay, delivery replay, quarantine reprocess, stage replay, and connection management action is logged here."
       />
     </div>
   );

@@ -7,6 +7,7 @@ from ami.ports.sinks import (
     QuarantineQueryFilter,
     QuarantineSinkPort,
     SilverQueryFilter,
+    SilverQueryPage,
     SilverReadingsQueryPort,
     SilverReadingsSinkPort,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "QuarantineSinkPort",
     "SilverCommitReceipt",
     "SilverQueryFilter",
+    "SilverQueryPage",
     "SilverReadingsQueryPort",
     "SilverReadingsSinkPort",
     "StorageLayer",

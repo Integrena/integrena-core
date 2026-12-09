@@ -129,6 +129,9 @@ class InMemoryExtractionJobRepo:
             if slc.job_id == job_id
         ]
 
+    async def get_slice_by_id(self, slice_id: str) -> ExtractionSlice | None:
+        return self.slices.get(slice_id)
+
     async def update_slice_status(
         self,
         *,

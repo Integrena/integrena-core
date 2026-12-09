@@ -11,8 +11,10 @@ from temporalio.worker import Worker
 from canonical import HesVendor
 from energy.activities import (
     GemCrosswalkActivities,
+    MasterDataSyncActivities,
     MdmExtractActivities,
     MeterAssetSyncActivities,
+    ReplayActivities,
     ServiceOrderSyncActivities,
     StormEscalationActivities,
     WorkOrderSyncActivities,
@@ -20,9 +22,11 @@ from energy.activities import (
 from energy.contracts import UtilityTaskQueue, hes_task_queue_for
 from energy.workflows import (
     HesVendorExtractChildWorkflow,
+    MasterDataSyncWorkflow,
     MdmHesExtractWorkflow,
     MeterAssetSyncWorkflow,
     OutageEscalationSweepWorkflow,
+    ReplayWorkflow,
     ServiceOrderSyncWorkflow,
     WorkOrderSyncWorkflow,
 )
@@ -116,6 +120,8 @@ def build_command_erp_worker(
     service_order_activities: ServiceOrderSyncActivities | None = None,
     work_order_activities: WorkOrderSyncActivities | None = None,
     meter_asset_activities: MeterAssetSyncActivities | None = None,
+    replay_activities: ReplayActivities | None = None,
+    master_data_sync_activities: MasterDataSyncActivities | None = None,
     max_concurrent_activities: int = 32,
     graceful_shutdown_timeout_seconds: float = 30.0,
     build_id: str | None = None,
@@ -169,6 +175,12 @@ def build_command_erp_worker(
     if meter_asset_activities is not None:
         workflows.append(MeterAssetSyncWorkflow)
         activities.append(meter_asset_activities.sync_meter_asset)
+    if replay_activities is not None:
+        workflows.append(ReplayWorkflow)
+        activities.append(replay_activities.execute_replay)
+    if master_data_sync_activities is not None:
+        workflows.append(MasterDataSyncWorkflow)
+        activities.append(master_data_sync_activities.execute_master_data_sync)
     workflows.extend(extra_workflows)
     activities.extend(extra_activities)
     return build_temporal_worker(

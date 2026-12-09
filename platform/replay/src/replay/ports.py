@@ -16,7 +16,7 @@ from replay.domain.enums import ReplayStage, ReplayStatus
 
 
 class ReplayLedgerRepositoryPort(Protocol):
-    """Port for idempotent, reason-audited surgical replay ledger persistence."""
+    """Port for idempotent, reason-audited 4-stage replay ledger persistence."""
 
     async def get_by_idempotency_key(self, idempotency_key: str) -> ReplayAuditRecord | None: ...
 
@@ -47,12 +47,15 @@ class StageReplayProcessorPort(Protocol):
         target_id: str,
         new_trace_id: str,
         parent_trace_id: str,
+        *,
+        actor: str,
+        reason: str,
         modified_payload: JsonDict | None = None,
     ) -> Result[bool, DomainError]: ...
 
 
 class ReplayCoordinatorPort(Protocol):
-    """Abstract port for previewing and initiating 4-stage surgical replays."""
+    """Abstract port for previewing and initiating 4-stage pipeline replays."""
 
     async def preview(
         self, request: ReplayPreviewRequestDTO

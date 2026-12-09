@@ -1,16 +1,27 @@
 import type {
   BatchStatusValue,
+  CanonicalSyncEntityTypeValue,
   CertExpiryStatusValue,
   CircuitBreakerStateValue,
+  ConnectionAuthTypeValue,
+  ConnectionCategoryValue,
+  ConnectionProtocolValue,
+  ConnectionStatusValue,
+  ConnectionTestStatusValue,
   DeliveryStatusValue,
   DiagnosisSeverityValue,
+  ExplorerEntityTypeValue,
   ExtractionJobStatusValue,
   ExtractionSliceStatusValue,
   OutageSeverityValue,
   OutageStatusValue,
+  PipelineStageStatusValue,
   ReplayStageValue,
   ReplayStatusValue,
   ReplayTargetTypeValue,
+  SyncModeValue,
+  SyncRunStatusValue,
+  SyncTriggerTypeValue,
 } from './enums';
 
 export interface OpsPage<TItem> {
@@ -338,4 +349,235 @@ export interface ReplayExecuteResult {
   readonly initiatedAtUtc: string;
   readonly auditLogId: string;
   readonly wasIdempotencyHit: boolean;
+}
+
+export interface ExplorerRecordSummary {
+  readonly entityType: ExplorerEntityTypeValue;
+  readonly recordId: string;
+  readonly primaryKey: string;
+  readonly secondaryKey: string | null;
+  readonly status: string;
+  readonly sourceSystem: string | null;
+  readonly correlationId: string | null;
+  readonly updatedAtUtc: string | null;
+  readonly summary: string;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
+export interface ExplorerRecordsPage {
+  readonly entityType: ExplorerEntityTypeValue;
+  readonly items: readonly ExplorerRecordSummary[];
+  readonly totalCount: number;
+}
+
+export interface RecordStageCard {
+  readonly stageId: string;
+  readonly stageNumber: number;
+  readonly label: string;
+  readonly status: PipelineStageStatusValue;
+  readonly summary: string;
+  readonly timestampUtc: string | null;
+  readonly replayStage: ReplayStageValue | null;
+  readonly replayTargetType: ReplayTargetTypeValue | null;
+  readonly replayTargetId: string | null;
+  readonly replayable: boolean;
+  readonly detail: Readonly<Record<string, unknown>>;
+}
+
+export interface GemCrosswalkItem {
+  readonly id: string;
+  readonly entityType: string;
+  readonly canonicalId: string;
+  readonly externalSystem: string;
+  readonly externalId: string;
+  readonly lastSyncedAtUtc: string | null;
+}
+
+export interface RecordLinkedDelivery {
+  readonly id: string;
+  readonly targetSystem: string;
+  readonly transport: string;
+  readonly status: string;
+  readonly attemptCount: number;
+  readonly httpStatusCode: number | null;
+  readonly externalAckId: string | null;
+  readonly errorCode: string | null;
+  readonly errorDetail: string | null;
+  readonly createdAtUtc: string;
+  readonly deliveredAtUtc: string | null;
+}
+
+export interface RecordLinkedBatch {
+  readonly id: string;
+  readonly hesVendor: string;
+  readonly status: string;
+  readonly rawRowCount: number;
+  readonly validRowCount: number;
+  readonly quarantinedRowCount: number;
+  readonly duplicateRowCount: number;
+  readonly bronzeUri: string;
+  readonly silverUri: string | null;
+  readonly quarantineUri: string | null;
+  readonly receivedAtUtc: string;
+}
+
+export interface RecordLinkedTrace {
+  readonly traceId: string;
+  readonly layer: string;
+  readonly component: string;
+  readonly status: string;
+  readonly timestampUtc: string;
+  readonly latencyMs: number | null;
+}
+
+export interface RecordDetail {
+  readonly entityType: ExplorerEntityTypeValue;
+  readonly recordId: string;
+  readonly displayTitle: string;
+  readonly status: string;
+  readonly correlationId: string | null;
+  readonly updatedAtUtc: string | null;
+  readonly normalizedFields: Readonly<Record<string, unknown>>;
+  readonly rawPayload: Readonly<Record<string, unknown>> | null;
+  readonly stages: readonly RecordStageCard[];
+  readonly gemCrosswalk: readonly GemCrosswalkItem[];
+  readonly deliveries: readonly RecordLinkedDelivery[];
+  readonly batches: readonly RecordLinkedBatch[];
+  readonly traces: readonly RecordLinkedTrace[];
+}
+
+export interface ConnectorCatalogItem {
+  readonly vendor: string;
+  readonly name: string;
+  readonly category: ConnectionCategoryValue;
+  readonly protocol: ConnectionProtocolValue;
+  readonly description: string;
+  readonly defaultAuthType: ConnectionAuthTypeValue;
+  readonly supportsDiscovery: boolean;
+  readonly supportsWebhooks: boolean;
+  readonly sampleEndpointUrl: string;
+}
+
+export interface ConnectionSpec {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly category: ConnectionCategoryValue;
+  readonly vendor: string;
+  readonly protocol: ConnectionProtocolValue;
+  readonly endpointUrl: string;
+  readonly authType: ConnectionAuthTypeValue;
+  readonly secretRef: string | null;
+  readonly mtlsCertPath: string | null;
+  readonly status: ConnectionStatusValue;
+  readonly publicConfigJson: Readonly<Record<string, unknown>>;
+  readonly lastTestedAtUtc: string | null;
+  readonly lastTestStatus: ConnectionTestStatusValue | null;
+  readonly createdAtUtc: string;
+  readonly updatedAtUtc: string;
+}
+
+export interface ActiveConnectionCard {
+  readonly connection: ConnectionSpec;
+  readonly entityCount: number;
+  readonly enabledEntityCount: number;
+  readonly totalRecordsSynced: number;
+  readonly lastSyncedAtUtc: string | null;
+  readonly health: ConnectionHealthItem | null;
+}
+
+export interface ConnectionEntityConfig {
+  readonly id: string;
+  readonly connectionId: string;
+  readonly sourceEntityName: string;
+  readonly canonicalEntityType: CanonicalSyncEntityTypeValue;
+  readonly isEnabled: boolean;
+  readonly syncMode: SyncModeValue;
+  readonly scheduleInterval: string | null;
+  readonly temporalScheduleId: string | null;
+  readonly webhookSecretRef: string | null;
+  readonly webhookUrl: string;
+  readonly entitySchema: Readonly<Record<string, unknown>>;
+  readonly checkpointCursor: string | null;
+  readonly totalRecordsSynced: number;
+  readonly lastSyncedAtUtc: string | null;
+  readonly updatedAtUtc: string;
+}
+
+export interface SyncRun {
+  readonly id: string;
+  readonly connectionEntityId: string;
+  readonly triggerType: SyncTriggerTypeValue;
+  readonly status: SyncRunStatusValue;
+  readonly temporalWorkflowId: string | null;
+  readonly correlationId: string;
+  readonly recordsFetched: number;
+  readonly recordsSynced: number;
+  readonly recordsFailed: number;
+  readonly errorDetail: string | null;
+  readonly startedAtUtc: string;
+  readonly completedAtUtc: string | null;
+}
+
+export interface ConnectionDetail {
+  readonly connection: ConnectionSpec;
+  readonly entities: readonly ConnectionEntityConfig[];
+  readonly recentRuns: readonly SyncRun[];
+  readonly health: ConnectionHealthItem | null;
+}
+
+export interface ConnectionTestResult {
+  readonly connection: ConnectionSpec;
+  readonly status: ConnectionTestStatusValue;
+  readonly detail: string;
+  readonly testedAtUtc: string;
+}
+
+export interface DiscoveredEntityField {
+  readonly name: string;
+  readonly fieldType: string;
+  readonly nullable: boolean;
+}
+
+export interface DiscoveredEntity {
+  readonly name: string;
+  readonly canonicalEntityType: CanonicalSyncEntityTypeValue;
+  readonly primaryKey: string;
+  readonly description: string;
+  readonly fields: readonly DiscoveredEntityField[];
+  readonly alreadySelected: boolean;
+}
+
+export interface CreateConnectionCommand {
+  readonly slug: string;
+  readonly name: string;
+  readonly category: ConnectionCategoryValue;
+  readonly vendor: string;
+  readonly protocol: ConnectionProtocolValue;
+  readonly endpointUrl: string;
+  readonly authType: ConnectionAuthTypeValue;
+  readonly secretRef?: string | null;
+  readonly mtlsCertPath?: string | null;
+  readonly publicConfigJson?: Readonly<Record<string, unknown>>;
+}
+
+export interface UpdateConnectionCommand {
+  readonly connectionId: string;
+  readonly name?: string;
+  readonly endpointUrl?: string;
+  readonly authType?: ConnectionAuthTypeValue;
+  readonly secretRef?: string | null;
+  readonly mtlsCertPath?: string | null;
+  readonly status?: ConnectionStatusValue;
+  readonly publicConfigJson?: Readonly<Record<string, unknown>>;
+}
+
+export interface SaveConnectionEntityInput {
+  readonly sourceEntityName: string;
+  readonly canonicalEntityType: CanonicalSyncEntityTypeValue;
+  readonly isEnabled: boolean;
+  readonly syncMode: SyncModeValue;
+  readonly scheduleInterval?: string | null;
+  readonly webhookSecretRef?: string | null;
+  readonly entitySchema?: Readonly<Record<string, unknown>> | null;
 }

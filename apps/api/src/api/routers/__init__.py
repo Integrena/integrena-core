@@ -10,7 +10,9 @@ from api.routers import (
     lineage,
     outages,
     pipelines,
+    records,
     replay,
+    webhooks,
 )
 
 ALL_ROUTERS = (
@@ -19,10 +21,12 @@ ALL_ROUTERS = (
     extractions.router,
     batches.router,
     lineage.router,
+    records.router,
     replay.router,
     deliveries.router,
     outages.router,
     connections.router,
+    webhooks.router,
     audit_log.router,
 )
 

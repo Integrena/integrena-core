@@ -1275,6 +1275,14 @@ class SqlAlchemyDeliveryLedgerRepository(DeliveryLedgerRepositoryPort):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def get_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
+        return await _fetch_by_pk_mapped(
+            self._session,
+            DeliveryLedgerRecord,
+            delivery_id,
+            delivery_ledger_to_domain,
+        )
+
     async def get_by_idempotency_key(self, idempotency_key: str) -> DeliveryLedgerEntry | None:
         return await _fetch_one_mapped(
             self._session,

@@ -63,7 +63,7 @@ export function canOperateCockpit(granted: ReadonlySet<string>): boolean {
   );
 }
 
-export function canExecuteSurgicalReplay(granted: ReadonlySet<string>): boolean {
+export function canExecuteReplay(granted: ReadonlySet<string>): boolean {
   return hasCapability(granted, UtilityCapability.OPS_REPLAY_ADMIN);
 }
 

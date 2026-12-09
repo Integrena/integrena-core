@@ -5,19 +5,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Protocol
 
-from ami import ObjectStoragePort
+from ami import ObjectStoragePort, SilverReadingsQueryPort
 from authz import ActorType, AuthzDecision, UtilityCapability
 from canonical import (
     BatchManifest,
     BatchStatus,
+    ConnectionRepositoryPort,
     DeliveryLedgerEntry,
     DeliveryStatus,
     DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
+    GlobalEntityMapEntry,
     JsonDict,
     MeterAsset,
     OperatorAuditEntry,
@@ -25,11 +28,16 @@ from canonical import (
     OutageRecord,
     OutageStatus,
     PipelineGraphSpec,
+    RawEventAudit,
+    RawEventAuditRepositoryPort,
     Result,
     ServiceOrder,
+    SyncRunRepositoryPort,
     WorkOrder,
 )
+from connectors.discovery import EntityDiscoveryPort
 from replay import ReplayCoordinatorPort
+from secret_store import SecretProviderPort
 from strace import TraceLineageItemDTO
 
 
@@ -71,6 +79,22 @@ class LineageDbSnapshot:
     outages: tuple[OutageRecord, ...] = ()
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
+    traces: tuple[TraceLineageItemDTO, ...] = ()
+
+
+@dataclass(frozen=True)
+class RecordDetailSnapshot:
+    """Single-session consistent 4-stage snapshot for a Customer Support Data Explorer record."""
+
+    entity_type: str
+    record_id: str
+    meter_asset: MeterAsset | None = None
+    service_order: ServiceOrder | None = None
+    work_order: WorkOrder | None = None
+    raw_event: RawEventAudit | None = None
+    batches: tuple[BatchManifest, ...] = ()
+    deliveries: tuple[DeliveryLedgerEntry, ...] = ()
+    gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
     traces: tuple[TraceLineageItemDTO, ...] = ()
 
 
@@ -142,6 +166,7 @@ class TemporalOpsPort(Protocol):
         correlation_id: str,
         actor_subject: str,
         reason: str,
+        payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]: ...
 
     async def trigger_quarantine_reprocess(
@@ -151,6 +176,50 @@ class TemporalOpsPort(Protocol):
         quarantine_uri: str,
         actor_subject: str,
         reason: str,
+        payload_override: JsonDict | None = None,
+    ) -> Result[str, DomainError]: ...
+
+
+class ReplayWorkflowDispatcherPort(Protocol):
+    """Outbound port launching durable Temporal workflows for 4-stage pipeline replays."""
+
+    async def trigger_stage_replay(
+        self,
+        *,
+        replay_kind: str,
+        target_id: str,
+        correlation_id: str,
+        actor_subject: str,
+        reason: str,
+        artifact_uri: str | None = None,
+        trace_id: str | None = None,
+        payload_override: JsonDict | None = None,
+    ) -> Result[str, DomainError]: ...
+
+
+class ConnectionSyncOrchestratorPort(Protocol):
+    """Outbound port managing Temporal Schedules & on-demand Master Data Sync workflows."""
+
+    async def upsert_sync_schedule(
+        self,
+        *,
+        schedule_id: str,
+        connection_id: str,
+        connection_entity_id: str,
+        schedule_interval: str,
+    ) -> Result[str, DomainError]: ...
+
+    async def delete_sync_schedule(self, *, schedule_id: str) -> Result[None, DomainError]: ...
+
+    async def trigger_master_data_sync(
+        self,
+        *,
+        connection_id: str,
+        connection_entity_id: str,
+        trigger_type: str,
+        correlation_id: str,
+        sync_run_id: str | None = None,
+        raw_event_audit_id: str | None = None,
     ) -> Result[str, DomainError]: ...
 
 
@@ -214,18 +283,6 @@ class PipelineCatalogPort(Protocol):
     """Read-only port returning Git-configured PipelineGraphSpec definitions and live counts."""
 
     async def list_pipelines(self) -> tuple[PipelineWithLiveMetricsDto, ...]: ...
-
-
-@dataclass(frozen=True)
-class ConnectionEndpointSpec:
-    """Declarative utility endpoint descriptor inspected for reachability and mTLS expiry."""
-
-    connection_id: str
-    name: str
-    vendor: str
-    protocol: str
-    endpoint_url: str
-    cert_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -323,6 +380,38 @@ class OpsStorePort(Protocol):
 
     async def search_lineage_snapshot(self, query: str) -> LineageDbSnapshot: ...
 
+    async def list_meter_assets(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterAsset]: ...
+
+    async def list_service_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServiceOrder]: ...
+
+    async def list_work_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[WorkOrder]: ...
+
+    async def get_record_detail_snapshot(
+        self, *, entity_type: str, record_id: str
+    ) -> RecordDetailSnapshot | None: ...
+
     async def append_audit_log(
         self, entry: OperatorAuditEntry
     ) -> Result[OperatorAuditEntry, DomainError]: ...
@@ -351,8 +440,17 @@ class ApiRuntime:
     replay_coordinator: ReplayCoordinatorPort | None = None
     temporal_ops: TemporalOpsPort | None = None
     quarantine_query: QuarantineQueryPort | None = None
+    silver_query: SilverReadingsQueryPort | None = None
     pipeline_catalog: PipelineCatalogPort | None = None
     connection_health: ConnectionHealthPort | None = None
+    connection_repo: ConnectionRepositoryPort | None = None
+    sync_run_repo: SyncRunRepositoryPort | None = None
+    raw_event_repo: RawEventAuditRepositoryPort | None = None
+    discovery_connector: EntityDiscoveryPort | None = None
+    sync_orchestrator: ConnectionSyncOrchestratorPort | None = None
+    secret_provider: SecretProviderPort | None = None
+    allowed_cert_root: Path | None = None
+    allow_http_endpoints: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None
     extra_metadata: JsonDict = field(default_factory=dict)
