@@ -5,6 +5,9 @@ description = "Reusable Energy Utility Solution blueprints: MDM scatter-gather w
 requires-python = ">=3.13"
 dependencies = [
     "canonical",
+    "config",
+    "database",
+    "security",
     "ami",
     "connectors",
     "pubsub",
@@ -22,6 +25,9 @@ packages = ["src/energy"]
 
 [tool.uv.sources]
 canonical = { workspace = true }
+config = { workspace = true }
+database = { workspace = true }
+security = { workspace = true }
 ami = { workspace = true }
 connectors = { workspace = true }
 pubsub = { workspace = true }

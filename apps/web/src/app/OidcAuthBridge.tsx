@@ -4,23 +4,15 @@ import React, { Suspense, useMemo } from 'react';
 import { DEV_SANDBOX_CAPABILITIES, OpsCockpitProvider } from '../application';
 import type { OperatorSessionState } from '../ports';
 import type { OidcRuntimeConfig } from './OidcProviderRuntime';
+import { type CellRuntimeConfig, resolveRuntimeConfig } from './runtime-config';
 
 const LazyOidcProviderRuntime = React.lazy(() => import('./OidcProviderRuntime'));
 
-export function resolveOidcConfigFromEnv(): OidcRuntimeConfig | null {
-  const authority = import.meta.env.VITE_OIDC_AUTHORITY?.trim();
-  const clientId = import.meta.env.VITE_OIDC_CLIENT_ID?.trim();
-  if (!authority || !clientId) {
-    return null;
-  }
-  const redirectUri =
-    import.meta.env.VITE_OIDC_REDIRECT_URI?.trim() || `${window.location.origin}/`;
-  const scope = import.meta.env.VITE_OIDC_SCOPE?.trim() || 'openid profile email';
-  const audience = import.meta.env.VITE_OIDC_AUDIENCE?.trim() || undefined;
-  return { authority, clientId, redirectUri, scope, audience };
-}
-
-export function FailClosedOidcMisconfiguredScreen(): React.JSX.Element {
+export function FailClosedOidcMisconfiguredScreen({
+  configError,
+}: {
+  readonly configError?: string;
+} = {}): React.JSX.Element {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
       <Card className="w-full max-w-lg border-status-critical-border">
@@ -35,8 +27,14 @@ export function FailClosedOidcMisconfiguredScreen(): React.JSX.Element {
             This production Energy Operations Cockpit build requires utility OIDC configuration
             before granting access.
           </p>
+          {configError ? (
+            <p role="alert" className="rounded-md border border-status-critical-border bg-destructive/10 p-3 font-mono text-xs text-status-critical-fg">
+              {configError}
+            </p>
+          ) : null}
           <p className="rounded-md border border-border bg-muted/50 p-3 font-mono text-xs text-foreground">
-            Set VITE_OIDC_AUTHORITY and VITE_OIDC_CLIENT_ID in the utility cell environment.
+            Mount /config.json with oidc.authority and oidc.clientId (or set VITE_OIDC_AUTHORITY
+            and VITE_OIDC_CLIENT_ID).
           </p>
         </CardContent>
       </Card>
@@ -48,16 +46,24 @@ export interface CockpitAuthRootProps {
   readonly children: React.ReactNode;
   readonly isProdOverride?: boolean;
   readonly oidcConfigOverride?: OidcRuntimeConfig | null;
+  readonly runtimeConfig?: CellRuntimeConfig;
 }
 
 export function CockpitAuthRoot({
   children,
   isProdOverride,
   oidcConfigOverride,
+  runtimeConfig,
 }: CockpitAuthRootProps): React.JSX.Element {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() || '';
+  const effectiveConfig = useMemo<CellRuntimeConfig>(
+    () =>
+      runtimeConfig ??
+      resolveRuntimeConfig(null, import.meta.env, window.location.origin),
+    [runtimeConfig],
+  );
+  const apiBaseUrl = effectiveConfig.apiBaseUrl;
   const oidcConfig =
-    oidcConfigOverride !== undefined ? oidcConfigOverride : resolveOidcConfigFromEnv();
+    oidcConfigOverride !== undefined ? oidcConfigOverride : effectiveConfig.oidc;
   const isProd = isProdOverride ?? import.meta.env.PROD;
 
   const devSandboxSession = useMemo<Partial<OperatorSessionState>>(
@@ -66,22 +72,23 @@ export function CockpitAuthRoot({
       isLoading: false,
       authMode: 'local_session',
       subject: 'local-dev-operator',
-      utilityId: import.meta.env.VITE_UTILITY_ID?.trim() || 'reference-sandbox',
-      orgUnitId: import.meta.env.VITE_DEFAULT_ORG_UNIT_ID?.trim() || 'opco_root',
-      availableOrgUnits: (
-        import.meta.env.VITE_ORG_UNITS?.trim() || 'opco_root,div_north,div_south'
-      )
-        .split(',')
-        .map((s: string) => s.trim())
-        .filter(Boolean),
+      utilityId:
+        effectiveConfig.utilityId === 'utility-cell'
+          ? 'reference-sandbox'
+          : effectiveConfig.utilityId,
+      orgUnitId: effectiveConfig.defaultOrgUnitId,
+      availableOrgUnits:
+        effectiveConfig.orgUnits.length > 1
+          ? effectiveConfig.orgUnits
+          : [effectiveConfig.defaultOrgUnitId, 'div_north', 'div_south'],
       capabilities: DEV_SANDBOX_CAPABILITIES,
     }),
-    [],
+    [effectiveConfig.defaultOrgUnitId, effectiveConfig.orgUnits, effectiveConfig.utilityId],
   );
 
   if (!oidcConfig) {
-    if (isProd) {
-      return <FailClosedOidcMisconfiguredScreen />;
+    if (isProd || effectiveConfig.configError) {
+      return <FailClosedOidcMisconfiguredScreen configError={effectiveConfig.configError} />;
     }
     return (
       <OpsCockpitProvider apiBaseUrl={apiBaseUrl} initialSession={devSandboxSession}>
@@ -101,7 +108,12 @@ export function CockpitAuthRoot({
         </div>
       }
     >
-      <LazyOidcProviderRuntime oidcConfig={oidcConfig} apiBaseUrl={apiBaseUrl}>
+      <LazyOidcProviderRuntime
+        oidcConfig={oidcConfig}
+        apiBaseUrl={apiBaseUrl}
+        utilityId={effectiveConfig.utilityId}
+        defaultOrgUnitId={effectiveConfig.defaultOrgUnitId}
+      >
         {children}
       </LazyOidcProviderRuntime>
     </Suspense>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -32,6 +33,17 @@ if TYPE_CHECKING:
     )
 
 logger = structlog.get_logger(__name__)
+
+_AWS_S3_REGION_RE = re.compile(
+    r"^s3(?:-fips)?(?:\.dualstack)?\.([a-z]{2}(?:-[a-z]+)+-\d)\.amazonaws\.com(?:\.cn)?$"
+)
+
+
+def extract_aws_s3_region(endpoint: str) -> str | None:
+    """Extract AWS region from a standard regional S3 HTTPS endpoint for SigV4 signing."""
+    hostname = (urlparse(endpoint).hostname or "").strip().lower()
+    match = _AWS_S3_REGION_RE.match(hostname)
+    return match.group(1) if match is not None else None
 
 
 class ObstoreObjectStorage:
@@ -93,6 +105,88 @@ class ObstoreObjectStorage:
     def in_memory(cls, *, bucket: str = "integrena") -> ObstoreObjectStorage:
         """Create an in-memory obstore adapter backed by Rust MemoryStore."""
         return cls(MemoryStore(), base_uri=f"memory://{bucket}")
+
+    @classmethod
+    def from_cell_config(
+        cls,
+        *,
+        scheme: str,
+        endpoint: str,
+        bucket: str,
+        access_key: str = "",
+        secret_key: str = "",
+        allow_http: bool = False,
+        region: str = "",
+    ) -> ObstoreObjectStorage:
+        """Build a cloud-agnostic store from explicit Utility Cell parameters (S3/Azure/GCS/local)."""
+        clean_endpoint = endpoint.strip()
+        lower_endpoint = clean_endpoint.lower()
+        if lower_endpoint.startswith(("memory://", "file://")):
+            return cls.from_url(clean_endpoint)
+
+        clean_bucket = bucket.strip()
+        if not clean_bucket:
+            raise ValueError("Object store bucket/container name must be non-empty.")
+
+        clean_scheme = scheme.strip().lower() or "s3"
+        client_options: ClientConfig = {"allow_http": allow_http}
+
+        if clean_scheme == "azblob":
+            azure_config: AzureConfig = {}
+            if clean_endpoint:
+                azure_config["endpoint"] = clean_endpoint
+            hostname = (urlparse(clean_endpoint).hostname or "").strip().lower()
+            account_name = ""
+            for suffix in (
+                ".blob.core.windows.net",
+                ".dfs.core.windows.net",
+                ".blob.fabric.microsoft.com",
+                ".dfs.fabric.microsoft.com",
+            ):
+                if hostname.endswith(suffix):
+                    account_name = hostname.removesuffix(suffix)
+                    break
+            resolved_account = account_name or access_key.strip()
+            if resolved_account:
+                azure_config["account_name"] = resolved_account
+            if secret_key.strip():
+                azure_config["account_key"] = secret_key.strip()
+            return cls.from_url(
+                f"az://{clean_bucket}",
+                config=azure_config,
+                client_options=client_options,
+            )
+
+        if clean_scheme == "gcs":
+            gcs_config: GCSConfig = {}
+            if clean_endpoint:
+                gcs_config["base_url"] = clean_endpoint
+            return cls.from_url(
+                f"gs://{clean_bucket}",
+                config=gcs_config,
+                client_options=client_options,
+            )
+
+        if clean_scheme != "s3":
+            raise ValueError(
+                f"Unsupported object store scheme '{clean_scheme}'. Expected one of: s3, azblob, gcs."
+            )
+
+        s3_config: S3Config = {}
+        if clean_endpoint:
+            s3_config["endpoint"] = clean_endpoint
+        resolved_region = region.strip() or (extract_aws_s3_region(clean_endpoint) or "")
+        if resolved_region:
+            s3_config["region"] = resolved_region
+        if access_key.strip():
+            s3_config["access_key_id"] = access_key.strip()
+        if secret_key.strip():
+            s3_config["secret_access_key"] = secret_key.strip()
+        return cls.from_url(
+            f"s3://{clean_bucket}",
+            config=s3_config,
+            client_options=client_options,
+        )
 
     @property
     def base_uri(self) -> str:

@@ -5,7 +5,8 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { ThemeProvider } from 'next-themes';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { CockpitAuthRoot } from './app/OidcAuthBridge';
+import { CockpitAuthRoot, FailClosedOidcMisconfiguredScreen } from './app/OidcAuthBridge';
+import { loadRuntimeConfig } from './app/runtime-config';
 import './index.css';
 import { CockpitErrorBoundary, CockpitNotFoundView } from './presentation/shared';
 import { routeTree } from './routeTree.gen';
@@ -45,14 +46,28 @@ if (!rootElement) {
   throw new Error('Root element #root not found in document');
 }
 
-ReactDOM.createRoot(rootElement).render(
-  <React.StrictMode>
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <QueryClientProvider client={queryClient}>
-        <CockpitAuthRoot>
-          <RouterProvider router={router} />
-        </CockpitAuthRoot>
-      </QueryClientProvider>
-    </ThemeProvider>
-  </React.StrictMode>,
-);
+const root = ReactDOM.createRoot(rootElement);
+
+void loadRuntimeConfig()
+  .then((runtimeConfig) => {
+    root.render(
+      <React.StrictMode>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <QueryClientProvider client={queryClient}>
+            <CockpitAuthRoot runtimeConfig={runtimeConfig}>
+              <RouterProvider router={router} />
+            </CockpitAuthRoot>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </React.StrictMode>,
+    );
+  })
+  .catch(() => {
+    root.render(
+      <React.StrictMode>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <FailClosedOidcMisconfiguredScreen configError="Unexpected error while loading runtime configuration." />
+        </ThemeProvider>
+      </React.StrictMode>,
+    );
+  });
