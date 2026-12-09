@@ -6,6 +6,7 @@ from canonical.models.audit import (
     OpsHealthMetricsSnapshot,
 )
 from canonical.models.batch_manifest import BatchManifest
+from canonical.models.connections import ConnectionEntityConfig, ConnectionSpec, SyncRun
 from canonical.models.extraction import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
     TERMINAL_EXTRACTION_JOB_STATUSES,
@@ -52,6 +53,8 @@ __all__ = [
     "TERMINAL_WORK_ORDER_STATUSES",
     "BatchManifest",
     "CanonicalMeterReading",
+    "ConnectionEntityConfig",
+    "ConnectionSpec",
     "DeliveryLedgerEntry",
     "ExtractionJob",
     "ExtractionSlice",
@@ -69,5 +72,6 @@ __all__ = [
     "PipelineStageNode",
     "RawEventAudit",
     "ServiceOrder",
+    "SyncRun",
     "WorkOrder",
 ]

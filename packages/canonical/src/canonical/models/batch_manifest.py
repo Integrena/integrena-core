@@ -163,7 +163,7 @@ class BatchManifest:
                 DomainError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=f"Cannot mark already completed batch '{self.id}' ({self.status.value}) as FAILED.",
-                    remediation_hint="Completed batches are immutable; initiate a surgical replay instead.",
+                    remediation_hint="Completed batches are immutable; initiate a pipeline replay instead.",
                 )
             )
         return Result.ok(replace(self, status=BatchStatus.FAILED))
@@ -250,3 +250,17 @@ class BatchManifest:
                 normalized_at_utc=normalized_at_utc,
             )
         )
+
+    def mark_delivered(self) -> Result[BatchManifest, DomainError]:
+        """Transition a NORMALIZED batch manifest to DELIVERED after downstream MDM ACK."""
+        if self.status is not BatchStatus.NORMALIZED:
+            return Result.fail(
+                DomainError(
+                    code="ILLEGAL_BATCH_TRANSITION",
+                    message=(
+                        f"Cannot transition batch '{self.id}' from {self.status.value} to DELIVERED."
+                    ),
+                    remediation_hint="Only NORMALIZED batches may be marked DELIVERED.",
+                )
+            )
+        return Result.ok(replace(self, status=BatchStatus.DELIVERED))

@@ -21,21 +21,28 @@ from ami.codecs import StorageCodec
 from api import (
     ApiRuntime,
     CertExpiryStatus,
-    ConnectionEndpointSpec,
     LiveExtractionProgressDto,
     PipelineStageStatusDto,
     PipelineWithLiveMetricsDto,
     create_app,
 )
-from api.adapters import DeclarativeConnectionHealthAdapter, ParquetQuarantineQueryAdapter
+from api.adapters import ParquetQuarantineQueryAdapter, RepositoryConnectionHealthAdapter
 from canonical import (
     BatchManifest,
     BatchStatus,
+    ConnectionAuthType,
+    ConnectionCategory,
+    ConnectionEntityConfig,
+    ConnectionProtocol,
+    ConnectionRepositoryPort,
+    ConnectionSpec,
+    ConnectionStatus,
     DeliveryLedgerEntry,
     DeliveryMode,
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
+    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -51,6 +58,7 @@ from canonical import (
     PipelineGraphSpec,
     PipelineStageNode,
     QuarantineReasonCode,
+    Result,
     generate_id,
 )
 from config import CellSettings
@@ -321,51 +329,135 @@ def _build_full_cockpit_app(
         )
     )
     live_states = {"sap-isu": "OPEN"}
-    conn_health = DeclarativeConnectionHealthAdapter(
-        endpoints=(
-            ConnectionEndpointSpec(
-                "lg-east",
-                "Landis+Gyr East",
-                "landis_gyr",
-                "REST",
-                "https://lg.local/api",
-                str(healthy_cert),
-            ),
-            ConnectionEndpointSpec(
-                "itron-west",
-                "Itron West",
-                "itron",
-                "SOAP",
-                "https://itron.local/soap",
-                str(warning_cert),
-            ),
-            ConnectionEndpointSpec(
-                "sap-isu",
-                "SAP IS-U",
-                "sap_isu",
-                "REST",
-                "https://sap.local/odata",
-                str(critical_cert),
-            ),
-            ConnectionEndpointSpec(
-                "legacy-oms", "Legacy OMS", "oms", "REST", "https://oms.local", str(expired_cert)
-            ),
-            ConnectionEndpointSpec(
-                "future-cert",
-                "Future Cert",
-                "sensus",
-                "REST",
-                "https://future.local",
-                str(future_cert),
-            ),
-            ConnectionEndpointSpec(
-                "missing-cert",
-                "Missing Cert",
-                "sensus",
-                "REST",
-                "https://sensus.local",
-                str(tmp_path / "nope.pem"),
-            ),
+
+    class _StaticConnectionRepo(ConnectionRepositoryPort):
+        def __init__(self, items: tuple[ConnectionSpec, ...]) -> None:
+            self._items = items
+
+        async def list_connections(self) -> tuple[ConnectionSpec, ...]:
+            return self._items
+
+        async def get_by_id(self, connection_id: str) -> ConnectionSpec | None:
+            return next((c for c in self._items if c.id == connection_id), None)
+
+        async def get_by_slug(self, slug: str) -> ConnectionSpec | None:
+            return next((c for c in self._items if c.slug == slug), None)
+
+        async def save_connection(
+            self, spec: ConnectionSpec
+        ) -> Result[ConnectionSpec, DomainError]:
+            return Result.ok(spec)
+
+        async def delete_connection(self, connection_id: str) -> Result[bool, DomainError]:
+            _ = connection_id
+            return Result.ok(True)
+
+        async def list_entities(self, connection_id: str) -> tuple[ConnectionEntityConfig, ...]:
+            _ = connection_id
+            return ()
+
+        async def list_all_entities(self) -> tuple[ConnectionEntityConfig, ...]:
+            return ()
+
+        async def get_entity_by_id(self, entity_id: str) -> ConnectionEntityConfig | None:
+            _ = entity_id
+            return None
+
+        async def save_entity(
+            self, entity: ConnectionEntityConfig
+        ) -> Result[ConnectionEntityConfig, DomainError]:
+            return Result.ok(entity)
+
+        async def record_entity_sync_progress(
+            self,
+            *,
+            entity_id: str,
+            checkpoint_cursor: str | None,
+            records_synced_delta: int,
+            synced_at_utc: datetime,
+        ) -> Result[ConnectionEntityConfig, DomainError]:
+            _ = (entity_id, checkpoint_cursor, records_synced_delta, synced_at_utc)
+            raise NotImplementedError
+
+        async def delete_entity(self, entity_id: str) -> Result[bool, DomainError]:
+            _ = entity_id
+            return Result.ok(True)
+
+    def _conn_spec(
+        cid: str,
+        name: str,
+        vendor: str,
+        protocol: ConnectionProtocol,
+        url: str,
+        cert_name: str,
+    ) -> ConnectionSpec:
+        return ConnectionSpec(
+            id=cid,
+            slug=cid,
+            name=name,
+            category=ConnectionCategory.HES,
+            vendor=vendor,
+            protocol=protocol,
+            endpoint_url=url,
+            auth_type=ConnectionAuthType.MTLS,
+            mtls_cert_path=cert_name,
+            status=ConnectionStatus.ACTIVE,
+            created_at_utc=now,
+            updated_at_utc=now,
+        )
+
+    conn_health = RepositoryConnectionHealthAdapter(
+        connection_repo=_StaticConnectionRepo(
+            (
+                _conn_spec(
+                    "lg-east",
+                    "Landis+Gyr East",
+                    "landis_gyr",
+                    ConnectionProtocol.REST,
+                    "https://lg.local/api",
+                    healthy_cert.name,
+                ),
+                _conn_spec(
+                    "itron-west",
+                    "Itron West",
+                    "itron",
+                    ConnectionProtocol.SOAP,
+                    "https://itron.local/soap",
+                    warning_cert.name,
+                ),
+                _conn_spec(
+                    "sap-isu",
+                    "SAP IS-U",
+                    "sap_isu",
+                    ConnectionProtocol.REST,
+                    "https://sap.local/odata",
+                    critical_cert.name,
+                ),
+                _conn_spec(
+                    "legacy-oms",
+                    "Legacy OMS",
+                    "oms",
+                    ConnectionProtocol.REST,
+                    "https://oms.local",
+                    expired_cert.name,
+                ),
+                _conn_spec(
+                    "future-cert",
+                    "Future Cert",
+                    "sensus",
+                    ConnectionProtocol.REST,
+                    "https://future.local",
+                    future_cert.name,
+                ),
+                _conn_spec(
+                    "missing-cert",
+                    "Missing Cert",
+                    "sensus",
+                    ConnectionProtocol.REST,
+                    "https://sensus.local",
+                    "nope.pem",
+                ),
+            )
         ),
         circuit_state_provider=lambda cid: live_states.get(cid, "CLOSED"),
         allowed_cert_root=tmp_path,
@@ -624,7 +716,7 @@ def test_replay_endpoints_reject_already_delivered_slice_delivery_409(
 
 
 @pytest.mark.unit
-def test_replay_admin_triggers_audited_slice_surgical_delivery_replays(
+def test_replay_admin_triggers_audited_slice_pipeline_delivery_replays(
     cockpit_env: tuple[
         TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
     ],
@@ -692,7 +784,7 @@ def test_replay_admin_triggers_audited_slice_surgical_delivery_replays(
     actions = {entry["action"] for entry in all_audit.json()["items"]}
     assert actions == {
         "EXTRACTION_SLICE_REPLAY",
-        "SURGICAL_REPLAY_EXECUTE",
+        "REPLAY_EXECUTE",
         "DELIVERY_REPLAY",
     }
     assert len(store.audit_entries) == 5

@@ -25,6 +25,9 @@ class IdPrefix(StrEnum):
     SERVICE_ORDER = "ig_sro"
     WORK_ORDER = "ig_wko"
     DEVICE_COMMAND = "ig_cmd"
+    CONNECTION = "ig_con"
+    CONNECTION_ENTITY = "ig_ent"
+    SYNC_RUN = "ig_run"
 
 
 def generate_id(prefix: IdPrefix | str, *, byte_length: int = 12) -> str:

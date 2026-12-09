@@ -111,6 +111,7 @@ dependencies = [
     { name = "secret-store" },
     { name = "security" },
     { name = "strace" },
+    { name = "temporal" },
     { name = "uvicorn" },
 ]
 
@@ -129,6 +130,7 @@ requires-dist = [
     { name = "secret-store", editable = "platform/secret_store" },
     { name = "security", editable = "platform/security" },
     { name = "strace", editable = "platform/strace" },
+    { name = "temporal", editable = "platform/temporal" },
     { name = "uvicorn", specifier = ">=0.34.0" },
 ]
 

@@ -1,5 +1,9 @@
 export * from './AuditLogPage';
+export * from './BatchesPage';
+export * from './ConnectionDetailPage';
 export * from './ConnectionsHealthPage';
+export * from './CreateConnectionPage';
+export * from './DataExplorerPage';
 export * from './DeliveriesPage';
 export * from './ExtractionDetailPage';
 export * from './ExtractionsPage';
@@ -7,3 +11,4 @@ export * from './HealthOverviewPage';
 export * from './LineageSearchPage';
 export * from './OutagesPage';
 export * from './QuarantineWorkbenchPage';
+export * from './RecordDetailPage';

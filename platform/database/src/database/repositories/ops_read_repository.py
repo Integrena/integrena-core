@@ -128,6 +128,81 @@ def _build_extraction_predicates(
     return predicates
 
 
+def _escape_ilike(raw: str) -> str:
+    """Escape PostgreSQL ILIKE wildcard metacharacters (\\, %, _) for literal substring matching."""
+    escaped = raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _build_meter_asset_predicates(
+    *,
+    query: str | None,
+    hes_vendor: str | None,
+    status: str | None,
+) -> list[ColumnElement[bool]]:
+    predicates: list[ColumnElement[bool]] = [MeterAssetRecord.is_current.is_(True)]
+    if hes_vendor and hes_vendor.strip():
+        predicates.append(MeterAssetRecord.hes_vendor == hes_vendor.strip().lower())
+    if status and status.strip():
+        predicates.append(MeterAssetRecord.status == status.strip().upper())
+    if query and query.strip():
+        pattern = _escape_ilike(query.strip())
+        predicates.append(
+            or_(
+                MeterAssetRecord.id.ilike(pattern, escape="\\"),
+                MeterAssetRecord.meter_serial.ilike(pattern, escape="\\"),
+                MeterAssetRecord.service_point_id.ilike(pattern, escape="\\"),
+                MeterAssetRecord.feeder_id.ilike(pattern, escape="\\"),
+                MeterAssetRecord.transformer_id.ilike(pattern, escape="\\"),
+            )
+        )
+    return predicates
+
+
+def _build_service_order_predicates(
+    *,
+    query: str | None,
+    status: str | None,
+) -> list[ColumnElement[bool]]:
+    predicates: list[ColumnElement[bool]] = []
+    if status and status.strip():
+        predicates.append(ServiceOrderRecord.status == status.strip().upper())
+    if query and query.strip():
+        pattern = _escape_ilike(query.strip())
+        predicates.append(
+            or_(
+                ServiceOrderRecord.id.ilike(pattern, escape="\\"),
+                ServiceOrderRecord.external_order_id.ilike(pattern, escape="\\"),
+                ServiceOrderRecord.service_point_id.ilike(pattern, escape="\\"),
+                ServiceOrderRecord.meter_serial.ilike(pattern, escape="\\"),
+                ServiceOrderRecord.correlation_id.ilike(pattern, escape="\\"),
+            )
+        )
+    return predicates
+
+
+def _build_work_order_predicates(
+    *,
+    query: str | None,
+    status: str | None,
+) -> list[ColumnElement[bool]]:
+    predicates: list[ColumnElement[bool]] = []
+    if status and status.strip():
+        predicates.append(WorkOrderRecord.status == status.strip().upper())
+    if query and query.strip():
+        pattern = _escape_ilike(query.strip())
+        predicates.append(
+            or_(
+                WorkOrderRecord.id.ilike(pattern, escape="\\"),
+                WorkOrderRecord.external_work_order_id.ilike(pattern, escape="\\"),
+                WorkOrderRecord.service_point_id.ilike(pattern, escape="\\"),
+                WorkOrderRecord.meter_serial.ilike(pattern, escape="\\"),
+                WorkOrderRecord.correlation_id.ilike(pattern, escape="\\"),
+            )
+        )
+    return predicates
+
+
 def _build_delivery_predicates(
     *,
     target_system: str | None = None,
@@ -562,3 +637,157 @@ class SqlAlchemyOpsReadRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return tuple(outage_to_domain(r) for r in rows)
+
+    async def list_meter_assets(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[MeterAsset, ...]:
+        safe_limit, safe_offset = _validate_pagination(limit, offset)
+        predicates = _build_meter_asset_predicates(
+            query=query,
+            hes_vendor=hes_vendor,
+            status=status,
+        )
+        stmt = (
+            select(MeterAssetRecord)
+            .where(*predicates)
+            .order_by(
+                desc(MeterAssetRecord.effective_from_utc), MeterAssetRecord.meter_serial.asc()
+            )
+            .offset(safe_offset)
+            .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(meter_asset_to_domain(r) for r in rows)
+
+    async def count_meter_assets(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        status: str | None = None,
+    ) -> int:
+        predicates = _build_meter_asset_predicates(
+            query=query,
+            hes_vendor=hes_vendor,
+            status=status,
+        )
+        stmt = select(func.count(MeterAssetRecord.id)).where(*predicates)
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def get_meter_asset_by_id_or_serial(self, identifier: str) -> MeterAsset | None:
+        clean = identifier.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(MeterAssetRecord)
+            .where(
+                or_(
+                    MeterAssetRecord.id == clean,
+                    MeterAssetRecord.meter_serial == clean,
+                )
+            )
+            .order_by(desc(MeterAssetRecord.is_current), desc(MeterAssetRecord.effective_from_utc))
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return None if row is None else meter_asset_to_domain(row)
+
+    async def list_service_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[ServiceOrder, ...]:
+        safe_limit, safe_offset = _validate_pagination(limit, offset)
+        predicates = _build_service_order_predicates(query=query, status=status)
+        stmt = (
+            select(ServiceOrderRecord)
+            .where(*predicates)
+            .order_by(desc(ServiceOrderRecord.requested_at_utc), desc(ServiceOrderRecord.id))
+            .offset(safe_offset)
+            .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(service_order_to_domain(r) for r in rows)
+
+    async def count_service_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+    ) -> int:
+        predicates = _build_service_order_predicates(query=query, status=status)
+        stmt = select(func.count(ServiceOrderRecord.id)).where(*predicates)
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def get_service_order_by_id_or_external(self, identifier: str) -> ServiceOrder | None:
+        clean = identifier.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(ServiceOrderRecord)
+            .where(
+                or_(
+                    ServiceOrderRecord.id == clean,
+                    ServiceOrderRecord.external_order_id == clean,
+                )
+            )
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return None if row is None else service_order_to_domain(row)
+
+    async def list_work_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[WorkOrder, ...]:
+        safe_limit, safe_offset = _validate_pagination(limit, offset)
+        predicates = _build_work_order_predicates(query=query, status=status)
+        stmt = (
+            select(WorkOrderRecord)
+            .where(*predicates)
+            .order_by(desc(WorkOrderRecord.created_at_utc), desc(WorkOrderRecord.id))
+            .offset(safe_offset)
+            .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(work_order_to_domain(r) for r in rows)
+
+    async def count_work_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+    ) -> int:
+        predicates = _build_work_order_predicates(query=query, status=status)
+        stmt = select(func.count(WorkOrderRecord.id)).where(*predicates)
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def get_work_order_by_id_or_external(self, identifier: str) -> WorkOrder | None:
+        clean = identifier.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(WorkOrderRecord)
+            .where(
+                or_(
+                    WorkOrderRecord.id == clean,
+                    WorkOrderRecord.external_work_order_id == clean,
+                )
+            )
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return None if row is None else work_order_to_domain(row)

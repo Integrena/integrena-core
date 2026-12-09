@@ -16,6 +16,7 @@ import structlog
 
 from canonical import GlobalEntityMapRepositoryPort
 from config import CellEnvironment, CellSettings
+from connectors.discovery import GenericRestDiscoveryConnector
 from connectors.enterprise import (
     ErpConnectorRegistry,
     ItronEeMdmEgressAdapter,
@@ -52,20 +53,27 @@ from connectors.transports import (
 from database import DatabaseProvider
 from energy.activities import (
     GemCrosswalkActivities,
+    MasterDataSyncActivities,
     MdmExtractActivities,
     MeterAssetSyncActivities,
+    ReplayActivities,
     ServiceOrderSyncActivities,
     WorkOrderSyncActivities,
 )
 from energy.workers.repositories import (
+    DatabaseProviderBatchManifestRepository,
+    DatabaseProviderConnectionRepository,
     DatabaseProviderDeliveryLedgerRepository,
     DatabaseProviderExtractionJobRepository,
     DatabaseProviderGlobalEntityMapRepository,
     DatabaseProviderMeterAssetRepository,
     DatabaseProviderOutageRepository,
+    DatabaseProviderRawEventRepository,
     DatabaseProviderServiceOrderRepository,
+    DatabaseProviderSyncRunRepository,
     DatabaseProviderWorkOrderRepository,
 )
+from secret_store import MountedSecretsProvider
 from security import SsrfPolicy
 
 logger = structlog.get_logger(__name__)
@@ -383,12 +391,17 @@ class WorkerDependencies:
     soap_client: SoapMtlsClient
     claim_check_router: ClaimCheckRouter
     meter_asset_repo: DatabaseProviderMeterAssetRepository
+    batch_manifest_repo: DatabaseProviderBatchManifestRepository
     outage_repo: DatabaseProviderOutageRepository
     extraction_job_repo: DatabaseProviderExtractionJobRepository
     gem_repo: DatabaseProviderGlobalEntityMapRepository
     delivery_ledger_repo: DatabaseProviderDeliveryLedgerRepository
     service_order_repo: DatabaseProviderServiceOrderRepository
     work_order_repo: DatabaseProviderWorkOrderRepository
+    connection_repo: DatabaseProviderConnectionRepository
+    sync_run_repo: DatabaseProviderSyncRunRepository
+    raw_event_repo: DatabaseProviderRawEventRepository
+    discovery_connector: GenericRestDiscoveryConnector
     delivery_executor: TwoPhaseDeliveryExecutor
     hes_registry: HesConnectorRegistry
     mdm_registry: MdmEgressRegistry
@@ -398,6 +411,8 @@ class WorkerDependencies:
     service_order_activities: ServiceOrderSyncActivities
     work_order_activities: WorkOrderSyncActivities
     meter_asset_activities: MeterAssetSyncActivities
+    replay_activities: ReplayActivities
+    master_data_sync_activities: MasterDataSyncActivities
 
     async def aclose(self) -> None:
         """Close pooled HTTP and PostgreSQL resources cleanly on shutdown."""
@@ -443,12 +458,22 @@ def build_worker_dependencies(
     claim_check_router = ClaimCheckRouter(object_storage)
 
     meter_asset_repo = DatabaseProviderMeterAssetRepository(db_provider)
+    batch_manifest_repo = DatabaseProviderBatchManifestRepository(db_provider)
     outage_repo = DatabaseProviderOutageRepository(db_provider)
     extraction_job_repo = DatabaseProviderExtractionJobRepository(db_provider)
     gem_repo = DatabaseProviderGlobalEntityMapRepository(db_provider)
     delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
     service_order_repo = DatabaseProviderServiceOrderRepository(db_provider)
     work_order_repo = DatabaseProviderWorkOrderRepository(db_provider)
+    connection_repo = DatabaseProviderConnectionRepository(db_provider)
+    sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
+    raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
+    secret_provider = (
+        MountedSecretsProvider(settings.secrets_dir)
+        if settings.secrets_dir is not None and settings.secrets_dir.is_dir()
+        else None
+    )
+    discovery_connector = GenericRestDiscoveryConnector(http_client)
     delivery_executor = TwoPhaseDeliveryExecutor(
         delivery_ledger_repo,
         audit_storage=object_storage,
@@ -491,6 +516,28 @@ def build_worker_dependencies(
         meter_asset_repo=meter_asset_repo,
         erp_registry=final_erp,
     )
+    replay_activities = ReplayActivities(
+        extraction_job_repo=extraction_job_repo,
+        object_storage=object_storage,
+        batch_manifest_repo=batch_manifest_repo,
+        meter_asset_repo=meter_asset_repo,
+        delivery_ledger_repo=delivery_ledger_repo,
+        service_order_repo=service_order_repo,
+        work_order_repo=work_order_repo,
+        hes_registry=final_hes,
+        mdm_registry=final_mdm,
+        erp_registry=final_erp,
+    )
+    master_data_sync_activities = MasterDataSyncActivities(
+        connection_repo=connection_repo,
+        sync_run_repo=sync_run_repo,
+        discovery_connector=discovery_connector,
+        meter_asset_repo=meter_asset_repo,
+        service_order_repo=service_order_repo,
+        work_order_repo=work_order_repo,
+        raw_event_repo=raw_event_repo,
+        secret_provider=secret_provider,
+    )
 
     return WorkerDependencies(
         settings=settings,
@@ -500,12 +547,17 @@ def build_worker_dependencies(
         soap_client=soap_client,
         claim_check_router=claim_check_router,
         meter_asset_repo=meter_asset_repo,
+        batch_manifest_repo=batch_manifest_repo,
         outage_repo=outage_repo,
         extraction_job_repo=extraction_job_repo,
         gem_repo=gem_repo,
         delivery_ledger_repo=delivery_ledger_repo,
         service_order_repo=service_order_repo,
         work_order_repo=work_order_repo,
+        connection_repo=connection_repo,
+        sync_run_repo=sync_run_repo,
+        raw_event_repo=raw_event_repo,
+        discovery_connector=discovery_connector,
         delivery_executor=delivery_executor,
         hes_registry=final_hes,
         mdm_registry=final_mdm,
@@ -515,6 +567,8 @@ def build_worker_dependencies(
         service_order_activities=service_order_activities,
         work_order_activities=work_order_activities,
         meter_asset_activities=meter_asset_activities,
+        replay_activities=replay_activities,
+        master_data_sync_activities=master_data_sync_activities,
     )
 
 

@@ -6,6 +6,7 @@ import type {
   ListExtractionsParams,
   ListOutagesParams,
   ListQuarantineParams,
+  ListRecordsParams,
 } from '../ports';
 
 export const opsQueryKeys = {
@@ -42,10 +43,24 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'lineage'] as const,
   lineageSearch: (orgUnitId: string, subject: string, query: string) =>
     ['integrena-ops', orgUnitId, subject, 'lineage', 'search', query] as const,
-  connectionsHealth: (orgUnitId: string, subject: string) =>
-    ['integrena-ops', orgUnitId, subject, 'connections-health'] as const,
+  connectionsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections'] as const,
+  connectorCatalog: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections', 'catalog'] as const,
+  connectionsList: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections', 'list'] as const,
+  connectionDetail: (orgUnitId: string, subject: string, connectionId: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections', 'detail', connectionId] as const,
+  connectionRuns: (orgUnitId: string, subject: string, connectionId: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections', 'runs', connectionId] as const,
   auditLogPrefix: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'audit-log'] as const,
   auditLog: (orgUnitId: string, subject: string, params?: ListAuditLogParams) =>
     ['integrena-ops', orgUnitId, subject, 'audit-log', 'list', params ?? {}] as const,
+  recordsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'records'] as const,
+  records: (orgUnitId: string, subject: string, params: ListRecordsParams) =>
+    ['integrena-ops', orgUnitId, subject, 'records', 'list', params] as const,
+  recordDetail: (orgUnitId: string, subject: string, entityType: string, recordId: string) =>
+    ['integrena-ops', orgUnitId, subject, 'records', 'detail', entityType, recordId] as const,
 };

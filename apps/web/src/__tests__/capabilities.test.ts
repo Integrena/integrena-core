@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canExecuteSurgicalReplay,
+  canExecuteReplay,
   canOperateCockpit,
   canViewAuditLog,
   expandUtilityClaimsToCapabilities,
@@ -14,20 +14,20 @@ describe('UtilityCapability guards', () => {
     const viewer = new Set<string>([UtilityCapability.OPS_VIEWER]);
     expect(hasCapability(viewer, UtilityCapability.OPS_VIEWER)).toBe(true);
     expect(canOperateCockpit(viewer)).toBe(false);
-    expect(canExecuteSurgicalReplay(viewer)).toBe(false);
+    expect(canExecuteReplay(viewer)).toBe(false);
     expect(canViewAuditLog(viewer)).toBe(false);
   });
 
-  it('allows ops_operator to reprocess quarantine without surgical replay admin', () => {
+  it('allows ops_operator to reprocess quarantine without replay admin', () => {
     const operator = new Set<string>([UtilityCapability.OPS_OPERATOR]);
     expect(canOperateCockpit(operator)).toBe(true);
-    expect(canExecuteSurgicalReplay(operator)).toBe(false);
+    expect(canExecuteReplay(operator)).toBe(false);
   });
 
-  it('allows ops_replay_admin to operate cockpit and execute surgical replays', () => {
+  it('allows ops_replay_admin to operate cockpit and execute replays', () => {
     const admin = new Set<string>([UtilityCapability.OPS_REPLAY_ADMIN]);
     expect(canOperateCockpit(admin)).toBe(true);
-    expect(canExecuteSurgicalReplay(admin)).toBe(true);
+    expect(canExecuteReplay(admin)).toBe(true);
     expect(canViewAuditLog(admin)).toBe(false);
   });
 
@@ -40,7 +40,7 @@ describe('UtilityCapability guards', () => {
   it('rejects ungranted wildcard claims (fail-closed)', () => {
     const wildcard = new Set<string>(['*']);
     expect(canOperateCockpit(wildcard)).toBe(false);
-    expect(canExecuteSurgicalReplay(wildcard)).toBe(false);
+    expect(canExecuteReplay(wildcard)).toBe(false);
     expect(canViewAuditLog(wildcard)).toBe(false);
   });
 

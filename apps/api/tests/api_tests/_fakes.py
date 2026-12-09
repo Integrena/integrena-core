@@ -18,6 +18,7 @@ from api import (
     LiveExtractionProgressDto,
     OpsPage,
     PipelineWithLiveMetricsDto,
+    RecordDetailSnapshot,
 )
 from api.auth import LocalPdpAuthzRuntime
 from authz import (
@@ -44,6 +45,7 @@ from canonical import (
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
+    JsonDict,
     MeterAsset,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
@@ -466,6 +468,152 @@ class InMemoryOpsStore:
             items = [e for e in items if e.created_at_utc <= to_utc]
         return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
 
+    async def list_meter_assets(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterAsset]:
+        items = list(self.meters.values())
+        if hes_vendor:
+            items = [m for m in items if str(m.hes_vendor) == hes_vendor.strip().lower()]
+        if status:
+            items = [m for m in items if m.status.value == status.strip().upper()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                m
+                for m in items
+                if q in m.id.lower()
+                or q in m.meter_serial.lower()
+                or (m.service_point_id is not None and q in m.service_point_id.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_service_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServiceOrder]:
+        items = list(self.service_orders.values())
+        if status:
+            items = [o for o in items if o.status.value == status.strip().upper()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                o
+                for o in items
+                if q in o.id.lower()
+                or q in o.external_order_id.lower()
+                or q in o.service_point_id.lower()
+                or (o.meter_serial is not None and q in o.meter_serial.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_work_orders(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[WorkOrder]:
+        items = list(self.work_orders.values())
+        if status:
+            items = [w for w in items if w.status.value == status.strip().upper()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                w
+                for w in items
+                if q in w.id.lower()
+                or q in w.external_work_order_id.lower()
+                or q in w.service_point_id.lower()
+                or (w.meter_serial is not None and q in w.meter_serial.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def get_record_detail_snapshot(
+        self, *, entity_type: str, record_id: str
+    ) -> RecordDetailSnapshot | None:
+        clean_type = entity_type.strip().lower()
+        clean_id = record_id.strip()
+        if clean_type == "meter_asset":
+            meter = next(
+                (m for m in self.meters.values() if m.id == clean_id or m.meter_serial == clean_id),
+                None,
+            )
+            if meter is None:
+                return None
+            dlvs = tuple(
+                d
+                for d in self.deliveries.values()
+                if d.source_ref_id in (meter.id, meter.meter_serial)
+            )
+            batches = tuple(
+                b for b in self.batches.values() if b.hes_vendor == str(meter.hes_vendor)
+            )
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=meter.id,
+                meter_asset=meter,
+                batches=batches,
+                deliveries=dlvs,
+            )
+        if clean_type == "service_order":
+            so = next(
+                (
+                    o
+                    for o in self.service_orders.values()
+                    if o.id == clean_id or o.external_order_id == clean_id
+                ),
+                None,
+            )
+            if so is None:
+                return None
+            dlvs = tuple(
+                d
+                for d in self.deliveries.values()
+                if d.source_ref_id == so.id
+                or (so.correlation_id is not None and d.correlation_id == so.correlation_id)
+            )
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=so.id,
+                service_order=so,
+                deliveries=dlvs,
+            )
+        if clean_type == "work_order":
+            wo = next(
+                (
+                    w
+                    for w in self.work_orders.values()
+                    if w.id == clean_id or w.external_work_order_id == clean_id
+                ),
+                None,
+            )
+            if wo is None:
+                return None
+            dlvs = tuple(
+                d
+                for d in self.deliveries.values()
+                if d.source_ref_id == wo.id
+                or (wo.correlation_id is not None and d.correlation_id == wo.correlation_id)
+            )
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=wo.id,
+                work_order=wo,
+                deliveries=dlvs,
+            )
+        return None
+
 
 class FakeObjectStorage:
     def __init__(self, blobs: dict[str, bytes] | None = None) -> None:
@@ -586,8 +734,9 @@ class FakeTemporalOps:
         correlation_id: str,
         actor_subject: str,
         reason: str,
+        payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]:
-        _ = (correlation_id, actor_subject, reason)
+        _ = (correlation_id, actor_subject, reason, payload_override)
         self.slice_replays.append((job_id, slice_id, reason))
         return Result.ok(f"wf-slice-replay-{slice_id}")
 
@@ -598,8 +747,9 @@ class FakeTemporalOps:
         quarantine_uri: str,
         actor_subject: str,
         reason: str,
+        payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]:
-        _ = (actor_subject, reason)
+        _ = (actor_subject, reason, payload_override)
         self.quarantine_reprocesses.append((batch_id, quarantine_uri))
         return Result.ok(f"wf-quarantine-reprocess-{batch_id}")
 

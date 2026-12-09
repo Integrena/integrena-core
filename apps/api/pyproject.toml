@@ -13,6 +13,7 @@ dependencies = [
     "secret-store",
     "security",
     "authz",
+    "temporal",
     "strace",
     "replay",
     "cryptography>=44.0.0,<47.0.0",
@@ -30,6 +31,7 @@ observability = { workspace = true }
 secret-store = { workspace = true }
 security = { workspace = true }
 authz = { workspace = true }
+temporal = { workspace = true }
 strace = { workspace = true }
 replay = { workspace = true }
 

@@ -1,6 +1,7 @@
 """Concrete cloud-agnostic source parsers, object storage, sinks, transports & outbound connectors."""
 
 from connectors import (
+    discovery,
     enterprise,
     hes,
     ledger,
@@ -13,6 +14,7 @@ from connectors import (
 )
 
 __all__ = [
+    "discovery",
     "enterprise",
     "hes",
     "ledger",

@@ -39,6 +39,8 @@ async def run_command_erp_worker(settings: CellSettings) -> None:
             service_order_activities=deps.service_order_activities,
             work_order_activities=deps.work_order_activities,
             meter_asset_activities=deps.meter_asset_activities,
+            replay_activities=deps.replay_activities,
+            master_data_sync_activities=deps.master_data_sync_activities,
             identity=f"{settings.utility_id}-command-erp-worker",
         )
 

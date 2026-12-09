@@ -18,16 +18,29 @@ def raise_http_for_domain_error(err: DomainError) -> NoReturn:
     code = err.code.strip().upper()
     if code.endswith("_NOT_FOUND") or code == "NOT_FOUND":
         status_code = 404
+    elif code == "PAYLOAD_TOO_LARGE" or code.endswith("_TOO_LARGE"):
+        status_code = 413
+    elif code in {
+        "INVALID_WEBHOOK_SIGNATURE",
+        "WEBHOOK_SIGNATURE_MISMATCH",
+        "WEBHOOK_TIMESTAMP_OUT_OF_WINDOW",
+        "INVALID_WEBHOOK_TIMESTAMP",
+    }:
+        status_code = 401
     elif code.endswith("_UNAVAILABLE") or code == "CIRCUIT_BREAKER_OPEN" or err.retryable:
         status_code = 503
     elif (
         code.startswith(("DUPLICATE_", "CONFLICT"))
-        or code.endswith(("_CONFLICT", "_ALREADY_DELIVERED", "_NOT_REPLAYABLE"))
+        or code.endswith(("_CONFLICT", "_ALREADY_DELIVERED", "_NOT_REPLAYABLE", "_EXISTS"))
         or code == "REPLAY_PREVIOUSLY_FAILED"
     ):
         status_code = 409
     elif code.startswith(("INVALID_", "VALIDATION_", "UNSUPPORTED_", "MISSING_")) or code in {
-        "NO_QUARANTINE_ARTIFACT"
+        "NO_QUARANTINE_ARTIFACT",
+        "WEBHOOK_NOT_ENABLED",
+        "WEBHOOK_SECRET_NOT_CONFIGURED",
+        "WEBHOOK_SECRET_MISSING",
+        "SSRF_BLOCKED",
     }:
         status_code = 422
     elif code.endswith(("_READ_ERROR", "_FAILED", "_ERROR")) or code in {

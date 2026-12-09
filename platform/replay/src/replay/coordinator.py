@@ -1,4 +1,4 @@
-"""Idempotent, reason-audited 4-Stage Surgical Replay Coordinator."""
+"""Idempotent, reason-audited 4-Stage Pipeline Replay Coordinator."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _compute_replay_payload_sha256(command: ExecuteReplayCommandDTO) -> str:
 
 
 class UniversalReplayCoordinator(ReplayCoordinatorPort):
-    """Orchestrates dry-run previews and idempotent, audited 4-stage surgical replays."""
+    """Orchestrates dry-run previews and idempotent, audited 4-stage pipeline replays."""
 
     def __init__(self, ledger_repo: ReplayLedgerRepositoryPort) -> None:
         self._ledger_repo = ledger_repo
@@ -204,6 +204,8 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
             target_id=command.target_id,
             new_trace_id=trace_id,
             parent_trace_id=parent_trace_id,
+            actor=command.actor,
+            reason=command.reason.strip(),
             modified_payload=command.payload_override,
         )
         if replay_res.is_err:

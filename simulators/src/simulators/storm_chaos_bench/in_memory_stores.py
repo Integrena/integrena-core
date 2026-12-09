@@ -581,6 +581,9 @@ class InMemoryDeliveryLedgerStore:
         )
         return replace(entry, request_payload_json=compact_req, response_payload_json=None)
 
+    async def get_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
+        return next((entry for entry in self._by_key.values() if entry.id == delivery_id), None)
+
     async def get_by_idempotency_key(self, idempotency_key: str) -> DeliveryLedgerEntry | None:
         return self._by_key.get(idempotency_key)
 

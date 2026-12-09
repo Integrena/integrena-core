@@ -37,14 +37,22 @@ if TYPE_CHECKING:
         connect_temporal_client,
         load_temporal_tls_config,
     )
+    from temporal.schedules import (
+        ParsedScheduleCadence,
+        TemporalScheduleManager,
+        parse_schedule_interval,
+    )
 
 _LAZY_EXPORTS: dict[str, str] = {
     "DEFAULT_PASSTHROUGH_MODULES": "temporal.runtime",
+    "ParsedScheduleCadence": "temporal.schedules",
     "TemporalActivityFn": "temporal.runtime",
+    "TemporalScheduleManager": "temporal.schedules",
     "build_sandbox_runner": "temporal.runtime",
     "build_temporal_worker": "temporal.runtime",
     "connect_temporal_client": "temporal.runtime",
     "load_temporal_tls_config": "temporal.runtime",
+    "parse_schedule_interval": "temporal.schedules",
     "replay_workflow_history_json": "temporal.replayer",
 }
 
@@ -63,8 +71,10 @@ __all__ = [
     "DEFAULT_PASSTHROUGH_MODULES",
     "HARD_TEMPORAL_GRPC_PAYLOAD_BYTES",
     "MAX_TEMPORAL_PAYLOAD_BYTES",
+    "ParsedScheduleCadence",
     "TemporalActivityFn",
     "TemporalConnectionConfig",
+    "TemporalScheduleManager",
     "TemporalTlsConfig",
     "WorkerPoolSpec",
     "build_activity_retry_policy",
@@ -72,6 +82,7 @@ __all__ = [
     "build_temporal_worker",
     "connect_temporal_client",
     "load_temporal_tls_config",
+    "parse_schedule_interval",
     "raise_temporal_non_retryable_error",
     "raise_temporal_rate_limit_error",
     "raise_temporal_retryable_error",

@@ -48,8 +48,8 @@ import {
   RawSnippetSheet,
   type RawSnippetTarget,
   ReadOnlyFieldGrid,
-  SurgicalReplaySheet,
-  type SurgicalReplaySeed,
+  type ReplaySeed,
+  ReplaySheet,
 } from '../shared';
 
 export interface LineageSearchPageProps {
@@ -97,7 +97,7 @@ export function LineageSearchPage({
   const [inputValue, setInputValue] = useState(initialQuery);
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [snippetTarget, setSnippetTarget] = useState<RawSnippetTarget | null>(null);
-  const [replaySeed, setReplaySeed] = useState<SurgicalReplaySeed | null>(null);
+  const [replaySeed, setReplaySeed] = useState<ReplaySeed | null>(null);
 
   useEffect(() => {
     setInputValue(initialQuery);
@@ -613,7 +613,7 @@ export function LineageSearchPage({
       ) : null}
 
       <RawSnippetSheet target={snippetTarget} onClose={() => setSnippetTarget(null)} />
-      <SurgicalReplaySheet seed={replaySeed} onClose={() => setReplaySeed(null)} />
+      <ReplaySheet seed={replaySeed} onClose={() => setReplaySeed(null)} />
     </div>
   );
 }

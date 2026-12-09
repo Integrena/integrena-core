@@ -7,10 +7,14 @@ import {
 } from '@integrena/ui/network';
 import { type PlaceholderDataFunction, skipToken, useQuery } from '@tanstack/react-query';
 import {
+  type ActiveConnectionCard,
   type AuditLogItem,
   type BatchManifest,
-  type ConnectionHealthItem,
+  type ConnectionDetail,
+  type ConnectorCatalogItem,
   type DeliveryLedgerItem,
+  type ExplorerEntityTypeValue,
+  type ExplorerRecordsPage,
   type ExtractionJob,
   type ExtractionJobDetail,
   ExtractionJobStatus,
@@ -21,6 +25,8 @@ import {
   type PipelineSummary,
   type QuarantinePage,
   type RawSnippet,
+  type RecordDetail,
+  type SyncRun,
 } from '../domain';
 import type {
   GetRawSnippetParams,
@@ -30,6 +36,7 @@ import type {
   ListExtractionsParams,
   ListOutagesParams,
   ListQuarantineParams,
+  ListRecordsParams,
 } from '../ports';
 import { useOperatorSession, useOpsRepository } from './providers';
 import { opsQueryKeys } from './query-keys';
@@ -244,18 +251,6 @@ export function useLineageSearch(
   return projectPlatformResultQuery(query);
 }
 
-export function useConnectionsHealth(): PlatformResultQueryView<readonly ConnectionHealthItem[]> {
-  const repo = useOpsRepository();
-  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
-  const canQuery = isAuthenticated && !isLoading;
-  const query = useQuery<Result<readonly ConnectionHealthItem[], ApiProblem>>({
-    queryKey: opsQueryKeys.connectionsHealth(orgUnitId, subject),
-    queryFn: canQuery ? ({ signal }) => repo.getConnectionsHealth(signal) : skipToken,
-    staleTime: resultQueryStaleTime(30_000),
-  });
-  return projectPlatformResultQuery(query);
-}
-
 export function useAuditLog(
   params?: ListAuditLogParams,
   options?: { readonly enabled?: boolean },
@@ -268,6 +263,91 @@ export function useAuditLog(
     queryFn: canQuery ? ({ signal }) => repo.listAuditLog(params, signal) : skipToken,
     staleTime: resultQueryStaleTime(15_000),
     placeholderData: keepPreviousWithinScope<OpsPage<AuditLogItem>>(orgUnitId, subject),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useRecords(
+  params: ListRecordsParams,
+): PlatformResultQueryView<ExplorerRecordsPage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<ExplorerRecordsPage, ApiProblem>>({
+    queryKey: opsQueryKeys.records(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listRecords(params, signal) : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
+    placeholderData: keepPreviousWithinScope<ExplorerRecordsPage>(orgUnitId, subject),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useRecordDetail(
+  entityType: ExplorerEntityTypeValue,
+  recordId: string,
+): PlatformResultQueryView<RecordDetail> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const trimmed = recordId.trim();
+  const canQuery = isAuthenticated && !isLoading && trimmed.length > 0;
+  const query = useQuery<Result<RecordDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.recordDetail(orgUnitId, subject, entityType, trimmed),
+    queryFn: canQuery ? ({ signal }) => repo.getRecordDetail(entityType, trimmed, signal) : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnectorCatalog(): PlatformResultQueryView<readonly ConnectorCatalogItem[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly ConnectorCatalogItem[], ApiProblem>>({
+    queryKey: opsQueryKeys.connectorCatalog(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listConnectorCatalog(signal) : skipToken,
+    staleTime: resultQueryStaleTime(60_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnections(): PlatformResultQueryView<readonly ActiveConnectionCard[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly ActiveConnectionCard[], ApiProblem>>({
+    queryKey: opsQueryKeys.connectionsList(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listConnections(signal) : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnectionDetail(
+  connectionId: string,
+): PlatformResultQueryView<ConnectionDetail> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const trimmed = connectionId.trim();
+  const canQuery = isAuthenticated && !isLoading && trimmed.length > 0;
+  const query = useQuery<Result<ConnectionDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.connectionDetail(orgUnitId, subject, trimmed),
+    queryFn: canQuery ? ({ signal }) => repo.getConnectionDetail(trimmed, signal) : skipToken,
+    staleTime: resultQueryStaleTime(5_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnectionRuns(
+  connectionId: string,
+): PlatformResultQueryView<readonly SyncRun[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const trimmed = connectionId.trim();
+  const canQuery = isAuthenticated && !isLoading && trimmed.length > 0;
+  const query = useQuery<Result<readonly SyncRun[], ApiProblem>>({
+    queryKey: opsQueryKeys.connectionRuns(orgUnitId, subject, trimmed),
+    queryFn: canQuery ? ({ signal }) => repo.listConnectionRuns(trimmed, signal) : skipToken,
+    staleTime: resultQueryStaleTime(5_000),
   });
   return projectPlatformResultQuery(query);
 }

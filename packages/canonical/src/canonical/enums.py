@@ -285,3 +285,83 @@ class OutageStatus(StrEnum):
     ESCALATING = "ESCALATING"
     ESCALATED = "ESCALATED"
     RESTORED = "RESTORED"
+
+
+class ConnectionCategory(StrEnum):
+    """High-level utility system category for self-service connection directory cards."""
+
+    HES = "HES"
+    MDM = "MDM"
+    ERP = "ERP"
+    OMS = "OMS"
+    GENERIC = "GENERIC"
+
+
+class ConnectionProtocol(StrEnum):
+    """Wire transport protocol supported by a configured utility endpoint."""
+
+    REST = "REST"
+    SOAP = "SOAP"
+    SFTP = "SFTP"
+    WEBHOOK = "WEBHOOK"
+
+
+class ConnectionAuthType(StrEnum):
+    """Authentication mechanism for a configured utility endpoint (secret refs only, zero plaintext)."""
+
+    NONE = "NONE"
+    MTLS = "MTLS"
+    OAUTH2_CC = "OAUTH2_CC"
+    API_KEY = "API_KEY"
+    HMAC = "HMAC"
+
+
+class ConnectionStatus(StrEnum):
+    """Lifecycle status of an operator-managed utility connection."""
+
+    ACTIVE = "ACTIVE"
+    DISABLED = "DISABLED"
+    ERROR = "ERROR"
+
+
+class ConnectionTestStatus(StrEnum):
+    """Result of the latest live reachability/TLS preflight test."""
+
+    HEALTHY = "HEALTHY"
+    UNREACHABLE = "UNREACHABLE"
+    CERT_ERROR = "CERT_ERROR"
+
+
+class CanonicalSyncEntityType(StrEnum):
+    """Target canonical entity type populated by a connection entity sync."""
+
+    METER_ASSET = "METER_ASSET"
+    SERVICE_POINT = "SERVICE_POINT"
+    SERVICE_ORDER = "SERVICE_ORDER"
+    WORK_ORDER = "WORK_ORDER"
+    INTERVAL_READINGS = "INTERVAL_READINGS"
+
+
+class SyncMode(StrEnum):
+    """Execution trigger mode for a selected connection entity."""
+
+    MANUAL = "MANUAL"
+    SCHEDULED = "SCHEDULED"
+    WEBHOOK = "WEBHOOK"
+
+
+class SyncTriggerType(StrEnum):
+    """What initiated a specific master data sync run."""
+
+    MANUAL = "MANUAL"
+    SCHEDULED = "SCHEDULED"
+    WEBHOOK = "WEBHOOK"
+
+
+class SyncRunStatus(StrEnum):
+    """Lifecycle status of an individual master data sync run."""
+
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"

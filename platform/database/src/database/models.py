@@ -677,3 +677,174 @@ class WorkOrderRecord(Base):
         default=_utc_now,
         server_default=text("now()"),
     )
+
+
+class ConnectionRecord(Base):
+    """Operator-configured utility endpoint connection (secret_ref only, zero plaintext)."""
+
+    __tablename__ = "connections"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('HES', 'MDM', 'ERP', 'OMS', 'GENERIC')",
+            name="ck_connections_category",
+        ),
+        CheckConstraint(
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK')",
+            name="ck_connections_protocol",
+        ),
+        CheckConstraint(
+            "auth_type IN ('NONE', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC')",
+            name="ck_connections_auth_type",
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'DISABLED', 'ERROR')",
+            name="ck_connections_status",
+        ),
+        CheckConstraint(
+            "last_test_status IS NULL OR last_test_status IN ('HEALTHY', 'UNREACHABLE', 'CERT_ERROR')",
+            name="ck_connections_test_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    vendor: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    protocol: Mapped[str] = mapped_column(String(32), nullable=False)
+    endpoint_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    auth_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="NONE", server_default="NONE"
+    )
+    secret_ref: Mapped[str | None] = mapped_column(String(256))
+    mtls_cert_path: Mapped[str | None] = mapped_column(String(1024))
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ACTIVE", server_default="ACTIVE", index=True
+    )
+    public_config_json: Mapped[JsonDict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    last_tested_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_status: Mapped[str | None] = mapped_column(String(32))
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, server_default=text("now()")
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, server_default=text("now()")
+    )
+
+
+class ConnectionEntityRecord(Base):
+    """Discovered and selected entity sync configuration bound to a ConnectionRecord."""
+
+    __tablename__ = "connection_entities"
+    __table_args__ = (
+        CheckConstraint(
+            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            name="ck_connection_entities_canonical_type",
+        ),
+        CheckConstraint(
+            "sync_mode IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
+            name="ck_connection_entities_sync_mode",
+        ),
+        CheckConstraint(
+            "(sync_mode = 'SCHEDULED' AND schedule_interval IS NOT NULL) OR sync_mode <> 'SCHEDULED'",
+            name="ck_connection_entities_schedule_interval",
+        ),
+        CheckConstraint(
+            "(sync_mode = 'WEBHOOK' AND webhook_secret_ref IS NOT NULL) OR sync_mode <> 'WEBHOOK'",
+            name="ck_connection_entities_webhook_secret",
+        ),
+        CheckConstraint(
+            "total_records_synced >= 0",
+            name="ck_connection_entities_total_synced",
+        ),
+        Index(
+            "uq_connection_entities_source",
+            "connection_id",
+            "source_entity_name",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_entity_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    canonical_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    sync_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="MANUAL", server_default="MANUAL"
+    )
+    schedule_interval: Mapped[str | None] = mapped_column(String(64))
+    temporal_schedule_id: Mapped[str | None] = mapped_column(String(256))
+    webhook_secret_ref: Mapped[str | None] = mapped_column(String(256))
+    schema_json: Mapped[JsonDict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    checkpoint_cursor: Mapped[str | None] = mapped_column(String(512))
+    total_records_synced: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    last_synced_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, server_default=text("now()")
+    )
+
+
+class SyncRunRecord(Base):
+    """Durable MasterDataSyncWorkflow execution history row per connection entity."""
+
+    __tablename__ = "sync_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "trigger_type IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
+            name="ck_sync_runs_trigger_type",
+        ),
+        CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')",
+            name="ck_sync_runs_status",
+        ),
+        CheckConstraint(
+            "(status IN ('COMPLETED', 'FAILED') AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('QUEUED', 'RUNNING') AND completed_at_utc IS NULL)",
+            name="ck_sync_runs_completion",
+        ),
+        CheckConstraint(
+            "records_fetched >= 0 AND records_synced >= 0 AND records_failed >= 0",
+            name="ck_sync_runs_counts",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    connection_entity_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("connection_entities.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    temporal_workflow_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    correlation_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    records_fetched: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    records_synced: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    records_failed: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    started_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        server_default=text("now()"),
+        index=True,
+    )
+    completed_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

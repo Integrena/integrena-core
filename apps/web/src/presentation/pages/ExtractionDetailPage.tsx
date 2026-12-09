@@ -21,7 +21,7 @@ import {
   useReplayExtractionSlice,
 } from '../../application';
 import {
-  canExecuteSurgicalReplay,
+  canExecuteReplay,
   ExtractionJobStatus,
   type ExtractionSlice,
   ExtractionSliceStatus,
@@ -47,7 +47,7 @@ export function ExtractionDetailPage({
   onBack,
 }: ExtractionDetailPageProps): React.JSX.Element {
   const { capabilities } = useOperatorSession();
-  const canReplay = canExecuteSurgicalReplay(capabilities);
+  const canReplay = canExecuteReplay(capabilities);
 
   const detailQuery = useExtractionDetail(jobId);
   const replaySliceMutation = useReplayExtractionSlice();

@@ -1,0 +1,228 @@
+{
+  "realm": "integrena",
+  "enabled": true,
+  "displayName": "Integrena Utility Cell (Local)",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": false,
+  "sslRequired": "external",
+  "accessTokenLifespan": 3600,
+  "ssoSessionIdleTimeout": 36000,
+  "ssoSessionMaxLifespan": 86400,
+  "roles": {
+    "realm": [
+      {
+        "name": "role_ops_viewer",
+        "description": "Operations Viewer (read-only grid telemetry, lineage, quarantine, connections)"
+      },
+      {
+        "name": "role_ops_operator",
+        "description": "Operations Operator (dry-run replay previews and quarantine reprocessing)"
+      },
+      {
+        "name": "role_ops_replay_admin",
+        "description": "Surgical Replay Administrator (audited 4-stage replay and delivery redrive)"
+      },
+      {
+        "name": "role_security_auditor",
+        "description": "Security & NERC CIP Auditor (Bronze SHA-256 lineage proofs and immutable audit log)"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "integrena-web-cockpit",
+      "name": "Integrena Energy Operations Cockpit SPA",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect",
+      "rootUrl": "http://localhost:5173",
+      "baseUrl": "/",
+      "adminUrl": "http://localhost:5173",
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
+        "http://localhost:4173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*##http://127.0.0.1:5173/*",
+        "access.token.lifespan": "3600"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "integrena-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "integrena-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        },
+        {
+          "name": "realm-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        },
+        {
+          "name": "org-unit-id-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "org_unit_id",
+            "claim.name": "org_unit_id",
+            "jsonType.label": "String",
+            "aggregate.attrs": "false",
+            "multivalued": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "org-units-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "org_units",
+            "claim.name": "org_units",
+            "jsonType.label": "String",
+            "aggregate.attrs": "false",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "local-amr-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "amr",
+            "claim.value": "[\"pwd\",\"mfa\"]",
+            "jsonType.label": "JSON",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "username": "admin@utility.local",
+      "email": "admin@utility.local",
+      "emailVerified": true,
+      "firstName": "Grid",
+      "lastName": "Admin",
+      "enabled": true,
+      "attributes": {
+        "org_unit_id": ["opco_root"],
+        "org_units": ["opco_root", "div_north", "div_south"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "integrena123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "role_ops_viewer",
+        "role_ops_operator",
+        "role_ops_replay_admin",
+        "role_security_auditor"
+      ]
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "username": "operator@utility.local",
+      "email": "operator@utility.local",
+      "emailVerified": true,
+      "firstName": "Grid",
+      "lastName": "Operator",
+      "enabled": true,
+      "attributes": {
+        "org_unit_id": ["div_north"],
+        "org_units": ["div_north"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "integrena123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "role_ops_viewer",
+        "role_ops_operator"
+      ]
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "username": "viewer@utility.local",
+      "email": "viewer@utility.local",
+      "emailVerified": true,
+      "firstName": "Grid",
+      "lastName": "Viewer",
+      "enabled": true,
+      "attributes": {
+        "org_unit_id": ["div_south"],
+        "org_units": ["div_south"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "integrena123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "role_ops_viewer"
+      ]
+    }
+  ]
+}

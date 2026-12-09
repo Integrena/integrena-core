@@ -7,7 +7,6 @@ from api.ports import (
     AuthzRuntimePort,
     CertExpiryStatus,
     CircuitBreakerState,
-    ConnectionEndpointSpec,
     ConnectionHealthDto,
     ConnectionHealthPort,
     LineageDbSnapshot,
@@ -20,6 +19,7 @@ from api.ports import (
     QuarantinePageResultDto,
     QuarantineQueryPort,
     QuarantineRowDto,
+    RecordDetailSnapshot,
     TemporalOpsPort,
 )
 
@@ -29,7 +29,6 @@ __all__ = [
     "AuthzRuntimePort",
     "CertExpiryStatus",
     "CircuitBreakerState",
-    "ConnectionEndpointSpec",
     "ConnectionHealthDto",
     "ConnectionHealthPort",
     "LineageDbSnapshot",
@@ -42,6 +41,7 @@ __all__ = [
     "QuarantinePageResultDto",
     "QuarantineQueryPort",
     "QuarantineRowDto",
+    "RecordDetailSnapshot",
     "TemporalOpsPort",
     "create_app",
     "create_production_app",
