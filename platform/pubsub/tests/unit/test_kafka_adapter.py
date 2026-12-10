@@ -11,7 +11,6 @@ from dataclasses import dataclass
 import pytest
 from confluent_kafka import TIMESTAMP_NOT_AVAILABLE, KafkaError, KafkaException, TopicPartition
 
-from canonical import DomainError, Result
 from pubsub import (
     BatchDisposition,
     ConsumerVerdict,
@@ -32,6 +31,7 @@ from pubsub.adapters.kafka._auth import (
     TopicPartitionResultProtocol,
     parse_librdkafka_message,
 )
+from seedwork import DomainError, Result
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,8 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from canonical import HesVendor, Result
+from canonical import HesVendor
+from seedwork import Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.http_helpers import (
     IDEMPOTENCY_KEY_HEADER,

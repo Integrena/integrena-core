@@ -8,7 +8,7 @@ from typing import BinaryIO
 import pyarrow as pa
 
 from ami.ports.storage import BatchIngestContext
-from canonical import DomainError, HesVendor, QualityFlag, Result
+from canonical import HesVendor, QualityFlag
 from connectors.parsers._batch_builder import (
     RawParsedRow,
     coerce_optional_float,
@@ -21,6 +21,7 @@ from connectors.parsers._batch_builder import (
     map_vendor_quality,
     resolve_profile_type,
 )
+from seedwork import DomainError, Result
 
 LANDIS_QUALITY_FLAGS: dict[str, QualityFlag] = {
     "VALID": QualityFlag.VALIDATED,

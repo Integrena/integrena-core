@@ -8,9 +8,6 @@ from datetime import UTC, datetime
 from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
-    DomainError,
-    JsonDict,
-    Result,
 )
 from connectors.ports.outbound import (
     DeliveryExecutionRequest,
@@ -28,6 +25,7 @@ from connectors.transports.response_parsing import (
     try_parse_json_dict,
     validate_reserved_headers,
 )
+from seedwork import DomainError, JsonDict, Result
 
 
 async def execute_rest_hes_dispatch(

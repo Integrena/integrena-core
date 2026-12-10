@@ -204,7 +204,8 @@ def test_build_activity_retry_policy_enforces_finite_bounds() -> None:
 @pytest.mark.unit
 def test_build_sandbox_runner_narrows_passthrough_modules() -> None:
     runner = build_sandbox_runner(passthrough_modules=("energy.contracts",))
-    assert "canonical" in runner.restrictions.passthrough_modules
+    assert "seedwork" in runner.restrictions.passthrough_modules
+    assert "canonical" not in runner.restrictions.passthrough_modules
     assert "temporal.contracts" in runner.restrictions.passthrough_modules
     assert "temporal.errors" in runner.restrictions.passthrough_modules
     assert "temporal.runtime" not in runner.restrictions.passthrough_modules

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from canonical import DomainError, Result
+from seedwork import DomainError, Result
 
 
 class SecretProviderPort(Protocol):

@@ -8,9 +8,6 @@ import json
 from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
-    DomainError,
-    JsonDict,
-    Result,
     TargetSystem,
 )
 from connectors.ports.outbound import (
@@ -34,6 +31,7 @@ from connectors.transports.response_parsing import (
     validate_endpoint_url_format,
     validate_reserved_headers,
 )
+from seedwork import DomainError, JsonDict, Result, ValidationError
 
 
 class OracleMdmEgressAdapter:
@@ -67,7 +65,7 @@ class OracleMdmEgressAdapter:
         expected_sha = metadata.payload_sha256.strip().lower()
         if actual_sha != expected_sha:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="BATCH_PAYLOAD_DIGEST_MISMATCH",
                     message=(
                         f"Silver batch '{metadata.batch_id}' payload SHA-256 ({actual_sha}) "
@@ -121,8 +119,11 @@ class OracleMdmEgressAdapter:
                 metadata={"hes_vendor": metadata.hes_vendor, "record_count": metadata.record_count},
             )
             if routed_res.is_err:
+                routed_err = routed_res.unwrap_err()
                 return Result.fail(
-                    DeliveryTransportFailure(error=routed_res.unwrap_err(), is_retryable=True)
+                    DeliveryTransportFailure(
+                        error=routed_err, is_retryable=bool(routed_err.retryable)
+                    )
                 )
             envelope = routed_res.unwrap()
 

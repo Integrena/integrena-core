@@ -4,25 +4,110 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import httpx
 import structlog
 
-from canonical import JsonValue
-from connectors.olap.domain.exceptions import OlapConnectionError, OlapQueryError
-from connectors.olap.ports.olap_client_port import OlapClientPort
+from connectors.olap.ports.olap_client_port import (
+    OlapAuthError,
+    OlapAuthorizationError,
+    OlapClientPort,
+    OlapConnectionError,
+    OlapInvalidIdentifierError,
+    OlapInvalidResponseError,
+    OlapQueryError,
+    OlapRateLimitedError,
+    OlapTransientQueryError,
+)
+from connectors.transports import (
+    DEFAULT_RATE_LIMIT_FALLBACK_SECONDS,
+    HttpFailureClassification,
+    OutboundFailureCategory,
+    classify_http_status,
+)
+from security import sanitize_url_for_logging, scrub_string_value
+from seedwork import DomainError, JsonValue, Result
 
 logger = structlog.get_logger(__name__)
 
 _SAFE_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+_MAX_ERROR_BODY_PREVIEW_CHARS = 500
+
+_OlapHttpErrorBuilder = Callable[[HttpFailureClassification, str], DomainError]
 
 
-def _validate_sql_identifier(identifier: str) -> str:
+def _build_olap_auth_error(classification: HttpFailureClassification, message: str) -> DomainError:
+    return OlapAuthError(
+        message=message,
+        remediation_hint=classification.remediation_hint,
+    )
+
+
+def _build_olap_forbidden_error(
+    classification: HttpFailureClassification, message: str
+) -> DomainError:
+    return OlapAuthorizationError(
+        message=message,
+        remediation_hint=classification.remediation_hint,
+    )
+
+
+def _build_olap_rate_limited_error(
+    classification: HttpFailureClassification, message: str
+) -> DomainError:
+    delay = (
+        classification.retry_after_seconds
+        if classification.retry_after_seconds is not None
+        else DEFAULT_RATE_LIMIT_FALLBACK_SECONDS
+    )
+    return OlapRateLimitedError(
+        message=message,
+        remediation_hint=classification.remediation_hint,
+        retry_after_seconds=delay,
+    )
+
+
+def _build_olap_transient_error(
+    classification: HttpFailureClassification, message: str
+) -> DomainError:
+    return OlapTransientQueryError(
+        message=message,
+        remediation_hint=classification.remediation_hint,
+        retry_after_seconds=classification.retry_after_seconds,
+    )
+
+
+def _build_olap_query_error(classification: HttpFailureClassification, message: str) -> DomainError:
+    return OlapQueryError(
+        message=message,
+        remediation_hint=classification.remediation_hint,
+    )
+
+
+_CATEGORY_TO_OLAP_BUILDER: Mapping[OutboundFailureCategory, _OlapHttpErrorBuilder] = {
+    OutboundFailureCategory.AUTH_EXPIRED: _build_olap_auth_error,
+    OutboundFailureCategory.AUTH_FORBIDDEN: _build_olap_forbidden_error,
+    OutboundFailureCategory.RATE_LIMITED: _build_olap_rate_limited_error,
+    OutboundFailureCategory.TRANSIENT: _build_olap_transient_error,
+    OutboundFailureCategory.VALIDATION_ERROR: _build_olap_query_error,
+    OutboundFailureCategory.CONFLICT: _build_olap_query_error,
+    OutboundFailureCategory.TERMINAL: _build_olap_query_error,
+}
+
+
+def _validate_sql_identifier(identifier: str) -> Result[str, DomainError]:
     cleaned = identifier.strip()
     if not _SAFE_SQL_IDENTIFIER_RE.match(cleaned):
-        raise ValueError(f"Unsafe SQL identifier: '{identifier}'")
-    return cleaned
+        scrubbed = scrub_string_value(identifier)
+        logger.error("clickhouse_invalid_sql_identifier", identifier=scrubbed)
+        return Result.fail(
+            OlapInvalidIdentifierError(
+                message=f"Unsafe SQL identifier: '{scrubbed}'",
+                remediation_hint="Use alphanumeric, underscore, or dot-qualified table names only.",
+            )
+        )
+    return Result.ok(cleaned)
 
 
 class ClickHouseHttpAdapter(OlapClientPort):
@@ -53,6 +138,61 @@ class ClickHouseHttpAdapter(OlapClientPort):
             headers["X-ClickHouse-Key"] = self._password
         return headers
 
+    def _connection_error(self, *, operation: str, exc: httpx.HTTPError | OSError) -> DomainError:
+        scrubbed_error = scrub_string_value(str(exc))
+        logger.error(
+            "clickhouse_connection_failed",
+            operation=operation,
+            endpoint=sanitize_url_for_logging(self._endpoint_url),
+            error=scrubbed_error,
+        )
+        return OlapConnectionError(
+            message=f"ClickHouse {operation} connection failed: {scrubbed_error}",
+            remediation_hint=(
+                "Verify ClickHouse endpoint reachability, network policy, and cluster health."
+            ),
+        )
+
+    def _http_error(
+        self,
+        *,
+        operation: str,
+        classification: HttpFailureClassification,
+        response: httpx.Response,
+    ) -> DomainError:
+        if (
+            classification.is_idempotent_success
+            or classification.category is OutboundFailureCategory.CONFLICT_IDEMPOTENT
+        ):
+            raise ValueError(
+                "Cannot convert an idempotent-success HTTP classification into an OLAP DomainError."
+            )
+        body_preview = scrub_string_value(response.text[:65_536])[:_MAX_ERROR_BODY_PREVIEW_CHARS]
+        message = f"ClickHouse {operation} failed ({classification.status_code}): {body_preview}"
+        builder = _CATEGORY_TO_OLAP_BUILDER[classification.category]
+        err = builder(classification, message)
+        logger.error(
+            "clickhouse_http_error",
+            operation=operation,
+            endpoint=sanitize_url_for_logging(self._endpoint_url),
+            status_code=classification.status_code,
+            error_code=err.code,
+            retryable=err.retryable,
+        )
+        return err
+
+    def _invalid_response_error(self, detail: str) -> DomainError:
+        scrubbed_detail = scrub_string_value(detail)
+        logger.error(
+            "clickhouse_invalid_response",
+            endpoint=sanitize_url_for_logging(self._endpoint_url),
+            error=scrubbed_detail,
+        )
+        return OlapInvalidResponseError(
+            message=f"Failed to parse ClickHouse JSON response: {scrubbed_detail}",
+            remediation_hint="Verify default_format=JSON and ClickHouse HTTP response body.",
+        )
+
     async def ping(self) -> bool:
         try:
             resp = await self._client.get(
@@ -62,14 +202,18 @@ class ClickHouseHttpAdapter(OlapClientPort):
             )
             return resp.status_code == 200 and resp.text.strip() == "Ok."
         except (httpx.HTTPError, OSError) as exc:
-            logger.warning("clickhouse_ping_failed", error=str(exc))
+            logger.error(
+                "clickhouse_ping_failed",
+                endpoint=sanitize_url_for_logging(self._endpoint_url),
+                error=scrub_string_value(str(exc)),
+            )
             return False
 
     async def execute_query(
         self,
         sql: str,
         params: Mapping[str, JsonValue] | None = None,
-    ) -> list[dict[str, JsonValue]]:
+    ) -> Result[list[dict[str, JsonValue]], DomainError]:
         url_params: dict[str, str] = {
             "database": self._database,
             "default_format": "JSON",
@@ -85,33 +229,58 @@ class ClickHouseHttpAdapter(OlapClientPort):
                 headers=self._headers(),
                 content=sql.encode("utf-8"),
             )
-        except httpx.RequestError as exc:
-            raise OlapConnectionError(f"ClickHouse connection failed: {exc}") from exc
+        except (httpx.HTTPError, OSError) as exc:
+            return Result.fail(self._connection_error(operation="query", exc=exc))
 
-        if response.status_code != 200:
-            raise OlapQueryError(
-                f"ClickHouse query error ({response.status_code}): {response.text}",
-                query=sql,
+        classification = classify_http_status(response.status_code, headers=response.headers)
+        if classification is not None:
+            return Result.fail(
+                self._http_error(
+                    operation="query",
+                    classification=classification,
+                    response=response,
+                )
             )
 
         try:
             data = response.json()
-            raw_rows = data.get("data", [])
-            return [row for row in raw_rows if isinstance(row, dict)]
-        except (ValueError, KeyError, TypeError) as exc:
-            raise OlapQueryError(
-                f"Failed to parse ClickHouse JSON response: {exc}", query=sql
-            ) from exc
+        except ValueError as exc:
+            return Result.fail(self._invalid_response_error(str(exc)))
+
+        if not isinstance(data, dict):
+            return Result.fail(
+                self._invalid_response_error("ClickHouse JSON response root must be an object.")
+            )
+        raw_rows = data.get("data", [])
+        if not isinstance(raw_rows, list):
+            return Result.fail(
+                self._invalid_response_error(
+                    "ClickHouse JSON response 'data' field must be a list."
+                )
+            )
+        rows: list[dict[str, JsonValue]] = []
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                return Result.fail(
+                    self._invalid_response_error(
+                        "ClickHouse JSON response 'data' elements must be objects."
+                    )
+                )
+            rows.append(row)
+        return Result.ok(rows)
 
     async def insert_batch(
         self,
         table: str,
         records: Sequence[Mapping[str, JsonValue]],
-    ) -> int:
+    ) -> Result[int, DomainError]:
+        table_result = _validate_sql_identifier(table)
+        if table_result.is_err:
+            return Result.fail(table_result.unwrap_err())
         if not records:
-            return 0
+            return Result.ok(0)
 
-        safe_table = _validate_sql_identifier(table)
+        safe_table = table_result.unwrap()
         body = "\n".join(json.dumps(dict(rec)) for rec in records).encode("utf-8")
         url_params = {
             "database": self._database,
@@ -125,16 +294,20 @@ class ClickHouseHttpAdapter(OlapClientPort):
                 headers=self._headers(),
                 content=body,
             )
-        except httpx.RequestError as exc:
-            raise OlapConnectionError(f"ClickHouse batch insert connection failed: {exc}") from exc
+        except (httpx.HTTPError, OSError) as exc:
+            return Result.fail(self._connection_error(operation="batch insert", exc=exc))
 
-        if response.status_code != 200:
-            raise OlapQueryError(
-                f"ClickHouse batch insert failed ({response.status_code}): {response.text}",
-                query=f"INSERT INTO {safe_table}",
+        classification = classify_http_status(response.status_code, headers=response.headers)
+        if classification is not None:
+            return Result.fail(
+                self._http_error(
+                    operation="batch insert",
+                    classification=classification,
+                    response=response,
+                )
             )
 
-        return len(records)
+        return Result.ok(len(records))
 
     async def insert_arrow_stream(
         self,
@@ -142,11 +315,15 @@ class ClickHouseHttpAdapter(OlapClientPort):
         arrow_ipc_bytes: bytes,
         *,
         dedup_token: str | None = None,
-    ) -> None:
+    ) -> Result[None, DomainError]:
         """Stream zero-copy Apache Arrow IPC batches into ClickHouse via FORMAT ArrowStream."""
-        safe_table = _validate_sql_identifier(table)
+        table_result = _validate_sql_identifier(table)
+        if table_result.is_err:
+            return Result.fail(table_result.unwrap_err())
         if not arrow_ipc_bytes:
-            return
+            return Result.ok(None)
+
+        safe_table = table_result.unwrap()
         headers = {**self._headers(), "Content-Type": "application/octet-stream"}
         url_params: dict[str, str] = {
             "database": self._database,
@@ -161,16 +338,20 @@ class ClickHouseHttpAdapter(OlapClientPort):
                 headers=headers,
                 content=arrow_ipc_bytes,
             )
-        except httpx.RequestError as exc:
-            raise OlapConnectionError(
-                f"ClickHouse ArrowStream insert connection failed: {exc}"
-            ) from exc
+        except (httpx.HTTPError, OSError) as exc:
+            return Result.fail(self._connection_error(operation="ArrowStream insert", exc=exc))
 
-        if response.status_code != 200:
-            raise OlapQueryError(
-                f"ClickHouse ArrowStream insert failed ({response.status_code}): {response.text}",
-                query=f"INSERT INTO {safe_table} FORMAT ArrowStream",
+        classification = classify_http_status(response.status_code, headers=response.headers)
+        if classification is not None:
+            return Result.fail(
+                self._http_error(
+                    operation="ArrowStream insert",
+                    classification=classification,
+                    response=response,
+                )
             )
+
+        return Result.ok(None)
 
     async def close(self) -> None:
         if self._owns_client:

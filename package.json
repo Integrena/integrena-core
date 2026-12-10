@@ -34,7 +34,7 @@
     "api:dev": "uv run --env-file .env uvicorn api.main:create_production_app --factory --host 127.0.0.1 --port 8000",
     "sims:dev": "uv run --env-file .env uvicorn simulators.dev_server:create_local_simulators_app --factory --host 127.0.0.1 --port 9100",
     "web:dev": "pnpm --filter @integrena/web dev",
-    "worker:command-erp": "uv run --env-file .env python -m energy.workers.command_erp"
+    "worker:dev": "uv run --env-file .env python -m energy.workers --tier all"
   },
   "devDependencies": {
     "turbo": "^2.5.0"

@@ -25,16 +25,14 @@ from canonical import (
     DeliveryStatus,
     DeliveryTransport,
     DeviceCommandType,
-    DomainError,
     GemEntityType,
     GlobalEntityMapEntry,
     HesVendor,
-    JsonDict,
+    IdempotencyPayloadMismatchError,
     MeterAsset,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
-    Result,
     ServiceOrder,
     ServiceOrderType,
     TargetSystem,
@@ -100,6 +98,15 @@ from connectors.transports.http_ssrf import (
     map_httpcore_exceptions,
 )
 from security import REDACTED_VALUE, IpAddress, SsrfPolicy
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    NotFoundError,
+    Result,
+    TransientError,
+    UpstreamFailureError,
+)
 
 
 class _StaticResolver:
@@ -154,7 +161,7 @@ class _InMemoryDeliveryLedgerRepo:
             )
         if existing.payload_sha256 != entry.payload_sha256:
             return Result.fail(
-                DomainError(
+                IdempotencyPayloadMismatchError(
                     code="IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
                     message="payload mismatch",
                     remediation_hint="use new key",
@@ -190,7 +197,7 @@ class _InMemoryDeliveryLedgerRepo:
         existing = self.by_id.get(entry.id)
         if existing is not None and existing.status is DeliveryStatus.DELIVERED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_FINALIZED",
                     message="already delivered",
                     remediation_hint="immutable",
@@ -248,7 +255,7 @@ class _InMemoryGemRepo:
     ) -> Result[GlobalEntityMapEntry, DomainError]:
         if self.fail_upsert:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="GEM_CONFLICT",
                     message="simulated post-delivery GEM failure",
                     remediation_hint="reconcile",
@@ -258,7 +265,7 @@ class _InMemoryGemRepo:
         existing = self.entries.get(key)
         if existing is not None and existing.external_id != entry.external_id:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="GEM_EXTERNAL_ID_IMMUTABLE",
                     message=(
                         f"Existing external_id '{existing.external_id}' cannot be silently "
@@ -282,7 +289,7 @@ class _InMemoryGemRepo:
         existing = self.entries.get((entity_type, canonical_id, external_system))
         if existing is None:
             return Result.fail(
-                DomainError(code="GEM_NOT_FOUND", message="missing", remediation_hint="upsert")
+                NotFoundError(code="GEM_NOT_FOUND", message="missing", remediation_hint="upsert")
             )
         updated = existing.with_reassigned_external_id(
             new_external_id=new_external_id, updated_at_utc=updated_at_utc
@@ -412,10 +419,10 @@ def test_retry_after_parser_clamps_seconds_http_dates() -> None:
 def test_is_retryable_transport_error_includes_oauth2_fetch_failure() -> None:
     for code in ("HTTP_TRANSPORT_ERROR", "CIRCUIT_BREAKER_OPEN", "OAUTH2_TOKEN_FETCH_FAILED"):
         assert is_retryable_transport_error(
-            DomainError(code=code, message="err", remediation_hint="retry")
+            TransientError(code=code, message="err", remediation_hint="retry")
         )
     assert not is_retryable_transport_error(
-        DomainError(code="HTTP_TLS_ERROR", message="tls", remediation_hint="fix cert")
+        UpstreamFailureError(code="HTTP_TLS_ERROR", message="tls", remediation_hint="fix cert")
     )
 
 
@@ -1156,7 +1163,7 @@ async def test_two_phase_executor_persists_retrying_reclaims_replays_idempotentl
     async def _send_503() -> Result[DeliveryTransportOutcome, DeliveryTransportFailure]:
         return Result.fail(
             DeliveryTransportFailure(
-                error=DomainError(
+                error=TransientError(
                     code="SAP_ISU_HTTP_ERROR",
                     message="503 busy Bearer topsecret123456",
                     remediation_hint="retry",
@@ -1233,7 +1240,7 @@ async def test_two_phase_executor_spills_post_claim_with_authoritative_id_scrubs
     async def _send_fail() -> Result[DeliveryTransportOutcome, DeliveryTransportFailure]:
         return Result.fail(
             DeliveryTransportFailure(
-                error=DomainError(code="ERR", message="retry", remediation_hint="retry"),
+                error=TransientError(code="ERR", message="retry", remediation_hint="retry"),
                 is_retryable=True,
             )
         )

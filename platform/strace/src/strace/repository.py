@@ -8,6 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import TraceEventRecord
+from seedwork import unfreeze_json_mapping
 from strace.domain.enums import TraceStatus
 from strace.domain.lineage import (
     TraceLineageItemDTO,
@@ -44,7 +45,9 @@ def trace_event_to_record(event: TraceEvent) -> TraceEventRecord:
         correlation_id=event.correlation_id,
         event_type=event.event_type,
         actor=event.actor,
-        metadata_json=dict(event.metadata) if event.metadata is not None else None,
+        metadata_json=(
+            unfreeze_json_mapping(event.metadata) if event.metadata is not None else None
+        ),
         created_at_utc=event.created_at,
     )
 

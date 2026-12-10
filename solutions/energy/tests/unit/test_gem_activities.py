@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from canonical import GemEntityType, GlobalEntityMapEntry, IdPrefix, generate_id
+from canonical import GemEntityType, GlobalEntityMapEntry, IdPrefix
 from energy.activities import GemCrosswalkActivities
 from energy.contracts import ParentLinkCheckRequestDto
+from seedwork import generate_id
 
 from .._fakes import InMemoryGemRepo
 

@@ -18,10 +18,19 @@ from obstore.store import LocalStore, MemoryStore, ObjectStore, from_url
 from ami.codecs import StorageCodec
 from ami.ports.storage import (
     CompressionCodec,
+    ObjectNotFoundError,
     StorageLayer,
     build_partitioned_key,
 )
-from canonical import DomainError, Result
+from security import scrub_string_value
+from seedwork import (
+    AuthenticationError,
+    AuthorizationError,
+    DomainError,
+    Result,
+    TransientError,
+    ValidationError,
+)
 
 if TYPE_CHECKING:
     from obstore.store import (
@@ -218,7 +227,7 @@ class ObstoreObjectStorage:
     def _extract_normalized_segments(self, uri_or_key: str) -> Result[list[str], DomainError]:
         if "\x00" in uri_or_key or "\\" in uri_or_key:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="PATH_TRAVERSAL_BLOCKED",
                     message=f"Storage URI contains forbidden characters: '{uri_or_key}'.",
                     remediation_hint="Remove null bytes and backslashes from object keys.",
@@ -234,7 +243,7 @@ class ObstoreObjectStorage:
                     expected_base=self._base_uri,
                 )
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="PATH_TRAVERSAL_BLOCKED",
                         message=(
                             f"URI '{uri_or_key}' targets a different scheme/bucket than "
@@ -252,7 +261,7 @@ class ObstoreObjectStorage:
                     key = cand_path.removeprefix(expected_prefix)
                 else:
                     return Result.fail(
-                        DomainError(
+                        ValidationError(
                             code="PATH_TRAVERSAL_BLOCKED",
                             message=f"URI '{uri_or_key}' escapes configured prefix '{self._base_path}'.",
                             remediation_hint="Keep all object URIs inside the configured store prefix.",
@@ -262,7 +271,7 @@ class ObstoreObjectStorage:
                 key = cand_path.lstrip("/")
         elif candidate.startswith("/"):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="PATH_TRAVERSAL_BLOCKED",
                     message=f"Leading slash rejected on relative storage key: '{uri_or_key}'.",
                     remediation_hint="Pass a relative key without leading '/' or a full bucket URI.",
@@ -273,7 +282,7 @@ class ObstoreObjectStorage:
 
         if "\x00" in key or "\\" in key:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="PATH_TRAVERSAL_BLOCKED",
                     message=f"Decoded storage key contains forbidden characters: '{uri_or_key}'.",
                     remediation_hint="Remove null bytes and backslashes from object keys.",
@@ -283,7 +292,7 @@ class ObstoreObjectStorage:
         segments = [seg for seg in key.split("/") if seg]
         if any(seg in ("..", ".") for seg in segments):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="PATH_TRAVERSAL_BLOCKED",
                     message=f"Relative path traversal segment blocked in '{uri_or_key}'.",
                     remediation_hint="Use normalized relative keys without '.' or '..' segments.",
@@ -298,7 +307,7 @@ class ObstoreObjectStorage:
         segments = seg_res.unwrap()
         if not segments:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="PATH_TRAVERSAL_BLOCKED",
                     message=f"Empty object key is not permitted: '{uri_or_key}'.",
                     remediation_hint="Specify a valid non-empty object key.",
@@ -337,11 +346,11 @@ class ObstoreObjectStorage:
             except NotImplementedError:
                 await obstore.put_async(self._store, key, data)
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_put_failed", key=key, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to put object '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_put_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Check object storage connectivity and permissions.",
                 )
             )
@@ -388,18 +397,18 @@ class ObstoreObjectStorage:
             return Result.ok(bytes(await response.bytes_async()))
         except (obstore_exc.NotFoundError, FileNotFoundError):
             return Result.fail(
-                DomainError(
-                    code="OBJECT_NOT_FOUND",
+                ObjectNotFoundError(
+                    object_uri=uri,
                     message=f"Object not found: '{uri}'.",
                     remediation_hint="Verify the URI exists in object storage.",
                 )
             )
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_get_failed", key=key, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to read object '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_get_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Check object storage connectivity and credentials.",
                 )
             )
@@ -413,7 +422,7 @@ class ObstoreObjectStorage:
     ) -> Result[bytes, DomainError]:
         if offset < 0 or length < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message=f"Invalid byte range offset={offset}, length={length}.",
                     remediation_hint="Byte offset and length must be non-negative integers.",
@@ -429,8 +438,8 @@ class ObstoreObjectStorage:
                 return Result.fail(exists_res.unwrap_err())
             if not exists_res.unwrap():
                 return Result.fail(
-                    DomainError(
-                        code="OBJECT_NOT_FOUND",
+                    ObjectNotFoundError(
+                        object_uri=uri,
                         message=f"Object not found: '{uri}'.",
                         remediation_hint="Verify the URI exists in object storage.",
                     )
@@ -441,8 +450,8 @@ class ObstoreObjectStorage:
             return Result.ok(bytes(result))
         except (obstore_exc.NotFoundError, FileNotFoundError):
             return Result.fail(
-                DomainError(
-                    code="OBJECT_NOT_FOUND",
+                ObjectNotFoundError(
+                    object_uri=uri,
                     message=f"Object not found: '{uri}'.",
                     remediation_hint="Verify the URI exists in object storage.",
                 )
@@ -455,32 +464,20 @@ class ObstoreObjectStorage:
                     return Result.ok(b"")
             except (obstore_exc.BaseError, OSError):
                 pass
-            logger.error(
-                "obstore_get_range_failed",
-                key=key,
-                offset=offset,
-                length=length,
-                error=str(exc),
-            )
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to read byte range [{offset}:{offset + length}] for '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_get_range_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Verify object store HTTP Range support and permissions.",
                 )
             )
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error(
-                "obstore_get_range_failed",
-                key=key,
-                offset=offset,
-                length=length,
-                error=str(exc),
-            )
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to read byte range [{offset}:{offset + length}] for '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_get_range_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Verify object store HTTP Range support and permissions.",
                 )
             )
@@ -497,25 +494,30 @@ class ObstoreObjectStorage:
             response = await obstore.get_async(self._store, key)
         except (obstore_exc.NotFoundError, FileNotFoundError):
             return Result.fail(
-                DomainError(
-                    code="OBJECT_NOT_FOUND",
+                ObjectNotFoundError(
+                    object_uri=uri,
                     message=f"Object not found: '{uri}'.",
                     remediation_hint="Verify the URI exists in object storage.",
                 )
             )
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_open_stream_failed", key=key, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to open stream for '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_open_stream_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Check object storage connectivity.",
                 )
             )
 
         async def _stream() -> AsyncIterator[bytes]:
-            async for chunk in response:
-                yield bytes(chunk)
+            try:
+                async for chunk in response:
+                    yield bytes(chunk)
+            except (obstore_exc.BaseError, OSError) as exc:
+                scrubbed = scrub_string_value(str(exc))
+                logger.error("obstore_read_stream_failed", key=key, error=scrubbed)
+                raise OSError(f"Object storage stream read failed for '{key}': {scrubbed}") from exc
 
         return Result.ok(_stream())
 
@@ -536,11 +538,11 @@ class ObstoreObjectStorage:
         except (obstore_exc.NotFoundError, FileNotFoundError):
             return Result.ok(False)
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_delete_failed", key=key, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to delete '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_delete_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Check object storage delete permissions.",
                 )
             )
@@ -556,11 +558,11 @@ class ObstoreObjectStorage:
         except (obstore_exc.NotFoundError, FileNotFoundError):
             return Result.ok(False)
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_exists_failed", key=key, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to stat '{key}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_exists_failed",
+                    target=key,
+                    exc=exc,
                     remediation_hint="Check object storage connectivity.",
                 )
             )
@@ -587,11 +589,39 @@ class ObstoreObjectStorage:
                         return Result.ok(tuple(sorted(found)))
             return Result.ok(tuple(sorted(found)))
         except (obstore_exc.BaseError, OSError) as exc:
-            logger.error("obstore_list_failed", prefix=prefix, error=str(exc))
             return Result.fail(
-                DomainError(
-                    code="STORAGE_IO_ERROR",
-                    message=f"Failed to list keys under '{prefix}': {exc}",
+                self._map_storage_error(
+                    event_name="obstore_list_failed",
+                    target=prefix,
+                    exc=exc,
                     remediation_hint="Check object storage list permissions.",
                 )
             )
+
+    @staticmethod
+    def _map_storage_error(
+        *,
+        event_name: str,
+        target: str,
+        exc: obstore_exc.BaseError | OSError,
+        remediation_hint: str,
+    ) -> DomainError:
+        safe_err = scrub_string_value(str(exc))
+        logger.error(event_name, target=target, error=safe_err)
+        if isinstance(exc, obstore_exc.UnauthenticatedError):
+            return AuthenticationError(
+                code="STORAGE_AUTH_FAILED",
+                message=f"Object storage authentication failed for '{target}': {safe_err}",
+                remediation_hint="Verify object storage credentials and token configuration.",
+            )
+        if isinstance(exc, obstore_exc.PermissionDeniedError):
+            return AuthorizationError(
+                code="STORAGE_PERMISSION_DENIED",
+                message=f"Object storage permission denied for '{target}': {safe_err}",
+                remediation_hint="Verify IAM role/bucket policy permissions for this Utility Cell.",
+            )
+        return TransientError(
+            code="STORAGE_IO_ERROR",
+            message=f"Object storage operation failed for '{target}': {safe_err}",
+            remediation_hint=remediation_hint,
+        )

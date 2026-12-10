@@ -590,7 +590,6 @@ const ConnectionTestStatusSchema = z.enum([
 
 const CanonicalSyncEntityTypeSchema = z.enum([
   CanonicalSyncEntityType.METER_ASSET,
-  CanonicalSyncEntityType.SERVICE_POINT,
   CanonicalSyncEntityType.SERVICE_ORDER,
   CanonicalSyncEntityType.WORK_ORDER,
   CanonicalSyncEntityType.INTERVAL_READINGS,

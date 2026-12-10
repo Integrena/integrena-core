@@ -11,8 +11,8 @@ from temporalio.converter import DataConverter
 from temporalio.worker import Interceptor, Replayer
 from temporalio.workflow import NondeterminismError
 
-from canonical import DomainError, Result
 from security import scrub_string_value
+from seedwork import DomainError, InternalError, Result, ValidationError
 from temporal.runtime import build_sandbox_runner
 
 logger = structlog.get_logger(__name__)
@@ -31,29 +31,26 @@ async def replay_workflow_history_json(
     clean_wf_id = workflow_id.strip()
     if not clean_wf_id:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_WORKFLOW_ID",
                 message="workflow_id must be non-empty for Temporal history replay.",
                 remediation_hint="Provide the non-blank Temporal workflow_id for the exported history.",
-                retryable=False,
             )
         )
     if not workflows:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="EMPTY_REPLAY_WORKFLOWS",
                 message="At least one workflow class must be supplied to the Temporal Replayer.",
                 remediation_hint="Pass the workflow classes expected in the exported history.",
-                retryable=False,
             )
         )
     if not history_json.strip():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_WORKFLOW_HISTORY_JSON",
                 message=f"Workflow history JSON for '{clean_wf_id}' is empty.",
                 remediation_hint="Export a valid JSON history via WorkflowHistory.to_json().",
-                retryable=False,
             )
         )
 
@@ -68,11 +65,10 @@ async def replay_workflow_history_json(
             error=safe_err,
         )
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_WORKFLOW_HISTORY_JSON",
                 message=f"Malformed Temporal history JSON for '{clean_wf_id}': {safe_err}",
                 remediation_hint="Export a valid JSON history via temporalio WorkflowHistory.to_json().",
-                retryable=False,
             )
         )
 
@@ -92,14 +88,13 @@ async def replay_workflow_history_json(
             error=safe_err,
         )
         return Result.fail(
-            DomainError(
+            InternalError(
                 code="TEMPORAL_REPLAY_NONDETERMINISM",
                 message=f"Temporal history replay detected non-determinism for '{clean_wf_id}': {safe_err}",
                 remediation_hint=(
                     "Wrap breaking workflow changes in workflow.patched('patch-id') "
                     "or use Temporal Worker Versioning."
                 ),
-                retryable=False,
             )
         )
     except Exception as exc:  # noqa: BLE001  # Replayer boundary surfaces unknown workflow / sandbox errors
@@ -111,11 +106,10 @@ async def replay_workflow_history_json(
             error=safe_err,
         )
         return Result.fail(
-            DomainError(
+            InternalError(
                 code="TEMPORAL_REPLAY_FAILED",
                 message=f"Temporal history replay failed for '{clean_wf_id}': {safe_err}",
                 remediation_hint="Verify all workflow classes and passthrough modules are registered.",
-                retryable=False,
             )
         )
     return Result.ok(None)

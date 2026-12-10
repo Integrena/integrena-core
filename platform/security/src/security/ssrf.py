@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Protocol, TypeIs
 from urllib.parse import urlparse, urlunparse
 
-from canonical import DomainError, Result
+from seedwork import DomainError, Result, ValidationError
 
 IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 IpNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -230,7 +230,7 @@ def _normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
     cleaned = raw_hostname.strip().lower().rstrip(".")
     if not cleaned:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message="Target URL is missing a hostname.",
                 remediation_hint="Provide a fully qualified URL including hostname.",
@@ -238,7 +238,7 @@ def _normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
         )
     if "%" in cleaned or "\\" in cleaned:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message=f"Hostname '{cleaned}' contains forbidden zone-ID or backslash characters.",
                 remediation_hint="Remove IPv6 zone identifiers (%) and backslashes from outbound URLs.",
@@ -249,7 +249,7 @@ def _normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
             cleaned = cleaned.encode("idna").decode("ascii").lower().rstrip(".")
         except UnicodeError:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=f"Hostname '{cleaned}' failed IDNA ASCII normalization.",
                     remediation_hint="Provide a valid ASCII or IDNA-encodable DNS hostname.",
@@ -265,7 +265,7 @@ def _validate_url_syntax_and_extract_host(
     stripped = url.strip()
     if not stripped or _CONTROL_CHAR_RE.search(stripped):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message="Target URL is empty or contains forbidden control characters.",
                 remediation_hint="Provide a clean ASCII URL without control characters.",
@@ -276,7 +276,7 @@ def _validate_url_syntax_and_extract_host(
         _ = parsed.port
     except ValueError as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message=f"Target URL is malformed: {exc}",
                 remediation_hint="Provide a valid RFC 3986 URL with a valid host and port.",
@@ -286,7 +286,7 @@ def _validate_url_syntax_and_extract_host(
     allowed_schemes = ("https", "http") if policy.allow_http else ("https",)
     if parsed.scheme.lower() not in allowed_schemes:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message=(
                     f"URL scheme '{parsed.scheme}' is not permitted "
@@ -297,7 +297,7 @@ def _validate_url_syntax_and_extract_host(
         )
     if parsed.username is not None or parsed.password is not None:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message="Embedded URL credentials (user:pass@host) are forbidden.",
                 remediation_hint="Pass credentials via OAuth2, mTLS, or WS-Security instead of URL userinfo.",
@@ -317,7 +317,7 @@ def _validate_url_syntax_and_extract_host(
                 normalized_allowlist.add(norm_res.unwrap())
         if hostname not in normalized_allowlist:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=f"Hostname '{hostname}' is not in the configured outbound allowlist.",
                     remediation_hint="Register the utility endpoint hostname in the cell allowlist.",
@@ -330,7 +330,7 @@ def _validate_url_syntax_and_extract_host(
     except ValueError:
         if _is_ambiguous_numeric_hostname(hostname):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=(
                         f"Ambiguous non-standard numeric IP literal '{hostname}' is forbidden."
@@ -348,7 +348,7 @@ def _evaluate_resolved_ips(
 ) -> Result[ValidatedTarget, DomainError]:
     if not ips:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SSRF_UNRESOLVABLE_HOST",
                 message=f"DNS returned zero IP addresses for '{hostname}'.",
                 remediation_hint="Verify DNS A/AAAA records for the endpoint.",
@@ -358,7 +358,7 @@ def _evaluate_resolved_ips(
         violation = evaluate_ip_ssrf_policy(ip, policy)
         if violation is not None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=(
                         f"Target '{hostname}' resolved to restricted IP {ip} ({violation.value})."
@@ -391,7 +391,7 @@ def validate_target_url(
             ips = effective_resolver.resolve_ips(hostname)
         except (OSError, ValueError) as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_UNRESOLVABLE_HOST",
                     message=f"DNS resolution failed for '{hostname}': {exc}",
                     remediation_hint="Verify private DNS / PrivateLink resolution inside the Utility Cell.",
@@ -440,7 +440,7 @@ async def validate_target_url_async(
                 )
         except (TimeoutError, OSError, ValueError) as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_UNRESOLVABLE_HOST",
                     message=f"DNS resolution failed for '{hostname}': {exc}",
                     remediation_hint="Verify private DNS / PrivateLink resolution inside the Utility Cell.",

@@ -21,10 +21,16 @@ from api.ports import (
 from canonical import (
     BatchManifest,
     BatchStatus,
-    DomainError,
     OperatorAuditAction,
     OperatorAuditEntry,
+)
+from seedwork import (
+    DomainError,
+    NotFoundError,
     Result,
+    TransientError,
+    UpstreamFailureError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -140,14 +146,13 @@ class GetRawSnippetUseCase:
         end_byte = offset + length
         if end_byte > MAX_COMPRESSED_SNIPPET_SCAN_BYTES:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message=(
                         f"Compressed Bronze offset+length ({end_byte}) exceeds safety scan ceiling "
                         f"({MAX_COMPRESSED_SNIPPET_SCAN_BYTES} bytes)."
                     ),
                     remediation_hint="Request an offset within the first 64 MiB of a compressed Bronze file.",
-                    retryable=False,
                 )
             )
         collected = bytearray()
@@ -164,7 +169,16 @@ class GetRawSnippetUseCase:
         async with contextlib.aclosing(decompressed) as stream:
             async for chunk_res in stream:
                 if chunk_res.is_err:
-                    return Result.fail(chunk_res.unwrap_err())
+                    err = chunk_res.unwrap_err()
+                    if isinstance(err, TransientError):
+                        return Result.fail(err)
+                    return Result.fail(
+                        UpstreamFailureError(
+                            code=err.code,
+                            message=err.message,
+                            remediation_hint=err.remediation_hint,
+                        )
+                    )
                 piece = chunk_res.unwrap()
                 piece_end = cursor + len(piece)
                 if piece_end > offset and cursor < end_byte:
@@ -179,11 +193,10 @@ class GetRawSnippetUseCase:
     async def execute(self, query: GetRawSnippetQuery) -> Result[RawSnippetDto, DomainError]:
         if isinstance(query.offset, bool) or query.offset < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message="offset must be a non-negative integer.",
                     remediation_hint="Pass offset >= 0.",
-                    retryable=False,
                 )
             )
         if (
@@ -192,30 +205,27 @@ class GetRawSnippetUseCase:
             or query.length > MAX_RAW_SNIPPET_BYTES
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message=f"length must be between 1 and {MAX_RAW_SNIPPET_BYTES} bytes.",
                     remediation_hint=f"Request at most {MAX_RAW_SNIPPET_BYTES} bytes per snippet.",
-                    retryable=False,
                 )
             )
         if self._object_storage is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OBJECT_STORAGE_UNAVAILABLE",
                     message="Object storage adapter is not configured on ApiRuntime.",
                     remediation_hint="Wire S3/MinIO/Local ObjectStoragePort on ApiRuntime.",
-                    retryable=True,
                 )
             )
         batch = await self._ops_store.get_batch_by_id(query.batch_id)
         if batch is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="BATCH_MANIFEST_NOT_FOUND",
                     message=f"Batch '{query.batch_id}' was not found.",
                     remediation_hint="Verify batch_id from GET /api/v1/batches.",
-                    retryable=False,
                 )
             )
 
@@ -274,22 +284,20 @@ class QueryBatchQuarantineUseCase:
         batch = await self._ops_store.get_batch_by_id(query.batch_id)
         if batch is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="BATCH_MANIFEST_NOT_FOUND",
                     message=f"Batch '{query.batch_id}' was not found.",
                     remediation_hint="Verify batch_id from GET /api/v1/batches.",
-                    retryable=False,
                 )
             )
         if not batch.quarantine_uri:
             return Result.ok(QuarantinePageResultDto(batch_id=batch.id, total_count=0, rows=()))
         if self._quarantine_query is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="QUARANTINE_QUERY_UNAVAILABLE",
                     message="Quarantine query adapter is not configured on ApiRuntime.",
                     remediation_hint="Attach ParquetQuarantineQueryAdapter to ApiRuntime.",
-                    retryable=True,
                 )
             )
         return await self._quarantine_query.query_quarantine_rows(
@@ -318,39 +326,35 @@ class TriggerQuarantineReprocessUseCase:
     ) -> Result[ReprocessQuarantineResultDto, DomainError]:
         if not cmd.reason.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="VALIDATION_ERROR",
                     message="A non-empty audit reason is required to reprocess quarantine rows.",
                     remediation_hint="Supply an incident ticket or explanation in 'reason'.",
-                    retryable=False,
                 )
             )
         if self._temporal_ops is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal operations adapter is not configured.",
                     remediation_hint="Configure TemporalOpsPort on ApiRuntime to reprocess quarantine.",
-                    retryable=True,
                 )
             )
         batch = await self._ops_store.get_batch_by_id(cmd.batch_id)
         if batch is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="BATCH_MANIFEST_NOT_FOUND",
                     message=f"Batch '{cmd.batch_id}' was not found.",
                     remediation_hint="Verify batch_id before triggering quarantine reprocess.",
-                    retryable=False,
                 )
             )
         if not batch.quarantine_uri:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NO_QUARANTINE_ARTIFACT",
                     message=f"Batch '{batch.id}' has zero quarantined rows to reprocess.",
                     remediation_hint="Select a batch with quarantined_row_count > 0.",
-                    retryable=False,
                 )
             )
 

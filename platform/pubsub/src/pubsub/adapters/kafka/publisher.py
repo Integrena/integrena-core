@@ -10,7 +10,6 @@ from collections.abc import Sequence
 import structlog
 from confluent_kafka import KafkaError, KafkaException
 
-from canonical import DomainError, Result
 from pubsub.adapters.kafka._auth import (
     ConfluentProducerAdapter,
     LibrdkafkaConfigValue,
@@ -32,6 +31,7 @@ from pubsub.ports import (
 )
 from pubsub.registry import parse_broker_uri
 from security import scrub_string_value
+from seedwork import DomainError, InternalError, Result, TransientError, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -237,20 +237,18 @@ class KafkaMessagePublisher(MessagePublisherPort):
     ) -> Result[tuple[PublishReceipt, ...], DomainError]:
         if self._fatal_error is not None:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="KAFKA_PRODUCER_FATAL",
                     message=f"librdkafka producer entered a fatal error state: {self._fatal_error}",
                     remediation_hint="Recreate the KafkaMessagePublisher instance after resolving the broker/ACL fault.",
-                    retryable=False,
                 )
             )
         if self._closed or self._closing:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="PRODUCER_CLOSED",
                     message="KafkaMessagePublisher has already been closed.",
                     remediation_hint="Create a new KafkaMessagePublisher instance before publishing.",
-                    retryable=False,
                 )
             )
         parsed = parse_broker_uri(destination_uri)
@@ -259,13 +257,12 @@ class KafkaMessagePublisher(MessagePublisherPort):
         scheme, topic = parsed.unwrap()
         if scheme != BrokerScheme.KAFKA.value:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_BROKER_SCHEME",
                     message=(
                         f"KafkaMessagePublisher only supports 'kafka://' URIs (got '{scheme}://')."
                     ),
                     remediation_hint="Route non-Kafka URIs via BrokerTransportRegistry.",
-                    retryable=False,
                 )
             )
         if not envelopes:
@@ -284,11 +281,10 @@ class KafkaMessagePublisher(MessagePublisherPort):
         async with self._lifecycle_lock:
             if self._closed or self._closing:
                 return Result.fail(
-                    DomainError(
+                    InternalError(
                         code="PRODUCER_CLOSED",
                         message="KafkaMessagePublisher has already been closed.",
                         remediation_hint="Create a new KafkaMessagePublisher instance before publishing.",
-                        retryable=False,
                     )
                 )
             if not self._started:
@@ -304,32 +300,29 @@ class KafkaMessagePublisher(MessagePublisherPort):
                     safe_err = scrub_string_value(str(exc))
                     logger.error("kafka_producer_config_invalid", topic=topic, error=safe_err)
                     return Result.fail(
-                        DomainError(
+                        ValidationError(
                             code="INVALID_BROKER_CONFIG",
                             message=f"Invalid librdkafka producer configuration for '{topic}': {safe_err}",
                             remediation_hint="Verify bootstrap_servers, TLS certs, and SASL/OAuth configuration.",
-                            retryable=False,
                         )
                     )
                 except (KafkaException, OSError, RuntimeError) as exc:
                     safe_err = scrub_string_value(str(exc))
                     logger.error("kafka_producer_start_failed", topic=topic, error=safe_err)
                     return Result.fail(
-                        DomainError(
+                        TransientError(
                             code="KAFKA_PUBLISH_FAILED",
                             message=f"Failed to initialize librdkafka producer for '{topic}': {safe_err}",
                             remediation_hint="Verify bootstrap_servers, TLS certs, and SASL credentials.",
-                            retryable=True,
                         )
                     )
             producer = self._producer
             if producer is None:
                 return Result.fail(
-                    DomainError(
+                    InternalError(
                         code="PRODUCER_CLOSED",
                         message="KafkaMessagePublisher is not initialized.",
                         remediation_hint="Create a new KafkaMessagePublisher instance before publishing.",
-                        retryable=False,
                     )
                 )
             self._in_flight_publishes += 1
@@ -436,25 +429,23 @@ class KafkaMessagePublisher(MessagePublisherPort):
                 error=joined,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="KAFKA_PUBLISH_FAILED",
                     message=f"Delivery failed for topic '{topic}': {joined}",
                     remediation_hint="Check broker ISR health, topic ACLs, and delivery timeout.",
-                    retryable=True,
                 )
             )
 
         final_receipts = tuple(r for r in raw_receipts if r is not None)
         if len(final_receipts) != len(envelopes):
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="KAFKA_PUBLISH_FAILED",
                     message=(
                         f"Incomplete delivery receipts for '{topic}': "
                         f"expected {len(envelopes)}, received {len(final_receipts)}."
                     ),
                     remediation_hint="Retry publication idempotently and inspect broker delivery logs.",
-                    retryable=True,
                 )
             )
         return Result.ok(final_receipts)

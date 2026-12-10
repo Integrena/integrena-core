@@ -16,7 +16,8 @@ from ami.ports.storage import (
     StorageLayer,
 )
 from ami.schemas.arrow_schemas import ParquetCompression, table_to_parquet_bytes
-from canonical import DomainError, HesVendor, Result
+from canonical import HesVendor
+from seedwork import DomainError, Result, UpstreamFailureError
 
 logger = structlog.get_logger(__name__)
 
@@ -91,7 +92,7 @@ class ParquetSilverSink:
                 key=key,
             )
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="SILVER_SINK_WRITE_FAILED",
                     message=f"Failed to serialize Silver Parquet for batch '{context.batch_id}': {exc}",
                     remediation_hint="Verify Silver table schema conforms to SILVER_READINGS_SCHEMA.",
@@ -113,13 +114,7 @@ class ParquetSilverSink:
                 error_code=err.code,
                 error=err.message,
             )
-            return Result.fail(
-                DomainError(
-                    code="SILVER_SINK_WRITE_FAILED",
-                    message=f"Failed to write Silver Parquet for batch '{context.batch_id}': {err.message}",
-                    remediation_hint=err.remediation_hint,
-                )
-            )
+            return Result.fail(err)
 
         silver_uri = put_res.unwrap()
         logger.info(
@@ -171,7 +166,7 @@ class ParquetSilverSink:
                 key=key,
             )
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="QUARANTINE_WRITE_FAILED",
                     message=(
                         f"Failed to serialize Quarantine Parquet for batch '{context.batch_id}': {exc}"
@@ -194,16 +189,7 @@ class ParquetSilverSink:
                 error_code=err.code,
                 error=err.message,
             )
-            return Result.fail(
-                DomainError(
-                    code="QUARANTINE_WRITE_FAILED",
-                    message=(
-                        f"Failed to write Quarantine Parquet for batch '{context.batch_id}': "
-                        f"{err.message}"
-                    ),
-                    remediation_hint=err.remediation_hint,
-                )
-            )
+            return Result.fail(err)
 
         quarantine_uri = put_res.unwrap()
         logger.info(

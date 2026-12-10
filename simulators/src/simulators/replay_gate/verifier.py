@@ -10,17 +10,26 @@ from pathlib import Path
 
 from temporalio.workflow import _Definition as TemporalWorkflowDefinition
 
-from canonical import DomainError, JsonDict, JsonValue, Result
 from energy.workers import ENERGY_PASSTHROUGH_MODULES
 from energy.workflows import (
+    ConnectionEntitySyncWorkflow,
     HesVendorExtractChildWorkflow,
-    MasterDataSyncWorkflow,
     MdmHesExtractWorkflow,
     MeterAssetSyncWorkflow,
     OutageEscalationSweepWorkflow,
     ReplayWorkflow,
     ServiceOrderSyncWorkflow,
     WorkOrderSyncWorkflow,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    InternalError,
+    JsonDict,
+    JsonValue,
+    NotFoundError,
+    Result,
+    ValidationError,
 )
 from temporal import replay_workflow_history_json
 
@@ -32,7 +41,7 @@ ALL_ENERGY_WORKFLOWS: tuple[type[object], ...] = (
     WorkOrderSyncWorkflow,
     MeterAssetSyncWorkflow,
     ReplayWorkflow,
-    MasterDataSyncWorkflow,
+    ConnectionEntitySyncWorkflow,
 )
 
 
@@ -149,11 +158,10 @@ async def verify_energy_workflow_histories(
     """Replay every archived Energy workflow JSON history to guarantee zero determinism breaks."""
     if not cases:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="EMPTY_REPLAY_GATE_CASES",
                 message="At least one ReplayGateCase is required for Temporal replay verification.",
                 remediation_hint="Provide one or more exported Temporal workflow history JSON files.",
-                retryable=False,
             )
         )
 
@@ -161,11 +169,10 @@ async def verify_energy_workflow_histories(
     for case in cases:
         if case.workflow_id in seen_ids:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_REPLAY_WORKFLOW_ID",
                     message=f"Duplicate workflow_id '{case.workflow_id}' in replay gate cases.",
                     remediation_hint="Ensure every ReplayGateCase has a unique workflow_id.",
-                    retryable=False,
                 )
             )
         seen_ids.add(case.workflow_id)
@@ -209,11 +216,10 @@ async def verify_energy_workflow_histories(
 def _load_history_cases_sync(directory: Path) -> Result[tuple[ReplayGateCase, ...], DomainError]:
     if not directory.is_dir():
         return Result.fail(
-            DomainError(
+            NotFoundError(
                 code="REPLAY_HISTORY_DIR_NOT_FOUND",
                 message=f"Temporal replay history directory '{directory}' does not exist.",
                 remediation_hint="Point verify_history_directory() at a directory containing *.json histories.",
-                retryable=False,
             )
         )
     json_files = sorted(path for path in directory.glob("*.json") if path.is_file())
@@ -223,11 +229,10 @@ def _load_history_cases_sync(directory: Path) -> Result[tuple[ReplayGateCase, ..
             content = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError) as exc:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="REPLAY_HISTORY_READ_FAILED",
                     message=f"Failed to read UTF-8 workflow history '{path.name}': {exc}",
                     remediation_hint="Ensure every *.json history fixture is a readable UTF-8 file.",
-                    retryable=False,
                 )
             )
         cases.append(ReplayGateCase(workflow_id=path.stem, history_json=content))

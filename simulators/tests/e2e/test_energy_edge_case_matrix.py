@@ -41,8 +41,8 @@ from connectors.parsers import default_vendor_parser_registry
 from connectors.sinks.parquet_sink import ParquetSilverSink
 from connectors.storage.filesystem import FileSystemObjectStorage
 from energy.activities import StormEscalationActivities
-from energy.contracts import OutageEscalationSweepInput, UtilityTaskQueue
-from energy.workers import build_storm_escalation_worker
+from energy.contracts import OutageEscalationSweepInput
+from energy.workers import build_critical_worker
 from energy.workflows import OutageEscalationSweepWorkflow
 from simulators.common import (
     AsgiHttpClientAdapter,
@@ -61,6 +61,7 @@ from simulators.storm_chaos_bench import (
     InMemoryOutageStore,
 )
 from simulators.zonos_sim import ZonosBillingProfileSpec, generate_zonos_profile_bytes
+from temporal import WorkflowTaskQueue
 
 
 def _read_parquet_rows(uri: str) -> list[dict[str, object]]:
@@ -679,7 +680,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
             clock=lambda: t_sweep,
         )
         async with await WorkflowEnvironment.start_time_skipping() as env:
-            worker = build_storm_escalation_worker(client=env.client, activities=esc_acts)
+            worker = build_critical_worker(client=env.client, activities=esc_acts)
             async with worker:
                 summary = await env.client.execute_workflow(
                     OutageEscalationSweepWorkflow.run,
@@ -689,7 +690,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
                         max_chunks_per_run=5,
                     ),
                     id="wf-edge-case-10-4h-sweep",
-                    task_queue=UtilityTaskQueue.STORM_ESCALATIONS.value,
+                    task_queue=WorkflowTaskQueue.CRITICAL.value,
                 )
 
     assert summary.total_claimed == 5

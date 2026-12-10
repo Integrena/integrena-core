@@ -14,7 +14,6 @@ from enum import StrEnum
 import lxml.etree as etree
 import structlog
 
-from canonical import DomainError, JsonDict, Result
 from connectors.ports.outbound import (
     DeliveryTransportFailure,
     HttpClientPort,
@@ -24,12 +23,29 @@ from connectors.ports.outbound import (
     SoapResponse,
     SoapVersion,
 )
+from connectors.transports.http_error_classifier import (
+    DEFAULT_RATE_LIMIT_FALLBACK_SECONDS,
+    HttpAuthExpiredError,
+    HttpAuthForbiddenError,
+    HttpRateLimitedError,
+    HttpTransientError,
+    classify_http_status,
+    to_domain_error,
+)
 from connectors.transports.response_parsing import (
     RESERVED_SOAP_TRANSPORT_HEADER_NAMES,
     is_retryable_transport_error,
     validate_reserved_headers,
 )
-from security import scrub_string_value, scrub_xml_secrets
+from security import sanitize_url_for_logging, scrub_string_value, scrub_xml_secrets
+from seedwork import (
+    DomainError,
+    JsonDict,
+    PayloadTooLargeError,
+    Result,
+    UpstreamFailureError,
+    ValidationError,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -47,7 +63,6 @@ _BASE64_ENCODING_TYPE = (
 _XML_NCNAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_.-]*\Z")
 _XML_ILLEGAL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 _FORBIDDEN_SOAP_ACTION_RE = re.compile(r'[\x00-\x1f\x7f"]')
-_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 _NON_RETRYABLE_FAULT_TOKENS: frozenset[str] = frozenset(
     {"client", "sender", "versionmismatch", "mustunderstand", "dataencodingunknown"}
 )
@@ -103,9 +118,44 @@ def safe_xml_parser() -> etree.XMLParser:
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class MalformedSoapPayloadError(UpstreamFailureError):
+    """Typed error raised when a SOAP gateway returns malformed XML or a missing Body."""
+
+
+def _build_soap_http_error(
+    *,
+    status_code: int,
+    headers: Mapping[str, str] | None,
+    target_url: str,
+    message: str,
+    remediation_hint: str,
+    retry_after_seconds: float | None,
+) -> DomainError:
+    classification = classify_http_status(status_code, headers=headers)
+    if classification is None:
+        raise ValueError(f"_build_soap_http_error called with 2xx status code {status_code}.")
+    retry_after_override = (
+        retry_after_seconds
+        if classification.retryable
+        and classification.retry_after_seconds is None
+        and retry_after_seconds is not None
+        else None
+    )
+    return to_domain_error(
+        classification,
+        operation="soap_post",
+        target_url=sanitize_url_for_logging(target_url),
+        code_override="SOAP_HTTP_ERROR",
+        message_override=message,
+        remediation_hint_override=remediation_hint,
+        retry_after_override=retry_after_override,
+    )
+
+
 def _validate_ncname(name: str, *, label: str) -> DomainError | None:
     if not _XML_NCNAME_RE.match(name):
-        return DomainError(
+        return ValidationError(
             code="INVALID_SOAP_XML_NAME",
             message=f"Invalid XML NCName for {label}: '{name}'.",
             remediation_hint="Use valid XML element/attribute names matching [A-Za-z_][A-Za-z0-9_.-]*.",
@@ -115,7 +165,7 @@ def _validate_ncname(name: str, *, label: str) -> DomainError | None:
 
 def _validate_xml_text(value: str, *, label: str) -> DomainError | None:
     if _XML_ILLEGAL_CHAR_RE.search(value):
-        return DomainError(
+        return ValidationError(
             code="INVALID_SOAP_XML_CHARACTER",
             message=f"Illegal XML 1.0 control character in {label}.",
             remediation_hint="Strip NUL/control characters or Base64-encode binary payloads before SOAP serialization.",
@@ -125,7 +175,7 @@ def _validate_xml_text(value: str, *, label: str) -> DomainError | None:
 
 def _validate_xml_namespace(ns: str, *, label: str) -> DomainError | None:
     if "{" in ns or "}" in ns or _XML_ILLEGAL_CHAR_RE.search(ns):
-        return DomainError(
+        return ValidationError(
             code="INVALID_SOAP_NAMESPACE",
             message=f"Invalid XML namespace URI for {label}.",
             remediation_hint="Provide a clean XML namespace URI without braces or control characters.",
@@ -141,7 +191,7 @@ def _append_soap_element(
     depth: int = 0,
 ) -> DomainError | None:
     if depth > _MAX_SOAP_ELEMENT_DEPTH:
-        return DomainError(
+        return ValidationError(
             code="SOAP_ELEMENT_DEPTH_EXCEEDED",
             message=f"SoapElement nesting exceeded maximum depth of {_MAX_SOAP_ELEMENT_DEPTH}.",
             remediation_hint="Flatten nested SoapElement payload structures.",
@@ -192,7 +242,7 @@ def build_soap_envelope_bytes(
     cleaned_ns = service_namespace.strip()
     if not cleaned_ns:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_SOAP_NAMESPACE",
                 message="service_namespace must be non-empty.",
                 remediation_hint="Provide the target WSDL/MultiSpeak XML namespace URI.",
@@ -206,7 +256,7 @@ def build_soap_envelope_bytes(
         return Result.fail(op_err)
     if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NAIVE_TIMESTAMP",
                 message="now_utc must be timezone-aware UTC.",
                 remediation_hint="Pass an explicit UTC datetime when building SOAP envelopes.",
@@ -320,7 +370,8 @@ def _extract_soap_fault(fault_el: etree._Element) -> SoapFault:
 
 def _is_retryable_soap_fault(fault: SoapFault, status_code: int) -> bool:
     """SOAP 1.1 Client / SOAP 1.2 Sender faults are permanent even when returned with HTTP 500."""
-    if status_code not in _RETRYABLE_HTTP_STATUSES:
+    classification = classify_http_status(status_code)
+    if classification is None or not classification.retryable:
         return False
     tokens = {part.rsplit(":", 1)[-1].lower() for part in fault.code.split()}
     return not bool(tokens & _NON_RETRYABLE_FAULT_TOKENS)
@@ -336,7 +387,7 @@ def _parse_soap_envelope_internal(
     if len(raw_bytes) > max_response_bytes:
         return Result.fail(
             (
-                DomainError(
+                PayloadTooLargeError(
                     code="SOAP_RESPONSE_TOO_LARGE",
                     message=(
                         f"SOAP XML response ({len(raw_bytes)} bytes) exceeds limit "
@@ -352,7 +403,7 @@ def _parse_soap_envelope_internal(
     except etree.XMLSyntaxError as exc:
         return Result.fail(
             (
-                DomainError(
+                MalformedSoapPayloadError(
                     code="MALFORMED_SOAP_XML",
                     message=f"Invalid SOAP XML response: {exc}",
                     remediation_hint="Inspect raw vendor SOAP response payload.",
@@ -364,7 +415,7 @@ def _parse_soap_envelope_internal(
     if docinfo.internalDTD is not None or docinfo.externalDTD is not None or bool(docinfo.doctype):
         return Result.fail(
             (
-                DomainError(
+                ValidationError(
                     code="SOAP_XXE_BLOCKED",
                     message="Rejected SOAP XML response containing DOCTYPE/DTD declaration.",
                     remediation_hint="Disable DTD declarations on upstream SOAP gateway.",
@@ -379,7 +430,7 @@ def _parse_soap_envelope_internal(
     if body_el is None:
         return Result.fail(
             (
-                DomainError(
+                MalformedSoapPayloadError(
                     code="MALFORMED_SOAP_ENVELOPE",
                     message="SOAP response envelope is missing a Body element.",
                     remediation_hint="Inspect vendor SOAP envelope namespace and structure.",
@@ -394,16 +445,67 @@ def _parse_soap_envelope_internal(
     if fault_el is not None:
         fault = _extract_soap_fault(fault_el)
         detail_suffix = f" ({fault.detail})" if fault.detail else ""
-        return Result.fail(
-            (
-                DomainError(
-                    code="SOAP_FAULT",
-                    message=f"SOAP Fault [{fault.code}] (HTTP {status_code}): {fault.reason}{detail_suffix}",
-                    remediation_hint="Inspect SOAP fault detail and vendor WSDL contract.",
+        fault_msg = f"SOAP Fault [{fault.code}] (HTTP {status_code}): {fault.reason}{detail_suffix}"
+        fault_hint = "Inspect SOAP fault detail and vendor WSDL contract."
+        classification = classify_http_status(status_code, headers=headers)
+        if status_code == 429:
+            delay = (
+                classification.retry_after_seconds
+                if classification is not None and classification.retry_after_seconds is not None
+                else DEFAULT_RATE_LIMIT_FALLBACK_SECONDS
+            )
+            return Result.fail(
+                (
+                    HttpRateLimitedError(
+                        code="SOAP_FAULT",
+                        message=fault_msg,
+                        remediation_hint=fault_hint,
+                        retry_after_seconds=delay,
+                    ),
+                    fault,
+                )
+            )
+        if status_code == 401:
+            return Result.fail(
+                (
+                    HttpAuthExpiredError(
+                        code="SOAP_FAULT",
+                        message=fault_msg,
+                        remediation_hint=fault_hint,
+                    ),
+                    fault,
+                )
+            )
+        if status_code == 403:
+            return Result.fail(
+                (
+                    HttpAuthForbiddenError(
+                        code="SOAP_FAULT",
+                        message=fault_msg,
+                        remediation_hint=fault_hint,
+                    ),
+                    fault,
+                )
+            )
+        is_retryable = _is_retryable_soap_fault(fault, status_code)
+        fault_error: DomainError = (
+            HttpTransientError(
+                code="SOAP_FAULT",
+                message=fault_msg,
+                remediation_hint=fault_hint,
+                status_code=status_code,
+                retry_after_seconds=(
+                    classification.retry_after_seconds if classification is not None else None
                 ),
-                fault,
+            )
+            if is_retryable
+            else UpstreamFailureError(
+                code="SOAP_FAULT",
+                message=fault_msg,
+                remediation_hint=fault_hint,
             )
         )
+        return Result.fail((fault_error, fault))
 
     body_xml = etree.tostring(body_el, encoding="unicode")
     return Result.ok(
@@ -448,7 +550,7 @@ def inspect_soap_vendor_body(
         body_root = etree.fromstring(body_xml.encode("utf-8"), parser=safe_xml_parser())
     except etree.XMLSyntaxError as exc:
         return Result.fail(
-            DomainError(
+            MalformedSoapPayloadError(
                 code="MALFORMED_SOAP_XML",
                 message=f"Failed to parse SOAP body XML: {exc}",
                 remediation_hint="Inspect vendor SOAP response payload.",
@@ -457,7 +559,7 @@ def inspect_soap_vendor_body(
     docinfo = body_root.getroottree().docinfo
     if docinfo.internalDTD is not None or docinfo.externalDTD is not None or bool(docinfo.doctype):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="SOAP_XXE_BLOCKED",
                 message="Rejected SOAP body XML containing DOCTYPE/DTD declaration.",
                 remediation_hint="Disable DTD declarations on upstream SOAP gateway.",
@@ -505,7 +607,7 @@ def inspect_soap_vendor_body(
 
     if error_messages:
         return Result.fail(
-            DomainError(
+            UpstreamFailureError(
                 code=vendor_error_code,
                 message=(
                     f"Vendor SOAP response reported application error: "
@@ -599,7 +701,7 @@ class SoapMtlsClient(SoapClientPort):
         if soap_action is not None and _FORBIDDEN_SOAP_ACTION_RE.search(soap_action):
             return Result.fail(
                 DeliveryTransportFailure(
-                    error=DomainError(
+                    error=ValidationError(
                         code="INVALID_SOAP_ACTION",
                         message="soap_action contains forbidden quote or control characters.",
                         remediation_hint="Provide a clean URI string for soap_action.",
@@ -667,7 +769,7 @@ class SoapMtlsClient(SoapClientPort):
             )
 
         snapshot = resp_res.unwrap()
-        scrubbed_snippet = scrub_xml_secrets(snapshot.text[:4096])
+        scrubbed_snippet = scrub_xml_secrets(snapshot.text)[:4096]
         raw_resp_payload: JsonDict = {"raw_body": scrubbed_snippet}
 
         if 300 <= snapshot.status_code < 400:
@@ -679,7 +781,7 @@ class SoapMtlsClient(SoapClientPort):
                 raw_resp_payload["redirect_location"] = scrub_string_value(location)
             return Result.fail(
                 DeliveryTransportFailure(
-                    error=DomainError(
+                    error=UpstreamFailureError(
                         code="SOAP_REDIRECT_BLOCKED",
                         message=f"SOAP endpoint returned HTTP {snapshot.status_code} redirect.",
                         remediation_hint="Configure direct SOAP endpoint URL without redirects.",
@@ -698,29 +800,33 @@ class SoapMtlsClient(SoapClientPort):
         )
         if parsed.is_err:
             parse_err, soap_fault = parsed.unwrap_err()
-            if snapshot.status_code >= 400 and parse_err.code in (
-                "MALFORMED_SOAP_XML",
-                "MALFORMED_SOAP_ENVELOPE",
-            ):
+            if snapshot.status_code >= 400 and isinstance(parse_err, MalformedSoapPayloadError):
+                soap_http_err = _build_soap_http_error(
+                    status_code=snapshot.status_code,
+                    headers=snapshot.headers,
+                    target_url=endpoint_url,
+                    message=(f"SOAP gateway returned HTTP {snapshot.status_code} non-SOAP body."),
+                    remediation_hint="Inspect upstream SOAP proxy/gateway health and delivery_ledger response.",
+                    retry_after_seconds=snapshot.retry_after_seconds,
+                )
                 return Result.fail(
                     DeliveryTransportFailure(
-                        error=DomainError(
-                            code="SOAP_HTTP_ERROR",
-                            message=(
-                                f"SOAP gateway returned HTTP {snapshot.status_code} non-SOAP body."
-                            ),
-                            remediation_hint="Inspect upstream SOAP proxy/gateway health and delivery_ledger response.",
-                        ),
+                        error=soap_http_err,
                         http_status_code=snapshot.status_code,
                         response_payload_json=raw_resp_payload,
-                        is_retryable=snapshot.status_code in _RETRYABLE_HTTP_STATUSES,
-                        retry_after_seconds=snapshot.retry_after_seconds,
+                        is_retryable=bool(soap_http_err.retryable),
+                        retry_after_seconds=soap_http_err.retry_after_seconds,
                     )
                 )
-            fault_retryable = (
-                _is_retryable_soap_fault(soap_fault, snapshot.status_code)
-                if soap_fault is not None
-                else False
+            fault_retryable = bool(parse_err.retryable) if soap_fault is not None else False
+            effective_retry_after = (
+                (
+                    parse_err.retry_after_seconds
+                    if parse_err.retry_after_seconds is not None
+                    else snapshot.retry_after_seconds
+                )
+                if fault_retryable
+                else None
             )
             return Result.fail(
                 DeliveryTransportFailure(
@@ -728,24 +834,28 @@ class SoapMtlsClient(SoapClientPort):
                     http_status_code=snapshot.status_code,
                     response_payload_json=raw_resp_payload,
                     is_retryable=fault_retryable,
-                    retry_after_seconds=snapshot.retry_after_seconds,
+                    retry_after_seconds=effective_retry_after,
                 )
             )
 
         if not (200 <= snapshot.status_code < 300):
+            soap_http_err = _build_soap_http_error(
+                status_code=snapshot.status_code,
+                headers=snapshot.headers,
+                target_url=endpoint_url,
+                message=f"SOAP endpoint returned HTTP {snapshot.status_code}.",
+                remediation_hint="Inspect vendor SOAP gateway status and response body.",
+                retry_after_seconds=snapshot.retry_after_seconds,
+            )
             return Result.fail(
                 DeliveryTransportFailure(
-                    error=DomainError(
-                        code="SOAP_HTTP_ERROR",
-                        message=f"SOAP endpoint returned HTTP {snapshot.status_code}.",
-                        remediation_hint="Inspect vendor SOAP gateway status and response body.",
-                    ),
+                    error=soap_http_err,
                     http_status_code=snapshot.status_code,
                     response_payload_json={
                         "soap_body_xml": scrub_xml_secrets(parsed.unwrap().body_xml)
                     },
-                    is_retryable=snapshot.status_code in _RETRYABLE_HTTP_STATUSES,
-                    retry_after_seconds=snapshot.retry_after_seconds,
+                    is_retryable=bool(soap_http_err.retryable),
+                    retry_after_seconds=soap_http_err.retry_after_seconds,
                 )
             )
         return Result.ok(parsed.unwrap())

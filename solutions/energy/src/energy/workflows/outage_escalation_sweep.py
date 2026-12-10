@@ -10,8 +10,8 @@ from energy.contracts import (
     OutageEscalationChunkResult,
     OutageEscalationSweepInput,
     OutageEscalationSweepSummary,
-    UtilityTaskQueue,
 )
+from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
 
 _ACTIVITY_SWEEP_OUTAGES = "energy.sweep_overdue_open_outages"
@@ -36,7 +36,7 @@ class OutageEscalationSweepWorkflow:
             chunk: OutageEscalationChunkResult = await workflow.execute_activity(
                 _ACTIVITY_SWEEP_OUTAGES,
                 cmd,
-                task_queue=UtilityTaskQueue.STORM_ESCALATIONS.value,
+                task_queue=WorkflowTaskQueue.CRITICAL.value,
                 start_to_close_timeout=timedelta(seconds=activity_timeout_s),
                 heartbeat_timeout=timedelta(seconds=heartbeat_timeout_s),
                 retry_policy=build_activity_retry_policy(maximum_attempts=3),

@@ -14,13 +14,10 @@ import structlog
 from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
-    DomainError,
     GemEntityType,
     GlobalEntityMapEntry,
     GlobalEntityMapRepositoryPort,
-    JsonDict,
     MeterAsset,
-    Result,
     ServiceOrder,
     TargetSystem,
     WorkOrder,
@@ -40,6 +37,7 @@ from connectors.transports.response_parsing import (
     try_parse_json_dict,
     validate_endpoint_url_format,
 )
+from seedwork import ConflictError, DomainError, JsonDict, Result
 
 logger = structlog.get_logger(__name__)
 
@@ -244,7 +242,7 @@ class SapIsuErpConnector:
                     entity_type=entity_type.value,
                 )
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="GEM_SYNC_RECONCILIATION_REQUIRED",
                         message=(
                             f"SAP IS-U committed {entity_type.value} '{canonical_id}' "
@@ -277,7 +275,7 @@ class SapIsuErpConnector:
                     error_code=gem_err.code,
                 )
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="GEM_SYNC_RECONCILIATION_REQUIRED",
                         message=(
                             f"SAP IS-U committed external_id='{external_id}' "
@@ -302,7 +300,7 @@ class SapIsuErpConnector:
                     error_code=upsert_err.code,
                 )
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="GEM_SYNC_RECONCILIATION_REQUIRED",
                         message=(
                             f"SAP IS-U committed external_id='{external_id}' "

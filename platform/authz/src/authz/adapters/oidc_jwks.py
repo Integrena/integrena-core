@@ -21,7 +21,6 @@ from jwt.algorithms import AllowedPublicKeys
 
 from authz.domain import ActorType, TokenClaims, TrustedIssuerDTO
 from authz.ports import GlobalAuthzCatalogPort
-from canonical import DomainError, Result
 from security import (
     AsyncHostResolverPort,
     HostResolverPort,
@@ -29,6 +28,13 @@ from security import (
     sanitize_url_for_logging,
     scrub_string_value,
     validate_target_url_async,
+)
+from seedwork import (
+    AuthenticationError,
+    DomainError,
+    Result,
+    TransientError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -111,7 +117,7 @@ class _OidcSsrfPinnedBackend(httpcore.AsyncNetworkBackend):
     ) -> httpcore.AsyncNetworkStream:
         _ = (path, timeout, socket_options)
         raise _OidcSsrfError(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message="Unix domain sockets are forbidden for OIDC JWKS fetches.",
                 remediation_hint="Use HTTPS TCP endpoints exclusively.",
@@ -161,7 +167,7 @@ class _OidcSsrfPinnedTransport(httpx.AsyncBaseTransport):
         allowed_schemes = ("https", "http") if self._ssrf_policy.allow_http else ("https",)
         if request.url.scheme.lower() not in allowed_schemes:
             raise _OidcSsrfError(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=f"OIDC URL scheme '{request.url.scheme}' is not permitted.",
                     remediation_hint="Configure HTTPS OIDC issuer and JWKS URLs.",
@@ -451,11 +457,10 @@ class OidcJwksTokenVerifierAdapter:
                 error=ssrf_res.unwrap_err().message,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OIDC_JWKS_UNAVAILABLE",
                     message=f"OIDC {label} endpoint blocked by egress SSRF policy.",
                     remediation_hint="Verify INTEGRENA_OIDC_ISSUER_URL and INTEGRENA_OIDC_JWKS_URI.",
-                    retryable=False,
                 )
             )
         headers = _headers_for_url(issuer, url)
@@ -474,11 +479,10 @@ class OidcJwksTokenVerifierAdapter:
                 error=exc.domain_error.message,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OIDC_JWKS_UNAVAILABLE",
                     message=f"OIDC {label} TCP connect blocked by SSRF policy.",
                     remediation_hint="Verify OIDC issuer/JWKS DNS resolution and SSRF policy.",
-                    retryable=False,
                 )
             )
         except _OidcResponseTooLargeError:
@@ -489,11 +493,10 @@ class OidcJwksTokenVerifierAdapter:
                 max_bytes=max_bytes,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OIDC_JWKS_UNAVAILABLE",
                     message=f"OIDC {label} response exceeded {max_bytes} byte safety ceiling.",
                     remediation_hint="Verify OIDC endpoint configuration.",
-                    retryable=False,
                 )
             )
         except (
@@ -515,11 +518,10 @@ class OidcJwksTokenVerifierAdapter:
                 error=scrub_string_value(str(exc)),
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OIDC_JWKS_UNAVAILABLE",
                     message=f"OIDC {label} could not be fetched.",
                     remediation_hint="Verify IdP connectivity and INTEGRENA_OIDC_JWKS_URI.",
-                    retryable=True,
                 )
             )
 
@@ -540,22 +542,20 @@ class OidcJwksTokenVerifierAdapter:
             disc_body = disc_res.unwrap()
             if not isinstance(disc_body, dict) or not isinstance(disc_body.get("jwks_uri"), str):
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="OIDC_JWKS_UNAVAILABLE",
                         message="OIDC discovery document missing string 'jwks_uri'.",
                         remediation_hint="Configure INTEGRENA_OIDC_JWKS_URI explicitly.",
-                        retryable=False,
                     )
                 )
             # OIDC Discovery 1.0 §4.3: discovery `issuer` is REQUIRED and MUST match issuer_url exactly.
             disc_issuer = disc_body.get("issuer")
             if not isinstance(disc_issuer, str) or disc_issuer.strip() != issuer.issuer_url.strip():
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="OIDC_JWKS_UNAVAILABLE",
                         message="OIDC discovery 'issuer' is missing or does not match configured issuer_url.",
                         remediation_hint="Verify INTEGRENA_OIDC_ISSUER_URL matches IdP metadata exactly.",
-                        retryable=False,
                     )
                 )
             jwks_url = str(disc_body["jwks_uri"]).strip()
@@ -574,11 +574,10 @@ class OidcJwksTokenVerifierAdapter:
         )
         if not keys_by_kid and not kidless_keys:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="OIDC_JWKS_EMPTY",
                     message="OIDC JWKS endpoint returned zero usable RSA/EC signing keys.",
                     remediation_hint="Verify IdP JWKS response contains valid RSA/EC signing keys.",
-                    retryable=True,
                 )
             )
         issuer_key = issuer.issuer_url.strip()
@@ -599,11 +598,10 @@ class OidcJwksTokenVerifierAdapter:
             last_fail is not None
             and (now - last_fail) < self._options.fetch_failure_backoff_seconds
         ):
-            return DomainError(
+            return TransientError(
                 code="OIDC_JWKS_UNAVAILABLE",
                 message="OIDC JWKS refresh is backing off after recent fetch failure.",
                 remediation_hint="Retry shortly after IdP connectivity recovers.",
-                retryable=True,
             )
         return None
 
@@ -625,11 +623,10 @@ class OidcJwksTokenVerifierAdapter:
         selected = self._select_key(fetched.unwrap(), kid)
         if selected is None:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="OIDC_UNKNOWN_KID",
                     message=f"No JWKS signing key matched kid '{kid or ''}'.",
                     remediation_hint="Verify IdP key rotation and token signing key ID.",
-                    retryable=False,
                 )
             )
         return Result.ok(selected)
@@ -671,11 +668,10 @@ class OidcJwksTokenVerifierAdapter:
                     and (now - last_forced) < self._options.jwks_refresh_cooldown_seconds
                 ):
                     return Result.fail(
-                        DomainError(
+                        AuthenticationError(
                             code="OIDC_UNKNOWN_KID",
                             message="Token signing key not found during JWKS refresh cooldown.",
                             remediation_hint="Retry after JWKS refresh cooldown or re-authenticate.",
-                            retryable=False,
                         )
                     )
             return await self._fetch_and_select_locked(
@@ -709,11 +705,10 @@ class OidcJwksTokenVerifierAdapter:
                     if existing is not None:
                         return Result.ok(existing)
                 return Result.fail(
-                    DomainError(
+                    AuthenticationError(
                         code="OIDC_INVALID_SIGNATURE",
                         message="Token signing key not found during JWKS refresh cooldown.",
                         remediation_hint="Retry after JWKS refresh cooldown or re-authenticate.",
-                        retryable=False,
                     )
                 )
             return await self._fetch_and_select_locked(
@@ -739,20 +734,18 @@ class OidcJwksTokenVerifierAdapter:
         clean_token = token.strip()
         if not clean_token:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="Bearer token is empty.",
                     remediation_hint="Provide a valid OIDC Bearer access token.",
-                    retryable=False,
                 )
             )
         if len(clean_token.encode("utf-8")) > self._options.max_token_bytes:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="Bearer token exceeds maximum permitted size.",
                     remediation_hint="Provide a standard compact OIDC Bearer JWT.",
-                    retryable=False,
                 )
             )
 
@@ -764,22 +757,20 @@ class OidcJwksTokenVerifierAdapter:
             )
         except jwt.PyJWTError:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="Malformed JWT token.",
                     remediation_hint="Acquire a fresh RFC 7519 JWT from the configured OIDC IdP.",
-                    retryable=False,
                 )
             )
 
         alg = unverified_header.get("alg")
         if not isinstance(alg, str) or alg not in _ALLOWED_ALGORITHMS_SET:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message=f"Unsupported JWT signing algorithm '{alg}'.",
                     remediation_hint=f"Use one of {', '.join(_ALLOWED_ALGORITHMS)}.",
-                    retryable=False,
                 )
             )
 
@@ -787,11 +778,10 @@ class OidcJwksTokenVerifierAdapter:
             unverified_payload.get("iss"), str
         ):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNTRUSTED_ISSUER",
                     message="JWT missing string 'iss' claim.",
                     remediation_hint="Configure IdP to emit standard OIDC 'iss' claim.",
-                    retryable=False,
                 )
             )
 
@@ -799,20 +789,22 @@ class OidcJwksTokenVerifierAdapter:
         trusted = self._catalog.get_trusted_issuer(raw_issuer)
         if trusted is None or not trusted.is_active:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNTRUSTED_ISSUER",
                     message=f"OIDC issuer '{sanitize_url_for_logging(raw_issuer)}' is not trusted.",
-                    remediation_hint="Register the IdP issuer in INTEGRENA_OIDC_ISSUER_URL.",
-                    retryable=False,
+                    remediation_hint="Register the IdP issuer in the trusted OIDC issuer configuration.",
                 )
             )
         if not trusted.allowed_audiences:
+            logger.error(
+                "oidc_trusted_issuer_missing_audiences",
+                issuer=sanitize_url_for_logging(raw_issuer),
+            )
             return Result.fail(
-                DomainError(
-                    code="DENIED_UNAUTHENTICATED",
-                    message="Trusted issuer has no configured allowed_audiences (fail-closed).",
-                    remediation_hint="Configure INTEGRENA_OIDC_AUDIENCE.",
-                    retryable=False,
+                TransientError(
+                    code="OIDC_JWKS_UNAVAILABLE",
+                    message="OIDC verifier is misconfigured for this issuer (fail-closed).",
+                    remediation_hint="Configure allowed audiences for the trusted OIDC issuer.",
                 )
             )
 
@@ -840,33 +832,30 @@ class OidcJwksTokenVerifierAdapter:
         allowed_aud_set = set(trusted.allowed_audiences)
         if not any(a in allowed_aud_set for a in audiences):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT 'aud' claim does not match allowed utility audiences.",
                     remediation_hint="Request a token targeting the configured Integrena API audience.",
-                    retryable=False,
                 )
             )
         if trusted.allowed_azp:
             allowed_azp_set = set(trusted.allowed_azp)
             if azp is None or azp not in allowed_azp_set:
                 return Result.fail(
-                    DomainError(
+                    AuthenticationError(
                         code="DENIED_UNAUTHENTICATED",
                         message="JWT 'azp' authorized party is missing or not allowed.",
                         remediation_hint="Use an authorized OIDC client application.",
-                        retryable=False,
                     )
                 )
 
         sub_raw = payload.get("sub")
         if not isinstance(sub_raw, str) or not sub_raw.strip():
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT missing non-empty 'sub' claim.",
                     remediation_hint="Configure IdP to include subject ('sub') claim.",
-                    retryable=False,
                 )
             )
 
@@ -878,11 +867,10 @@ class OidcJwksTokenVerifierAdapter:
             or not math.isfinite(float(exp_raw))
         ):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT missing finite numeric 'exp' claim.",
                     remediation_hint="Configure IdP to include standard JWT expiration.",
-                    retryable=False,
                 )
             )
         if (
@@ -891,21 +879,19 @@ class OidcJwksTokenVerifierAdapter:
             or not math.isfinite(float(iat_raw))
         ):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT missing finite numeric 'iat' claim (required for revocation).",
                     remediation_hint="Configure IdP to emit standard RFC 7519 'iat' claim.",
-                    retryable=False,
                 )
             )
         issued_ts = float(iat_raw)
         if issued_ts > (self._wall_clock() + self._options.leeway_seconds):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT 'iat' claim is in the future beyond permitted leeway.",
                     remediation_hint="Check clock synchronization between IdP and utility cell.",
-                    retryable=False,
                 )
             )
 
@@ -935,11 +921,10 @@ class OidcJwksTokenVerifierAdapter:
             issued_at = datetime.fromtimestamp(issued_ts, tz=UTC)
         except (OverflowError, OSError, ValueError):
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT 'exp' or 'iat' timestamp is out of valid UTC datetime range.",
                     remediation_hint="Configure IdP to emit standard Unix epoch seconds for 'exp' and 'iat'.",
-                    retryable=False,
                 )
             )
 
@@ -1014,11 +999,10 @@ class OidcJwksTokenVerifierAdapter:
                 return Result.ok(decoded)
         except jwt.ExpiredSignatureError:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT token has expired.",
                     remediation_hint="Refresh the access token with the OIDC IdP.",
-                    retryable=False,
                 )
             )
         except (jwt.InvalidSignatureError, jwt.InvalidKeyError, jwt.InvalidAlgorithmError):
@@ -1036,27 +1020,24 @@ class OidcJwksTokenVerifierAdapter:
                     return Result.ok(retried)
             except jwt.PyJWTError:
                 return Result.fail(
-                    DomainError(
+                    AuthenticationError(
                         code="DENIED_UNAUTHENTICATED",
                         message="JWT signature verification failed after JWKS key refresh.",
                         remediation_hint="Re-authenticate with the OIDC IdP.",
-                        retryable=False,
                     )
                 )
         except jwt.PyJWTError as exc:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message=f"JWT validation failed: {exc}",
                     remediation_hint="Provide a valid, unexpired OIDC Bearer token.",
-                    retryable=False,
                 )
             )
         return Result.fail(
-            DomainError(
+            AuthenticationError(
                 code="DENIED_UNAUTHENTICATED",
                 message="JWT payload was not a JSON object.",
                 remediation_hint="Provide a standard RFC 7519 JWT.",
-                retryable=False,
             )
         )

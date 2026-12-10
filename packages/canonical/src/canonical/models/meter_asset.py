@@ -9,8 +9,8 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from canonical.enums import MeterStatus
-from canonical.ids import IdPrefix, generate_id
-from canonical.result import DomainError, Result
+from canonical.ids import IdPrefix
+from seedwork import DomainError, Result, ValidationError, generate_id
 
 
 @dataclass(frozen=True)
@@ -62,7 +62,7 @@ class MeterAsset:
         clean_serial = meter_serial.strip()
         if not clean_serial:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_METER_SERIAL",
                     message="meter_serial must be non-empty.",
                     remediation_hint="Provide a non-empty meter serial number from CIS/HES.",
@@ -70,7 +70,7 @@ class MeterAsset:
             )
         if effective_from_utc.tzinfo is None or effective_from_utc.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="effective_from_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info before creating MeterAsset.",
@@ -80,7 +80,7 @@ class MeterAsset:
             ZoneInfo(iana_timezone)
         except ZoneInfoNotFoundError:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMEZONE",
                     message=f"Unknown IANA timezone '{iana_timezone}'.",
                     remediation_hint="Use a valid IANA timezone such as 'Asia/Kolkata' or 'America/Chicago'.",
@@ -88,7 +88,7 @@ class MeterAsset:
             )
         if multiplier <= Decimal("0"):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_MULTIPLIER",
                     message=f"CT/PT multiplier must be positive, got {multiplier}.",
                     remediation_hint="Check CT/PT transformer ratio in CIS MeterAsset master data.",
@@ -96,7 +96,7 @@ class MeterAsset:
             )
         if register_digits < 4:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_REGISTER_DIGITS",
                     message=f"register_digits must be >= 4, got {register_digits}.",
                     remediation_hint="Configure 5 or 6 register digits matching the physical meter dial.",
@@ -136,7 +136,7 @@ class MeterAsset:
         """Close this SCD Type-2 version at the exact swap/retirement timestamp."""
         if effective_to_utc.tzinfo is None or effective_to_utc.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="effective_to_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when closing a MeterAsset.",
@@ -144,7 +144,7 @@ class MeterAsset:
             )
         if effective_to_utc <= self.effective_from_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_EFFECTIVE_WINDOW",
                     message="effective_to_utc must be strictly after effective_from_utc.",
                     remediation_hint="Verify meter swap timestamp ordering against existing SCD-2 window.",

@@ -13,7 +13,6 @@ import confluent_kafka
 import structlog
 from confluent_kafka import Consumer, KafkaError, Message, Producer, TopicPartition
 
-from canonical import DomainError, Result
 from pubsub.domain import (
     KafkaSaslMechanism,
     KafkaSecurityConfig,
@@ -22,6 +21,7 @@ from pubsub.domain import (
 )
 from pubsub.ports import OAuthTokenProviderPort
 from security import scrub_string_value
+from seedwork import DomainError, Result, UpstreamFailureError
 
 logger = structlog.get_logger(__name__)
 
@@ -328,23 +328,21 @@ def parse_librdkafka_message(
     raw_off = msg.offset()
     if not raw_topic or not raw_topic.strip():
         return Result.fail(
-            DomainError(
+            UpstreamFailureError(
                 code="INVALID_KAFKA_MESSAGE_METADATA",
                 message="librdkafka message is missing a valid topic name.",
                 remediation_hint="Inspect broker protocol version and librdkafka client health.",
-                retryable=False,
             )
         )
     if raw_part is None or raw_part < 0 or raw_off is None or raw_off < 0:
         return Result.fail(
-            DomainError(
+            UpstreamFailureError(
                 code="INVALID_KAFKA_MESSAGE_METADATA",
                 message=(
                     f"librdkafka message on '{raw_topic}' has invalid coordinates "
                     f"(partition={raw_part}, offset={raw_off})."
                 ),
                 remediation_hint="Verify consumer partition assignment and broker log integrity.",
-                retryable=False,
             )
         )
 

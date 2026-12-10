@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from canonical.enums import OutageSeverity, OutageStatus
-from canonical.ids import IdPrefix, generate_id
+from canonical.ids import IdPrefix
+from seedwork import generate_id
 
 
 @dataclass(frozen=True)

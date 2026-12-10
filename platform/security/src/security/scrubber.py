@@ -6,7 +6,7 @@ import itertools
 import re
 from collections.abc import Mapping
 
-from canonical import JsonDict, JsonValue
+from seedwork import JsonDict, JsonValue
 
 REDACTED_VALUE = "[REDACTED]"
 MAX_SCRUB_DEPTH = 32

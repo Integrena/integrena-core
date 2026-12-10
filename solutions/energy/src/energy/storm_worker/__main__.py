@@ -2,7 +2,7 @@
 
 Runs both:
 1. High-throughput Kafka micro-batch consumer (``energy.outages.realtime`` + DLQ publisher)
-2. Scheduled Temporal escalation sweep worker (``storm-escalations`` task queue)
+2. Scheduled Temporal escalation sweep worker (``critical`` workload-tier task queue)
 
 Invoked by ``Dockerfile.runtime`` (``ENTRYPOINT ["python", "-m"]``) via:
     python -m energy.storm_worker [--check-config] [--oms-endpoint-url <url>]
@@ -16,15 +16,16 @@ import os
 from collections.abc import Mapping, Sequence
 
 import structlog
-from temporalio.client import Client
 
 from config import CellEnvironment, CellSettings
 from connectors.enterprise import OmsHttpPublisher
 from energy.activities import StormEscalationActivities
 from energy.storm_worker.processor import StormOutageMicroBatchProcessor
-from energy.workers.bulkheads import build_storm_escalation_worker
+from energy.workers.pools import build_critical_worker
 from energy.workers.runtime import (
+    DEFAULT_LOCAL_OMS_ENDPOINT,
     WorkerCliOptions,
+    build_temporal_connection_config,
     build_worker_dependencies,
     parse_worker_cli_args,
     run_until_shutdown,
@@ -39,10 +40,9 @@ from pubsub import (
     KafkaSecurityConfig,
     KafkaSecurityProtocol,
 )
+from temporal import connect_temporal_client
 
 logger = structlog.get_logger(__name__)
-
-_DEFAULT_LOCAL_OMS_ENDPOINT = "http://localhost:9085/oms/v1/outages"
 
 
 def _opt_env(env_map: Mapping[str, str], key: str) -> str | None:
@@ -115,7 +115,7 @@ async def run_storm_outage_worker(
     oms_url = options.oms_endpoint_url
     if oms_url is None:
         if settings.env is CellEnvironment.LOCAL:
-            oms_url = _DEFAULT_LOCAL_OMS_ENDPOINT
+            oms_url = DEFAULT_LOCAL_OMS_ENDPOINT
         else:
             raise ValueError(
                 "INTEGRENA_OMS_ENDPOINT_URL (or --oms-endpoint-url) is required for non-local "
@@ -148,19 +148,21 @@ async def run_storm_outage_worker(
 
         async def _serve(shutdown_event: asyncio.Event) -> None:
             async with contextlib.AsyncExitStack() as stack:
-                if options.enable_escalation_worker:
-                    temporal_client = await Client.connect(
-                        settings.temporal_address,
-                        namespace=settings.temporal_namespace,
+                if options.enable_critical_worker:
+                    temporal_client = await connect_temporal_client(
+                        build_temporal_connection_config(
+                            settings,
+                            identity=f"{settings.utility_id}-storm-critical-client",
+                        )
                     )
                     escalation_activities = StormEscalationActivities(
                         outage_repo=deps.outage_repo,
                         oms_publisher=oms_publisher,
                     )
-                    escalation_worker = build_storm_escalation_worker(
+                    escalation_worker = build_critical_worker(
                         client=temporal_client,
                         activities=escalation_activities,
-                        identity=f"{settings.utility_id}-storm-escalation-worker",
+                        identity=f"{settings.utility_id}-critical-worker",
                     )
                     await stack.enter_async_context(escalation_worker)
 
@@ -193,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             kafka_topic=options.kafka_outage_topic,
             consumer_group=options.kafka_consumer_group,
             kafka_protocol=consumer_cfg.security.protocol.value,
-            escalation_worker_enabled=options.enable_escalation_worker,
+            critical_worker_enabled=options.enable_critical_worker,
         )
         return 0
     asyncio.run(run_storm_outage_worker(settings, options))

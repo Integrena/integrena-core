@@ -5,7 +5,8 @@ from __future__ import annotations
 import structlog
 
 from ami.ports.parsers import AmiVendorParserPort
-from canonical import DomainError, HesVendor, Result
+from canonical import HesVendor
+from seedwork import ConflictError, DomainError, NotFoundError, Result, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -29,7 +30,7 @@ class VendorParserRegistry:
         key = parser.vendor_key.strip().lower()
         if not key:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_VENDOR_KEY",
                     message="Parser vendor_key must be non-empty.",
                     remediation_hint="Set a non-empty vendor_key on the AmiVendorParserPort implementation.",
@@ -45,7 +46,7 @@ class VendorParserRegistry:
         key = key_res.unwrap()
         if key in self._parsers:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_VENDOR_KEY",
                     message=f"Parser already registered for vendor_key '{key}'.",
                     remediation_hint="Use register_or_replace() to intentionally replace an existing parser.",
@@ -73,7 +74,7 @@ class VendorParserRegistry:
         found = self._parsers.get(key)
         if found is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="UNSUPPORTED_HES_VENDOR",
                     message=f"No AMI parser registered for HES vendor '{vendor}'.",
                     remediation_hint=(

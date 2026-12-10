@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 
 from api import ApiRuntime, AuthenticatedOperator, create_app
 from authz import AuthzReasonCode, UtilityCapability
-from canonical import DomainError, Result
 from config import CellSettings
+from seedwork import DomainError, Result
 
 from ._fakes import InMemoryOpsStore, OidcTestHarness, build_test_runtime
 

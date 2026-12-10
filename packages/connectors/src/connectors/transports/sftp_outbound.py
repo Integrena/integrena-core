@@ -11,12 +11,12 @@ from dataclasses import dataclass
 
 import structlog
 
-from canonical import DomainError, Result
 from connectors.ports.outbound import (
     SftpTransferError,
     SftpTransferPort,
     SftpUploadReceipt,
 )
+from seedwork import DomainError, PayloadTooLargeError, Result, TransientError, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -73,7 +73,7 @@ class SftpOutboundClient:
     def resolve_remote_path(self, relative_key: str) -> Result[str, DomainError]:
         if _SFTP_CONTROL_CHAR_RE.search(relative_key):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SFTP_PATH_TRAVERSAL_BLOCKED",
                     message="Rejected SFTP remote key containing forbidden control characters.",
                     remediation_hint="Provide a clean relative POSIX path under remote_base_dir.",
@@ -82,7 +82,7 @@ class SftpOutboundClient:
         cleaned = relative_key.strip()
         if not cleaned or "\\" in cleaned or cleaned.startswith("/"):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SFTP_PATH_TRAVERSAL_BLOCKED",
                     message=f"Rejected unsafe SFTP remote key '{relative_key}'.",
                     remediation_hint="Provide a clean relative POSIX path under remote_base_dir.",
@@ -97,7 +97,7 @@ class SftpOutboundClient:
                 or not _SAFE_SEGMENT_RE.match(seg)
             ):
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="SFTP_PATH_TRAVERSAL_BLOCKED",
                         message=f"Rejected unsafe SFTP path segment '{seg}'.",
                         remediation_hint="Use alphanumeric-led segments without dotfiles, '.', or '..'.",
@@ -105,7 +105,7 @@ class SftpOutboundClient:
                 )
             if len(seg.encode("utf-8")) > _POSIX_NAME_MAX_BYTES:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="SFTP_FILENAME_TOO_LONG",
                         message=f"SFTP path segment exceeds POSIX 255-byte NAME_MAX: '{seg[:40]}...'.",
                         remediation_hint="Shorten remote directory or filename segment.",
@@ -115,7 +115,7 @@ class SftpOutboundClient:
         filename = segments[-1]
         if len(filename.encode("utf-8")) + _STAGING_OVERHEAD_BYTES > _POSIX_NAME_MAX_BYTES:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SFTP_FILENAME_TOO_LONG",
                     message="SFTP filename leaves insufficient room for atomic .tmp staging suffix.",
                     remediation_hint="Keep remote filename <= 237 UTF-8 bytes.",
@@ -125,7 +125,7 @@ class SftpOutboundClient:
         ext = posixpath.splitext(filename)[1].lower()
         if ext not in self._policy.allowed_extensions:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SFTP_DISALLOWED_EXTENSION",
                     message=f"File extension '{ext}' is not permitted by SftpDeliveryPolicy.",
                     remediation_hint="Use an approved utility drop file extension.",
@@ -135,7 +135,7 @@ class SftpOutboundClient:
         prefix = self._base_dir.rstrip("/") + "/"
         if not joined.startswith(prefix):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SFTP_PATH_TRAVERSAL_BLOCKED",
                     message=f"Resolved remote path '{joined}' escapes base directory '{self._base_dir}'.",
                     remediation_hint="Keep remote keys strictly inside remote_base_dir.",
@@ -151,7 +151,7 @@ class SftpOutboundClient:
     ) -> Result[SftpUploadReceipt, DomainError]:
         if len(payload) > self._policy.max_file_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="SFTP_PAYLOAD_TOO_LARGE",
                     message=(
                         f"Payload size ({len(payload)} bytes) exceeds SFTP ceiling "
@@ -192,7 +192,7 @@ class SftpOutboundClient:
             )
             await _cleanup_staging()
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="SFTP_UPLOAD_FAILED",
                     message=f"Atomic SFTP upload to '{target_path}' failed: {exc}",
                     remediation_hint="Verify SFTP server connectivity, directory permissions, and disk quota.",

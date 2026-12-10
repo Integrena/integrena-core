@@ -26,6 +26,7 @@ from api.adapters.replay_processors import (
 from api.adapters.silver_query import ParquetSilverQueryAdapter
 from api.adapters.sqlalchemy_connections import (
     DatabaseProviderConnectionStore,
+    DatabaseProviderOAuth2TokenStore,
     DatabaseProviderRawEventStore,
     DatabaseProviderSyncRunStore,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "BronzeReplayProcessor",
     "CertInspectionResult",
     "DatabaseProviderConnectionStore",
+    "DatabaseProviderOAuth2TokenStore",
     "DatabaseProviderRawEventStore",
     "DatabaseProviderReplayLedgerAdapter",
     "DatabaseProviderSyncRunStore",

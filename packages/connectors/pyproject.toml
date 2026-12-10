@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Hexagonal cloud-agnostic HES source parsers, object storage, ClickHouse OLAP & lakehouse sink adapters"
 requires-python = ">=3.13"
 dependencies = [
+    "seedwork",
     "canonical",
     "ami",
     "secret-store",
@@ -18,6 +19,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+seedwork = { workspace = true }
 canonical = { workspace = true }
 ami = { workspace = true }
 secret-store = { workspace = true }

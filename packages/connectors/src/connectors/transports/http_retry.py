@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.utils
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -82,11 +83,66 @@ def parse_retry_after_seconds(
     return min(max(delta, 0.0), max_wait_seconds)
 
 
+_EPOCH_TIMESTAMP_THRESHOLD_SECONDS = 1_000_000_000.0
+
+
+def _lookup_header_ci(headers: Mapping[str, str], target_name: str) -> str | None:
+    target_lower = target_name.lower()
+    for key, val in headers.items():
+        if key.lower() == target_lower and val.strip():
+            return val.strip()
+    return None
+
+
+def parse_rate_limit_headers(
+    headers: Mapping[str, str] | None,
+    *,
+    now_utc: datetime | None = None,
+    max_wait_seconds: float = 3600.0,
+) -> float | None:
+    """Parse ``Retry-After``, ``X-RateLimit-Reset``, or ``RateLimit-Reset`` into wait seconds.
+
+    Priority order (case-insensitive):
+    1. ``Retry-After`` (non-negative delta-seconds or RFC-9110 HTTP-date).
+    2. ``X-RateLimit-Reset`` or ``RateLimit-Reset`` (delta-seconds or UTC Unix epoch seconds).
+    """
+    if not headers:
+        return None
+    retry_after_raw = _lookup_header_ci(headers, "retry-after")
+    if retry_after_raw is not None:
+        parsed_ra = parse_retry_after_seconds(
+            retry_after_raw,
+            now_utc=now_utc,
+            max_wait_seconds=max_wait_seconds,
+        )
+        if parsed_ra is not None:
+            return parsed_ra
+
+    for header_name in ("x-ratelimit-reset", "ratelimit-reset"):
+        reset_raw = _lookup_header_ci(headers, header_name)
+        if reset_raw is None:
+            continue
+        try:
+            numeric = float(reset_raw)
+        except ValueError:
+            continue
+        if not math.isfinite(numeric) or numeric < 0.0:
+            continue
+        if numeric >= _EPOCH_TIMESTAMP_THRESHOLD_SECONDS:
+            ref_now = (now_utc or datetime.now(UTC)).astimezone(UTC).timestamp()
+            delta = max(numeric - ref_now, 0.0)
+            return min(delta, max_wait_seconds)
+        return min(numeric, max_wait_seconds)
+
+    return None
+
+
 __all__ = [
     "DEFAULT_TRANSIENT_STATUS_CODES",
     "IDEMPOTENT_HTTP_METHODS",
     "PRE_SEND_NETWORK_EXCEPTIONS",
     "TRANSIENT_NETWORK_EXCEPTIONS",
     "HttpRetryPolicy",
+    "parse_rate_limit_headers",
     "parse_retry_after_seconds",
 ]

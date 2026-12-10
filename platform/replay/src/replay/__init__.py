@@ -1,18 +1,15 @@
 """4-stage surgical replay framework(single-tenant)."""
 
-from replay.coordinator import UniversalReplayCoordinator
+from replay.coordinator import REPLAY_ID_PREFIX, UniversalReplayCoordinator
 from replay.domain import (
     ExecuteReplayCommandDTO,
     ReplayAuditRecord,
-    ReplayError,
     ReplayExecutionResultDTO,
-    ReplayIdempotencyConflictError,
     ReplayPreviewRequestDTO,
     ReplayPreviewResponseDTO,
     ReplayStage,
     ReplayStatus,
     ReplayTargetType,
-    UnsupportedReplayStageError,
 )
 from replay.ports import (
     ReplayCoordinatorPort,
@@ -26,12 +23,11 @@ from replay.repository import (
 )
 
 __all__ = [
+    "REPLAY_ID_PREFIX",
     "ExecuteReplayCommandDTO",
     "ReplayAuditRecord",
     "ReplayCoordinatorPort",
-    "ReplayError",
     "ReplayExecutionResultDTO",
-    "ReplayIdempotencyConflictError",
     "ReplayLedgerRepositoryPort",
     "ReplayPreviewRequestDTO",
     "ReplayPreviewResponseDTO",
@@ -41,7 +37,6 @@ __all__ = [
     "SqlAlchemyReplayLedgerRepository",
     "StageReplayProcessorPort",
     "UniversalReplayCoordinator",
-    "UnsupportedReplayStageError",
     "replay_ledger_to_domain",
     "replay_ledger_to_record",
 ]

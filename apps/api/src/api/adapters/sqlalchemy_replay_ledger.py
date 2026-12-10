@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from canonical import DomainError, Result
 from database import DatabaseProvider
 from replay import (
     ReplayAuditRecord,
@@ -10,6 +9,7 @@ from replay import (
     ReplayStatus,
     SqlAlchemyReplayLedgerRepository,
 )
+from seedwork import DomainError, Result
 
 
 class DatabaseProviderReplayLedgerAdapter(ReplayLedgerRepositoryPort):

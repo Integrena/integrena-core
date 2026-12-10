@@ -1,16 +1,18 @@
-"""Physically isolated Energy Solution Temporal bulkhead worker pool builders & runtimes."""
+"""Workload-tier Temporal worker pool builders, unified CLI, and shared runtime bootstrap."""
 
-from energy.workers.bulkheads import (
-    DEFAULT_HES_RATE_LIMITS_PER_SEC,
+from energy.workers.pools import (
+    DEFAULT_EGRESS_RATE_LIMIT_RPS,
     ENERGY_PASSTHROUGH_MODULES,
-    build_ami_bulk_worker,
-    build_command_erp_worker,
-    build_hes_vendor_worker,
-    build_storm_escalation_worker,
+    build_batch_worker,
+    build_critical_worker,
+    build_default_worker,
+    build_egress_worker,
 )
 from energy.workers.runtime import (
     WorkerCliOptions,
     WorkerDependencies,
+    WorkerTierOption,
+    build_temporal_connection_config,
     build_worker_dependencies,
     load_connector_registries_from_manifest,
     parse_worker_cli_args,
@@ -20,14 +22,16 @@ from energy.workers.runtime import (
 )
 
 __all__ = [
-    "DEFAULT_HES_RATE_LIMITS_PER_SEC",
+    "DEFAULT_EGRESS_RATE_LIMIT_RPS",
     "ENERGY_PASSTHROUGH_MODULES",
     "WorkerCliOptions",
     "WorkerDependencies",
-    "build_ami_bulk_worker",
-    "build_command_erp_worker",
-    "build_hes_vendor_worker",
-    "build_storm_escalation_worker",
+    "WorkerTierOption",
+    "build_batch_worker",
+    "build_critical_worker",
+    "build_default_worker",
+    "build_egress_worker",
+    "build_temporal_connection_config",
     "build_worker_dependencies",
     "load_connector_registries_from_manifest",
     "parse_worker_cli_args",

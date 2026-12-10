@@ -15,7 +15,6 @@ from temporalio.exceptions import ApplicationError
 from ami import ObjectStoragePort
 from canonical import (
     DeliveryMode,
-    DomainError,
     ExtractionJob,
     ExtractionJobRepositoryPort,
     ExtractionJobStatus,
@@ -24,7 +23,6 @@ from canonical import (
     HesVendor,
     IdPrefix,
     MeterAssetRepositoryPort,
-    generate_id,
 )
 from connectors.enterprise import MdmEgressRegistry
 from connectors.hes import HesConnectorRegistry
@@ -46,6 +44,7 @@ from energy.contracts import (
     VendorSliceGroupDto,
     resolve_extraction_job_status,
 )
+from seedwork import ConflictError, NotFoundError, generate_id
 from temporal.contracts import validate_temporal_payload_size
 from temporal.errors import raise_temporal_non_retryable_error
 
@@ -158,17 +157,16 @@ class MdmExtractActivities:
         if self._allowed_mdm_systems is not None:
             if requested_by_system not in self._allowed_mdm_systems:
                 raise_for_domain_error(
-                    DomainError(
+                    NotFoundError(
                         code="UNSUPPORTED_MDM_SYSTEM",
                         message=(
                             f"MDM system '{requested_by_system}' is not in the configured "
                             "allowed_mdm_systems allowlist."
                         ),
                         remediation_hint=(
-                            "Add the MDM system to allowed_mdm_systems on commands-erp and "
-                            "register its MdmEgressPort adapter in MdmEgressRegistry on ami-bulk."
+                            "Add the MDM system to allowed_mdm_systems on the default tier worker "
+                            "and register its MdmEgressPort adapter in MdmEgressRegistry on batch."
                         ),
-                        retryable=False,
                     )
                 )
             return
@@ -475,7 +473,7 @@ class MdmExtractActivities:
         if update_res.is_err:
             err = update_res.unwrap_err()
             # If async callback already delivered this slice before retry ran, treat as idempotent OK.
-            if err.code != "INVALID_EXTRACTION_SLICE_TRANSITION":
+            if not isinstance(err, ConflictError):
                 raise_for_domain_error(err)
 
         return DispatchSliceResultDto(
@@ -597,7 +595,7 @@ class MdmExtractActivities:
                 error_detail="Marked failed during extraction job finalization.",
                 updated_at_utc=now_utc,
             )
-            if upd.is_err and upd.unwrap_err().code != "INVALID_EXTRACTION_SLICE_TRANSITION":
+            if upd.is_err and not isinstance(upd.unwrap_err(), ConflictError):
                 raise_for_domain_error(upd.unwrap_err())
         for timed_out_id in req.timed_out_slice_ids:
             upd = await self._extraction_job_repo.update_slice_status(
@@ -607,7 +605,7 @@ class MdmExtractActivities:
                 error_detail="HES did not deliver Silver batch before job SLA timeout.",
                 updated_at_utc=now_utc,
             )
-            if upd.is_err and upd.unwrap_err().code != "INVALID_EXTRACTION_SLICE_TRANSITION":
+            if upd.is_err and not isinstance(upd.unwrap_err(), ConflictError):
                 raise_for_domain_error(upd.unwrap_err())
 
         existing = await self._extraction_job_repo.get_job_by_id(req.job_id)

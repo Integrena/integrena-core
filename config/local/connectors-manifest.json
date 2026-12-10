@@ -1,13 +1,16 @@
 {
   "hes": {
     "landis_gyr": {
-      "base_url": "http://localhost:9100/hes/landis-gyr"
+      "base_url": "http://localhost:9100/hes/landis-gyr",
+      "max_rps": 100
     },
     "itron": {
-      "endpoint_url": "http://localhost:9100/hes/itron/multispeak/mr"
+      "endpoint_url": "http://localhost:9100/hes/itron/multispeak/mr",
+      "max_rps": 10
     },
     "zonos": {
-      "base_url": "http://localhost:9100/hes/zonos"
+      "base_url": "http://localhost:9100/hes/zonos",
+      "max_rps": 50
     }
   },
   "mdm": {

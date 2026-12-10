@@ -17,7 +17,6 @@ from canonical import (
     BatchStatus,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -29,7 +28,6 @@ from canonical import (
     OutageRecord,
     OutageStatus,
     RawEventAudit,
-    Result,
     ServiceOrder,
     WorkOrder,
 )
@@ -45,6 +43,7 @@ from database import (
     SqlAlchemyRawEventAuditRepository,
     intercept_db_errors,
 )
+from seedwork import DomainError, Result, TransientError
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
 
 logger = structlog.get_logger(__name__)
@@ -339,7 +338,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 async with intercept_db_errors():
                     await session.commit()
                 return res
-            except (DatabaseError, SQLAlchemyError) as exc:
+            except (DatabaseError, SQLAlchemyError):
                 await session.rollback()
                 logger.exception(
                     "audit_log_commit_failed",
@@ -348,11 +347,10 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     resource_id=entry.resource_id,
                 )
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="AUDIT_LOG_PERSIST_FAILED",
-                        message=f"Failed to persist immutable operator audit record: {exc}",
+                        message="Failed to persist immutable operator audit record.",
                         remediation_hint="Verify PostgreSQL connectivity and audit_log constraints.",
-                        retryable=True,
                     )
                 )
 

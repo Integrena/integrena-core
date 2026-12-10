@@ -11,14 +11,17 @@ from typing import cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import Client
+from temporalio.worker import Worker
 
-from canonical import DomainError, Result
 from config import CellSettings
 from database import DatabaseProvider
 from energy.storm_worker import __main__ as storm_worker_main
-from energy.workers import ami_bulk, command_erp, hes_vendor
+from energy.workers import __main__ as workers_main
 from energy.workers.repositories import _run_read, _run_write_result
 from energy.workers.runtime import (
+    WorkerTierOption,
+    build_temporal_connection_config,
     build_worker_dependencies,
     load_connector_registries_from_manifest,
     parse_worker_cli_args,
@@ -26,6 +29,7 @@ from energy.workers.runtime import (
     run_until_shutdown,
 )
 from pubsub import KafkaSaslMechanism, KafkaSecurityProtocol
+from seedwork import ConflictError, DomainError, Result
 
 
 class _StubSession:
@@ -53,29 +57,93 @@ def test_parse_worker_cli_args_reads_env_defaults() -> None:
     opts = parse_worker_cli_args(
         ["--check-config"],
         environ={
-            "INTEGRENA_HES_VENDOR": "ITRON",
-            "INTEGRENA_HES_MAX_RPS": "12.5",
+            "INTEGRENA_WORKER_TIER": "batch",
+            "INTEGRENA_EGRESS_MAX_RPS": "12.5",
             "INTEGRENA_KAFKA_OUTAGE_TOPIC": "custom.outages",
             "INTEGRENA_KAFKA_CONSUMER_GROUP": "custom-group",
             "INTEGRENA_OMS_ENDPOINT_URL": "https://oms.utility.internal/v1/outages",
         },
     )
     assert opts.check_config is True
-    assert opts.vendor == "itron"
+    assert opts.tier is WorkerTierOption.BATCH
+    assert opts.egress_slug is None
     assert opts.max_rps == 12.5
     assert opts.kafka_outage_topic == "custom.outages"
     assert opts.kafka_consumer_group == "custom-group"
     assert opts.oms_endpoint_url == "https://oms.utility.internal/v1/outages"
 
 
-def test_parse_worker_cli_args_requires_vendor_for_hes_pool() -> None:
-    with pytest.raises(ValueError, match="HES vendor is required"):
-        parse_worker_cli_args([], require_vendor=True, environ={})
+def test_parse_worker_cli_args_explicit_tier_overrides_ambient_env_egress() -> None:
+    opts = parse_worker_cli_args(
+        ["--tier", "default"],
+        environ={"INTEGRENA_EGRESS_SLUG": "itron"},
+    )
+    assert opts.tier is WorkerTierOption.DEFAULT
+    assert opts.egress_slug is None
+
+
+def test_parse_worker_cli_args_explicit_egress_overrides_ambient_env_tier() -> None:
+    opts = parse_worker_cli_args(
+        ["--egress", "ITRON"],
+        environ={"INTEGRENA_WORKER_TIER": "batch"},
+    )
+    assert opts.egress_slug == "itron"
+    assert opts.tier is WorkerTierOption.DEFAULT
+
+
+@pytest.mark.parametrize("blank_slug", ["", "   "])
+def test_parse_worker_cli_args_rejects_blank_egress_flag(blank_slug: str) -> None:
+    with pytest.raises(ValueError, match="connection_slug"):
+        parse_worker_cli_args(["--egress", blank_slug], environ={})
+
+
+def test_parse_worker_cli_args_rejects_conflicting_env_selection() -> None:
+    with pytest.raises(ValueError, match="INTEGRENA_WORKER_TIER and INTEGRENA_EGRESS_SLUG"):
+        parse_worker_cli_args(
+            [],
+            environ={
+                "INTEGRENA_WORKER_TIER": "batch",
+                "INTEGRENA_EGRESS_SLUG": "itron",
+            },
+        )
+
+
+def test_parse_worker_cli_args_rejects_conflicting_cli_flags() -> None:
+    with pytest.raises(ValueError, match="Cannot specify both --tier and --egress"):
+        parse_worker_cli_args(["--tier", "default", "--egress", "itron"], environ={})
+
+
+def test_build_temporal_connection_config_defaults_without_tls() -> None:
+    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    plain = build_temporal_connection_config(settings, identity="test-worker", environ={})
+    assert plain.target_host == settings.temporal_address
+    assert plain.namespace == settings.temporal_namespace
+    assert plain.identity == "test-worker"
+    assert plain.tls is None
+
+
+def test_build_temporal_connection_config_loads_mtls_env_paths() -> None:
+    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    mtls = build_temporal_connection_config(
+        settings,
+        identity="mtls-worker",
+        environ={
+            "INTEGRENA_TEMPORAL_TLS_CA_CERT": "/certs/ca.crt",
+            "INTEGRENA_TEMPORAL_TLS_CLIENT_CERT": "/certs/client.crt",
+            "INTEGRENA_TEMPORAL_TLS_CLIENT_KEY": "/certs/client.key",
+            "INTEGRENA_TEMPORAL_TLS_DOMAIN": "temporal.utility.internal",
+        },
+    )
+    assert mtls.tls is not None
+    assert mtls.tls.ca_cert_path == "/certs/ca.crt"
+    assert mtls.tls.client_cert_path == "/certs/client.crt"
+    assert mtls.tls.client_key_path == "/certs/client.key"
+    assert mtls.tls.domain == "temporal.utility.internal"
 
 
 def test_parse_worker_cli_args_rejects_non_positive_max_rps() -> None:
-    with pytest.raises(ValueError, match="max_rps must be > 0"):
-        parse_worker_cli_args(["--vendor", "itron", "--max-rps", "0"], environ={})
+    with pytest.raises(ValueError, match="max_rps must be a finite number > 0"):
+        parse_worker_cli_args(["--egress", "itron", "--max-rps", "0"], environ={})
 
 
 def test_storm_worker_kafka_config_uses_ssl_in_non_local_env() -> None:
@@ -158,7 +226,7 @@ async def test_run_write_result_rolls_back_on_err() -> None:
 
     async def _write(_session: AsyncSession) -> Result[int, DomainError]:
         return Result.fail(
-            DomainError(
+            ConflictError(
                 code="CONFLICT",
                 message="duplicate",
                 remediation_hint="retry",
@@ -207,19 +275,22 @@ def test_storm_worker_check_config_returns_zero(monkeypatch: pytest.MonkeyPatch)
     assert storm_worker_main.main(["--check-config"]) == 0
 
 
-def test_ami_bulk_worker_check_config_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "cli_args",
+    [
+        ["--tier", "all", "--check-config"],
+        ["--tier", "critical", "--check-config"],
+        ["--tier", "default", "--check-config"],
+        ["--tier", "batch", "--check-config"],
+        ["--egress", "itron", "--max-rps", "10", "--check-config"],
+    ],
+)
+def test_unified_worker_check_config_returns_zero(
+    monkeypatch: pytest.MonkeyPatch,
+    cli_args: list[str],
+) -> None:
     monkeypatch.setenv("INTEGRENA_ENV", "local")
-    assert ami_bulk.main(["--check-config"]) == 0
-
-
-def test_command_erp_worker_check_config_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("INTEGRENA_ENV", "local")
-    assert command_erp.main(["--check-config"]) == 0
-
-
-def test_hes_vendor_worker_check_config_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("INTEGRENA_ENV", "local")
-    assert hes_vendor.main(["--vendor", "itron", "--max-rps", "10", "--check-config"]) == 0
+    assert workers_main.main(cli_args) == 0
 
 
 def test_storm_worker_builds_sasl_ssl_security_config() -> None:
@@ -338,7 +409,7 @@ def test_check_config_rejects_incomplete_mtls_bundle(
     monkeypatch.setenv("INTEGRENA_ENV", "local")
     monkeypatch.setenv("INTEGRENA_MTLS_DIR", str(tmp_path))
     with pytest.raises(ValueError, match="Incomplete mTLS bundle"):
-        command_erp.main(["--check-config"])
+        workers_main.main(["--tier", "default", "--check-config"])
 
 
 def test_check_config_rejects_malformed_connector_manifest(
@@ -350,4 +421,208 @@ def test_check_config_rejects_malformed_connector_manifest(
     monkeypatch.setenv("INTEGRENA_ENV", "local")
     monkeypatch.setenv("INTEGRENA_CONNECTORS_MANIFEST_PATH", str(bad_manifest))
     with pytest.raises(json.JSONDecodeError):
-        ami_bulk.main(["--check-config"])
+        workers_main.main(["--tier", "batch", "--check-config"])
+
+
+@pytest.mark.asyncio
+async def test_build_worker_dependencies_reads_manifest_from_cell_settings(
+    tmp_path: Path,
+) -> None:
+    manifest_file = tmp_path / "connectors.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "hes": {
+                    "itron": {
+                        "endpoint_url": "https://itron.utility.internal/soap",
+                        "max_rps": 10,
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://settings-manifest-test",
+            "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file),
+        }
+    )
+    deps = build_worker_dependencies(settings)
+    try:
+        assert deps.hes_registry.resolve("itron").is_ok
+        assert deps.egress_rate_limits["itron"] == 10.0
+    finally:
+        await deps.aclose()
+
+
+def _install_recording_worker_builders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, float | None]]:
+    recorded: list[tuple[str, float | None]] = []
+
+    def _record_critical(**_kwargs: object) -> Worker:
+        recorded.append(("critical", None))
+        return cast("Worker", object())
+
+    def _record_default(**_kwargs: object) -> Worker:
+        recorded.append(("default", None))
+        return cast("Worker", object())
+
+    def _record_batch(**_kwargs: object) -> Worker:
+        recorded.append(("batch", None))
+        return cast("Worker", object())
+
+    def _record_egress(**kwargs: object) -> Worker:
+        slug = str(kwargs["connection_slug"])
+        raw_rps = kwargs.get("max_requests_per_second")
+        rps = float(raw_rps) if isinstance(raw_rps, int | float) else None
+        recorded.append((f"egress.{slug}", rps))
+        return cast("Worker", object())
+
+    monkeypatch.setattr(workers_main, "build_critical_worker", _record_critical)
+    monkeypatch.setattr(workers_main, "build_default_worker", _record_default)
+    monkeypatch.setattr(workers_main, "build_batch_worker", _record_batch)
+    monkeypatch.setattr(workers_main, "build_egress_worker", _record_egress)
+    return recorded
+
+
+@pytest.mark.asyncio
+async def test_build_workers_for_all_tier_registers_all_queues(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manifest_file = tmp_path / "connectors.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "hes": {
+                    "itron": {
+                        "endpoint_url": "https://itron.utility.internal/soap",
+                        "max_rps": 10,
+                    },
+                    "landis_gyr": {
+                        "base_url": "https://lg.utility.internal",
+                        "max_rps": 100,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://tier-all-test",
+            "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file),
+        }
+    )
+    recorded = _install_recording_worker_builders(monkeypatch)
+    deps = build_worker_dependencies(settings)
+    try:
+        opts = parse_worker_cli_args(["--tier", "all"], environ={})
+        workers, queues = workers_main._build_workers_for_options(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts,
+            deps=deps,
+        )
+        assert queues == ["critical", "default", "batch", "egress.itron", "egress.landis_gyr"]
+        assert len(workers) == 5
+        assert recorded == [
+            ("critical", None),
+            ("default", None),
+            ("batch", None),
+            ("egress.itron", 10.0),
+            ("egress.landis_gyr", 100.0),
+        ]
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tier_arg", "expected_queue"),
+    [
+        ("critical", "critical"),
+        ("default", "default"),
+        ("batch", "batch"),
+    ],
+)
+async def test_build_workers_for_single_tier_isolates_queue(
+    monkeypatch: pytest.MonkeyPatch,
+    tier_arg: str,
+    expected_queue: str,
+) -> None:
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://single-tier-test",
+        }
+    )
+    recorded = _install_recording_worker_builders(monkeypatch)
+    deps = build_worker_dependencies(settings)
+    try:
+        opts = parse_worker_cli_args(["--tier", tier_arg], environ={})
+        workers, queues = workers_main._build_workers_for_options(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts,
+            deps=deps,
+        )
+        assert queues == [expected_queue]
+        assert len(workers) == 1
+        assert recorded == [(expected_queue, None)]
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.asyncio
+async def test_build_workers_for_egress_cli_max_rps_overrides_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manifest_file = tmp_path / "connectors.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "hes": {
+                    "itron": {
+                        "endpoint_url": "https://itron.utility.internal/soap",
+                        "max_rps": 10,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://egress-override-test",
+            "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file),
+        }
+    )
+    recorded = _install_recording_worker_builders(monkeypatch)
+    deps = build_worker_dependencies(settings)
+    try:
+        opts_manifest = parse_worker_cli_args(["--egress", "itron"], environ={})
+        _, queues_manifest = workers_main._build_workers_for_options(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts_manifest,
+            deps=deps,
+        )
+        opts_override = parse_worker_cli_args(["--egress", "itron", "--max-rps", "42"], environ={})
+        _, queues_override = workers_main._build_workers_for_options(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts_override,
+            deps=deps,
+        )
+        assert queues_manifest == ["egress.itron"]
+        assert queues_override == ["egress.itron"]
+        assert recorded == [("egress.itron", 10.0), ("egress.itron", 42.0)]
+    finally:
+        await deps.aclose()

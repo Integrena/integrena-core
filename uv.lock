@@ -24,6 +24,7 @@ members = [
     "replay",
     "secret-store",
     "security",
+    "seedwork",
     "simulators",
     "strace",
     "temporal",
@@ -51,6 +52,7 @@ dependencies = [
     { name = "canonical" },
     { name = "polars" },
     { name = "pyarrow" },
+    { name = "seedwork" },
     { name = "structlog" },
 ]
 
@@ -59,6 +61,7 @@ requires-dist = [
     { name = "canonical", editable = "packages/canonical" },
     { name = "polars", specifier = ">=1.24.0" },
     { name = "pyarrow", specifier = ">=19.0.0" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -110,6 +113,7 @@ dependencies = [
     { name = "replay" },
     { name = "secret-store" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "strace" },
     { name = "temporal" },
     { name = "uvicorn" },
@@ -129,6 +133,7 @@ requires-dist = [
     { name = "replay", editable = "platform/replay" },
     { name = "secret-store", editable = "platform/secret_store" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "strace", editable = "platform/strace" },
     { name = "temporal", editable = "platform/temporal" },
     { name = "uvicorn", specifier = ">=0.34.0" },
@@ -256,21 +261,21 @@ name = "authz"
 version = "0.1.0"
 source = { editable = "platform/authz" }
 dependencies = [
-    { name = "canonical" },
     { name = "cryptography" },
     { name = "httpx" },
     { name = "pyjwt" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "structlog" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "pyjwt", specifier = ">=2.10.0" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
 
@@ -287,6 +292,12 @@ wheels = [
 name = "canonical"
 version = "0.1.0"
 source = { editable = "packages/canonical" }
+dependencies = [
+    { name = "seedwork" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "seedwork", editable = "platform/seedwork" }]
 
 [[package]]
 name = "certifi"
@@ -561,6 +572,7 @@ dependencies = [
     { name = "pyiceberg" },
     { name = "secret-store" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "structlog" },
 ]
 
@@ -576,6 +588,7 @@ requires-dist = [
     { name = "pyiceberg", specifier = ">=0.9.0" },
     { name = "secret-store", editable = "platform/secret_store" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -736,6 +749,8 @@ dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "canonical" },
+    { name = "security" },
+    { name = "seedwork" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
 ]
@@ -745,6 +760,8 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.14.0" },
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "canonical", editable = "packages/canonical" },
+    { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -776,6 +793,7 @@ dependencies = [
     { name = "database" },
     { name = "pubsub" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "structlog" },
     { name = "temporal" },
     { name = "temporalio" },
@@ -790,6 +808,7 @@ requires-dist = [
     { name = "database", editable = "platform/database" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
@@ -1802,17 +1821,17 @@ name = "pubsub"
 version = "0.1.0"
 source = { editable = "platform/pubsub" }
 dependencies = [
-    { name = "canonical" },
     { name = "confluent-kafka" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "structlog" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
     { name = "confluent-kafka", specifier = ">=2.8.0" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
 
@@ -2241,16 +2260,16 @@ name = "replay"
 version = "0.1.0"
 source = { editable = "platform/replay" }
 dependencies = [
-    { name = "canonical" },
     { name = "database" },
+    { name = "seedwork" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
     { name = "database", editable = "platform/database" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -2313,13 +2332,13 @@ name = "secret-store"
 version = "0.1.0"
 source = { editable = "platform/secret_store" }
 dependencies = [
-    { name = "canonical" },
+    { name = "seedwork" },
     { name = "structlog" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -2328,11 +2347,20 @@ name = "security"
 version = "0.1.0"
 source = { editable = "platform/security" }
 dependencies = [
-    { name = "canonical" },
+    { name = "cryptography" },
+    { name = "seedwork" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "canonical", editable = "packages/canonical" }]
+requires-dist = [
+    { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
+    { name = "seedwork", editable = "platform/seedwork" },
+]
+
+[[package]]
+name = "seedwork"
+version = "0.1.0"
+source = { editable = "platform/seedwork" }
 
 [[package]]
 name = "simulators"
@@ -2348,6 +2376,7 @@ dependencies = [
     { name = "lxml" },
     { name = "pubsub" },
     { name = "pyarrow" },
+    { name = "seedwork" },
     { name = "structlog" },
     { name = "temporal" },
 ]
@@ -2363,6 +2392,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=5.3.0" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "pyarrow", specifier = ">=18.1.0" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "platform/temporal" },
 ]
@@ -2460,16 +2490,16 @@ name = "strace"
 version = "0.1.0"
 source = { editable = "platform/strace" }
 dependencies = [
-    { name = "canonical" },
     { name = "database" },
+    { name = "seedwork" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
     { name = "database", editable = "platform/database" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -2533,16 +2563,16 @@ name = "temporal"
 version = "0.1.0"
 source = { editable = "platform/temporal" }
 dependencies = [
-    { name = "canonical" },
     { name = "security" },
+    { name = "seedwork" },
     { name = "structlog" },
     { name = "temporalio" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "canonical", editable = "packages/canonical" },
     { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]

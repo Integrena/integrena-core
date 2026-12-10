@@ -3,7 +3,12 @@ name = "canonical"
 version = "0.1.0"
 description = "Pure IEC 62056-61 (OBIS) & IEC 61968-9 (CIM) domain models for Integrena (zero external deps)"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "seedwork",
+]
+
+[tool.uv.sources]
+seedwork = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

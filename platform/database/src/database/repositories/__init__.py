@@ -1,6 +1,5 @@
 """Explicit SQLAlchemy Data Mapper repositories."""
 
-from canonical import OpsHealthMetricsSnapshot
 from database.repositories.audit_log_repository import (
     SqlAlchemyAuditLogRepository,
     audit_log_to_domain,
@@ -33,6 +32,10 @@ from database.repositories.meter_asset_repository import (
     meter_asset_to_domain,
     meter_asset_to_record,
 )
+from database.repositories.oauth2_token_repository import (
+    SqlAlchemyOAuth2TokenRepository,
+    oauth2_token_to_domain,
+)
 from database.repositories.ops_read_repository import SqlAlchemyOpsReadRepository
 from database.repositories.outage_repository import (
     SqlAlchemyOutageRepository,
@@ -58,7 +61,6 @@ from database.repositories.transactional_repositories import (
 )
 
 __all__ = [
-    "OpsHealthMetricsSnapshot",
     "SqlAlchemyAuditLogRepository",
     "SqlAlchemyBatchManifestRepository",
     "SqlAlchemyConnectionRepository",
@@ -66,6 +68,7 @@ __all__ = [
     "SqlAlchemyExtractionJobRepository",
     "SqlAlchemyGlobalEntityMapRepository",
     "SqlAlchemyMeterAssetRepository",
+    "SqlAlchemyOAuth2TokenRepository",
     "SqlAlchemyOpsReadRepository",
     "SqlAlchemyOutageRepository",
     "SqlAlchemyRawEventAuditRepository",
@@ -90,6 +93,7 @@ __all__ = [
     "gem_entry_to_record",
     "meter_asset_to_domain",
     "meter_asset_to_record",
+    "oauth2_token_to_domain",
     "outage_to_domain",
     "outage_to_record",
     "raw_event_audit_to_domain",

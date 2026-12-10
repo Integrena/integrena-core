@@ -41,17 +41,14 @@ from canonical import (
     BatchStatus,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
-    JsonDict,
     MeterAsset,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OutageRecord,
     OutageStatus,
-    Result,
     ServiceOrder,
     WorkOrder,
 )
@@ -63,6 +60,7 @@ from replay import (
     ReplayStatus,
     StageReplayProcessorPort,
 )
+from seedwork import DomainError, JsonDict, NotFoundError, Result, TransientError
 from strace import TraceLineageItemDTO
 
 
@@ -622,7 +620,7 @@ class FakeObjectStorage:
     async def get_bytes(self, uri: str) -> Result[bytes, DomainError]:
         data = self.blobs.get(uri)
         if data is None:
-            return Result.fail(DomainError(code="NOT_FOUND", message=f"Missing {uri}"))
+            return Result.fail(NotFoundError(code="NOT_FOUND", message=f"Missing {uri}"))
         return Result.ok(data)
 
     async def get_byte_range(
@@ -630,7 +628,7 @@ class FakeObjectStorage:
     ) -> Result[bytes, DomainError]:
         data = self.blobs.get(uri)
         if data is None:
-            return Result.fail(DomainError(code="NOT_FOUND", message=f"Missing {uri}"))
+            return Result.fail(NotFoundError(code="NOT_FOUND", message=f"Missing {uri}"))
         return Result.ok(data[offset : offset + length])
 
     async def stream_bytes(self, uri: str) -> AsyncIterator[bytes]:
@@ -718,10 +716,9 @@ class FakeTemporalOps:
         self.progress_queries.append(workflow_id)
         if self.fail_progress_query:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal server unreachable",
-                    retryable=True,
                 )
             )
         return Result.ok(self._progress.get(workflow_id))

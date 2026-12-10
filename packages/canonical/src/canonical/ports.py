@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Protocol
 
 from canonical.enums import (
@@ -26,7 +26,15 @@ from canonical.models.transactional import (
     ServiceOrder,
     WorkOrder,
 )
-from canonical.result import DomainError, Result
+from seedwork import ConflictError, DomainError, Result
+
+
+@dataclass(frozen=True, kw_only=True)
+class IdempotencyPayloadMismatchError(ConflictError):
+    """Returned when an idempotency key is reused with a different payload SHA-256."""
+
+    code: str = "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    idempotency_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -334,7 +342,7 @@ class ConnectionRepositoryPort(Protocol):
 
 
 class SyncRunRepositoryPort(Protocol):
-    """Repository port for durable MasterDataSyncWorkflow execution history."""
+    """Repository port for durable ConnectionEntitySyncWorkflow execution history."""
 
     async def save_run(self, run: SyncRun) -> Result[SyncRun, DomainError]: ...
 
@@ -349,3 +357,46 @@ class SyncRunRepositoryPort(Protocol):
     ) -> tuple[SyncRun, ...]: ...
 
     async def count_runs_by_connection(self, connection_id: str) -> int: ...
+
+
+@dataclass(frozen=True)
+class OAuth2TokenRecord:
+    """Cached OAuth2 token pair for a connection (secrets excluded from repr)."""
+
+    connection_id: str
+    access_token: str = field(repr=False)
+    expires_at_utc: datetime
+    updated_at_utc: datetime
+    refresh_token: str | None = field(default=None, repr=False)
+    token_type: str = "Bearer"
+
+    def __post_init__(self) -> None:
+        if not self.connection_id.strip():
+            raise ValueError("connection_id must be non-empty")
+        if not self.access_token.strip():
+            raise ValueError("access_token must be non-empty")
+        if not self.token_type.strip():
+            raise ValueError("token_type must be non-empty")
+        if self.expires_at_utc.tzinfo is None or self.expires_at_utc.utcoffset() is None:
+            raise ValueError("expires_at_utc must be timezone-aware UTC")
+        if self.updated_at_utc.tzinfo is None or self.updated_at_utc.utcoffset() is None:
+            raise ValueError("updated_at_utc must be timezone-aware UTC")
+        object.__setattr__(self, "expires_at_utc", self.expires_at_utc.astimezone(UTC))
+        object.__setattr__(self, "updated_at_utc", self.updated_at_utc.astimezone(UTC))
+
+
+class OAuth2TokenStorePort(Protocol):
+    """Cross-worker OAuth2 token store with PostgreSQL ``SELECT ... FOR UPDATE`` locking."""
+
+    async def get_token(self, connection_id: str) -> OAuth2TokenRecord | None: ...
+
+    async def refresh_under_lock(
+        self,
+        connection_id: str,
+        refresher: Callable[
+            [OAuth2TokenRecord | None],
+            Awaitable[Result[OAuth2TokenRecord, DomainError]],
+        ],
+    ) -> Result[OAuth2TokenRecord, DomainError]: ...
+
+    async def delete_token(self, connection_id: str) -> Result[bool, DomainError]: ...

@@ -12,18 +12,17 @@ from canonical import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
     TERMINAL_EXTRACTION_JOB_STATUSES,
     DeliveryMode,
-    DomainError,
     ExtractionJob,
     ExtractionJobRepositoryPort,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    Result,
 )
 from database.exceptions import DuplicateEntityError, ForeignKeyViolationError
 from database.interceptors import intercept_db_errors
 from database.models import ExtractionJobRecord, ExtractionSliceRecord
 from database.repositories._validation import validate_aware_utc
+from seedwork import ConflictError, DomainError, NotFoundError, Result, ValidationError
 
 _MAX_SLICE_WINDOW_LIMIT = 2000
 _SLICE_INSERT_CHUNK_SIZE = 1000
@@ -118,11 +117,10 @@ def _validate_extraction_job(job: ExtractionJob) -> DomainError | None:
         or not job.temporal_workflow_id.strip()
         or not job.requested_by_system.strip()
     ):
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_JOB",
             message="ExtractionJob id, correlation_id, temporal_workflow_id, and requested_by_system must be non-empty.",
             remediation_hint="Provide non-blank job identifiers before persisting ExtractionJob.",
-            retryable=False,
         )
     for name, ts in (
         ("range_start_utc", job.range_start_utc),
@@ -135,11 +133,10 @@ def _validate_extraction_job(job: ExtractionJob) -> DomainError | None:
             if err is not None:
                 return err
     if job.range_end_utc.astimezone(UTC) < job.range_start_utc.astimezone(UTC):
-        return DomainError(
+        return ValidationError(
             code="INVALID_TIME_RANGE",
             message="ExtractionJob.range_end_utc cannot precede range_start_utc.",
             remediation_hint="Ensure range_end_utc >= range_start_utc.",
-            retryable=False,
         )
     if (
         job.total_slices < 0
@@ -147,25 +144,22 @@ def _validate_extraction_job(job: ExtractionJob) -> DomainError | None:
         or job.failed_slices < 0
         or (job.completed_slices + job.failed_slices) > job.total_slices
     ):
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_JOB_COUNTS",
             message="Slice counts must be non-negative and completed + failed <= total_slices.",
             remediation_hint="Verify completed_slices + failed_slices does not exceed total_slices.",
-            retryable=False,
         )
     if job.status is ExtractionJobStatus.RUNNING and job.completed_at_utc is not None:
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_JOB_STATE",
             message="RUNNING ExtractionJob must not set completed_at_utc.",
             remediation_hint="Leave completed_at_utc=None while ExtractionJob is RUNNING.",
-            retryable=False,
         )
     if job.status in TERMINAL_EXTRACTION_JOB_STATUSES and job.completed_at_utc is None:
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_JOB_STATE",
             message=f"Terminal ExtractionJob status '{job.status.value}' requires completed_at_utc.",
             remediation_hint="Provide a timezone-aware completed_at_utc when finalizing an ExtractionJob.",
-            retryable=False,
         )
     return None
 
@@ -177,18 +171,16 @@ def _validate_extraction_slice(item: ExtractionSlice) -> DomainError | None:
         or not item.hes_vendor.strip()
         or not item.hes_endpoint_key.strip()
     ):
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_SLICE",
             message="ExtractionSlice id, job_id, hes_vendor, and hes_endpoint_key must be non-empty.",
             remediation_hint="Provide non-blank slice identifiers before persisting ExtractionSlice.",
-            retryable=False,
         )
     if item.meter_count < 0:
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_SLICE",
             message="ExtractionSlice.meter_count must be >= 0.",
             remediation_hint="Provide a non-negative meter_count.",
-            retryable=False,
         )
     for name, ts in (
         ("slice_start_utc", item.slice_start_utc),
@@ -201,29 +193,26 @@ def _validate_extraction_slice(item: ExtractionSlice) -> DomainError | None:
             if err is not None:
                 return err
     if item.slice_end_utc.astimezone(UTC) < item.slice_start_utc.astimezone(UTC):
-        return DomainError(
+        return ValidationError(
             code="INVALID_TIME_RANGE",
             message="ExtractionSlice.slice_end_utc cannot precede slice_start_utc.",
             remediation_hint="Ensure slice_end_utc >= slice_start_utc.",
-            retryable=False,
         )
     is_terminal_slice = item.status in (
         ExtractionSliceStatus.DELIVERED,
         ExtractionSliceStatus.FAILED,
     )
     if is_terminal_slice and item.completed_at_utc is None:
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_SLICE_STATE",
             message=f"Terminal ExtractionSlice status '{item.status.value}' requires completed_at_utc.",
             remediation_hint="Set completed_at_utc when persisting a DELIVERED or FAILED slice.",
-            retryable=False,
         )
     if not is_terminal_slice and item.completed_at_utc is not None:
-        return DomainError(
+        return ValidationError(
             code="INVALID_EXTRACTION_SLICE_STATE",
             message=f"Non-terminal ExtractionSlice status '{item.status.value}' must not set completed_at_utc.",
             remediation_hint="Leave completed_at_utc=None for PENDING/DISPATCHED/RECEIVED slices.",
-            retryable=False,
         )
     return None
 
@@ -307,7 +296,7 @@ def apply_slice_status_update(
             clean_batch_id is None or clean_batch_id == record.batch_manifest_id
         ):
             return None
-        return DomainError(
+        return ConflictError(
             code="INVALID_EXTRACTION_SLICE_TRANSITION",
             message=(
                 f"Cannot transition terminal DELIVERED slice '{record.id}' to '{status.value}'."
@@ -318,23 +307,21 @@ def apply_slice_status_update(
     if current is ExtractionSliceStatus.RECEIVED and status is ExtractionSliceStatus.RECEIVED:
         if clean_batch_id is None or clean_batch_id == record.batch_manifest_id:
             return None
-        return DomainError(
+        return ConflictError(
             code="INVALID_EXTRACTION_SLICE_TRANSITION",
             message=(
                 f"Cannot rebind RECEIVED slice '{record.id}' to a different batch_manifest_id."
             ),
             remediation_hint="Preserve the existing batch_manifest_id on idempotent RECEIVED retries.",
-            retryable=False,
         )
 
     if status not in ALLOWED_EXTRACTION_SLICE_TRANSITIONS[current]:
-        return DomainError(
+        return ConflictError(
             code="INVALID_EXTRACTION_SLICE_TRANSITION",
             message=(
                 f"Illegal ExtractionSlice transition from '{current.value}' to '{status.value}'."
             ),
             remediation_hint="Follow PENDING -> DISPATCHED -> RECEIVED -> DELIVERED/FAILED.",
-            retryable=False,
         )
 
     effective_ts = (updated_at_utc or datetime.now(UTC)).astimezone(UTC)
@@ -395,14 +382,13 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                     or existing.range_end_utc.astimezone(UTC) != job.range_end_utc.astimezone(UTC)
                 ):
                     return Result.fail(
-                        DomainError(
+                        ConflictError(
                             code="IMMUTABLE_EXTRACTION_JOB_FIELD",
                             message=f"Cannot mutate immutable identity/window fields on ExtractionJob '{job_id}'.",
                             remediation_hint=(
                                 "Preserve correlation_id, workflow_id, system, delivery_mode, "
                                 "range_start_utc, and range_end_utc."
                             ),
-                            retryable=False,
                         )
                     )
                 existing_status = ExtractionJobStatus(existing.status)
@@ -426,14 +412,13 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                     ):
                         return Result.ok(extraction_job_to_domain(existing))
                     return Result.fail(
-                        DomainError(
+                        ConflictError(
                             code="INVALID_EXTRACTION_JOB_TRANSITION",
                             message=(
                                 f"Cannot mutate terminal ExtractionJob '{job_id}' "
                                 f"from '{existing_status.value}' to '{job.status.value}'."
                             ),
                             remediation_hint="Terminal ExtractionJob records are immutable once finalized.",
-                            retryable=False,
                         )
                     )
 
@@ -450,7 +435,7 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                 return Result.ok(extraction_job_to_domain(existing))
         except DuplicateEntityError as exc:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_EXTRACTION_JOB",
                     message=(
                         f"ExtractionJob conflict on constraint '{exc.constraint_name}' "
@@ -508,11 +493,10 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
             clean_id = item.id.strip()
             if clean_id in seen_ids:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="DUPLICATE_EXTRACTION_SLICE",
                         message=f"Duplicate slice id '{clean_id}' inside save_slices batch.",
                         remediation_hint="Deduplicate ExtractionSlice IDs before calling save_slices().",
-                        retryable=False,
                     )
                 )
             seen_ids.add(clean_id)
@@ -525,7 +509,7 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                     await self._session.flush()
         except DuplicateEntityError as exc:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_EXTRACTION_SLICE",
                     message=f"ExtractionSlice unique conflict ({exc.constraint_name}).",
                     remediation_hint="Load existing slices via list_slices_by_job_id() on retry.",
@@ -533,7 +517,7 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
             )
         except ForeignKeyViolationError as exc:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="EXTRACTION_SLICE_FOREIGN_KEY_VIOLATION",
                     message=f"ExtractionSlice foreign key violation ({exc.constraint_name}).",
                     remediation_hint="Persist parent ExtractionJob before saving slices.",
@@ -554,11 +538,10 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
         clean_id = slice_id.strip()
         if not clean_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_EXTRACTION_SLICE",
                     message="slice_id must be non-empty.",
                     remediation_hint="Provide a non-blank ExtractionSlice ID to update.",
-                    retryable=False,
                 )
             )
         stmt = (
@@ -572,7 +555,7 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                 existing = (await self._session.execute(stmt)).scalar_one_or_none()
                 if existing is None:
                     return Result.fail(
-                        DomainError(
+                        NotFoundError(
                             code="EXTRACTION_SLICE_NOT_FOUND",
                             message=f"ExtractionSlice '{clean_id}' does not exist.",
                             remediation_hint="Persist slices via save_slices() before updating slice status.",
@@ -592,7 +575,7 @@ class SqlAlchemyExtractionJobRepository(ExtractionJobRepositoryPort):
                 return Result.ok(extraction_slice_to_domain(existing))
         except ForeignKeyViolationError as exc:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="BATCH_MANIFEST_NOT_FOUND",
                     message=f"Referenced batch_manifest_id does not exist ({exc.constraint_name}).",
                     remediation_hint="Persist BatchManifest before linking it to ExtractionSlice.",

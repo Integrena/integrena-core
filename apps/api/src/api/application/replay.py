@@ -9,15 +9,11 @@ import structlog
 
 from api.ports import OpsStorePort
 from canonical import (
-    DomainError,
-    IdPrefix,
-    JsonDict,
     OperatorAuditAction,
     OperatorAuditEntry,
-    Result,
-    generate_id,
 )
 from replay import (
+    REPLAY_ID_PREFIX,
     ExecuteReplayCommandDTO,
     ReplayCoordinatorPort,
     ReplayExecutionResultDTO,
@@ -26,6 +22,15 @@ from replay import (
     ReplayStage,
     ReplayStatus,
     ReplayTargetType,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    Result,
+    TransientError,
+    ValidationError,
+    generate_id,
 )
 
 logger = structlog.get_logger(__name__)
@@ -66,11 +71,10 @@ class PreviewReplayUseCase:
     ) -> Result[ReplayPreviewResponseDTO, DomainError]:
         if self._replay_coordinator is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="REPLAY_UNAVAILABLE",
                     message="Replay coordinator is not configured on ApiRuntime.",
                     remediation_hint="Wire UniversalReplayCoordinator on ApiRuntime at startup.",
-                    retryable=True,
                 )
             )
         return await self._replay_coordinator.preview(request)
@@ -93,26 +97,24 @@ class ExecuteReplayUseCase:
     ) -> Result[AuditedReplayOutcomeDto, DomainError]:
         if not command.reason.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="VALIDATION_ERROR",
                     message="A non-empty audit reason is required to execute a pipeline replay.",
                     remediation_hint="Supply an incident ticket or justification in 'reason'.",
-                    retryable=False,
                 )
             )
         if self._replay_coordinator is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="REPLAY_UNAVAILABLE",
                     message="Replay coordinator is not configured on ApiRuntime.",
                     remediation_hint="Wire UniversalReplayCoordinator on ApiRuntime at startup.",
-                    retryable=True,
                 )
             )
         idem_key = (
             command.idempotency_key.strip()
             if command.idempotency_key and command.idempotency_key.strip()
-            else f"replay:{command.target_stage.value}:{command.target_id}:{generate_id(IdPrefix.REPLAY)}"
+            else f"replay:{command.target_stage.value}:{command.target_id}:{generate_id(REPLAY_ID_PREFIX)}"
         )
 
         # Persist immutable NERC CIP audit intent BEFORE triggering downstream replay side effect.
@@ -165,14 +167,13 @@ class ExecuteReplayUseCase:
 
         if replay_outcome.was_idempotency_hit and replay_outcome.status is ReplayStatus.FAILED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="REPLAY_PREVIOUSLY_FAILED",
                     message=(
                         f"Prior replay '{replay_outcome.replay_id}' for idempotency key "
                         f"'{idem_key}' ended in FAILED status."
                     ),
                     remediation_hint="Generate a fresh idempotency key to re-attempt this replay.",
-                    retryable=False,
                 )
             )
 

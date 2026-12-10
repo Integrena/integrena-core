@@ -14,9 +14,9 @@ from canonical import (
     ExtractionSlice,
     ExtractionSliceStatus,
     IdPrefix,
-    generate_id,
 )
 from database import SqlAlchemyExtractionJobRepository
+from seedwork import generate_id
 
 
 @pytest.mark.narrow_integration

@@ -13,10 +13,10 @@ from canonical import (
     ExtractionSlice,
     ExtractionSliceStatus,
     IdPrefix,
-    generate_id,
 )
 from energy.activities import resolve_inbound_batch_correlation
 from energy.contracts import CorrelationTier
+from seedwork import generate_id
 
 from .._fakes import InMemoryExtractionJobRepo
 

@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from canonical import DomainError, JsonDict, Result
 from replay import (
     ExecuteReplayCommandDTO,
     ReplayAuditRecord,
@@ -21,6 +20,7 @@ from replay import (
     replay_ledger_to_domain,
     replay_ledger_to_record,
 )
+from seedwork import ConflictError, DomainError, JsonDict, Result, TransientError
 
 
 class _InMemoryReplayLedger(ReplayLedgerRepositoryPort):
@@ -34,7 +34,7 @@ class _InMemoryReplayLedger(ReplayLedgerRepositoryPort):
     async def create_record(self, record: ReplayAuditRecord) -> Result[bool, DomainError]:
         if record.idempotency_key in self._by_key:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_REPLAY_IDEMPOTENCY_KEY",
                     message=f"Duplicate key '{record.idempotency_key}'.",
                 )
@@ -100,7 +100,7 @@ class _StubStageProcessor(StageReplayProcessorPort):
         self.last_reason = reason
         if self._should_fail:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="REPLAY_DISPATCH_FAILED",
                     message="Temporal worker unavailable.",
                     remediation_hint="Verify Temporal server health and retry.",
@@ -273,7 +273,7 @@ class _RacingReplayLedger(_InMemoryReplayLedger):
 
     async def create_record(self, record: ReplayAuditRecord) -> Result[bool, DomainError]:
         return Result.fail(
-            DomainError(code="DUPLICATE_REPLAY_IDEMPOTENCY_KEY", message="concurrent insert")
+            ConflictError(code="DUPLICATE_REPLAY_IDEMPOTENCY_KEY", message="concurrent insert")
         )
 
 

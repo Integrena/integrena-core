@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from canonical import DomainError, HesVendor, Result
+from canonical import HesVendor
 from connectors.ports._registry import KeyedAdapterRegistry
 from connectors.ports.outbound import HesConnectorPort
+from seedwork import DomainError, Result
 
 
 class HesConnectorRegistry:

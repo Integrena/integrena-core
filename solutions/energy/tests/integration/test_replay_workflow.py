@@ -23,12 +23,10 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
-    DomainError,
     ExtractionSlice,
     ExtractionSliceStatus,
     HesVendor,
     QuarantineReasonCode,
-    Result,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
@@ -40,10 +38,11 @@ from energy.activities import ReplayActivities
 from energy.contracts import (
     ReplayKind,
     ReplayWorkflowInput,
-    UtilityTaskQueue,
 )
-from energy.workers import build_command_erp_worker
+from energy.workers import build_default_worker
 from energy.workflows import ReplayWorkflow
+from seedwork import DomainError, Result
+from temporal import WorkflowTaskQueue
 
 from .._fakes import (
     FakeErpConnector,
@@ -467,7 +466,7 @@ async def test_replay_workflow_executes_durably_in_temporal() -> None:
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_command_erp_worker(
+        worker = build_default_worker(
             client=env.client,
             replay_activities=activities,
         )
@@ -482,7 +481,7 @@ async def test_replay_workflow_executes_durably_in_temporal() -> None:
                     reason="Durable replay smoke test",
                 ),
                 id="test-replay-wf-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
 
     assert outcome.status == "COMPLETED"

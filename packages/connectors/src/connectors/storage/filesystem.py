@@ -16,10 +16,11 @@ import structlog
 from ami.codecs import StorageCodec
 from ami.ports.storage import (
     CompressionCodec,
+    ObjectNotFoundError,
     StorageLayer,
     build_partitioned_key,
 )
-from canonical import DomainError, Result
+from seedwork import DomainError, Result, TransientError, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -64,7 +65,7 @@ class FileSystemObjectStorage:
             base_directory=str(self._base_directory),
         )
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="PATH_TRAVERSAL_BLOCKED",
                 message=message,
                 remediation_hint="Keep all object keys strictly inside the configured storage root.",
@@ -151,7 +152,7 @@ class FileSystemObjectStorage:
         except OSError as exc:
             logger.error("filesystem_put_failed", path=str(target), error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to write '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions and available disk space.",
@@ -199,17 +200,25 @@ class FileSystemObjectStorage:
             is_file = await asyncio.to_thread(target.is_file)
             if not is_file:
                 return Result.fail(
-                    DomainError(
-                        code="OBJECT_NOT_FOUND",
+                    ObjectNotFoundError(
+                        object_uri=uri,
                         message=f"Object not found: '{uri}'.",
                         remediation_hint="Verify the URI exists in object storage.",
                     )
                 )
             return Result.ok(await asyncio.to_thread(target.read_bytes))
+        except FileNotFoundError:
+            return Result.fail(
+                ObjectNotFoundError(
+                    object_uri=uri,
+                    message=f"Object not found: '{uri}'.",
+                    remediation_hint="Verify the URI exists in object storage.",
+                )
+            )
         except OSError as exc:
             logger.error("filesystem_get_failed", path=str(target), error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to read '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions and mount health.",
@@ -225,7 +234,7 @@ class FileSystemObjectStorage:
     ) -> Result[bytes, DomainError]:
         if offset < 0 or length < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message=f"Invalid byte range offset={offset}, length={length}.",
                     remediation_hint="Byte offset and length must be non-negative integers.",
@@ -239,8 +248,8 @@ class FileSystemObjectStorage:
             is_file = await asyncio.to_thread(target.is_file)
             if not is_file:
                 return Result.fail(
-                    DomainError(
-                        code="OBJECT_NOT_FOUND",
+                    ObjectNotFoundError(
+                        object_uri=uri,
                         message=f"Object not found: '{uri}'.",
                         remediation_hint="Verify the URI exists in object storage.",
                     )
@@ -248,10 +257,18 @@ class FileSystemObjectStorage:
             if length == 0:
                 return Result.ok(b"")
             return Result.ok(await asyncio.to_thread(self._read_range_sync, target, offset, length))
+        except FileNotFoundError:
+            return Result.fail(
+                ObjectNotFoundError(
+                    object_uri=uri,
+                    message=f"Object not found: '{uri}'.",
+                    remediation_hint="Verify the URI exists in object storage.",
+                )
+            )
         except OSError as exc:
             logger.error("filesystem_get_range_failed", path=str(target), error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to read byte range for '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions and mount health.",
@@ -270,17 +287,25 @@ class FileSystemObjectStorage:
             is_file = await asyncio.to_thread(target.is_file)
             if not is_file:
                 return Result.fail(
-                    DomainError(
-                        code="OBJECT_NOT_FOUND",
+                    ObjectNotFoundError(
+                        object_uri=uri,
                         message=f"Object not found: '{uri}'.",
                         remediation_hint="Verify the URI exists in object storage.",
                     )
                 )
             handle: io.BufferedReader = await asyncio.to_thread(target.open, "rb")
+        except FileNotFoundError:
+            return Result.fail(
+                ObjectNotFoundError(
+                    object_uri=uri,
+                    message=f"Object not found: '{uri}'.",
+                    remediation_hint="Verify the URI exists in object storage.",
+                )
+            )
         except OSError as exc:
             logger.error("filesystem_open_stream_failed", path=str(target), error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to open stream for '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions and mount health.",
@@ -313,7 +338,7 @@ class FileSystemObjectStorage:
         except OSError as exc:
             logger.error("filesystem_delete_failed", path=str(target), error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to delete '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions.",
@@ -329,7 +354,7 @@ class FileSystemObjectStorage:
             return Result.ok(await asyncio.to_thread(target.is_file))
         except OSError as exc:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to stat '{uri}': {exc}",
                     remediation_hint="Check filesystem permissions.",
@@ -354,7 +379,7 @@ class FileSystemObjectStorage:
         except OSError as exc:
             logger.error("filesystem_list_failed", prefix=prefix, error=str(exc))
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="STORAGE_IO_ERROR",
                     message=f"Failed to list keys under '{prefix}': {exc}",
                     remediation_hint="Check filesystem permissions.",

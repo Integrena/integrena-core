@@ -12,8 +12,8 @@ from energy.contracts import (
     ParentLinkCheckRequestDto,
     ParentLinkCheckResultDto,
     ParentLinkedSignal,
-    UtilityTaskQueue,
 )
+from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
 
 ACTIVITY_CHECK_PARENT_GEM = "energy.check_parent_gem_link"
@@ -99,7 +99,7 @@ async def await_parent_service_point_link(
             parent_canonical_id=clean_sp,
             target_system=clean_sys,
         ),
-        task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         start_to_close_timeout=timedelta(seconds=30),
         retry_policy=build_activity_retry_policy(maximum_attempts=3),
         result_type=ParentLinkCheckResultDto,

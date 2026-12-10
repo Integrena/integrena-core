@@ -1,5 +1,6 @@
 [tool.uv.workspace]
 members = [
+    "platform/seedwork",
     "platform/config",
     "platform/observability",
     "platform/secret_store",
@@ -71,6 +72,7 @@ classmethod-decorators = ["sqlalchemy.orm.declared_attr"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "seedwork",
     "config",
     "observability",
     "secret_store",
@@ -101,6 +103,7 @@ no_implicit_optional = true
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = [
+    "platform/seedwork/src",
     "platform/config/src",
     "platform/observability/src",
     "platform/secret_store/src",
@@ -135,6 +138,7 @@ markers = [
     "e2e: End-to-end simulator, multi-stage replay, and storm chaos tests",
 ]
 testpaths = [
+    "platform/seedwork/tests",
     "platform/config/tests",
     "platform/observability/tests",
     "platform/secret_store/tests",
@@ -156,6 +160,7 @@ testpaths = [
 [tool.coverage.run]
 branch = true
 source = [
+    "platform/seedwork/src",
     "platform/config/src",
     "platform/observability/src",
     "platform/secret_store/src",

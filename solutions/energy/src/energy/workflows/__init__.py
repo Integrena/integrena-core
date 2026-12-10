@@ -1,6 +1,6 @@
 """100% deterministic Energy Solution Temporal workflows."""
 
-from energy.workflows.master_data_sync import MasterDataSyncWorkflow
+from energy.workflows.connection_entity_sync import ConnectionEntitySyncWorkflow
 from energy.workflows.mdm_hes_extract import (
     HesVendorExtractChildWorkflow,
     MdmHesExtractWorkflow,
@@ -12,8 +12,8 @@ from energy.workflows.service_order_sync import ServiceOrderSyncWorkflow
 from energy.workflows.work_order_sync import WorkOrderSyncWorkflow
 
 __all__ = [
+    "ConnectionEntitySyncWorkflow",
     "HesVendorExtractChildWorkflow",
-    "MasterDataSyncWorkflow",
     "MdmHesExtractWorkflow",
     "MeterAssetSyncWorkflow",
     "OutageEscalationSweepWorkflow",

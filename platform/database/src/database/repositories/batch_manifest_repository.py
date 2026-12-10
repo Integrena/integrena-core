@@ -9,12 +9,11 @@ from canonical import (
     BatchManifest,
     BatchManifestRepositoryPort,
     BatchStatus,
-    DomainError,
-    Result,
 )
 from database.exceptions import DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from database.models import BatchManifestRecord
+from seedwork import ConflictError, DomainError, Result, ValidationError
 
 
 def batch_manifest_to_domain(record: BatchManifestRecord) -> BatchManifest:
@@ -86,7 +85,7 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
             or manifest.duplicate_row_count < 0
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METRICS",
                     message=f"Refusing to persist negative row counts for batch '{manifest.id}'.",
                     remediation_hint="All batch reconciliation counts must be non-negative.",
@@ -97,7 +96,7 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
             and not manifest.is_zero_loss_balanced
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="ZERO_LOSS_RECONCILIATION_MISMATCH",
                     message=f"Refusing to persist unbalanced normalized batch '{manifest.id}'.",
                     remediation_hint="Recompute valid + quarantined + duplicate counts before saving.",
@@ -117,7 +116,7 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
                     await self._session.flush()
             except DuplicateEntityError:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="DUPLICATE_BRONZE_FILE",
                         message=(
                             f"Bronze file with SHA-256 '{manifest.bronze_sha256}' "
@@ -130,7 +129,7 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
 
         if existing.bronze_sha256 != manifest.bronze_sha256:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="BATCH_ID_CONFLICT",
                     message=(
                         f"Batch '{manifest.id}' already exists with a different bronze_sha256."
@@ -152,7 +151,7 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
         }
         if manifest.status not in allowed_transitions[existing_status]:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=(
                         f"Refusing status transition {existing_status.value} -> "

@@ -28,26 +28,40 @@ from canonical import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
-    DomainError,
     IdPrefix,
-    JsonDict,
+    OAuth2TokenStorePort,
     OperatorAuditAction,
     OperatorAuditEntry,
-    Result,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
     SyncTriggerType,
-    generate_id,
 )
 from connectors.discovery import (
     DiscoveredEntitySchema,
     EntityDiscoveryPort,
-    resolve_connection_auth_headers,
+    resolve_connection_auth,
 )
-from connectors.transports import validate_endpoint_url_format
+from connectors.transports import (
+    DistributedOAuth2TokenManager,
+    HttpAuthExpiredError,
+    validate_endpoint_url_format,
+)
 from secret_store import SecretProviderPort
-from security import SsrfPolicy, evaluate_ip_ssrf_policy
+from security import SsrfPolicy, evaluate_ip_ssrf_policy, scrub_string_value
+from seedwork import (
+    ConflictError,
+    DomainError,
+    InternalError,
+    JsonDict,
+    NotFoundError,
+    RateLimitedError,
+    Result,
+    TransientError,
+    UpstreamFailureError,
+    ValidationError,
+    generate_id,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -277,20 +291,18 @@ def _validate_connection_url(url: str, *, allow_http: bool) -> Result[str, Domai
         cleaned = validate_endpoint_url_format(url, field_name="endpoint_url")
     except ValueError as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_ENDPOINT_URL",
                 message=str(exc),
                 remediation_hint="Provide a valid URL (e.g. https://hes.utility.internal/api).",
-                retryable=False,
             )
         )
     if not allow_http and cleaned.lower().startswith("http://"):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_ENDPOINT_URL",
                 message="Non-local utility connections must use HTTPS.",
                 remediation_hint="Change the endpoint scheme from http:// to https://.",
-                retryable=False,
             )
         )
     if not allow_http:
@@ -298,11 +310,10 @@ def _validate_connection_url(url: str, *, allow_http: bool) -> Result[str, Domai
         host = (parsed.hostname or "").strip().lower().rstrip(".")
         if host == "localhost" or host.endswith(".localhost"):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=f"Loopback hostname '{host}' is forbidden in non-local Utility Cells.",
                     remediation_hint="Use the utility's routable internal/VPC HTTPS hostname.",
-                    retryable=False,
                 )
             )
         try:
@@ -316,11 +327,10 @@ def _validate_connection_url(url: str, *, allow_http: bool) -> Result[str, Domai
             )
             if violation is not None:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="SSRF_BLOCKED",
                         message=f"Endpoint IP '{literal_ip}' is forbidden ({violation.value}).",
                         remediation_hint="Do not target loopback, link-local, or cloud metadata IPs.",
-                        retryable=False,
                     )
                 )
     return Result.ok(cleaned)
@@ -338,22 +348,20 @@ def _validate_cert_root_containment(
     candidate_resolved = (root_resolved / mtls_cert_path).resolve(strict=False)
     if not candidate_resolved.is_relative_to(root_resolved):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_MTLS_CERT_PATH",
                 message="mTLS certificate path escapes the configured mTLS root directory.",
                 remediation_hint="Provide a relative path inside the cell's mounted mTLS directory.",
-                retryable=False,
             )
         )
     return Result.ok(None)
 
 
 def _store_unavailable() -> DomainError:
-    return DomainError(
+    return TransientError(
         code="CONNECTIONS_STORE_UNAVAILABLE",
         message="Connections persistence store is not configured on this API runtime.",
         remediation_hint="Wire ConnectionRepositoryPort on ApiRuntime before serving requests.",
-        retryable=True,
     )
 
 
@@ -469,11 +477,10 @@ class GetConnectionDetailUseCase:
         conn = await self._repo.get_by_id(connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{connection_id}' was not found.",
                     remediation_hint="Verify the connection ID and try again.",
-                    retryable=False,
                 )
             )
         entities = tuple(await self._repo.list_entities(conn.id))
@@ -529,11 +536,10 @@ class CreateConnectionUseCase:
         existing = await self._repo.get_by_slug(cmd.slug.strip().lower())
         if existing is not None:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="CONNECTION_SLUG_EXISTS",
                     message=f"A connection with slug '{existing.slug}' already exists.",
                     remediation_hint="Choose a distinct connection slug.",
-                    retryable=False,
                 )
             )
 
@@ -586,12 +592,14 @@ class UpdateConnectionUseCase:
         *,
         connection_repo: ConnectionRepositoryPort | None,
         ops_store: OpsStorePort | None = None,
+        oauth2_token_store: OAuth2TokenStorePort | None = None,
         allow_http_endpoints: bool = False,
         allowed_cert_root: Path | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
         self._ops_store = ops_store
+        self._oauth2_token_store = oauth2_token_store
         self._allow_http = allow_http_endpoints
         self._allowed_cert_root = allowed_cert_root
         self._clock = clock
@@ -607,11 +615,10 @@ class UpdateConnectionUseCase:
         existing = await self._repo.get_by_id(cmd.connection_id)
         if existing is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{cmd.connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
         next_url = existing.endpoint_url
@@ -644,6 +651,17 @@ class UpdateConnectionUseCase:
         if saved_res.is_err:
             return Result.fail(saved_res.unwrap_err())
         saved = saved_res.unwrap()
+
+        if self._oauth2_token_store is not None and (
+            saved.secret_ref != existing.secret_ref or saved.auth_type != existing.auth_type
+        ):
+            evict_res = await self._oauth2_token_store.delete_token(existing.id)
+            if evict_res.is_err:
+                logger.error(
+                    "oauth2_token_cache_eviction_failed",
+                    connection_id=existing.id,
+                    error_code=evict_res.unwrap_err().code,
+                )
 
         await _append_audit(
             self._ops_store,
@@ -684,20 +702,29 @@ class DeleteConnectionUseCase:
         existing = await self._repo.get_by_id(connection_id)
         if existing is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
         entities = await self._repo.list_entities(existing.id)
         if self._orchestrator is not None:
             for ent in entities:
                 if ent.temporal_schedule_id:
-                    await self._orchestrator.delete_sync_schedule(
+                    sched_res = await self._orchestrator.delete_sync_schedule(
                         schedule_id=ent.temporal_schedule_id
                     )
+                    if sched_res.is_err:
+                        sched_err = sched_res.unwrap_err()
+                        logger.error(
+                            "connection_delete_schedule_cleanup_failed",
+                            connection_id=existing.id,
+                            entity_id=ent.id,
+                            schedule_id=ent.temporal_schedule_id,
+                            error_code=sched_err.code,
+                            error_message=scrub_string_value(sched_err.message),
+                        )
         del_res = await self._repo.delete_connection(existing.id)
         if del_res.is_err:
             return Result.fail(del_res.unwrap_err())
@@ -714,6 +741,21 @@ class DeleteConnectionUseCase:
         return Result.ok(None)
 
 
+def _translate_outbound_error(err: DomainError) -> DomainError:
+    """Isolate upstream connector/IdP/secret failures from Integrena API client status codes.
+
+    Prevents upstream 401/403/404/413/422 responses from leaking as Integrena API 401
+    (which would forcibly log out dashboard operators) or blaming operator requests.
+    """
+    if isinstance(err, (InternalError, TransientError, RateLimitedError, UpstreamFailureError)):
+        return err
+    return UpstreamFailureError(
+        code=err.code,
+        message=err.message,
+        remediation_hint=err.remediation_hint,
+    )
+
+
 class TestConnectionUseCase:
     """Execute a live probe against a connection's endpoint and persist test status."""
 
@@ -723,11 +765,13 @@ class TestConnectionUseCase:
         connection_repo: ConnectionRepositoryPort | None,
         discovery_connector: EntityDiscoveryPort | None,
         secret_provider: SecretProviderPort | None = None,
+        oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
         self._discovery = discovery_connector
         self._secrets = secret_provider
+        self._oauth2_tokens = oauth2_token_manager
         self._clock = clock
 
     async def execute(self, connection_id: str) -> Result[ConnectionTestResultDto, DomainError]:
@@ -735,41 +779,69 @@ class TestConnectionUseCase:
             return Result.fail(_store_unavailable())
         if self._discovery is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="DISCOVERY_CONNECTOR_UNAVAILABLE",
                     message="Entity discovery HTTP client is not configured on this runtime.",
                     remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
-                    retryable=True,
                 )
             )
         conn = await self._repo.get_by_id(connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
-        headers_res = resolve_connection_auth_headers(
+        auth_res = await resolve_connection_auth(
+            connection_id=conn.id,
             auth_type=conn.auth_type,
             secret_ref=conn.secret_ref,
             secret_provider=self._secrets,
+            oauth2_token_manager=self._oauth2_tokens,
         )
-        if headers_res.is_err:
-            return Result.fail(headers_res.unwrap_err())
-        headers = headers_res.unwrap() or None
+        if auth_res.is_err:
+            return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
+        resolved_auth = auth_res.unwrap()
+        headers = resolved_auth.headers or None
 
         now = self._clock().astimezone(UTC)
         probe_res = await self._discovery.test_connection(conn.endpoint_url, headers=headers)
+        if (
+            probe_res.is_err
+            and isinstance(probe_res.unwrap_err(), HttpAuthExpiredError)
+            and resolved_auth.oauth2_config is not None
+            and self._oauth2_tokens is not None
+            and resolved_auth.access_token is not None
+        ):
+            rot_res = await self._oauth2_tokens.refresh_if_unchanged(
+                resolved_auth.oauth2_config,
+                stale_access_token=resolved_auth.access_token,
+            )
+            if rot_res.is_ok:
+                rotated = rot_res.unwrap()
+                headers = {
+                    **(headers or {}),
+                    "Authorization": f"{rotated.token_type} {rotated.access_token}",
+                }
+                probe_res = await self._discovery.test_connection(
+                    conn.endpoint_url, headers=headers
+                )
+            else:
+                rot_err = rot_res.unwrap_err()
+                if isinstance(rot_err, InternalError):
+                    return Result.fail(rot_err)
+                probe_res = Result.fail(rot_err)
         if probe_res.is_ok:
             status = ConnectionTestStatus.HEALTHY
             detail = probe_res.unwrap()
         else:
-            status = ConnectionTestStatus.UNREACHABLE
             err = probe_res.unwrap_err()
-            detail = f"{err.code}: {err.message}"
+            if isinstance(err, InternalError):
+                return Result.fail(err)
+            status = ConnectionTestStatus.UNREACHABLE
+            detail = f"{err.code}: {scrub_string_value(err.message)}"
 
         updated = replace(
             conn,
@@ -798,10 +870,12 @@ class DiscoverConnectionEntitiesUseCase:
         connection_repo: ConnectionRepositoryPort | None,
         discovery_connector: EntityDiscoveryPort | None,
         secret_provider: SecretProviderPort | None = None,
+        oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
     ) -> None:
         self._repo = connection_repo
         self._discovery = discovery_connector
         self._secrets = secret_provider
+        self._oauth2_tokens = oauth2_token_manager
 
     async def execute(
         self, connection_id: str
@@ -810,37 +884,59 @@ class DiscoverConnectionEntitiesUseCase:
             return Result.fail(_store_unavailable())
         if self._discovery is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="DISCOVERY_CONNECTOR_UNAVAILABLE",
                     message="Entity discovery HTTP client is not configured on this runtime.",
                     remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
-                    retryable=True,
                 )
             )
         conn = await self._repo.get_by_id(connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
-        headers_res = resolve_connection_auth_headers(
+        auth_res = await resolve_connection_auth(
+            connection_id=conn.id,
             auth_type=conn.auth_type,
             secret_ref=conn.secret_ref,
             secret_provider=self._secrets,
+            oauth2_token_manager=self._oauth2_tokens,
         )
-        if headers_res.is_err:
-            return Result.fail(headers_res.unwrap_err())
-        headers = headers_res.unwrap() or None
-
+        if auth_res.is_err:
+            return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
+        resolved_auth = auth_res.unwrap()
+        headers = resolved_auth.headers or None
         disc_res = await self._discovery.discover_entities(
             conn.endpoint_url, vendor=conn.vendor, headers=headers
         )
+        if (
+            disc_res.is_err
+            and isinstance(disc_res.unwrap_err(), HttpAuthExpiredError)
+            and resolved_auth.oauth2_config is not None
+            and self._oauth2_tokens is not None
+            and resolved_auth.access_token is not None
+        ):
+            rot_res = await self._oauth2_tokens.refresh_if_unchanged(
+                resolved_auth.oauth2_config,
+                stale_access_token=resolved_auth.access_token,
+            )
+            if rot_res.is_ok:
+                rotated = rot_res.unwrap()
+                headers = {
+                    **(headers or {}),
+                    "Authorization": f"{rotated.token_type} {rotated.access_token}",
+                }
+                disc_res = await self._discovery.discover_entities(
+                    conn.endpoint_url, vendor=conn.vendor, headers=headers
+                )
+            else:
+                disc_res = Result.fail(rot_res.unwrap_err())
         if disc_res.is_err:
-            return Result.fail(disc_res.unwrap_err())
+            return Result.fail(_translate_outbound_error(disc_res.unwrap_err()))
         existing = await self._repo.list_entities(conn.id)
         selected_names = {e.source_entity_name.lower() for e in existing}
         return Result.ok(
@@ -881,11 +977,10 @@ class SaveConnectionEntitiesUseCase:
         conn = await self._repo.get_by_id(cmd.connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{cmd.connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
         now = self._clock().astimezone(UTC)
@@ -1003,7 +1098,7 @@ class SaveConnectionEntitiesUseCase:
 
 
 class TriggerEntitySyncUseCase:
-    """Queue an on-demand SyncRun and launch ``energy.MasterDataSyncWorkflow`` via Temporal."""
+    """Queue an on-demand SyncRun and launch ``energy.ConnectionEntitySyncWorkflow`` via Temporal."""
 
     def __init__(
         self,
@@ -1030,31 +1125,28 @@ class TriggerEntitySyncUseCase:
             return Result.fail(_store_unavailable())
         if self._orchestrator is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Master Data Sync orchestrator is not configured on this runtime.",
                     remediation_hint="Wire ConnectionSyncOrchestratorPort on ApiRuntime.",
-                    retryable=True,
                 )
             )
         conn = await self._repo.get_by_id(cmd.connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{cmd.connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
         entity = await self._repo.get_entity_by_id(cmd.entity_id)
         if entity is None or entity.connection_id != conn.id:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_ENTITY_NOT_FOUND",
                     message=f"Entity '{cmd.entity_id}' was not found on connection '{conn.id}'.",
                     remediation_hint="Select a valid configured entity before syncing.",
-                    retryable=False,
                 )
             )
 
@@ -1071,7 +1163,7 @@ class TriggerEntitySyncUseCase:
             return Result.fail(save_res.unwrap_err())
         saved_run = save_res.unwrap()
 
-        wf_res = await self._orchestrator.trigger_master_data_sync(
+        wf_res = await self._orchestrator.trigger_connection_entity_sync(
             connection_id=conn.id,
             connection_entity_id=entity.id,
             trigger_type=SyncTriggerType.MANUAL.value,
@@ -1133,24 +1225,22 @@ class ResetEntityCheckpointUseCase:
         entity = await self._repo.get_entity_by_id(cmd.entity_id)
         if entity is None or entity.connection_id != cmd.connection_id:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_ENTITY_NOT_FOUND",
                     message=(
                         f"Entity '{cmd.entity_id}' was not found on connection "
                         f"'{cmd.connection_id}'."
                     ),
                     remediation_hint="Verify connection_id and entity_id.",
-                    retryable=False,
                 )
             )
         reason = cmd.reason.strip()
         if not reason:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_AUDIT_REASON",
                     message="Resetting a sync checkpoint requires an audit reason.",
                     remediation_hint="Provide a plain-English reason for resetting the checkpoint.",
-                    retryable=False,
                 )
             )
         now = self._clock().astimezone(UTC)
@@ -1192,11 +1282,10 @@ class ListConnectionRunsUseCase:
         conn = await self._repo.get_by_id(query.connection_id)
         if conn is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{query.connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
-                    retryable=False,
                 )
             )
         runs = await self._runs.list_runs_by_connection(

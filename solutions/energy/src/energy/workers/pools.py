@@ -1,4 +1,4 @@
-"""Physically isolated Energy bulkhead Temporal worker pool factories (storm, bulk, command, per-HES)."""
+"""Domain-agnostic workload-tier Temporal worker pool factories (critical, default, batch, egress)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,9 @@ from temporalio.client import Client
 from temporalio.worker import Interceptor as WorkerInterceptor
 from temporalio.worker import Worker
 
-from canonical import HesVendor
 from energy.activities import (
+    ConnectionEntitySyncActivities,
     GemCrosswalkActivities,
-    MasterDataSyncActivities,
     MdmExtractActivities,
     MeterAssetSyncActivities,
     ReplayActivities,
@@ -19,10 +18,9 @@ from energy.activities import (
     StormEscalationActivities,
     WorkOrderSyncActivities,
 )
-from energy.contracts import UtilityTaskQueue, hes_task_queue_for
 from energy.workflows import (
+    ConnectionEntitySyncWorkflow,
     HesVendorExtractChildWorkflow,
-    MasterDataSyncWorkflow,
     MdmHesExtractWorkflow,
     MeterAssetSyncWorkflow,
     OutageEscalationSweepWorkflow,
@@ -30,20 +28,19 @@ from energy.workflows import (
     ServiceOrderSyncWorkflow,
     WorkOrderSyncWorkflow,
 )
-from temporal import TemporalActivityFn, WorkerPoolSpec, build_temporal_worker
+from temporal import (
+    TemporalActivityFn,
+    WorkerPoolSpec,
+    WorkflowTaskQueue,
+    build_temporal_worker,
+    egress_task_queue,
+)
 
-ENERGY_PASSTHROUGH_MODULES: tuple[str, ...] = ("energy.contracts",)
-
-DEFAULT_HES_RATE_LIMITS_PER_SEC: dict[str, float] = {
-    HesVendor.LANDIS_GYR.value: 100.0,
-    HesVendor.ITRON.value: 10.0,
-    HesVendor.SIEMENS.value: 50.0,
-    HesVendor.ZONOS.value: 50.0,
-    HesVendor.SENSUS.value: 50.0,
-}
+ENERGY_PASSTHROUGH_MODULES: tuple[str, ...] = ("canonical", "energy.contracts")
+DEFAULT_EGRESS_RATE_LIMIT_RPS: float = 25.0
 
 
-def build_storm_escalation_worker(
+def build_critical_worker(
     *,
     client: Client,
     activities: StormEscalationActivities,
@@ -53,11 +50,13 @@ def build_storm_escalation_worker(
     identity: str | None = None,
     interceptors: Sequence[WorkerInterceptor] = (),
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
+    extra_workflows: Sequence[type[object]] = (),
+    extra_activities: Sequence[TemporalActivityFn] = (),
     extra_passthrough_modules: Sequence[str] = (),
 ) -> Worker:
-    """Build Worker Pool 1: Storm escalation sweeps isolated on ``storm-escalations``."""
+    """Build the strict-SLA ``critical`` workload-tier worker pool."""
     spec = WorkerPoolSpec(
-        task_queue=UtilityTaskQueue.STORM_ESCALATIONS.value,
+        task_queue=WorkflowTaskQueue.CRITICAL.value,
         max_concurrent_activities=max_concurrent_activities,
         max_concurrent_workflow_tasks=32,
         graceful_shutdown_timeout_seconds=graceful_shutdown_timeout_seconds,
@@ -67,15 +66,15 @@ def build_storm_escalation_worker(
     return build_temporal_worker(
         client=client,
         pool_spec=spec,
-        workflows=(OutageEscalationSweepWorkflow,),
-        activities=(activities.sweep_overdue_open_outages,),
+        workflows=(OutageEscalationSweepWorkflow, *extra_workflows),
+        activities=(activities.sweep_overdue_open_outages, *extra_activities),
         interceptors=interceptors,
         on_fatal_error=on_fatal_error,
         passthrough_modules=(*ENERGY_PASSTHROUGH_MODULES, *extra_passthrough_modules),
     )
 
 
-def build_ami_bulk_worker(
+def build_batch_worker(
     *,
     client: Client,
     mdm_activities: MdmExtractActivities,
@@ -85,12 +84,13 @@ def build_ami_bulk_worker(
     identity: str | None = None,
     interceptors: Sequence[WorkerInterceptor] = (),
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
+    extra_workflows: Sequence[type[object]] = (),
     extra_activities: Sequence[TemporalActivityFn] = (),
     extra_passthrough_modules: Sequence[str] = (),
 ) -> Worker:
-    """Build Worker Pool 2: High-RAM AMI/Silver delivery isolated on ``ami-bulk``."""
+    """Build the high-RAM, throughput-oriented ``batch`` workload-tier worker pool."""
     spec = WorkerPoolSpec(
-        task_queue=UtilityTaskQueue.AMI_BULK.value,
+        task_queue=WorkflowTaskQueue.BATCH.value,
         max_concurrent_activities=max_concurrent_activities,
         max_concurrent_workflow_tasks=16,
         graceful_shutdown_timeout_seconds=graceful_shutdown_timeout_seconds,
@@ -100,7 +100,7 @@ def build_ami_bulk_worker(
     return build_temporal_worker(
         client=client,
         pool_spec=spec,
-        workflows=(),
+        workflows=extra_workflows,
         activities=(
             mdm_activities.deliver_silver_slice_to_mdm,
             mdm_activities.deliver_consolidated_batches_to_mdm,
@@ -112,7 +112,7 @@ def build_ami_bulk_worker(
     )
 
 
-def build_command_erp_worker(
+def build_default_worker(
     *,
     client: Client,
     mdm_activities: MdmExtractActivities | None = None,
@@ -121,7 +121,7 @@ def build_command_erp_worker(
     work_order_activities: WorkOrderSyncActivities | None = None,
     meter_asset_activities: MeterAssetSyncActivities | None = None,
     replay_activities: ReplayActivities | None = None,
-    master_data_sync_activities: MasterDataSyncActivities | None = None,
+    connection_entity_sync_activities: ConnectionEntitySyncActivities | None = None,
     max_concurrent_activities: int = 32,
     graceful_shutdown_timeout_seconds: float = 30.0,
     build_id: str | None = None,
@@ -132,7 +132,7 @@ def build_command_erp_worker(
     extra_activities: Sequence[TemporalActivityFn] = (),
     extra_passthrough_modules: Sequence[str] = (),
 ) -> Worker:
-    """Build Worker Pool 3: Orchestration & explicit ERP sync workflows on ``commands-erp``."""
+    """Build the general-purpose ``default`` workload-tier worker pool."""
     has_erp_sync = any(
         (
             service_order_activities is not None,
@@ -142,12 +142,12 @@ def build_command_erp_worker(
     )
     if has_erp_sync and gem_activities is None and not extra_activities:
         raise ValueError(
-            "gem_activities is required when registering ERP sync workflows on commands-erp "
+            "gem_activities is required when registering ERP sync workflows on the default tier "
             "(required by energy.check_parent_gem_link)."
         )
 
     spec = WorkerPoolSpec(
-        task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         max_concurrent_activities=max_concurrent_activities,
         max_concurrent_workflow_tasks=64,
         graceful_shutdown_timeout_seconds=graceful_shutdown_timeout_seconds,
@@ -178,9 +178,9 @@ def build_command_erp_worker(
     if replay_activities is not None:
         workflows.append(ReplayWorkflow)
         activities.append(replay_activities.execute_replay)
-    if master_data_sync_activities is not None:
-        workflows.append(MasterDataSyncWorkflow)
-        activities.append(master_data_sync_activities.execute_master_data_sync)
+    if connection_entity_sync_activities is not None:
+        workflows.append(ConnectionEntitySyncWorkflow)
+        activities.append(connection_entity_sync_activities.execute_connection_entity_sync)
     workflows.extend(extra_workflows)
     activities.extend(extra_activities)
     return build_temporal_worker(
@@ -194,10 +194,10 @@ def build_command_erp_worker(
     )
 
 
-def build_hes_vendor_worker(
+def build_egress_worker(
     *,
     client: Client,
-    hes_vendor: HesVendor | str,
+    connection_slug: str,
     mdm_activities: MdmExtractActivities,
     max_requests_per_second: float | None = None,
     max_concurrent_activities: int = 16,
@@ -209,17 +209,14 @@ def build_hes_vendor_worker(
     extra_activities: Sequence[TemporalActivityFn] = (),
     extra_passthrough_modules: Sequence[str] = (),
 ) -> Worker:
-    """Build a dedicated per-HES rate-limited worker (e.g. ``hes-itron`` capped at 10 req/s)."""
-    vendor_key = (
-        hes_vendor.value if isinstance(hes_vendor, HesVendor) else hes_vendor.strip().lower()
-    )
+    """Build a dedicated per-connection rate-limited egress worker on ``egress.<slug>``."""
     rate_limit = (
         max_requests_per_second
         if max_requests_per_second is not None
-        else DEFAULT_HES_RATE_LIMITS_PER_SEC.get(vendor_key, 25.0)
+        else DEFAULT_EGRESS_RATE_LIMIT_RPS
     )
     spec = WorkerPoolSpec(
-        task_queue=hes_task_queue_for(vendor_key),
+        task_queue=egress_task_queue(connection_slug),
         max_concurrent_activities=max_concurrent_activities,
         max_concurrent_workflow_tasks=16,
         max_task_queue_activities_per_second=rate_limit,

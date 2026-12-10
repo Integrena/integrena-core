@@ -10,7 +10,14 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from types import MappingProxyType
 
-from canonical import DomainError, IdPrefix, Result, generate_id
+from seedwork import (
+    DOMAIN_EVENT_ID_PREFIX,
+    DomainError,
+    PayloadTooLargeError,
+    Result,
+    ValidationError,
+    generate_id,
+)
 
 DEFAULT_MAX_PUBSUB_PAYLOAD_BYTES = 2 * 1024 * 1024  # 2 MiB (matches Claim-Check ceiling)
 KAFKA_WIRE_FRAMING_HEADROOM_BYTES = 64 * 1024  # 64 KiB headroom for keys, headers, RecordBatch
@@ -347,49 +354,45 @@ class PubSubEnvelope:
     ) -> Result[PubSubEnvelope, DomainError]:
         if isinstance(max_payload_bytes, bool) or max_payload_bytes <= 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_MAX_PAYLOAD_BYTES",
                     message="max_payload_bytes must be a positive integer.",
                     remediation_hint="Set max_payload_bytes to a positive byte limit (default 2 MiB).",
-                    retryable=False,
                 )
             )
         clean_type = event_type.strip()
         if not clean_type:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PUBSUB_EVENT_TYPE",
                     message="PubSubEnvelope.event_type must be non-empty.",
                     remediation_hint="Provide a dot-delimited event_type such as 'events.record.created'.",
-                    retryable=False,
                 )
             )
         if len(payload_bytes) > max_payload_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="PUBSUB_PAYLOAD_TOO_LARGE",
                     message=(
                         f"PubSubEnvelope payload ({len(payload_bytes)} bytes) exceeds "
                         f"limit ({max_payload_bytes} bytes)."
                     ),
                     remediation_hint="Route large payloads via Claim-Check storage and publish the URI reference.",
-                    retryable=False,
                 )
             )
         ts = produced_at_utc if produced_at_utc is not None else datetime.now(UTC)
         if ts.tzinfo is None or ts.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="produced_at_utc must be timezone-aware UTC.",
                     remediation_hint="Pass datetime.now(UTC) or an explicit timezone-aware datetime.",
-                    retryable=False,
                 )
             )
         normalized_headers = tuple((k.strip(), v) for k, v in (headers or {}).items() if k.strip())
         return Result.ok(
             cls(
-                event_id=(event_id or "").strip() or generate_id(IdPrefix.DOMAIN_EVENT),
+                event_id=(event_id or "").strip() or generate_id(DOMAIN_EVENT_ID_PREFIX),
                 event_type=clean_type,
                 payload_bytes=payload_bytes,
                 partition_key=partition_key.strip()

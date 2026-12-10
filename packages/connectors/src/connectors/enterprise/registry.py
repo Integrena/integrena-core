@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from canonical import DomainError, Result, TargetSystem
+from canonical import TargetSystem
 from connectors.ports._registry import KeyedAdapterRegistry
 from connectors.ports.outbound import ErpConnectorPort, MdmEgressPort
+from seedwork import DomainError, Result
 
 
 class MdmEgressRegistry:

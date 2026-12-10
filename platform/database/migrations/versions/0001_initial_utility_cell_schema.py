@@ -786,7 +786,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
             name="ck_connection_entities_canonical_type",
         ),
         sa.CheckConstraint(
@@ -864,11 +864,37 @@ def upgrade() -> None:
     op.create_index("ix_sync_runs_status", "sync_runs", ["status"])
     op.create_index("ix_sync_runs_started_at_utc", "sync_runs", ["started_at_utc"])
 
+    op.create_table(
+        "connection_oauth_tokens",
+        sa.Column(
+            "connection_id",
+            sa.String(length=64),
+            sa.ForeignKey("connections.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("access_token_ciphertext", sa.Text(), nullable=False),
+        sa.Column("refresh_token_ciphertext", sa.Text(), nullable=True),
+        sa.Column("token_type", sa.String(length=32), nullable=False, server_default="Bearer"),
+        sa.Column("expires_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "updated_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+    )
+    op.create_index(
+        "ix_connection_oauth_tokens_expires_at_utc",
+        "connection_oauth_tokens",
+        ["expires_at_utc"],
+    )
+
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON audit_log")
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
     op.execute("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()")
+    op.drop_table("connection_oauth_tokens", if_exists=True)
     op.drop_table("sync_runs", if_exists=True)
     op.drop_table("connection_entities", if_exists=True)
     op.drop_table("connections", if_exists=True)

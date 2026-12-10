@@ -13,6 +13,7 @@ WORKDIR /app
 
 # Copy workspace manifests first for deterministic dependency layer caching
 COPY pyproject.toml uv.lock README.md ./
+COPY platform/seedwork/pyproject.toml ./platform/seedwork/pyproject.toml
 COPY platform/config/pyproject.toml ./platform/config/pyproject.toml
 COPY platform/observability/pyproject.toml ./platform/observability/pyproject.toml
 COPY platform/secret_store/pyproject.toml ./platform/secret_store/pyproject.toml

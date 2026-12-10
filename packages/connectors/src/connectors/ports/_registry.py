@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from enum import StrEnum
 
-from canonical import DomainError, Result
+from seedwork import ConflictError, DomainError, NotFoundError, Result, ValidationError
 
 
 class KeyedAdapterRegistry[TAdapter]:
@@ -42,11 +42,10 @@ class KeyedAdapterRegistry[TAdapter]:
         return raw.strip().lower()
 
     def _invalid_key_error(self) -> DomainError:
-        return DomainError(
+        return ValidationError(
             code=self._invalid_key_code,
             message=f"{self._entity_label} {self._key_attr_name} must be non-empty.",
             remediation_hint=f"Return a non-blank {self._key_attr_name} from {self._entity_label}.",
-            retryable=False,
         )
 
     def register(self, adapter: TAdapter) -> Result[None, DomainError]:
@@ -55,11 +54,10 @@ class KeyedAdapterRegistry[TAdapter]:
             return Result.fail(self._invalid_key_error())
         if key in self._adapters:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code=self._duplicate_key_code,
                     message=f"{self._entity_label} '{key}' is already registered.",
                     remediation_hint="Use register_or_replace() to intentionally override an adapter.",
-                    retryable=False,
                 )
             )
         self._adapters[key] = adapter
@@ -77,13 +75,12 @@ class KeyedAdapterRegistry[TAdapter]:
         adapter = self._adapters.get(normalized)
         if adapter is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code=self._unsupported_key_code,
                     message=f"No outbound {self._entity_label} registered for '{normalized}'.",
                     remediation_hint=(
                         f"Register the {self._entity_label} in {self._registry_name} at startup."
                     ),
-                    retryable=False,
                 )
             )
         return Result.ok(adapter)

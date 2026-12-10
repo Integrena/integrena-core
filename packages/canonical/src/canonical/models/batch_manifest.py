@@ -7,8 +7,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from canonical.enums import BatchStatus
-from canonical.ids import IdPrefix, generate_id
-from canonical.result import DomainError, Result
+from canonical.ids import IdPrefix
+from seedwork import ConflictError, DomainError, Result, ValidationError, generate_id
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -53,7 +53,7 @@ class BatchManifest:
         clean_bronze_uri = bronze_uri.strip()
         if not clean_vendor or not clean_endpoint or not clean_bronze_uri:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METADATA",
                     message="hes_vendor, hes_endpoint_key, and bronze_uri must be non-empty.",
                     remediation_hint="Provide non-blank HES vendor, endpoint key, and Bronze URI.",
@@ -62,7 +62,7 @@ class BatchManifest:
         clean_sha = bronze_sha256.strip().lower()
         if not _SHA256_RE.match(clean_sha):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BRONZE_SHA256",
                     message=f"bronze_sha256 must be a 64-character hex digest, got '{bronze_sha256}'.",
                     remediation_hint="Compute lowercase SHA-256 over the raw Bronze payload bytes before registering BatchManifest.",
@@ -70,7 +70,7 @@ class BatchManifest:
             )
         if bronze_bytes < 0 or raw_row_count < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METRICS",
                     message="bronze_bytes and raw_row_count must be non-negative.",
                     remediation_hint="Verify Bronze file stat size and parser row counter.",
@@ -78,7 +78,7 @@ class BatchManifest:
             )
         if received_at_utc.tzinfo is None or received_at_utc.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="received_at_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when registering a BatchManifest.",
@@ -117,7 +117,7 @@ class BatchManifest:
         """Claim this manifest for active processing (allowed from RECEIVED or FAILED retry)."""
         if self.status not in (BatchStatus.RECEIVED, BatchStatus.FAILED):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=f"Cannot transition batch '{self.id}' from {self.status.value} to PROCESSING.",
                     remediation_hint="Only RECEIVED or FAILED batches may be claimed for processing.",
@@ -137,7 +137,7 @@ class BatchManifest:
         """Record the exact parsed raw row count after streaming Bronze parsing completes."""
         if self.status not in (BatchStatus.RECEIVED, BatchStatus.PROCESSING):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=(
                         f"Cannot mutate raw_row_count on batch '{self.id}' "
@@ -148,7 +148,7 @@ class BatchManifest:
             )
         if raw_row_count < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METRICS",
                     message=f"raw_row_count must be non-negative, got {raw_row_count}.",
                     remediation_hint="Verify streaming parser row counter.",
@@ -160,7 +160,7 @@ class BatchManifest:
         """Transition an in-flight batch to FAILED so retries can safely resume the same manifest ID."""
         if self.status in (BatchStatus.NORMALIZED, BatchStatus.DELIVERED):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=f"Cannot mark already completed batch '{self.id}' ({self.status.value}) as FAILED.",
                     remediation_hint="Completed batches are immutable; initiate a pipeline replay instead.",
@@ -180,7 +180,7 @@ class BatchManifest:
     ) -> Result[BatchManifest, DomainError]:
         if self.status not in (BatchStatus.RECEIVED, BatchStatus.PROCESSING):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=f"Cannot normalize batch '{self.id}' from status {self.status.value}.",
                     remediation_hint="Claim the batch as PROCESSING before finalizing normalization.",
@@ -188,7 +188,7 @@ class BatchManifest:
             )
         if valid_row_count < 0 or quarantined_row_count < 0 or duplicate_row_count < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METRICS",
                     message=(
                         "valid_row_count, quarantined_row_count, and duplicate_row_count "
@@ -199,7 +199,7 @@ class BatchManifest:
             )
         if normalized_at_utc.tzinfo is None or normalized_at_utc.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="normalized_at_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when normalizing a BatchManifest.",
@@ -208,7 +208,7 @@ class BatchManifest:
         clean_silver_uri = None if silver_uri is None else silver_uri.strip()
         if valid_row_count > 0 and not clean_silver_uri:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SILVER_URI",
                     message="silver_uri must be non-empty when valid_row_count > 0.",
                     remediation_hint="Persist Silver output before finalizing BatchManifest.",
@@ -216,7 +216,7 @@ class BatchManifest:
             )
         if silver_uri is not None and not clean_silver_uri:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SILVER_URI",
                     message="silver_uri must be None or a non-empty URI.",
                     remediation_hint="Pass None for silver_uri when valid_row_count is 0.",
@@ -225,7 +225,7 @@ class BatchManifest:
         accounted = valid_row_count + quarantined_row_count + duplicate_row_count
         if accounted != self.raw_row_count:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ZERO_LOSS_RECONCILIATION_MISMATCH",
                     message=(
                         f"Batch '{self.id}' accounted {accounted} rows "
@@ -255,7 +255,7 @@ class BatchManifest:
         """Transition a NORMALIZED batch manifest to DELIVERED after downstream MDM ACK."""
         if self.status is not BatchStatus.NORMALIZED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="ILLEGAL_BATCH_TRANSITION",
                     message=(
                         f"Cannot transition batch '{self.id}' from {self.status.value} to DELIVERED."

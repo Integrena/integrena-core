@@ -9,15 +9,14 @@ from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from canonical import (
-    DomainError,
     MeterAsset,
     MeterAssetRepositoryPort,
     MeterStatus,
-    Result,
 )
 from database.exceptions import DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from database.models import MeterAssetRecord
+from seedwork import ConflictError, DomainError, Result, ValidationError
 
 
 def meter_asset_to_domain(record: MeterAssetRecord) -> MeterAsset:
@@ -134,7 +133,7 @@ def validate_scd2_transition(
     existing: MeterAssetRecord, incoming: MeterAsset
 ) -> DomainError | None:
     if incoming.effective_from_utc <= existing.effective_from_utc:
-        return DomainError(
+        return ValidationError(
             code="INVALID_SCD2_TRANSITION",
             message=(
                 f"New effective_from_utc ({incoming.effective_from_utc.isoformat()}) "
@@ -205,7 +204,7 @@ class SqlAlchemyMeterAssetRepository(MeterAssetRepositoryPort):
                 await self._session.flush()
         except DuplicateEntityError:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="CONCURRENT_METER_ASSET_CONFLICT",
                     message=f"Concurrent active MeterAsset conflict for serial '{asset.meter_serial}'.",
                     remediation_hint="Retry the meter sync operation so the newer SCD-2 version serializes cleanly.",

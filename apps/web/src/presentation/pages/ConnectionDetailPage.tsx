@@ -107,7 +107,7 @@ export function ConnectionDetailPage({
   const [selectedNames, setSelectedNames] = useState<ReadonlySet<string>>(new Set());
 
   const [resetTarget, setResetTarget] = useState<ConnectionEntityConfig | null>(null);
-  const [resetReason, setResetReason] = useState('Force full master-data resync');
+  const [resetReason, setResetReason] = useState('Force full entity resync');
   const [webhookModeDraftIds, setWebhookModeDraftIds] = useState<ReadonlySet<string>>(new Set());
   const [webhookSecretDrafts, setWebhookSecretDrafts] = useState<Readonly<Record<string, string>>>(
     {},
@@ -454,8 +454,7 @@ export function ConnectionDetailPage({
                   <Sparkles aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
                   <p className="text-sm font-medium text-foreground">No entities selected yet</p>
                   <p className="text-xs text-muted-foreground">
-                    Click Discover Entities to inspect available master data tables on this
-                    endpoint.
+                    Click Discover Entities to inspect available tables on this endpoint.
                   </p>
                 </CardContent>
               </Card>

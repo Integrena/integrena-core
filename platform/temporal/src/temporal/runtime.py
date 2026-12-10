@@ -27,7 +27,7 @@ logger = structlog.get_logger(__name__)
 
 # Narrow deterministic passthrough: NEVER pass runtime.py, replayer.py, or filesystem I/O into sandbox.
 DEFAULT_PASSTHROUGH_MODULES: tuple[str, ...] = (
-    "canonical",
+    "seedwork",
     "temporal.contracts",
     "temporal.errors",
 )

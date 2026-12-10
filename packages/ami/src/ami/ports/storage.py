@@ -10,7 +10,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol, TypeVar
 
-from canonical import DomainError, HesVendor, ProfileType, Result
+from canonical import HesVendor, ProfileType
+from seedwork import DomainError, NotFoundError, Result, ValidationError
 
 _SAFE_KEY_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -22,6 +23,14 @@ DEFAULT_MAX_BUFFER_DECOMPRESSED_BYTES = 256 * 1024 * 1024
 DEFAULT_MAX_COMPRESSION_RATIO = 100.0
 
 T_contra = TypeVar("T_contra", contravariant=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ObjectNotFoundError(NotFoundError):
+    """Returned when a requested object key/URI does not exist in object storage."""
+
+    code: str = "OBJECT_NOT_FOUND"
+    object_uri: str = ""
 
 
 class CompressionCodec(StrEnum):
@@ -128,7 +137,7 @@ def _validate_key_segment(value: str, *, field_name: str) -> Result[str, DomainE
         or not _SAFE_KEY_SEGMENT_RE.match(cleaned)
     ):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="PATH_TRAVERSAL_BLOCKED",
                 message=f"Invalid storage key segment for '{field_name}': '{value}'.",
                 remediation_hint=(
@@ -165,7 +174,7 @@ def build_partitioned_key(
         partition_date_utc.tzinfo is None or partition_date_utc.utcoffset() is None
     ):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NAIVE_TIMESTAMP",
                 message="partition_date_utc must be timezone-aware UTC.",
                 remediation_hint="Pass an explicit timezone-aware UTC datetime for partition_date_utc.",

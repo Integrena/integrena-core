@@ -10,7 +10,6 @@ from types import MappingProxyType
 
 import structlog
 
-from canonical import DomainError, Result
 from pubsub.domain import (
     BrokerScheme,
     ConsumerVerdict,
@@ -28,6 +27,7 @@ from pubsub.ports import (
 from pubsub.registry import parse_broker_uri
 from pubsub.topics import dlq_topic_for
 from security import scrub_string_value
+from seedwork import DomainError, InternalError, Result, TransientError, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -154,11 +154,10 @@ class InMemoryMessagePublisher(MessagePublisherPort):
     ) -> Result[tuple[PublishReceipt, ...], DomainError]:
         if self._closed:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="PRODUCER_CLOSED",
                     message="InMemoryMessagePublisher has already been closed.",
                     remediation_hint="Create a new InMemoryMessagePublisher instance before publishing.",
-                    retryable=False,
                 )
             )
         parsed = parse_broker_uri(destination_uri)
@@ -167,7 +166,7 @@ class InMemoryMessagePublisher(MessagePublisherPort):
         scheme, topic = parsed.unwrap()
         if self._allowed_scheme is not None and scheme != self._allowed_scheme:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_BROKER_SCHEME",
                     message=(
                         f"InMemoryMessagePublisher expects '{self._allowed_scheme}://' "
@@ -176,7 +175,6 @@ class InMemoryMessagePublisher(MessagePublisherPort):
                     remediation_hint=(
                         f"Use a '{self._allowed_scheme}://' URI or route via BrokerTransportRegistry."
                     ),
-                    retryable=False,
                 )
             )
         if not envelopes:
@@ -260,11 +258,10 @@ class InMemoryBatchConsumer(BatchConsumerPort):
         async with self._op_lock:
             if not self._running:
                 return Result.fail(
-                    DomainError(
+                    InternalError(
                         code="CONSUMER_NOT_STARTED",
                         message="InMemoryBatchConsumer must be started before consume_once().",
                         remediation_hint="Call await consumer.start() before consuming batches.",
-                        retryable=False,
                     )
                 )
             batch = self._bus.read_batch(
@@ -287,11 +284,10 @@ class InMemoryBatchConsumer(BatchConsumerPort):
                     error=safe_err,
                 )
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="BATCH_HANDLER_FAILED",
                         message=f"Micro-batch handler raised unexpected error: {safe_err}",
                         remediation_hint="Offsets were not advanced; inspect handler logs.",
-                        retryable=True,
                     )
                 )
 
@@ -332,13 +328,12 @@ class InMemoryBatchConsumer(BatchConsumerPort):
     async def _route_to_dlq(self, msg: ReceivedMessage) -> Result[None, DomainError]:
         if self._dlq_publisher is None:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="DLQ_PUBLISHER_NOT_CONFIGURED",
                     message=(
                         f"Cannot REJECT message {msg.message_id} without a configured DLQ publisher."
                     ),
                     remediation_hint="Inject dlq_publisher into InMemoryBatchConsumer for fail-closed DLQ routing.",
-                    retryable=False,
                 )
             )
         dlq_env_res = build_dlq_envelope(msg)
@@ -356,11 +351,10 @@ class InMemoryBatchConsumer(BatchConsumerPort):
                 error=safe_err,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="DLQ_PUBLISH_FAILED",
                     message=f"DLQ publisher raised unexpected error for '{msg.message_id}': {safe_err}",
                     remediation_hint="Inspect DLQ publisher plugin; offset was not advanced.",
-                    retryable=True,
                 )
             )
         if dlq_res.is_err:

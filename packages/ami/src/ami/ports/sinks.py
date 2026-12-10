@@ -9,7 +9,7 @@ from typing import Protocol
 import pyarrow as pa
 
 from ami.ports.storage import BatchIngestContext, SilverCommitReceipt
-from canonical import DomainError, Result
+from seedwork import DomainError, Result
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class ArrowStreamTransportPort(Protocol):
         arrow_ipc_bytes: bytes,
         *,
         dedup_token: str | None = None,
-    ) -> None: ...
+    ) -> Result[None, DomainError]: ...
 
 
 class MeterAssetSnapshotPort(Protocol):

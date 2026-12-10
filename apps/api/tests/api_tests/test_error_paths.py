@@ -15,32 +15,119 @@ from canonical import (
     BatchManifest,
     BatchStatus,
     DeliveryMode,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
 )
 from config import CellSettings
+from seedwork import (
+    AuthenticationError,
+    AuthorizationError,
+    ConflictError,
+    DomainError,
+    InternalError,
+    NotFoundError,
+    PayloadTooLargeError,
+    RateLimitedError,
+    TransientError,
+    UpstreamFailureError,
+    ValidationError,
+)
 
 from ._fakes import FakeTemporalOps, InMemoryOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
 def test_raise_http_for_domain_error_maps_all_status_classes() -> None:
-    cases = (
-        (DomainError(code="BATCH_MANIFEST_NOT_FOUND", message="err", retryable=False), 404),
-        (DomainError(code="TEMPORAL_UNAVAILABLE", message="err", retryable=True), 503),
-        (DomainError(code="DUPLICATE_AUDIT_LOG_ID", message="err", retryable=False), 409),
-        (DomainError(code="DELIVERY_NOT_REPLAYABLE", message="err", retryable=False), 409),
-        (DomainError(code="INVALID_BYTE_RANGE", message="err", retryable=False), 422),
-        (DomainError(code="MISSING_REPLAY_REASON", message="err", retryable=False), 422),
-        (DomainError(code="QUARANTINE_READ_ERROR", message="err", retryable=False), 502),
-        (DomainError(code="PARQUET_BOMB_DETECTED", message="err", retryable=False), 502),
-        (DomainError(code="UNKNOWN_CLIENT_BAD_REQUEST", message="err", retryable=False), 400),
+    cases: tuple[tuple[DomainError, int], ...] = (
+        (ValidationError(code="INVALID_BYTE_RANGE", message="err"), 422),
+        (NotFoundError(code="BATCH_MANIFEST_NOT_FOUND", message="err"), 404),
+        (ConflictError(code="DUPLICATE_AUDIT_LOG_ID", message="err"), 409),
+        (AuthenticationError(code="OIDC_TOKEN_INVALID", message="err"), 401),
+        (AuthorizationError(code="AUTHZ_FORBIDDEN", message="err"), 403),
+        (PayloadTooLargeError(code="PAYLOAD_TOO_LARGE", message="err"), 413),
+        (RateLimitedError(code="RATE_LIMITED", message="err", retry_after_seconds=12.5), 429),
+        (TransientError(code="TEMPORAL_UNAVAILABLE", message="err"), 503),
+        (UpstreamFailureError(code="QUARANTINE_READ_ERROR", message="err"), 502),
+        (InternalError(code="UNEXPECTED_INTERNAL", message="err"), 500),
     )
     for err, expected_status in cases:
         with pytest.raises(HTTPException) as exc:
             raise_http_for_domain_error(err)
         assert exc.value.status_code == expected_status
+
+
+@pytest.mark.unit
+def test_raise_http_for_domain_error_sets_retry_after_header_on_rate_limit() -> None:
+    err = RateLimitedError(code="HTTP_429", message="slow down", retry_after_seconds=14.2)
+    with pytest.raises(HTTPException) as exc:
+        raise_http_for_domain_error(err)
+    assert exc.value.status_code == 429
+    assert exc.value.headers == {"Retry-After": "15"}
+
+
+@pytest.mark.unit
+def test_raise_http_for_domain_error_sets_www_authenticate_on_401() -> None:
+    err = AuthenticationError(code="OIDC_TOKEN_EXPIRED", message="Token expired.")
+    with pytest.raises(HTTPException) as exc:
+        raise_http_for_domain_error(err)
+    assert exc.value.status_code == 401
+    assert exc.value.headers == {"WWW-Authenticate": "Bearer"}
+
+
+@pytest.mark.unit
+def test_raise_http_for_domain_error_masks_internal_500_details() -> None:
+    err = InternalError(
+        code="CIPHER_MISCONFIGURED",
+        message="Missing INTEGRENA_TOKEN_CIPHER_KEY secret value",
+        remediation_hint="Set INTEGRENA_TOKEN_CIPHER_KEY in pod env",
+    )
+    with pytest.raises(HTTPException) as exc:
+        raise_http_for_domain_error(err)
+    assert exc.value.status_code == 500
+    assert isinstance(exc.value.detail, dict)
+    assert exc.value.detail["code"] == "CIPHER_MISCONFIGURED"
+    assert "INTEGRENA_TOKEN_CIPHER_KEY" not in str(exc.value.detail["message"])
+    assert "INTEGRENA_TOKEN_CIPHER_KEY" not in str(exc.value.detail["remediation_hint"])
+
+
+@pytest.mark.unit
+def test_raise_http_for_domain_error_clamps_zero_retry_after_to_one() -> None:
+    err = RateLimitedError(code="HTTP_429", message="slow down", retry_after_seconds=0.0)
+    with pytest.raises(HTTPException) as exc:
+        raise_http_for_domain_error(err)
+    assert exc.value.status_code == 429
+    assert exc.value.headers == {"Retry-After": "1"}
+
+
+@pytest.mark.unit
+def test_raise_http_for_domain_error_scrubs_credentials_from_502_503() -> None:
+    for err, expected_status in (
+        (
+            UpstreamFailureError(
+                code="UPSTREAM_ERR",
+                message="Remote rejected Bearer super-secret-jwt-token",
+                remediation_hint="Check https://admin:raw-api-secret@idp.utility.test/token",
+            ),
+            502,
+        ),
+        (
+            TransientError(
+                code="TRANSIENT_ERR",
+                message="Connection failed for postgresql://svc:db-secret-pass@db.internal:5432/cell",
+                remediation_hint="Verify authorization: Bearer another-secret-token",
+            ),
+            503,
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            raise_http_for_domain_error(err)
+        assert exc.value.status_code == expected_status
+        assert isinstance(exc.value.detail, dict)
+        rendered = f"{exc.value.detail['message']} {exc.value.detail['remediation_hint']}"
+        assert "super-secret-jwt-token" not in rendered
+        assert "raw-api-secret" not in rendered
+        assert "db-secret-pass" not in rendered
+        assert "another-secret-token" not in rendered
 
 
 @pytest.mark.unit

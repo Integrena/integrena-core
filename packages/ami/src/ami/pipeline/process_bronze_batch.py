@@ -18,11 +18,12 @@ import pyarrow.compute as pc
 import structlog
 
 from ami.codecs import StorageCodec
-from ami.ports.parsers import VendorParserRegistryPort
+from ami.ports.parsers import StreamPayloadLimitExceededError, VendorParserRegistryPort
 from ami.ports.sinks import MeterAssetSnapshotPort, SilverReadingsSinkPort
 from ami.ports.storage import (
     BatchIngestContext,
     DecompressionLimits,
+    ObjectNotFoundError,
     ObjectStoragePort,
     SilverCommitReceipt,
 )
@@ -38,10 +39,18 @@ from canonical import (
     BatchManifest,
     BatchManifestRepositoryPort,
     BatchStatus,
-    DomainError,
     HesVendor,
     MeterAsset,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    InternalError,
+    NotFoundError,
+    PayloadTooLargeError,
     Result,
+    TransientError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -177,7 +186,7 @@ class ProcessBronzeBatchCoordinator:
         """Execute streaming Bronze -> Silver/Quarantine pipeline with crash-safe manifest transitions."""
         if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="now_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when invoking ProcessBronzeBatchCoordinator.",
@@ -197,14 +206,15 @@ class ProcessBronzeBatchCoordinator:
         stream_res = await self._storage.open_read_stream(command.bronze_uri)
         if stream_res.is_err:
             err = stream_res.unwrap_err()
-            code = (
-                "BRONZE_OBJECT_NOT_FOUND"
-                if err.code == "OBJECT_NOT_FOUND"
-                else "BRONZE_READ_FAILED"
-            )
-            return Result.fail(
-                DomainError(code=code, message=err.message, remediation_hint=err.remediation_hint)
-            )
+            if isinstance(err, ObjectNotFoundError):
+                return Result.fail(
+                    NotFoundError(
+                        code="BRONZE_OBJECT_NOT_FOUND",
+                        message=err.message,
+                        remediation_hint=err.remediation_hint,
+                    )
+                )
+            return Result.fail(err)
 
         codec = StorageCodec.detect_from_uri(command.bronze_uri)
         hasher = hashlib.sha256()
@@ -218,7 +228,17 @@ class ProcessBronzeBatchCoordinator:
                 bronze_bytes_count += len(chunk)
                 yield chunk
 
-        temp_binary = await asyncio.to_thread(self._open_temp_spool)
+        try:
+            temp_binary = await asyncio.to_thread(self._open_temp_spool)
+        except OSError as exc:
+            logger.exception("bronze_batch_spool_open_failed", batch_id=ctx.batch_id)
+            return Result.fail(
+                TransientError(
+                    code="STORAGE_IO_ERROR",
+                    message=f"Failed to create Bronze spool file for '{command.bronze_uri}': {exc}",
+                    remediation_hint="Check worker temp directory disk space and permissions, then retry.",
+                )
+            )
         try:
             decomp_iter = StorageCodec.iter_decompress_stream(
                 _hashing_stream(),
@@ -226,28 +246,29 @@ class ProcessBronzeBatchCoordinator:
                 max_output_bytes=command.decompression_limits.max_output_bytes,
                 max_compression_ratio=command.decompression_limits.max_compression_ratio,
             )
-            async with contextlib.aclosing(decomp_iter):
-                async for decomp_res in decomp_iter:
-                    if decomp_res.is_err:
-                        err = decomp_res.unwrap_err()
-                        logger.error(
-                            "bronze_batch_decompress_failed",
-                            batch_id=ctx.batch_id,
-                            bronze_uri=command.bronze_uri,
-                            error_code=err.code,
-                            error=err.message,
-                        )
-                        return Result.fail(
-                            DomainError(
-                                code="BRONZE_READ_FAILED",
-                                message=(
-                                    f"Unable to decompress Bronze payload '{command.bronze_uri}': "
-                                    f"{err.message}"
-                                ),
-                                remediation_hint=err.remediation_hint,
+            try:
+                async with contextlib.aclosing(decomp_iter):
+                    async for decomp_res in decomp_iter:
+                        if decomp_res.is_err:
+                            err = decomp_res.unwrap_err()
+                            logger.error(
+                                "bronze_batch_decompress_failed",
+                                batch_id=ctx.batch_id,
+                                bronze_uri=command.bronze_uri,
+                                error_code=err.code,
+                                error=err.message,
                             )
-                        )
-                    await asyncio.to_thread(temp_binary.write, decomp_res.unwrap())
+                            return Result.fail(err)
+                        await asyncio.to_thread(temp_binary.write, decomp_res.unwrap())
+            except OSError as exc:
+                logger.exception("bronze_batch_spool_write_failed", batch_id=ctx.batch_id)
+                return Result.fail(
+                    TransientError(
+                        code="STORAGE_IO_ERROR",
+                        message=f"Failed to write Bronze spool for '{command.bronze_uri}': {exc}",
+                        remediation_hint="Check worker temp directory disk space, then retry.",
+                    )
+                )
 
             bronze_sha256 = hasher.hexdigest()
 
@@ -270,7 +291,7 @@ class ProcessBronzeBatchCoordinator:
                     )
                 if existing.status is BatchStatus.PROCESSING:
                     return Result.fail(
-                        DomainError(
+                        ConflictError(
                             code="BATCH_ALREADY_PROCESSING",
                             message=(
                                 f"Bronze file '{command.bronze_uri}' (batch '{existing.id}') "
@@ -348,6 +369,21 @@ class ProcessBronzeBatchCoordinator:
 
                 try:
                     raw_table = await asyncio.to_thread(_drain_batches)
+                except StreamPayloadLimitExceededError as exc:
+                    logger.error(
+                        "bronze_batch_stream_payload_limit_exceeded",
+                        batch_id=active_manifest.id,
+                        bronze_uri=command.bronze_uri,
+                        error_code=exc.code,
+                        error=str(exc),
+                    )
+                    return Result.fail(
+                        PayloadTooLargeError(
+                            code=exc.code,
+                            message=str(exc),
+                            remediation_hint="Split oversized Bronze Parquet drops or raise max_uncompressed_parquet_bytes.",
+                        )
+                    )
                 except _BatchMemoryLimitExceededError as exc:
                     logger.error(
                         "bronze_batch_memory_limit_exceeded",
@@ -356,7 +392,7 @@ class ProcessBronzeBatchCoordinator:
                         error=str(exc),
                     )
                     return Result.fail(
-                        DomainError(
+                        PayloadTooLargeError(
                             code="BATCH_MEMORY_LIMIT_EXCEEDED",
                             message=str(exc),
                             remediation_hint="Split oversized Bronze drops into smaller micro-batches or raise max_decoded_table_bytes.",
@@ -454,7 +490,7 @@ class ProcessBronzeBatchCoordinator:
                     bronze_uri=command.bronze_uri,
                 )
                 return Result.fail(
-                    DomainError(
+                    InternalError(
                         code="BRONZE_PIPELINE_FAILED",
                         message=f"Bronze batch processing failed for '{command.bronze_uri}': {exc}",
                         remediation_hint="Inspect Bronze file integrity and structured worker error logs, then retry.",

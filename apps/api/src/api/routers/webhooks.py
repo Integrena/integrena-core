@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from api.application import (
@@ -11,6 +11,7 @@ from api.application import (
 )
 from api.auth import get_api_runtime
 from api.routers.errors import raise_http_for_domain_error
+from seedwork import PayloadTooLargeError
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 
@@ -31,13 +32,12 @@ async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
     async for chunk in request.stream():
         total += len(chunk)
         if total > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail={
-                    "code": "PAYLOAD_TOO_LARGE",
-                    "message": f"Webhook body exceeds maximum allowed size of {max_bytes} bytes.",
-                    "remediation_hint": "Batch webhook deliveries under 2 MiB per HTTP request.",
-                },
+            raise_http_for_domain_error(
+                PayloadTooLargeError(
+                    code="PAYLOAD_TOO_LARGE",
+                    message=f"Webhook body exceeds maximum allowed size of {max_bytes} bytes.",
+                    remediation_hint="Batch webhook deliveries under 2 MiB per HTTP request.",
+                )
             )
         chunks.append(chunk)
     return b"".join(chunks)

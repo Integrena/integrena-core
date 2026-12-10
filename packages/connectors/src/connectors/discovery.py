@@ -1,4 +1,4 @@
-"""Entity discovery & master-data batch extraction port + generic REST connector."""
+"""Entity discovery & connection entity batch extraction port + generic REST connector."""
 
 from __future__ import annotations
 
@@ -13,12 +13,28 @@ import structlog
 from canonical import (
     CanonicalSyncEntityType,
     ConnectionAuthType,
-    DomainError,
-    JsonDict,
-    Result,
 )
 from connectors.ports import HttpClientPort
+from connectors.transports import (
+    DistributedOAuth2Config,
+    DistributedOAuth2TokenManager,
+    HttpAuthExpiredError,
+    HttpAuthForbiddenError,
+    InvalidResponsePayloadError,
+    build_http_domain_error,
+    parse_oauth2_secret_config,
+)
 from secret_store import SecretProviderPort
+from security import sanitize_url_for_logging
+from seedwork import (
+    DomainError,
+    InternalError,
+    JsonDict,
+    NotFoundError,
+    Result,
+    TransientError,
+    ValidationError,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -60,7 +76,7 @@ class DiscoveredEntitySchema:
 
 @dataclass(frozen=True)
 class EntityBatchPage:
-    """Paginated batch of raw master-data records returned by an external endpoint."""
+    """Paginated batch of raw entity records returned by an external endpoint."""
 
     entity_name: str
     records: tuple[JsonDict, ...]
@@ -68,57 +84,102 @@ class EntityBatchPage:
     has_more: bool = False
 
 
-def resolve_connection_auth_headers(
+@dataclass(frozen=True)
+class ResolvedConnectionAuth:
+    """Resolved outbound HTTP headers and optional OAuth2 rotation context for a connection."""
+
+    headers: dict[str, str] = field(default_factory=dict)
+    oauth2_config: DistributedOAuth2Config | None = None
+    access_token: str | None = field(default=None, repr=False)
+
+
+async def resolve_connection_auth(
     *,
+    connection_id: str,
     auth_type: ConnectionAuthType,
     secret_ref: str | None,
     secret_provider: SecretProviderPort | None,
-) -> Result[dict[str, str], DomainError]:
-    """Resolve outbound HTTP authentication headers from ``auth_type`` and ``secret_ref``.
+    oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
+) -> Result[ResolvedConnectionAuth, DomainError]:
+    """Resolve outbound HTTP auth headers across API and Temporal workers (fail-closed).
 
-    Never returns plaintext secrets in error messages; fails closed when a required secret_ref
-    cannot be loaded from ``SecretProviderPort``.
+    For ``OAUTH2_CC`` connections backed by JSON OAuth2 credentials, exchanges tokens via
+    ``DistributedOAuth2TokenManager`` and NEVER sends raw JSON ``client_secret`` strings
+    in ``Authorization: Bearer`` headers.
     """
     if auth_type in (ConnectionAuthType.NONE, ConnectionAuthType.MTLS):
-        return Result.ok({})
+        return Result.ok(ResolvedConnectionAuth())
     if not secret_ref or not secret_ref.strip():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MISSING_SECRET_REF",
                 message=f"Connection auth_type '{auth_type.value}' requires a secret_ref.",
                 remediation_hint="Configure secret_ref on the connection before probing or syncing.",
-                retryable=False,
             )
         )
     if secret_provider is None:
         return Result.fail(
-            DomainError(
+            TransientError(
                 code="SECRET_STORE_UNAVAILABLE",
                 message=(
                     f"SecretProviderPort is not configured to resolve secret_ref '{secret_ref}'."
                 ),
                 remediation_hint="Mount INTEGRENA_SECRETS_DIR so secret_ref values can be resolved.",
-                retryable=True,
             )
         )
     sec_res = secret_provider.get_secret(secret_ref.strip())
     if sec_res.is_err:
-        return Result.fail(
-            DomainError(
-                code="CONNECTION_SECRET_MISSING",
-                message=f"Unable to load connection secret_ref '{secret_ref.strip()}'.",
-                remediation_hint="Provision the referenced secret in mounted secret_store.",
-                retryable=False,
+        sec_err = sec_res.unwrap_err()
+        if isinstance(sec_err, NotFoundError):
+            return Result.fail(
+                NotFoundError(
+                    code="CONNECTION_SECRET_MISSING",
+                    message=f"Unable to load connection secret_ref '{secret_ref.strip()}'.",
+                    remediation_hint="Provision the referenced secret in mounted secret_store.",
+                )
             )
-        )
+        return Result.fail(sec_err)
     secret_val = sec_res.unwrap().strip()
     if auth_type is ConnectionAuthType.API_KEY:
-        return Result.ok({"X-API-Key": secret_val})
-    if auth_type is ConnectionAuthType.OAUTH2_CC:
-        return Result.ok({"Authorization": f"Bearer {secret_val}"})
+        return Result.ok(ResolvedConnectionAuth(headers={"X-API-Key": secret_val}))
     if auth_type is ConnectionAuthType.HMAC:
-        return Result.ok({"X-Integrena-Auth-Key": secret_val})
-    return Result.ok({})
+        return Result.ok(ResolvedConnectionAuth(headers={"X-Integrena-Auth-Key": secret_val}))
+    if auth_type is ConnectionAuthType.OAUTH2_CC:
+        cfg_res = parse_oauth2_secret_config(
+            connection_id=connection_id,
+            raw_secret=secret_val,
+        )
+        if cfg_res.is_err:
+            return Result.fail(cfg_res.unwrap_err())
+        oauth2_cfg = cfg_res.unwrap()
+        if oauth2_cfg is not None:
+            if oauth2_token_manager is None:
+                return Result.fail(
+                    InternalError(
+                        code="OAUTH2_TOKEN_MANAGER_UNAVAILABLE",
+                        message=(
+                            "DistributedOAuth2TokenManager is not configured for OAuth2 "
+                            f"connection '{connection_id}'."
+                        ),
+                        remediation_hint=(
+                            "Configure INTEGRENA_TOKEN_CIPHER_KEY or oauth2_token_cipher_key "
+                            "secret so API and workers can exchange OAuth2 credentials."
+                        ),
+                    )
+                )
+            tok_res = await oauth2_token_manager.get_valid_token(oauth2_cfg)
+            if tok_res.is_err:
+                return Result.fail(tok_res.unwrap_err())
+            tok = tok_res.unwrap()
+            return Result.ok(
+                ResolvedConnectionAuth(
+                    headers={"Authorization": f"{tok.token_type} {tok.access_token}"},
+                    oauth2_config=oauth2_cfg,
+                    access_token=tok.access_token,
+                )
+            )
+        return Result.ok(ResolvedConnectionAuth(headers={"Authorization": f"Bearer {secret_val}"}))
+    return Result.ok(ResolvedConnectionAuth())
 
 
 class EntityDiscoveryPort(Protocol):
@@ -309,31 +370,25 @@ class GenericRestDiscoveryConnector:
                 last_error = res.unwrap_err()
                 continue
             snap = res.unwrap()
-            if 200 <= snap.status_code < 300:
-                return Result.ok(f"HTTP {snap.status_code} OK ({url})")
-            if snap.status_code in (401, 403):
-                return Result.fail(
-                    DomainError(
-                        code="CONNECTION_AUTH_FAILED",
-                        message=f"Endpoint '{url}' rejected credentials with HTTP {snap.status_code}.",
-                        remediation_hint="Verify the configured secret_ref or mTLS certificate bundle.",
-                        retryable=False,
-                    )
-                )
-            last_error = DomainError(
-                code="CONNECTION_PROBE_FAILED",
-                message=f"Endpoint '{url}' returned HTTP {snap.status_code}.",
-                remediation_hint="Check endpoint reachability and vendor API path.",
-                retryable=snap.status_code >= 500,
+            safe_url = sanitize_url_for_logging(url)
+            http_err = build_http_domain_error(
+                snap.status_code,
+                operation="Connection probe",
+                target_url=safe_url,
+                headers=snap.headers,
             )
+            if http_err is None:
+                return Result.ok(f"HTTP {snap.status_code} OK ({safe_url})")
+            if isinstance(http_err, (HttpAuthExpiredError, HttpAuthForbiddenError)):
+                return Result.fail(http_err)
+            last_error = http_err
         if last_error is not None:
             return Result.fail(last_error)
         return Result.fail(
-            DomainError(
+            TransientError(
                 code="CONNECTION_PROBE_FAILED",
-                message=f"Unable to probe endpoint '{endpoint_url}'.",
+                message=f"Unable to probe endpoint '{sanitize_url_for_logging(endpoint_url)}'.",
                 remediation_hint="Verify endpoint URL and network connectivity.",
-                retryable=True,
             )
         )
 
@@ -346,46 +401,47 @@ class GenericRestDiscoveryConnector:
     ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
         base = endpoint_url.strip().rstrip("/")
         discovery_url = f"{base}/discovery/entities"
+        safe_discovery_url = sanitize_url_for_logging(discovery_url)
         res = await self._http.request("GET", discovery_url, headers=headers)
-        if res.is_ok:
-            snap = res.unwrap()
-            if 200 <= snap.status_code < 300:
-                try:
-                    decoded = json.loads(snap.text)
-                except ValueError:
-                    decoded = None
-                parsed = _parse_discovered_entities(decoded)
-                if parsed is not None:
-                    return Result.ok(parsed)
-            if snap.status_code in (401, 403):
-                return Result.fail(
-                    DomainError(
-                        code="DISCOVERY_AUTH_FAILED",
-                        message=(
-                            f"Entity discovery at '{discovery_url}' failed with HTTP "
-                            f"{snap.status_code}."
-                        ),
-                        remediation_hint="Verify connection authentication credentials.",
-                        retryable=False,
-                    )
-                )
-            if snap.status_code in (404, 405, 501):
-                logger.info(
-                    "entity_discovery_using_vendor_catalog_fallback",
-                    vendor=vendor,
-                    discovery_url=discovery_url,
-                    status_code=snap.status_code,
-                )
-                return Result.ok(_default_vendor_catalog(vendor))
+        if res.is_err:
+            return Result.fail(res.unwrap_err())
+        snap = res.unwrap()
+        if 200 <= snap.status_code < 300:
+            try:
+                decoded = json.loads(snap.text)
+            except ValueError:
+                decoded = None
+            parsed = _parse_discovered_entities(decoded)
+            if parsed is not None:
+                return Result.ok(parsed)
             return Result.fail(
-                DomainError(
-                    code="DISCOVERY_HTTP_ERROR",
-                    message=f"Entity discovery returned HTTP {snap.status_code} from '{discovery_url}'.",
-                    remediation_hint="Verify the remote endpoint supports /discovery/entities.",
-                    retryable=snap.status_code >= 500,
+                InvalidResponsePayloadError(
+                    code="DISCOVERY_INVALID_PAYLOAD",
+                    message=(
+                        f"Discovery endpoint '{safe_discovery_url}' returned an invalid "
+                        "entities payload."
+                    ),
+                    remediation_hint="Return a JSON object containing an 'entities' list.",
+                    target_url=safe_discovery_url,
                 )
             )
-        return Result.fail(res.unwrap_err())
+        if snap.status_code in (404, 405, 501):
+            logger.info(
+                "entity_discovery_using_vendor_catalog_fallback",
+                vendor=vendor,
+                discovery_url=safe_discovery_url,
+                status_code=snap.status_code,
+            )
+            return Result.ok(_default_vendor_catalog(vendor))
+        http_err = build_http_domain_error(
+            snap.status_code,
+            operation="Entity discovery",
+            target_url=safe_discovery_url,
+            headers=snap.headers,
+        )
+        if http_err is None:
+            return Result.ok(())
+        return Result.fail(http_err)
 
     async def fetch_entity_batch(
         self,
@@ -398,48 +454,48 @@ class GenericRestDiscoveryConnector:
         base = endpoint_url.strip().rstrip("/")
         clean_entity = entity_name.strip()
         url = f"{base}/discovery/entities/{clean_entity}"
+        safe_url = sanitize_url_for_logging(url)
         params: dict[str, str] | None = {"cursor": cursor} if cursor else None
         res = await self._http.request("GET", url, headers=headers, params=params)
         if res.is_err:
             return Result.fail(res.unwrap_err())
         snap = res.unwrap()
-        if snap.status_code < 200 or snap.status_code >= 300:
-            return Result.fail(
-                DomainError(
-                    code="ENTITY_FETCH_HTTP_ERROR",
-                    message=f"Fetching entity '{clean_entity}' from '{url}' failed with HTTP {snap.status_code}.",
-                    remediation_hint="Verify endpoint availability and entity name.",
-                    retryable=snap.status_code >= 500 or snap.status_code == 429,
-                )
-            )
+        http_err = build_http_domain_error(
+            snap.status_code,
+            operation=f"Fetching entity '{clean_entity}'",
+            target_url=safe_url,
+            headers=snap.headers,
+        )
+        if http_err is not None:
+            return Result.fail(http_err)
         try:
             decoded = json.loads(snap.text)
         except ValueError as exc:
             return Result.fail(
-                DomainError(
+                InvalidResponsePayloadError(
                     code="ENTITY_FETCH_INVALID_JSON",
                     message=f"Entity '{clean_entity}' response was not valid JSON: {exc}",
                     remediation_hint="Ensure the external endpoint returns a JSON object with a 'records' array.",
-                    retryable=False,
+                    target_url=safe_url,
                 )
             )
         if not isinstance(decoded, dict):
             return Result.fail(
-                DomainError(
+                InvalidResponsePayloadError(
                     code="ENTITY_FETCH_INVALID_PAYLOAD",
                     message=f"Entity '{clean_entity}' response must be a JSON object.",
                     remediation_hint="Return {'records': [...], 'next_cursor': '...'} from the endpoint.",
-                    retryable=False,
+                    target_url=safe_url,
                 )
             )
         raw_records = decoded.get("records")
         if not isinstance(raw_records, list):
             return Result.fail(
-                DomainError(
+                InvalidResponsePayloadError(
                     code="ENTITY_FETCH_MISSING_RECORDS",
                     message=f"Entity '{clean_entity}' response is missing a 'records' list.",
                     remediation_hint="Return a JSON list under the 'records' field.",
-                    retryable=False,
+                    target_url=safe_url,
                 )
             )
         records: list[JsonDict] = [rec for rec in raw_records if isinstance(rec, dict)]
@@ -471,5 +527,6 @@ __all__ = [
     "EntityBatchPage",
     "EntityDiscoveryPort",
     "GenericRestDiscoveryConnector",
-    "resolve_connection_auth_headers",
+    "ResolvedConnectionAuth",
+    "resolve_connection_auth",
 ]

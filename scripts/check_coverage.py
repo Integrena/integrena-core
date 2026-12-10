@@ -20,6 +20,7 @@ class PackageCoverageTarget:
 
 
 _TARGETS: tuple[PackageCoverageTarget, ...] = (
+    PackageCoverageTarget("seedwork", "platform/seedwork/src/", 90.0),
     PackageCoverageTarget("canonical", "packages/canonical/src/", 90.0),
     PackageCoverageTarget("ami", "packages/ami/src/", 80.0),
     PackageCoverageTarget("connectors", "packages/connectors/src/", 80.0),

@@ -10,14 +10,20 @@ import structlog
 
 from api.ports import LiveExtractionProgressDto, OpsPage, OpsStorePort, TemporalOpsPort
 from canonical import (
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
     OperatorAuditAction,
     OperatorAuditEntry,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    NotFoundError,
     Result,
+    TransientError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -109,11 +115,10 @@ class GetExtractionDetailUseCase:
         loaded = await self._ops_store.get_extraction_job_with_slices(query.job_id)
         if loaded is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="EXTRACTION_JOB_NOT_FOUND",
                     message=f"Extraction job '{query.job_id}' was not found.",
                     remediation_hint="Verify the extraction job ID from GET /api/v1/extractions.",
-                    retryable=False,
                 )
             )
         job, slices = loaded
@@ -155,49 +160,44 @@ class ReplayExtractionSliceUseCase:
     async def execute(self, cmd: ReplaySliceCommand) -> Result[ReplaySliceResultDto, DomainError]:
         if not cmd.reason.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="VALIDATION_ERROR",
                     message="A non-empty audit reason is required to replay an extraction slice.",
                     remediation_hint="Provide an incident ticket or operator reason in the request body.",
-                    retryable=False,
                 )
             )
         if self._temporal_ops is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal operations adapter is not configured.",
                     remediation_hint="Configure TemporalOpsPort on ApiRuntime to trigger replays.",
-                    retryable=True,
                 )
             )
         job = await self._ops_store.get_extraction_job_by_id(cmd.job_id)
         if job is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="EXTRACTION_JOB_NOT_FOUND",
                     message=f"Extraction job '{cmd.job_id}' was not found.",
                     remediation_hint="Verify job_id before replaying a slice.",
-                    retryable=False,
                 )
             )
         slc = await self._ops_store.get_extraction_slice_by_id(cmd.slice_id)
         if slc is None or slc.job_id != job.id:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="EXTRACTION_SLICE_NOT_FOUND",
                     message=f"Slice '{cmd.slice_id}' does not belong to job '{job.id}'.",
                     remediation_hint="Verify slice_id from GET /api/v1/extractions/{job_id}.",
-                    retryable=False,
                 )
             )
         if slc.status is ExtractionSliceStatus.DELIVERED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="SLICE_ALREADY_DELIVERED",
                     message=f"Slice '{slc.id}' is already DELIVERED and cannot be replayed via Stage 0.",
                     remediation_hint="Use Stage 3 Surgical Replay if downstream re-delivery is needed.",
-                    retryable=False,
                 )
             )
 

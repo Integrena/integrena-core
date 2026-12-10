@@ -12,7 +12,7 @@ import pytest
 
 from ami import BatchIngestContext
 from ami.schemas import RAW_PARSED_SCHEMA, table_to_parquet_bytes
-from canonical import DomainError, HesVendor, ProfileType, QualityFlag, Result
+from canonical import HesVendor, ProfileType, QualityFlag
 from connectors.parsers import (
     GENERIC_VENDOR_KEY,
     CanonicalGenericParser,
@@ -22,6 +22,7 @@ from connectors.parsers import (
     ZonosProfileParser,
     default_vendor_parser_registry,
 )
+from seedwork import DomainError, Result
 
 
 class _CustomSensusParser:

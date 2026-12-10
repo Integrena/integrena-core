@@ -1,6 +1,5 @@
 """Pure IEC 62056-61 (OBIS) & IEC 61968-9 (CIM) canonical domain package."""
 
-from canonical.aggregate import AggregateRoot
 from canonical.enums import (
     BatchStatus,
     CanonicalSyncEntityType,
@@ -38,10 +37,9 @@ from canonical.enums import (
 )
 from canonical.events import (
     BatchManifestNormalized,
-    DomainEvent,
     MeterAssetRegistered,
 )
-from canonical.ids import IdPrefix, generate_id
+from canonical.ids import IdPrefix
 from canonical.models import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
     ALLOWED_RAW_EVENT_TRANSITIONS,
@@ -85,21 +83,15 @@ from canonical.ports import (
     DeliveryLedgerRepositoryPort,
     ExtractionJobRepositoryPort,
     GlobalEntityMapRepositoryPort,
+    IdempotencyPayloadMismatchError,
     MeterAssetRepositoryPort,
+    OAuth2TokenRecord,
+    OAuth2TokenStorePort,
     OutageRepositoryPort,
     RawEventAuditRepositoryPort,
     ServiceOrderRepositoryPort,
     SyncRunRepositoryPort,
     WorkOrderRepositoryPort,
-)
-from canonical.result import DomainError, Result
-from canonical.types import (
-    UNSET,
-    JsonDict,
-    JsonPrimitive,
-    JsonValue,
-    UnsetType,
-    resolve_unset,
 )
 
 __all__ = [
@@ -112,8 +104,6 @@ __all__ = [
     "TERMINAL_EXTRACTION_JOB_STATUSES",
     "TERMINAL_SERVICE_ORDER_STATUSES",
     "TERMINAL_WORK_ORDER_STATUSES",
-    "UNSET",
-    "AggregateRoot",
     "AuditLogRepositoryPort",
     "BatchManifest",
     "BatchManifestNormalized",
@@ -138,8 +128,6 @@ __all__ = [
     "DeliveryStatus",
     "DeliveryTransport",
     "DeviceCommandType",
-    "DomainError",
-    "DomainEvent",
     "ExtractionJob",
     "ExtractionJobRepositoryPort",
     "ExtractionJobStatus",
@@ -151,14 +139,14 @@ __all__ = [
     "GlobalEntityMapRepositoryPort",
     "HesVendor",
     "IdPrefix",
-    "JsonDict",
-    "JsonPrimitive",
-    "JsonValue",
+    "IdempotencyPayloadMismatchError",
     "MdmExtractCommand",
     "MeterAsset",
     "MeterAssetRegistered",
     "MeterAssetRepositoryPort",
     "MeterStatus",
+    "OAuth2TokenRecord",
+    "OAuth2TokenStorePort",
     "ObisCode",
     "ObisMapping",
     "ObisMappingRegistry",
@@ -180,7 +168,6 @@ __all__ = [
     "RawEventAuditRepositoryPort",
     "RawEventStatus",
     "ReadingKind",
-    "Result",
     "ServiceOrder",
     "ServiceOrderRepositoryPort",
     "ServiceOrderStatus",
@@ -191,11 +178,8 @@ __all__ = [
     "SyncRunStatus",
     "SyncTriggerType",
     "TargetSystem",
-    "UnsetType",
     "WorkOrder",
     "WorkOrderPriority",
     "WorkOrderRepositoryPort",
     "WorkOrderStatus",
-    "generate_id",
-    "resolve_unset",
 ]

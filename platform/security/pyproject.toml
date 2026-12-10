@@ -4,11 +4,12 @@ version = "0.1.0"
 description = "Cloud-agnostic SSRF protection, constant-time HMAC webhook signing/verification, and secret scrubbing"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
+    "cryptography>=44.0.0,<47.0.0",
 ]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

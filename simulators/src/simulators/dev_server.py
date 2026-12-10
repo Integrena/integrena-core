@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from canonical import IdPrefix, JsonDict, JsonValue, generate_id
+from canonical import IdPrefix
+from seedwork import JsonDict, JsonValue, generate_id
 from simulators.itron_sim import create_itron_simulator_app
 from simulators.landis_sim import create_landis_simulator_app
 from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
@@ -32,7 +33,7 @@ _ITRON_EE_SOAP_ACK_TEMPLATE = (
 )
 
 
-def _sample_master_entities() -> list[JsonDict]:
+def _sample_discoverable_entities() -> list[JsonDict]:
     return [
         {
             "name": "MeterAssets",
@@ -199,7 +200,7 @@ def create_local_simulators_app() -> FastAPI:
     @app.get("/discovery/entities")
     @app.get("/enterprise/discovery/entities")
     async def discover_entities() -> JSONResponse:
-        entities: list[JsonValue] = list(_sample_master_entities())
+        entities: list[JsonValue] = list(_sample_discoverable_entities())
         return JSONResponse({"entities": entities})
 
     @app.get("/discovery/entities/{entity_name}")

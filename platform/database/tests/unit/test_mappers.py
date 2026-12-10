@@ -15,12 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from canonical import BatchManifest, BatchStatus, HesVendor, MeterAsset
 from database import (
     BatchManifestRecord,
+    ConnectionOAuthTokenRecord,
     SqlAlchemyBatchManifestRepository,
     batch_manifest_to_domain,
     batch_manifest_to_record,
     meter_asset_to_domain,
     meter_asset_to_record,
+    oauth2_token_to_domain,
 )
+from seedwork import DomainError, InternalError, Result
 
 
 class _ScalarResult:
@@ -179,3 +182,51 @@ async def test_batch_manifest_repository_rejects_negative_unbalanced_metrics() -
 
     unbalanced = replace(received, status=BatchStatus.NORMALIZED, valid_row_count=5)
     assert (await repo.save(unbalanced)).unwrap_err().code == "ZERO_LOSS_RECONCILIATION_MISMATCH"
+
+
+@pytest.mark.unit
+def test_oauth2_token_to_domain_decrypts_explicit_fields() -> None:
+    class _PrefixCipher:
+        def encrypt(self, plaintext: str) -> str:
+            return f"enc:{plaintext}"
+
+        def decrypt(self, ciphertext: str) -> Result[str, DomainError]:
+            if not ciphertext.startswith("enc:"):
+                return Result.fail(
+                    InternalError(
+                        code="TOKEN_DECRYPT_FAILED",
+                        message="bad prefix",
+                        remediation_hint="retry",
+                    )
+                )
+            return Result.ok(ciphertext.removeprefix("enc:"))
+
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    orm_row = ConnectionOAuthTokenRecord(
+        connection_id="ig_con_1",
+        access_token_ciphertext="enc:tok-abc",
+        refresh_token_ciphertext="enc:rt-xyz",
+        token_type="Bearer",
+        expires_at_utc=now,
+        updated_at_utc=now,
+    )
+    mapped = oauth2_token_to_domain(orm_row, cipher=_PrefixCipher())
+    assert mapped.is_ok
+    domain = mapped.unwrap()
+    assert domain.connection_id == "ig_con_1"
+    assert domain.access_token == "tok-abc"
+    assert domain.refresh_token == "rt-xyz"
+    assert "tok-abc" not in repr(domain)
+    assert "rt-xyz" not in repr(domain)
+
+    corrupt_row = ConnectionOAuthTokenRecord(
+        connection_id="ig_con_1",
+        access_token_ciphertext="corrupt",
+        refresh_token_ciphertext=None,
+        token_type="Bearer",
+        expires_at_utc=now,
+        updated_at_utc=now,
+    )
+    assert oauth2_token_to_domain(corrupt_row, cipher=_PrefixCipher()).unwrap_err().code == (
+        "TOKEN_DECRYPT_FAILED"
+    )

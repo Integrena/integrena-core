@@ -21,6 +21,7 @@ from ami.pipeline.process_bronze_batch import (
 from ami.ports.sinks import MeterAssetSnapshotPort, SilverReadingsSinkPort
 from ami.ports.storage import (
     BatchIngestContext,
+    ObjectNotFoundError,
     ObjectStoragePort,
     SilverCommitReceipt,
 )
@@ -43,12 +44,18 @@ from canonical import (
     BatchManifest,
     BatchManifestRepositoryPort,
     BatchStatus,
-    DomainError,
     HesVendor,
     IdPrefix,
     MeterAsset,
     QuarantineReasonCode,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    InternalError,
+    NotFoundError,
     Result,
+    ValidationError,
     generate_id,
 )
 
@@ -141,7 +148,7 @@ class ReprocessQuarantineResult:
 def _validate_quarantine_schema(table: pa.Table) -> DomainError | None:
     missing = sorted(_REQUIRED_QUARANTINE_COLUMNS - set(table.column_names))
     if missing:
-        return DomainError(
+        return ValidationError(
             code="INVALID_QUARANTINE_SCHEMA",
             message=f"Quarantine Parquet file is missing required columns: {', '.join(missing)}.",
             remediation_hint="Verify the target URI points to a QUARANTINE_READINGS_SCHEMA Parquet file.",
@@ -334,7 +341,7 @@ class ReprocessQuarantineCoordinator:
         """Preview or promote fixed quarantined rows with vectorized Arrow Compute & manifest audit."""
         if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="now_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when invoking ReprocessQuarantineCoordinator.",
@@ -345,14 +352,15 @@ class ReprocessQuarantineCoordinator:
         bytes_res = await self._storage.get_bytes(command.quarantine_uri)
         if bytes_res.is_err:
             err = bytes_res.unwrap_err()
-            code = (
-                "QUARANTINE_OBJECT_NOT_FOUND"
-                if err.code == "OBJECT_NOT_FOUND"
-                else "QUARANTINE_READ_FAILED"
-            )
-            return Result.fail(
-                DomainError(code=code, message=err.message, remediation_hint=err.remediation_hint)
-            )
+            if isinstance(err, ObjectNotFoundError):
+                return Result.fail(
+                    NotFoundError(
+                        code="QUARANTINE_OBJECT_NOT_FOUND",
+                        message=err.message,
+                        remediation_hint=err.remediation_hint,
+                    )
+                )
+            return Result.fail(err)
         quarantine_bytes = bytes_res.unwrap()
         quarantine_sha256 = hashlib.sha256(quarantine_bytes).hexdigest()
         reprocess_fingerprint = _compute_reprocess_fingerprint(
@@ -371,13 +379,26 @@ class ReprocessQuarantineCoordinator:
         if schema_err is not None:
             return Result.fail(schema_err)
 
-        scoped_table = await asyncio.to_thread(
-            _filter_quarantine_scope,
-            quarantine_table,
-            meter_serials=command.meter_serials,
-            reason_codes=command.reason_codes,
-        )
-        before_reasons = await asyncio.to_thread(_count_reasons_vectorized, scoped_table)
+        try:
+            scoped_table = await asyncio.to_thread(
+                _filter_quarantine_scope,
+                quarantine_table,
+                meter_serials=command.meter_serials,
+                reason_codes=command.reason_codes,
+            )
+            before_reasons = await asyncio.to_thread(_count_reasons_vectorized, scoped_table)
+        except (pa.ArrowException, ValueError, TypeError) as exc:
+            logger.exception(
+                "quarantine_reprocess_schema_incompatible",
+                quarantine_uri=command.quarantine_uri,
+            )
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_QUARANTINE_SCHEMA",
+                    message=f"Quarantine Parquet schema is incompatible: {exc}",
+                    remediation_hint="Verify column types conform to QUARANTINE_READINGS_SCHEMA.",
+                )
+            )
 
         # Perform idempotency/in-flight check in BOTH DRY_RUN and COMMIT modes so preview
         # accurately reflects whether a live commit would execute or replay as an idempotent no-op.
@@ -422,7 +443,7 @@ class ReprocessQuarantineCoordinator:
                 )
             if existing_manifest is not None and existing_manifest.status is BatchStatus.PROCESSING:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="REPROCESS_ALREADY_IN_PROGRESS",
                         message=(
                             f"Quarantine snapshot '{command.quarantine_uri}' is already "
@@ -432,13 +453,25 @@ class ReprocessQuarantineCoordinator:
                     )
                 )
 
-        raw_table, row_bronze_uris, row_orig_ids = await asyncio.to_thread(
-            _quarantine_table_to_raw_table,
-            scoped_table,
-            schema_error_policy=command.schema_error_policy,
-        )
-
-        target_serials = await asyncio.to_thread(_extract_unique_meter_serials, raw_table)
+        try:
+            raw_table, row_bronze_uris, row_orig_ids = await asyncio.to_thread(
+                _quarantine_table_to_raw_table,
+                scoped_table,
+                schema_error_policy=command.schema_error_policy,
+            )
+            target_serials = await asyncio.to_thread(_extract_unique_meter_serials, raw_table)
+        except (pa.ArrowException, pl.exceptions.PolarsError, ValueError, TypeError) as exc:
+            logger.exception(
+                "quarantine_reprocess_raw_conversion_failed",
+                quarantine_uri=command.quarantine_uri,
+            )
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_QUARANTINE_SCHEMA",
+                    message=f"Failed to convert Quarantine table to RAW_PARSED_SCHEMA: {exc}",
+                    remediation_hint="Verify Quarantine columns conform to QUARANTINE_READINGS_SCHEMA.",
+                )
+            )
         assets_res = await self._resolve_assets_table(
             command.meter_assets,
             meter_serials=target_serials,
@@ -458,18 +491,31 @@ class ReprocessQuarantineCoordinator:
             original_batch_id=command.context.original_batch_id or command.context.batch_id,
         )
 
-        vee_res = await asyncio.to_thread(
-            self._pre_vee_engine.evaluate,
-            raw_table,
-            context=reprocess_ctx,
-            bronze_uri=command.quarantine_uri,
-            meter_assets=assets_res.unwrap(),
-            vee_policy=command.vee_policy,
-            storm_policy=command.storm_policy,
-            now_utc=ts_now,
-            row_bronze_uris=row_bronze_uris,
-            row_original_batch_ids=row_orig_ids,
-        )
+        try:
+            vee_res = await asyncio.to_thread(
+                self._pre_vee_engine.evaluate,
+                raw_table,
+                context=reprocess_ctx,
+                bronze_uri=command.quarantine_uri,
+                meter_assets=assets_res.unwrap(),
+                vee_policy=command.vee_policy,
+                storm_policy=command.storm_policy,
+                now_utc=ts_now,
+                row_bronze_uris=row_bronze_uris,
+                row_original_batch_ids=row_orig_ids,
+            )
+        except (pa.ArrowException, pl.exceptions.PolarsError, ValueError, TypeError) as exc:
+            logger.exception(
+                "quarantine_reprocess_pre_vee_failed",
+                quarantine_uri=command.quarantine_uri,
+            )
+            return Result.fail(
+                ValidationError(
+                    code="QUARANTINE_PRE_VEE_FAILED",
+                    message=f"Pre-VEE evaluation failed on Quarantine snapshot: {exc}",
+                    remediation_hint="Inspect Quarantine snapshot schema and Pre-VEE policy.",
+                )
+            )
         if vee_res.is_err:
             return Result.fail(vee_res.unwrap_err())
         pre_vee = vee_res.unwrap()
@@ -633,7 +679,7 @@ class ReprocessQuarantineCoordinator:
                 quarantine_uri=command.quarantine_uri,
             )
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="QUARANTINE_REPROCESS_FAILED",
                     message=f"Quarantine reprocess failed for '{command.quarantine_uri}': {exc}",
                     remediation_hint="Inspect Quarantine object and Silver sink logs, then retry.",

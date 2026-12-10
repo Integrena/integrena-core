@@ -9,6 +9,7 @@ import pytest
 from temporalio.client import Schedule, ScheduleOverlapPolicy, ScheduleUpdate, ScheduleUpdateInput
 from temporalio.service import RPCError, RPCStatusCode
 
+from temporal.contracts import WorkflowTaskQueue, egress_task_queue
 from temporal.schedules import TemporalScheduleManager, parse_schedule_interval
 
 
@@ -129,10 +130,10 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     res = await mgr.upsert_schedule(
         client_create,
         schedule_id="sched-1",
-        workflow_name="energy.MasterDataSyncWorkflow",
+        workflow_name="energy.ConnectionEntitySyncWorkflow",
         workflow_id_prefix="sync-1",
         workflow_arg={"connection_id": "c1"},
-        task_queue="commands-erp",
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         schedule_interval="15m",
     )
     assert res.is_ok
@@ -142,10 +143,10 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     res_upd = await mgr.upsert_schedule(
         client_exists,
         schedule_id="sched-2",
-        workflow_name="energy.MasterDataSyncWorkflow",
+        workflow_name="energy.ConnectionEntitySyncWorkflow",
         workflow_id_prefix="sync-2",
         workflow_arg={"connection_id": "c1"},
-        task_queue="commands-erp",
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         schedule_interval="*/15 * * * *",
     )
     assert res_upd.is_ok
@@ -155,10 +156,10 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     res_err = await mgr.upsert_schedule(
         client_err,
         schedule_id="sched-3",
-        workflow_name="energy.MasterDataSyncWorkflow",
+        workflow_name="energy.ConnectionEntitySyncWorkflow",
         workflow_id_prefix="sync-3",
         workflow_arg={},
-        task_queue="commands-erp",
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         schedule_interval="1h",
     )
     assert res_err.is_err
@@ -171,10 +172,10 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     res_upd_err = await mgr.upsert_schedule(
         client_upd_err,
         schedule_id="sched-4",
-        workflow_name="energy.MasterDataSyncWorkflow",
+        workflow_name="energy.ConnectionEntitySyncWorkflow",
         workflow_id_prefix="sync-4",
         workflow_arg={},
-        task_queue="commands-erp",
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         schedule_interval="1h",
     )
     assert res_upd_err.is_err
@@ -183,10 +184,10 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     bad_cadence = await mgr.upsert_schedule(
         client_create,
         schedule_id="sched-bad",
-        workflow_name="energy.MasterDataSyncWorkflow",
+        workflow_name="energy.ConnectionEntitySyncWorkflow",
         workflow_id_prefix="sync-bad",
         workflow_arg={},
-        task_queue="commands-erp",
+        task_queue=WorkflowTaskQueue.DEFAULT.value,
         schedule_interval="10s",
     )
     assert bad_cadence.is_err
@@ -204,3 +205,23 @@ async def test_temporal_schedule_manager_upsert_delete_trigger() -> None:
     assert (await mgr.trigger_schedule_now(client_create, schedule_id="sched-1")).is_ok
     client_tf = _FakeScheduleClient(handle=_FakeScheduleHandle(trigger_fail=True))
     assert (await mgr.trigger_schedule_now(client_tf, schedule_id="sched-tf")).is_err
+
+
+@pytest.mark.unit
+def test_workflow_task_queue_exposes_canonical_workload_tiers() -> None:
+    assert WorkflowTaskQueue.CRITICAL.value == "critical"
+    assert WorkflowTaskQueue.DEFAULT.value == "default"
+    assert WorkflowTaskQueue.BATCH.value == "batch"
+
+
+@pytest.mark.unit
+def test_egress_task_queue_normalizes_valid_connection_slugs() -> None:
+    assert egress_task_queue("ITRON") == "egress.itron"
+    assert egress_task_queue("sap_isu_prod") == "egress.sap_isu_prod"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_slug", ["", "   ", "-leading-dash", "has space", "bad/slash"])
+def test_egress_task_queue_rejects_invalid_connection_slug(bad_slug: str) -> None:
+    with pytest.raises(ValueError, match="connection_slug"):
+        egress_task_queue(bad_slug)

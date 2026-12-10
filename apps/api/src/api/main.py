@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import structlog
 from fastapi import FastAPI, Request
@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from api.adapters import (
     DatabaseProviderConnectionStore,
+    DatabaseProviderOAuth2TokenStore,
     DatabaseProviderRawEventStore,
     DatabaseProviderReplayLedgerAdapter,
     DatabaseProviderSyncRunStore,
@@ -38,11 +39,11 @@ from authz import (
 )
 from config import CellEnvironment, CellSettings
 from connectors.discovery import GenericRestDiscoveryConnector
-from connectors.transports import ResilientHttpClient
+from connectors.transports import DistributedOAuth2TokenManager, ResilientHttpClient
 from database import DatabaseError, DatabaseProvider
 from replay import UniversalReplayCoordinator
 from secret_store import MountedSecretsProvider
-from security import SsrfPolicy
+from security import SsrfPolicy, resolve_token_cipher
 from temporal import TemporalConnectionConfig
 
 logger = structlog.get_logger(__name__)
@@ -136,14 +137,17 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
         token_verifier: OidcJwksTokenVerifierAdapter | None = None
         temporal_ops: TemporalOpsAdapter | None = None
         discovery_http_client: ResilientHttpClient | None = None
+        oauth2_token_store: DatabaseProviderOAuth2TokenStore | None = None
+        oauth2_token_manager: DistributedOAuth2TokenManager | None = None
         try:
             db_provider = DatabaseProvider.from_url(resolved.database_url)
             ops_store = SqlAlchemyOpsStore(db_provider=db_provider)
             connection_repo = DatabaseProviderConnectionStore(db_provider=db_provider)
             sync_run_repo = DatabaseProviderSyncRunStore(db_provider=db_provider)
             raw_event_repo = DatabaseProviderRawEventStore(db_provider=db_provider)
+            ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
             discovery_http_client = ResilientHttpClient(
-                ssrf_policy=SsrfPolicy(allow_http=is_local, allow_loopback=is_local),
+                ssrf_policy=ssrf_policy,
                 timeout_seconds=10.0,
             )
             discovery_connector = GenericRestDiscoveryConnector(discovery_http_client)
@@ -152,6 +156,18 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 if resolved.secrets_dir is not None and resolved.secrets_dir.is_dir()
                 else None
             )
+            token_cipher = resolve_token_cipher(
+                secret_lookup=secret_provider,
+            )
+            if token_cipher is not None:
+                oauth2_token_store = DatabaseProviderOAuth2TokenStore(
+                    db_provider=db_provider,
+                    cipher=token_cipher,
+                )
+                oauth2_token_manager = DistributedOAuth2TokenManager.create(
+                    token_store=oauth2_token_store,
+                    ssrf_policy=ssrf_policy,
+                )
             object_storage = build_object_storage_from_settings(resolved)
             quarantine_query = ParquetQuarantineQueryAdapter(object_storage=object_storage)
             silver_query = ParquetSilverQueryAdapter(object_storage=object_storage)
@@ -237,6 +253,8 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 discovery_connector=discovery_connector,
                 sync_orchestrator=temporal_ops,
                 secret_provider=secret_provider,
+                oauth2_token_store=oauth2_token_store,
+                oauth2_token_manager=oauth2_token_manager,
                 allowed_cert_root=cert_root,
                 allow_http_endpoints=is_local,
                 trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
@@ -251,14 +269,30 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             yield
         finally:
             application.state.runtime = ApiRuntime(authz_runtime=None)
-            if discovery_http_client is not None:
-                await discovery_http_client.aclose()
-            if temporal_ops is not None:
-                await temporal_ops.aclose()
-            if token_verifier is not None:
-                await token_verifier.aclose()
-            if db_provider is not None:
-                await db_provider.close()
+            closers: tuple[tuple[str, Callable[[], Awaitable[None]] | None], ...] = (
+                (
+                    "oauth2_token_manager",
+                    oauth2_token_manager.aclose if oauth2_token_manager is not None else None,
+                ),
+                (
+                    "discovery_http_client",
+                    discovery_http_client.aclose if discovery_http_client is not None else None,
+                ),
+                ("temporal_ops", temporal_ops.aclose if temporal_ops is not None else None),
+                ("token_verifier", token_verifier.aclose if token_verifier is not None else None),
+                ("db_provider", db_provider.close if db_provider is not None else None),
+            )
+            for resource_name, close_fn in closers:
+                if close_fn is None:
+                    continue
+                try:
+                    await close_fn()
+                except Exception:
+                    logger.exception(
+                        "ops_api_resource_close_failed",
+                        resource=resource_name,
+                        utility_id=resolved.utility_id,
+                    )
             logger.info("ops_api_production_runtime_closed", utility_id=resolved.utility_id)
 
     app = FastAPI(

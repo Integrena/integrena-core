@@ -21,7 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from canonical import JsonDict
+from seedwork import JsonDict
 
 
 class Base(DeclarativeBase):
@@ -740,7 +740,7 @@ class ConnectionEntityRecord(Base):
     __tablename__ = "connection_entities"
     __table_args__ = (
         CheckConstraint(
-            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
             name="ck_connection_entities_canonical_type",
         ),
         CheckConstraint(
@@ -796,7 +796,7 @@ class ConnectionEntityRecord(Base):
 
 
 class SyncRunRecord(Base):
-    """Durable MasterDataSyncWorkflow execution history row per connection entity."""
+    """Durable ConnectionEntitySyncWorkflow execution history row per connection entity."""
 
     __tablename__ = "sync_runs"
     __table_args__ = (
@@ -848,3 +848,29 @@ class SyncRunRecord(Base):
         index=True,
     )
     completed_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConnectionOAuthTokenRecord(Base):
+    """Encrypted, row-locked OAuth2 access/refresh token cache scoped per ConnectionRecord."""
+
+    __tablename__ = "connection_oauth_tokens"
+
+    connection_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("connections.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    access_token_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token_ciphertext: Mapped[str | None] = mapped_column(Text)
+    token_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Bearer", server_default="Bearer"
+    )
+    expires_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        server_default=text("now()"),
+    )

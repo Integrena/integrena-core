@@ -8,21 +8,24 @@ import re
 from collections.abc import Iterable
 from urllib.parse import urlparse
 
-from canonical import DomainError, JsonDict
 from connectors.ports.outbound import (
     DeliveryTransportFailure,
     HttpResponseSnapshot,
 )
-from security import scrub_string_value
-
-_RETRYABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
-RETRYABLE_TRANSPORT_ERROR_CODES: frozenset[str] = frozenset(
-    {
-        "HTTP_TRANSPORT_ERROR",
-        "CIRCUIT_BREAKER_OPEN",
-        "OAUTH2_TOKEN_FETCH_FAILED",
-    }
+from connectors.transports.http_error_classifier import (
+    classify_http_status,
+    to_domain_error,
 )
+from security import sanitize_url_for_logging, scrub_string_value
+from seedwork import (
+    DomainError,
+    JsonDict,
+    RateLimitedError,
+    TransientError,
+    UpstreamFailureError,
+    ValidationError,
+)
+
 RESERVED_HTTP_HEADER_NAMES: frozenset[str] = frozenset(
     {
         "authorization",
@@ -71,7 +74,7 @@ def is_retryable_transport_error(error: DomainError) -> bool:
     """Return True for transient outbound transport/IdP errors that should mark ledger RETRYING."""
     if error.retryable is not None:
         return error.retryable
-    return error.code in RETRYABLE_TRANSPORT_ERROR_CODES
+    return isinstance(error, (TransientError, RateLimitedError))
 
 
 def encode_inline_utf8_or_base64(raw_bytes: bytes) -> tuple[str, str]:
@@ -118,13 +121,13 @@ def validate_reserved_headers(
     for name, value in extra_headers:
         cleaned_name = name.strip().lower()
         if not cleaned_name or _CONTROL_CHAR_RE.search(name) or _CONTROL_CHAR_RE.search(value):
-            return DomainError(
+            return ValidationError(
                 code="INVALID_EXTRA_HEADER",
                 message=f"Extra header '{name}' is empty or contains forbidden control characters.",
                 remediation_hint="Provide clean ASCII HTTP header names and values.",
             )
         if cleaned_name in reserved_names:
-            return DomainError(
+            return ValidationError(
                 code="RESERVED_HEADER_OVERRIDE_BLOCKED",
                 message=f"Extra header '{name}' cannot override reserved transport header.",
                 remediation_hint="Remove reserved transport headers (Authorization, Content-Type, SOAPAction, Idempotency-Key, Host) from extra_headers.",
@@ -183,40 +186,55 @@ def build_http_status_failure(
         if location:
             failure_payload["redirect_location"] = scrub_string_value(location)
         return DeliveryTransportFailure(
-            error=DomainError(
+            error=UpstreamFailureError(
                 code=f"{error_code_prefix}_REDIRECT_BLOCKED",
                 message=(
                     f"{target_label} returned unexpected HTTP {snapshot.status_code} redirect "
                     "(redirects are disabled for SSRF safety)."
                 ),
                 remediation_hint="Configure the direct final HTTPS endpoint URL without proxy redirects.",
-                retryable=False,
             ),
             http_status_code=snapshot.status_code,
             response_payload_json=failure_payload,
             is_retryable=False,
         )
 
-    is_retryable = snapshot.status_code in _RETRYABLE_HTTP_STATUS_CODES
-    effective_retry_after = snapshot.retry_after_seconds if is_retryable else None
-    error_code = (
+    classification = classify_http_status(snapshot.status_code, headers=snapshot.headers)
+    if classification is None:
+        raise ValueError(
+            f"build_http_status_failure called with 2xx status code {snapshot.status_code}."
+        )
+    message = (
+        f"{target_label} rejected request with HTTP {snapshot.status_code}: "
+        f"{scrub_string_value(snapshot.text)[:300]}"
+    )
+    hint = "Inspect delivery_ledger response_payload_json and downstream API logs."
+    code_override = (
         f"{error_code_prefix}_HTTP_429"
         if snapshot.status_code == 429
         else f"{error_code_prefix}_HTTP_ERROR"
     )
+    retry_after_override = (
+        snapshot.retry_after_seconds
+        if classification.retryable
+        and classification.retry_after_seconds is None
+        and snapshot.retry_after_seconds is not None
+        else None
+    )
+    safe_target_url = sanitize_url_for_logging(snapshot.url) if snapshot.url else target_label
+    domain_err = to_domain_error(
+        classification,
+        operation=target_label,
+        target_url=safe_target_url,
+        code_override=code_override,
+        message_override=message,
+        remediation_hint_override=hint,
+        retry_after_override=retry_after_override,
+    )
     return DeliveryTransportFailure(
-        error=DomainError(
-            code=error_code,
-            message=(
-                f"{target_label} rejected request with HTTP {snapshot.status_code}: "
-                f"{scrub_string_value(snapshot.text[:300])}"
-            ),
-            remediation_hint="Inspect delivery_ledger response_payload_json and downstream API logs.",
-            retryable=is_retryable,
-            retry_after_seconds=effective_retry_after,
-        ),
+        error=domain_err,
         http_status_code=snapshot.status_code,
         response_payload_json=resp_json,
-        is_retryable=is_retryable,
-        retry_after_seconds=effective_retry_after,
+        is_retryable=bool(domain_err.retryable),
+        retry_after_seconds=domain_err.retry_after_seconds,
     )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from canonical import (
     HesVendor,
     MeterAsset,
     MeterStatus,
+    OAuth2TokenRecord,
     SyncMode,
     SyncRun,
     SyncRunStatus,
@@ -27,9 +28,11 @@ from canonical import (
 from database import (
     SqlAlchemyConnectionRepository,
     SqlAlchemyMeterAssetRepository,
+    SqlAlchemyOAuth2TokenRepository,
     SqlAlchemyOpsReadRepository,
     SqlAlchemySyncRunRepository,
 )
+from seedwork import DomainError, InternalError, Result
 
 
 @pytest.mark.narrow_integration
@@ -193,3 +196,106 @@ async def test_ops_read_repository_escapes_ilike_wildcards_pg(
     matched = await read_repo.list_meter_assets(query="MTR_EXACT_")
     assert [m.meter_serial for m in matched] == ["MTR_EXACT_1"]
     assert await read_repo.count_meter_assets(query="MTR_EXACT_") == 1
+
+
+@pytest.mark.narrow_integration
+@pytest.mark.asyncio
+async def test_oauth2_token_repository_advisory_lock_upsert_rotation_pg(
+    db_session: AsyncSession,
+) -> None:
+    class _PrefixCipher:
+        def encrypt(self, plaintext: str) -> str:
+            return f"v1:{plaintext}"
+
+        def decrypt(self, ciphertext: str) -> Result[str, DomainError]:
+            if not ciphertext.startswith("v1:"):
+                return Result.fail(
+                    InternalError(
+                        code="TOKEN_DECRYPT_FAILED",
+                        message="invalid prefix",
+                        remediation_hint="retry",
+                    )
+                )
+            return Result.ok(ciphertext.removeprefix("v1:"))
+
+    conn_repo = SqlAlchemyConnectionRepository(db_session)
+    token_repo = SqlAlchemyOAuth2TokenRepository(db_session, cipher=_PrefixCipher())
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+
+    async def _return_ok(rec: OAuth2TokenRecord) -> Result[OAuth2TokenRecord, DomainError]:
+        return Result.ok(rec)
+
+    missing_res = await token_repo.refresh_under_lock(
+        "ig_con_nonexistent",
+        lambda _curr: _return_ok(
+            OAuth2TokenRecord(
+                connection_id="ig_con_nonexistent",
+                access_token="tok-0",
+                expires_at_utc=now + timedelta(hours=1),
+                updated_at_utc=now,
+            )
+        ),
+    )
+    assert missing_res.is_err
+    assert missing_res.unwrap_err().code == "CONNECTION_NOT_FOUND"
+
+    spec = ConnectionSpec.create(
+        slug="oauth2-pg-test",
+        name="OAuth2 PG Test",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="https://sap-oauth2.utility.internal/api",
+        auth_type=ConnectionAuthType.OAUTH2_CC,
+        secret_ref="sap_oauth2_secret",
+        now_utc=now,
+    ).unwrap()
+    await conn_repo.save_connection(spec)
+    assert await token_repo.get_token(spec.id) is None
+
+    async def _first_insert(
+        current: OAuth2TokenRecord | None,
+    ) -> Result[OAuth2TokenRecord, DomainError]:
+        assert current is None
+        return Result.ok(
+            OAuth2TokenRecord(
+                connection_id=spec.id,
+                access_token="tok-1",
+                refresh_token="rt-1",
+                expires_at_utc=now + timedelta(hours=1),
+                updated_at_utc=now,
+            )
+        )
+
+    first = await token_repo.refresh_under_lock(spec.id, _first_insert)
+    assert first.is_ok
+    cached_1 = await token_repo.get_token(spec.id)
+    assert cached_1 is not None
+    assert cached_1.access_token == "tok-1"
+    assert cached_1.refresh_token == "rt-1"
+
+    async def _rotate(
+        current: OAuth2TokenRecord | None,
+    ) -> Result[OAuth2TokenRecord, DomainError]:
+        assert current is not None
+        assert current.refresh_token == "rt-1"
+        return Result.ok(
+            OAuth2TokenRecord(
+                connection_id=spec.id,
+                access_token="tok-2",
+                refresh_token="rt-2",
+                expires_at_utc=now + timedelta(hours=2),
+                updated_at_utc=now + timedelta(minutes=50),
+            )
+        )
+
+    rotated = await token_repo.refresh_under_lock(spec.id, _rotate)
+    assert rotated.is_ok
+    cached_2 = await token_repo.get_token(spec.id)
+    assert cached_2 is not None
+    assert cached_2.access_token == "tok-2"
+    assert cached_2.refresh_token == "rt-2"
+
+    del_res = await token_repo.delete_token(spec.id)
+    assert del_res.is_ok and del_res.unwrap() is True
+    assert await token_repo.get_token(spec.id) is None

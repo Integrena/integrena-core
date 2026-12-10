@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Cloud-agnostic multi-broker Pub/Sub ports, BrokerTransportRegistry, librdkafka adapter, and in-memory test bus"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
     "security",
     "confluent-kafka>=2.8.0",
     "structlog>=24.4.0",
@@ -18,5 +18,5 @@ build-backend = "hatchling.build"
 packages = ["src/pubsub"]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 security = { workspace = true }

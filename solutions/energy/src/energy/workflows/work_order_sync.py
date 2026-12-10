@@ -10,13 +10,13 @@ from energy.contracts import (
     ErpSyncOutcomeDto,
     ParentLinkedSignal,
     SyncWorkOrderActivityRequestDto,
-    UtilityTaskQueue,
     WorkOrderSyncInput,
 )
 from energy.workflows._parent_wait import (
     await_parent_service_point_link,
     buffer_parent_linked_signal,
 )
+from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
 
 _ACTIVITY_SYNC_WORK_ORDER = "energy.sync_work_order"
@@ -60,7 +60,7 @@ class WorkOrderSyncWorkflow:
                 correlation_id=cmd.correlation_id,
                 external_service_point_id=external_sp_id,
             ),
-            task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+            task_queue=WorkflowTaskQueue.DEFAULT.value,
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=build_activity_retry_policy(
                 initial_interval_seconds=2.0,

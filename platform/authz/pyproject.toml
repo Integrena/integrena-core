@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Single-Tenant Utility 4-Layer Local PDP Authorization, ltree Org Hierarchy & OIDC JWKS Verifier"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
     "security",
     "httpx>=0.28.0",
     "PyJWT>=2.10.0",
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 security = { workspace = true }
 
 [build-system]

@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from canonical import JsonDict
 from security import (
     MAX_DEPTH_PLACEHOLDER,
     MAX_SCRUB_DEPTH,
@@ -30,6 +29,7 @@ from security import (
     validate_target_url,
     validate_target_url_async,
 )
+from seedwork import JsonDict
 
 
 class _StaticResolver:

@@ -16,11 +16,20 @@ from ami import (
     StorageLayer,
 )
 from ami.codecs import StorageCodec
-from canonical import DomainError, IdPrefix, JsonDict, Result, generate_id
+from canonical import IdPrefix
 from connectors.ports.outbound import (
     ClaimCheckEnvelope,
     ClaimCheckMode,
     ClaimCheckPort,
+)
+from seedwork import (
+    DomainError,
+    JsonDict,
+    PayloadTooLargeError,
+    Result,
+    UpstreamFailureError,
+    ValidationError,
+    generate_id,
 )
 
 logger = structlog.get_logger(__name__)
@@ -148,7 +157,7 @@ class ClaimCheckRouter(ClaimCheckPort):
         """Resolve raw payload bytes via bounded streaming decompression and verify size & SHA-256."""
         if envelope.payload_bytes_length > self._max_resolve_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="DECOMPRESSION_LIMIT_EXCEEDED",
                     message=(
                         f"Declared payload length ({envelope.payload_bytes_length} bytes) exceeds "
@@ -160,7 +169,7 @@ class ClaimCheckRouter(ClaimCheckPort):
         if envelope.mode is ClaimCheckMode.INLINE:
             if envelope.inline_bytes is None:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_CLAIM_CHECK_ENVELOPE",
                         message="INLINE ClaimCheckEnvelope is missing inline_bytes.",
                         remediation_hint="Provide inline_bytes for INLINE envelopes.",
@@ -172,7 +181,7 @@ class ClaimCheckRouter(ClaimCheckPort):
                 envelope.claim_check_uri
             ):
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_CLAIM_CHECK_URI",
                         message=(
                             f"Claim-Check URI '{envelope.claim_check_uri}' must reside strictly "
@@ -198,7 +207,7 @@ class ClaimCheckRouter(ClaimCheckPort):
 
         if len(data) != envelope.payload_bytes_length:
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="CLAIM_CHECK_SIZE_MISMATCH",
                     message=(
                         f"Resolved payload length ({len(data)} bytes) does not match "
@@ -210,7 +219,7 @@ class ClaimCheckRouter(ClaimCheckPort):
         actual_sha = hashlib.sha256(data).hexdigest()
         if actual_sha != envelope.payload_sha256.strip().lower():
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="CLAIM_CHECK_DIGEST_MISMATCH",
                     message=(
                         f"Resolved payload SHA-256 ({actual_sha}) does not match "

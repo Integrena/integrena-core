@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-from canonical import (
-    DeliverySourceRefType,
-    DomainError,
-    HesVendor,
-    JsonDict,
-    Result,
-)
+from canonical import DeliverySourceRefType, HesVendor
 from connectors.hes._rest_base import execute_rest_hes_dispatch
 from connectors.ports.outbound import (
     DeliveryExecutorPort,
@@ -18,6 +12,7 @@ from connectors.ports.outbound import (
     HttpClientPort,
 )
 from connectors.transports.response_parsing import validate_endpoint_url_format
+from seedwork import DomainError, JsonDict, Result
 
 
 class ZonosHesConnector:

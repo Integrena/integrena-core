@@ -20,7 +20,7 @@ from ami.ports.storage import (
     DEFAULT_MAX_STREAM_DECOMPRESSED_BYTES,
     CompressionCodec,
 )
-from canonical import DomainError, Result
+from seedwork import DomainError, PayloadTooLargeError, Result, TransientError, ValidationError
 
 _RATIO_CHECK_MIN_OUTPUT_BYTES = 1024 * 1024
 _STREAM_READ_CHUNK_BYTES = 65_536
@@ -163,13 +163,13 @@ class StorageCodec:
         max_compression_ratio: float,
     ) -> DomainError | None:
         if max_output_bytes <= 0:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_DECOMPRESSION_LIMIT",
                 message="max_output_bytes must be positive.",
                 remediation_hint="Configure a positive byte limit for decompression.",
             )
         if not math.isfinite(max_compression_ratio) or max_compression_ratio < 0.0:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_DECOMPRESSION_LIMIT",
                 message="max_compression_ratio must be finite and non-negative.",
                 remediation_hint="Configure a finite non-negative compression ratio ceiling.",
@@ -192,7 +192,7 @@ class StorageCodec:
         arrow_comp = StorageCodec._to_arrow_compression(codec)
         if arrow_comp is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_COMPRESSION_CODEC",
                     message=f"Unsupported compression codec: {codec}",
                     remediation_hint="Use NONE, GZIP, or ZSTD.",
@@ -222,7 +222,7 @@ class StorageCodec:
         if codec is CompressionCodec.NONE:
             if len(data) > max_decompressed_bytes:
                 return Result.fail(
-                    DomainError(
+                    PayloadTooLargeError(
                         code="DECOMPRESSION_LIMIT_EXCEEDED",
                         message=(
                             f"Payload size {len(data)} exceeds limit "
@@ -235,7 +235,7 @@ class StorageCodec:
         arrow_comp = StorageCodec._to_arrow_compression(codec)
         if arrow_comp is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_COMPRESSION_CODEC",
                     message=f"Unsupported compression codec: {codec}",
                     remediation_hint="Use NONE, GZIP, or ZSTD.",
@@ -258,7 +258,7 @@ class StorageCodec:
         max_compression_ratio: float,
     ) -> DomainError | None:
         if output_bytes > max_output_bytes:
-            return DomainError(
+            return PayloadTooLargeError(
                 code="DECOMPRESSION_LIMIT_EXCEEDED",
                 message=f"Decompressed payload exceeds limit ({max_output_bytes} bytes).",
                 remediation_hint="Inspect Bronze archive for decompression bomb or raise stream limit.",
@@ -269,7 +269,7 @@ class StorageCodec:
             and compressed_bytes > 0
             and (output_bytes / compressed_bytes) > max_compression_ratio
         ):
-            return DomainError(
+            return PayloadTooLargeError(
                 code="DECOMPRESSION_BOMB_DETECTED",
                 message=(
                     f"Decompression ratio {output_bytes / compressed_bytes:.1f}x exceeds "
@@ -308,7 +308,7 @@ class StorageCodec:
                     chunks.append(piece)
         except (OSError, pa.ArrowException, zlib.error) as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="DECOMPRESSION_FAILED",
                     message=f"{label} decompression failed: {exc}",
                     remediation_hint=f"Verify Bronze {compression} archive integrity and completeness.",
@@ -387,26 +387,35 @@ class StorageCodec:
 
         if codec is CompressionCodec.NONE:
             total_out = 0
-            async for chunk in stream:
-                if not chunk:
-                    continue
-                total_out += len(chunk)
-                if total_out > max_output_bytes:
-                    yield Result.fail(
-                        DomainError(
-                            code="DECOMPRESSION_LIMIT_EXCEEDED",
-                            message=f"Stream payload exceeds limit ({max_output_bytes} bytes).",
-                            remediation_hint="Raise max_output_bytes or split the Bronze batch.",
+            try:
+                async for chunk in stream:
+                    if not chunk:
+                        continue
+                    total_out += len(chunk)
+                    if total_out > max_output_bytes:
+                        yield Result.fail(
+                            PayloadTooLargeError(
+                                code="DECOMPRESSION_LIMIT_EXCEEDED",
+                                message=f"Stream payload exceeds limit ({max_output_bytes} bytes).",
+                                remediation_hint="Raise max_output_bytes or split the Bronze batch.",
+                            )
                         )
+                        return
+                    yield Result.ok(chunk)
+            except (OSError, RuntimeError) as exc:
+                yield Result.fail(
+                    TransientError(
+                        code="STORAGE_IO_ERROR",
+                        message=f"Upstream stream read failed: {exc}",
+                        remediation_hint="Inspect Bronze object storage stream health and retry.",
                     )
-                    return
-                yield Result.ok(chunk)
+                )
             return
 
         compression_name = StorageCodec._to_arrow_compression(codec)
         if compression_name is None:
             yield Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_COMPRESSION_CODEC",
                     message=f"Unsupported compression codec: {codec}",
                     remediation_hint="Use NONE, GZIP, or ZSTD.",
@@ -425,9 +434,8 @@ class StorageCodec:
                     accepted = await bridge.push(chunk)
                     if not accepted:
                         break
-            except BaseException as exc:
-                if not isinstance(exc, asyncio.CancelledError):
-                    bridge.mark_error(exc)
+            except Exception as exc:
+                bridge.mark_error(exc)
                 raise
             finally:
                 bridge.mark_eof()
@@ -460,25 +468,37 @@ class StorageCodec:
             upstream_err = bridge.upstream_error
             if upstream_err is not None:
                 yield Result.fail(
-                    DomainError(
-                        code="DECOMPRESSION_FAILED",
+                    TransientError(
+                        code="STORAGE_IO_ERROR",
                         message=f"Upstream stream error during {compression_name} decompression: {upstream_err}",
-                        remediation_hint="Inspect Bronze object storage stream health.",
+                        remediation_hint="Inspect Bronze object storage stream health and retry.",
                     )
                 )
         except (OSError, pa.ArrowException, zlib.error) as exc:
-            yield Result.fail(
-                DomainError(
-                    code="DECOMPRESSION_FAILED",
-                    message=f"Streaming {compression_name} decompression failed: {exc}",
-                    remediation_hint=f"Verify Bronze {compression_name} archive integrity and completeness.",
+            if bridge.upstream_error is not None:
+                yield Result.fail(
+                    TransientError(
+                        code="STORAGE_IO_ERROR",
+                        message=(
+                            f"Upstream stream error during {compression_name} decompression: "
+                            f"{bridge.upstream_error}"
+                        ),
+                        remediation_hint="Inspect Bronze object storage stream health and retry.",
+                    )
                 )
-            )
+            else:
+                yield Result.fail(
+                    ValidationError(
+                        code="DECOMPRESSION_FAILED",
+                        message=f"Streaming {compression_name} decompression failed: {exc}",
+                        remediation_hint=f"Verify Bronze {compression_name} archive integrity and completeness.",
+                    )
+                )
         finally:
             bridge.close()
             if not producer_task.done():
                 producer_task.cancel()
-            with contextlib.suppress(BaseException):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer_task
             if compressed_stream is not None:
                 with contextlib.suppress(OSError, pa.ArrowException):

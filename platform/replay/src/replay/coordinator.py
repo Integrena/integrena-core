@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 
 import structlog
 
-from canonical import DomainError, IdPrefix, Result, generate_id
 from replay.domain.dtos import (
     ExecuteReplayCommandDTO,
     ReplayAuditRecord,
@@ -22,8 +21,19 @@ from replay.ports import (
     ReplayLedgerRepositoryPort,
     StageReplayProcessorPort,
 )
+from seedwork import (
+    ConflictError,
+    DomainError,
+    ErrorCategory,
+    Result,
+    ValidationError,
+    generate_id,
+)
 
 logger = structlog.get_logger(__name__)
+
+REPLAY_ID_PREFIX = "ig_rpl"
+_TRACE_ID_PREFIX = "ig_trc"
 
 
 def _compute_replay_payload_sha256(command: ExecuteReplayCommandDTO) -> str:
@@ -36,6 +46,7 @@ def _compute_replay_payload_sha256(command: ExecuteReplayCommandDTO) -> str:
         },
         sort_keys=True,
         separators=(",", ":"),
+        allow_nan=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -59,7 +70,7 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
         if processor is None:
             logger.error("replay_preview_stage_unsupported", stage=request.target_stage.value)
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_REPLAY_STAGE",
                     message=f"No replay processor registered for stage '{request.target_stage.value}'.",
                     remediation_hint="Register a StageReplayProcessorPort for this stage at startup.",
@@ -82,17 +93,33 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
     ) -> Result[ReplayExecutionResultDTO, DomainError]:
         if not command.reason.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_REPLAY_REASON",
                     message="Replay reason must be non-empty for regulatory audit compliance.",
                     remediation_hint="Supply a concise operator justification before initiating a replay.",
+                )
+            )
+        if not command.idempotency_key.strip():
+            return Result.fail(
+                ValidationError(
+                    code="MISSING_REPLAY_IDEMPOTENCY_KEY",
+                    message="Replay idempotency_key must be non-empty.",
+                    remediation_hint="Provide a unique non-blank idempotency key per replay intent.",
+                )
+            )
+        if not command.target_id.strip() or not command.actor.strip():
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_REPLAY_AUDIT_CONTEXT",
+                    message="Replay target_id and actor must be non-empty.",
+                    remediation_hint="Specify a valid target_id and authenticated actor subject.",
                 )
             )
         processor = self._processors.get(command.target_stage)
         if processor is None:
             logger.error("replay_execute_stage_unsupported", stage=command.target_stage.value)
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_REPLAY_STAGE",
                     message=f"No replay processor registered for stage '{command.target_stage.value}'.",
                     remediation_hint="Register a StageReplayProcessorPort for this stage at startup.",
@@ -109,7 +136,7 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
                     existing_replay_id=existing.id,
                 )
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="REPLAY_IDEMPOTENCY_CONFLICT",
                         message=(
                             f"Idempotency key '{command.idempotency_key}' was already used with "
@@ -136,8 +163,8 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
                 )
             )
 
-        replay_id = generate_id(IdPrefix.REPLAY)
-        trace_id = generate_id(IdPrefix.TRACE)
+        replay_id = generate_id(REPLAY_ID_PREFIX)
+        trace_id = generate_id(_TRACE_ID_PREFIX)
         parent_trace_id = command.original_trace_id or f"parent_{command.target_id}"
         initiated_at = datetime.now(UTC)
 
@@ -162,11 +189,19 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
             )
         )
         if create_res.is_err:
+            create_err = create_res.unwrap_err()
+            if create_err.category is not ErrorCategory.CONFLICT:
+                return Result.fail(create_err)
             winner = await self._ledger_repo.get_by_idempotency_key(command.idempotency_key)
             if winner is not None:
                 if winner.payload_sha256 != payload_sha256:
+                    logger.error(
+                        "replay_idempotency_conflict",
+                        idempotency_key=command.idempotency_key,
+                        existing_replay_id=winner.id,
+                    )
                     return Result.fail(
-                        DomainError(
+                        ConflictError(
                             code="REPLAY_IDEMPOTENCY_CONFLICT",
                             message=(
                                 f"Idempotency key '{command.idempotency_key}' was already used "
@@ -187,7 +222,7 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
                         was_idempotency_hit=True,
                     )
                 )
-            return Result.fail(create_res.unwrap_err())
+            return Result.fail(create_err)
 
         logger.info(
             "replay_execution_initiated",

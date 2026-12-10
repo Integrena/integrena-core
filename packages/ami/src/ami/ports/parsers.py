@@ -8,7 +8,16 @@ from typing import BinaryIO, Protocol
 import pyarrow as pa
 
 from ami.ports.storage import BatchIngestContext
-from canonical import DomainError, HesVendor, Result
+from canonical import HesVendor
+from seedwork import DomainError, Result
+
+
+class StreamPayloadLimitExceededError(Exception):
+    """Typed boundary exception raised when a streaming parser exceeds its decoded byte ceiling."""
+
+    def __init__(self, message: str, *, code: str = "PARQUET_BOMB_DETECTED") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class AmiVendorParserPort(Protocol):

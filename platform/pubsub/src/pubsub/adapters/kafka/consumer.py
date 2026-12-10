@@ -9,7 +9,6 @@ from collections.abc import Sequence
 import structlog
 from confluent_kafka import KafkaError, KafkaException, TopicPartition
 
-from canonical import DomainError, Result
 from pubsub.adapters.kafka._auth import (
     ConfluentConsumerAdapter,
     LibrdkafkaConfigValue,
@@ -33,6 +32,7 @@ from pubsub.ports import (
 from pubsub.registry import parse_broker_uri
 from pubsub.topics import dlq_topic_for
 from security import scrub_string_value
+from seedwork import DomainError, InternalError, Result, TransientError
 
 logger = structlog.get_logger(__name__)
 
@@ -181,11 +181,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
         async with self._op_lock:
             if not self._running or self._consumer is None:
                 return Result.fail(
-                    DomainError(
+                    InternalError(
                         code="CONSUMER_NOT_STARTED",
                         message="KafkaBatchConsumer must be started before consume_once().",
                         remediation_hint="Call await consumer.start() before consuming micro-batches.",
-                        retryable=False,
                     )
                 )
             consumer = self._consumer
@@ -198,11 +197,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
                 safe_err = scrub_string_value(str(exc))
                 logger.error("kafka_consumer_poll_failed", topic=self._topic, error=safe_err)
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="KAFKA_CONSUME_FAILED",
                         message=f"librdkafka consume failed for topic '{self._topic}': {safe_err}",
                         remediation_hint="Verify broker connectivity and consumer group rebalance state.",
-                        retryable=True,
                     )
                 )
 
@@ -218,11 +216,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
                         logger.error(
                             "kafka_consumer_message_error", topic=self._topic, error=safe_err
                         )
-                        first_poll_error = DomainError(
+                        first_poll_error = TransientError(
                             code="KAFKA_CONSUME_FAILED",
                             message=f"librdkafka message error on '{self._topic}': {safe_err}",
                             remediation_hint="Inspect broker partition health and ACL permissions.",
-                            retryable=True,
                         )
                     continue
                 parsed_res = parse_librdkafka_message(raw_msg)
@@ -270,11 +267,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
                 )
                 await self._rewind_batches(consumer, ordered_batches)
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="BATCH_HANDLER_FAILED",
                         message=f"Micro-batch handler raised unexpected error: {safe_err}",
                         remediation_hint="Offsets were rewound for safe retry; inspect handler logs.",
-                        retryable=True,
                     )
                 )
 
@@ -347,11 +343,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
             await self._rewind_batches(consumer, ordered_batches)
             rewound_all = {tp_key for tp_key, _ in ordered_batches}
             return (
-                DomainError(
+                TransientError(
                     code="KAFKA_COMMIT_FAILED",
                     message=f"Failed to commit librdkafka offsets for '{self._topic}': {safe_err}",
                     remediation_hint="Consumer offsets were rewound; ensure idempotent downstream processing.",
-                    retryable=True,
                 ),
                 rewound_all,
             )
@@ -374,11 +369,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
             ]
             await self._rewind_batches(consumer, failed_batches)
             return (
-                DomainError(
+                TransientError(
                     code="KAFKA_COMMIT_FAILED",
                     message=f"Partial partition commit failure on '{self._topic}': {err_summary}",
                     remediation_hint="Failed partitions were rewound; verify rebalance state.",
-                    retryable=True,
                 ),
                 failed_keys,
             )
@@ -433,13 +427,12 @@ class KafkaBatchConsumer(BatchConsumerPort):
                 offset=msg.offset,
             )
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="DLQ_PUBLISHER_NOT_CONFIGURED",
                     message=(
                         f"Cannot REJECT message {msg.message_id} without a configured DLQ publisher."
                     ),
                     remediation_hint="Inject dlq_publisher into KafkaBatchConsumer to route poison pills safely.",
-                    retryable=False,
                 )
             )
         env_res = build_dlq_envelope(msg)
@@ -457,11 +450,10 @@ class KafkaBatchConsumer(BatchConsumerPort):
                 error=safe_err,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="DLQ_PUBLISH_FAILED",
                     message=f"DLQ publisher raised unexpected error for '{msg.message_id}': {safe_err}",
                     remediation_hint="Inspect DLQ broker health and plugin implementation; offset was not advanced.",
-                    retryable=True,
                 )
             )
         if pub_res.is_err:

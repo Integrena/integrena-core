@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)"
 requires-python = ">=3.13"
 dependencies = [
+    "seedwork",
     "config",
     "canonical",
     "ami",
@@ -22,6 +23,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+seedwork = { workspace = true }
 config = { workspace = true }
 canonical = { workspace = true }
 ami = { workspace = true }

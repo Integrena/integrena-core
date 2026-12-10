@@ -22,7 +22,8 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import BatchManifest, DeliveryLedgerEntry, GlobalEntityMapEntry, JsonDict
+from canonical import BatchManifest, DeliveryLedgerEntry, GlobalEntityMapEntry
+from seedwork import JsonDict
 from strace import TraceLineageItemDTO
 
 router = APIRouter(prefix="/api/v1/records", tags=["records"])

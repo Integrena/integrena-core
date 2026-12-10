@@ -13,7 +13,8 @@ from api.ports import (
     PipelineCatalogPort,
     PipelineWithLiveMetricsDto,
 )
-from canonical import DomainError, OperatorAuditEntry, OutageRecord, OutageStatus, Result
+from canonical import OperatorAuditEntry, OutageRecord, OutageStatus
+from seedwork import DomainError, Result, TransientError
 
 
 @dataclass(frozen=True)
@@ -53,11 +54,10 @@ class ListPipelinesUseCase:
     async def execute(self) -> Result[tuple[PipelineWithLiveMetricsDto, ...], DomainError]:
         if self._pipeline_catalog is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="PIPELINE_CATALOG_UNAVAILABLE",
                     message="Pipeline catalog adapter is not configured on ApiRuntime.",
                     remediation_hint="Attach PipelineCatalogPort to ApiRuntime at startup.",
-                    retryable=True,
                 )
             )
         return Result.ok(await self._pipeline_catalog.list_pipelines())
@@ -72,11 +72,10 @@ class GetConnectionsHealthUseCase:
     async def execute(self) -> Result[tuple[ConnectionHealthDto, ...], DomainError]:
         if self._connection_health is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="CONNECTION_HEALTH_UNAVAILABLE",
                     message="Connection health adapter is not configured on ApiRuntime.",
                     remediation_hint="Attach RepositoryConnectionHealthAdapter to ApiRuntime.",
-                    retryable=True,
                 )
             )
         return Result.ok(await self._connection_health.list_connection_health())

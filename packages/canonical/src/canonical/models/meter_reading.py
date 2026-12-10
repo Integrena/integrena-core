@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from canonical.enums import ProfileType, QualityFlag, ReadingKind
-from canonical.result import DomainError, Result
+from seedwork import DomainError, Result, ValidationError
 
 
 @dataclass(frozen=True)
@@ -62,7 +62,7 @@ class CanonicalMeterReading:
     ) -> Result[CanonicalMeterReading, DomainError]:
         if revision < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_REVISION",
                     message=f"Reading revision must be >= 0, got {revision}.",
                     remediation_hint="Inspect HES payload revision field for negative/corrupt values.",
@@ -70,7 +70,7 @@ class CanonicalMeterReading:
             )
         if captured_at_utc.tzinfo is None or measured_at_utc.tzinfo is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="captured_at_utc and measured_at_utc must be timezone-aware UTC.",
                     remediation_hint="Normalize vendor timestamps to UTC before creating CanonicalMeterReading.",

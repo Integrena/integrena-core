@@ -1,4 +1,4 @@
-"""Deterministic Temporal contracts for Master Data Sync workflows."""
+"""Deterministic Temporal contracts for Connection Entity Sync workflows."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class MasterDataSyncInput:
-    """Workflow input for ``energy.MasterDataSyncWorkflow`` (manual, scheduled, or webhook).
+class ConnectionEntitySyncInput:
+    """Workflow input for ``energy.ConnectionEntitySyncWorkflow`` (manual, scheduled, or webhook).
 
     Uses the Claim-Check pattern for webhook payloads via ``raw_event_audit_id`` so raw ERP/CIS
     record payloads never cross Temporal's gRPC history limit.
@@ -22,8 +22,8 @@ class MasterDataSyncInput:
 
 
 @dataclass(frozen=True)
-class MasterDataSyncOutcomeDto:
-    """Structured workflow outcome recorded for a single Master Data Sync execution."""
+class ConnectionEntitySyncOutcomeDto:
+    """Structured workflow outcome recorded for a single Connection Entity Sync execution."""
 
     sync_run_id: str
     connection_id: str
@@ -37,6 +37,6 @@ class MasterDataSyncOutcomeDto:
 
 
 __all__ = [
-    "MasterDataSyncInput",
-    "MasterDataSyncOutcomeDto",
+    "ConnectionEntitySyncInput",
+    "ConnectionEntitySyncOutcomeDto",
 ]

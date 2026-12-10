@@ -12,24 +12,23 @@ from energy.contracts import (
     OutageEscalationSweepInput,
     PlannedSliceDto,
     SliceDeliverRequestDto,
-    UtilityTaskQueue,
     UtilityTopic,
     build_mdm_extract_pipeline_graph,
     build_meter_asset_sync_pipeline_graph,
     build_service_order_sync_pipeline_graph,
     build_storm_outage_pipeline_graph,
     build_work_order_sync_pipeline_graph,
-    hes_task_queue_for,
 )
-from energy.workers import DEFAULT_HES_RATE_LIMITS_PER_SEC
+from energy.workers import DEFAULT_EGRESS_RATE_LIMIT_RPS
+from temporal import WorkflowTaskQueue, egress_task_queue
 
 
 @pytest.mark.unit
-def test_hes_task_queue_for_resolves_builtin_custom_vendors() -> None:
-    assert hes_task_queue_for("landis_gyr") == UtilityTaskQueue.HES_LANDIS_GYR.value
-    assert hes_task_queue_for("custom_hes") == "hes-custom_hes"
-    with pytest.raises(ValueError, match="hes_vendor"):
-        hes_task_queue_for("  ")
+def test_egress_task_queue_resolves_connection_slugs() -> None:
+    assert egress_task_queue("landis_gyr") == "egress.landis_gyr"
+    assert egress_task_queue("custom_hes") == "egress.custom_hes"
+    with pytest.raises(ValueError, match="connection_slug"):
+        egress_task_queue("  ")
 
 
 @pytest.mark.unit
@@ -40,7 +39,8 @@ def test_pipeline_graph_manifests_export_expected_ids() -> None:
     assert build_work_order_sync_pipeline_graph().pipeline_id == "energy.work_order_sync"
     assert build_meter_asset_sync_pipeline_graph().pipeline_id == "energy.meter_asset_sync"
     assert UtilityTopic.OUTAGES_REALTIME.value == "energy.outages.realtime"
-    assert DEFAULT_HES_RATE_LIMITS_PER_SEC["itron"] == 10.0
+    assert WorkflowTaskQueue.DEFAULT.value == "default"
+    assert DEFAULT_EGRESS_RATE_LIMIT_RPS == 25.0
 
 
 @pytest.mark.unit

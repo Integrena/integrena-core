@@ -11,17 +11,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from canonical import (
-    DomainError,
     OutageRecord,
     OutageRepositoryPort,
     OutageSeverity,
     OutageStatus,
-    Result,
 )
 from database.exceptions import DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from database.models import OutageRecordOrm
 from database.repositories._validation import validate_aware_utc
+from seedwork import ConflictError, DomainError, NotFoundError, Result, ValidationError
 
 _MAX_SWEEP_LIMIT = 2000
 _UPSERT_CHUNK_SIZE = 1000
@@ -166,7 +165,7 @@ def _validate_outage_record(rec: OutageRecord) -> DomainError | None:
         or not rec.meter_serial.strip()
         or not rec.hes_vendor.strip()
     ):
-        return DomainError(
+        return ValidationError(
             code="INVALID_OUTAGE_RECORD",
             message="Outage id, external_outage_id, meter_serial, and hes_vendor must be non-empty.",
             remediation_hint="Provide non-blank identifiers before persisting OutageRecord.",
@@ -184,62 +183,54 @@ def _validate_outage_record(rec: OutageRecord) -> DomainError | None:
     wf_present = bool(_strip_optional(rec.escalation_group_workflow_id))
     if rec.status is OutageStatus.ESCALATING:
         if not wf_present or rec.escalation_lease_expires_at_utc is None:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_OUTAGE_STATE",
                 message="ESCALATING outage requires escalation_group_workflow_id and escalation_lease_expires_at_utc.",
                 remediation_hint="Claim outages via claim_overdue_open_outages() to set lease fields.",
-                retryable=False,
             )
         if rec.escalated_at_utc is not None:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_OUTAGE_STATE",
                 message="ESCALATING outage must not set escalated_at_utc.",
                 remediation_hint="Set escalated_at_utc only when transitioning to ESCALATED.",
-                retryable=False,
             )
     else:
         if rec.escalation_lease_expires_at_utc is not None:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_OUTAGE_STATE",
                 message=f"Outage in status '{rec.status.value}' must not set escalation_lease_expires_at_utc.",
                 remediation_hint="Clear escalation_lease_expires_at_utc when not ESCALATING.",
-                retryable=False,
             )
     if rec.status is OutageStatus.OPEN and (wf_present or rec.escalated_at_utc is not None):
-        return DomainError(
+        return ValidationError(
             code="INVALID_OUTAGE_STATE",
             message="OPEN outage must not set escalation_group_workflow_id or escalated_at_utc.",
             remediation_hint="Clear escalation metadata on OPEN outage records.",
-            retryable=False,
         )
     if rec.status is OutageStatus.ESCALATED and (not wf_present or rec.escalated_at_utc is None):
-        return DomainError(
+        return ValidationError(
             code="INVALID_OUTAGE_STATE",
             message="ESCALATED outage requires escalation_group_workflow_id and escalated_at_utc.",
             remediation_hint="Confirm escalations via confirm_escalated().",
-            retryable=False,
         )
     if rec.status is OutageStatus.RESTORED:
         if rec.restored_at_utc is None:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_OUTAGE_STATE",
                 message="RESTORED outage requires restored_at_utc.",
                 remediation_hint="Provide restored_at_utc when persisting a RESTORED outage.",
-                retryable=False,
             )
         if rec.restored_at_utc.astimezone(UTC) < rec.detected_at_utc.astimezone(UTC):
-            return DomainError(
+            return ValidationError(
                 code="INVALID_RESTORE_TIMESTAMP",
                 message="restored_at_utc cannot precede detected_at_utc.",
                 remediation_hint="Verify HES clock synchronization before persisting restored outage.",
-                retryable=False,
             )
     elif rec.restored_at_utc is not None:
-        return DomainError(
+        return ValidationError(
             code="INVALID_OUTAGE_STATE",
             message=f"Outage in status '{rec.status.value}' must not set restored_at_utc.",
             remediation_hint="Use mark_restored() to transition an outage to RESTORED.",
-            retryable=False,
         )
     return None
 
@@ -388,11 +379,10 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
                     persisted_all.extend(outage_to_domain(row) for row in persisted)
         except DuplicateEntityError as exc:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_OUTAGE_ID",
                     message=f"Outage bulk upsert conflicted on unique key ({exc.constraint_name}).",
                     remediation_hint="Ensure distinct external_outage_id records carry unique primary IDs.",
-                    retryable=False,
                 )
             )
         return Result.ok(tuple(persisted_all))
@@ -409,7 +399,7 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
         wf_id = escalation_workflow_id.strip()
         if not wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Provide the Temporal workflow_id claiming overdue outages.",
@@ -425,16 +415,15 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
                 return Result.fail(err)
         if isinstance(limit, bool) or limit <= 0 or limit > _MAX_SWEEP_LIMIT:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_LIMIT",
                     message=f"limit must be an integer between 1 and {_MAX_SWEEP_LIMIT}.",
                     remediation_hint=f"Pass a positive batch limit <= {_MAX_SWEEP_LIMIT}.",
-                    retryable=False,
                 )
             )
         if lease_expires_at_utc.astimezone(UTC) <= now_utc.astimezone(UTC):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_LEASE",
                     message="lease_expires_at_utc must be strictly greater than now_utc.",
                     remediation_hint="Provide a future UTC lease expiration timestamp.",
@@ -464,11 +453,10 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
         wf_id = escalation_workflow_id.strip()
         if not wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Provide the Temporal workflow_id that claimed these outages.",
-                    retryable=False,
                 )
             )
         err = validate_aware_utc(escalated_at_utc, field_name="escalated_at_utc")
@@ -509,11 +497,10 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
         wf_id = escalation_workflow_id.strip()
         if not wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Provide the Temporal workflow_id whose escalation lease should be released.",
-                    retryable=False,
                 )
             )
         clean_ids = sorted({oid.strip() for oid in outage_ids if oid and oid.strip()})
@@ -551,7 +538,7 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
         ext_id = external_outage_id.strip()
         if not ext_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_EXTERNAL_OUTAGE_ID",
                     message="external_outage_id must be non-empty.",
                     remediation_hint="Provide a non-blank external_outage_id to mark restored.",
@@ -572,7 +559,7 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
             existing = (await self._session.execute(stmt)).scalar_one_or_none()
             if existing is None:
                 return Result.fail(
-                    DomainError(
+                    NotFoundError(
                         code="OUTAGE_NOT_FOUND",
                         message=f"Outage '{ext_id}' does not exist.",
                         remediation_hint="Ensure the outage event was ingested before marking restored.",
@@ -583,7 +570,7 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
                 return Result.ok(outage_to_domain(existing))
             if restored_norm < existing.detected_at_utc:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_RESTORE_TIMESTAMP",
                         message="restored_at_utc cannot precede detected_at_utc.",
                         remediation_hint="Verify HES clock synchronization before restoring outage.",
