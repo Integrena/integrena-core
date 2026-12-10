@@ -4,23 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from temporalio.workflow import _Definition as TemporalWorkflowDefinition
-
-from energy.workers import ENERGY_PASSTHROUGH_MODULES
-from energy.workflows import (
-    ConnectionEntitySyncWorkflow,
-    HesVendorExtractChildWorkflow,
-    MdmHesExtractWorkflow,
-    MeterAssetSyncWorkflow,
-    OutageEscalationSweepWorkflow,
-    ReplayWorkflow,
-    ServiceOrderSyncWorkflow,
-    WorkOrderSyncWorkflow,
-)
+from energy import workflows as energy_workflows
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES
 from seedwork import (
     ConflictError,
     DomainError,
@@ -31,31 +20,27 @@ from seedwork import (
     Result,
     ValidationError,
 )
-from temporal import replay_workflow_history_json
-
-ALL_ENERGY_WORKFLOWS: tuple[type[object], ...] = (
-    MdmHesExtractWorkflow,
-    HesVendorExtractChildWorkflow,
-    OutageEscalationSweepWorkflow,
-    ServiceOrderSyncWorkflow,
-    WorkOrderSyncWorkflow,
-    MeterAssetSyncWorkflow,
-    ReplayWorkflow,
-    ConnectionEntitySyncWorkflow,
+from temporal import (
+    discover_workflow_catalog,
+    replay_workflow_history_json,
 )
+from temporal import (
+    resolve_workflow_type_name as _resolve_wf_name,
+)
+
+_ENERGY_WORKFLOW_CATALOG = discover_workflow_catalog(energy_workflows)
+ALL_ENERGY_WORKFLOWS: tuple[type[object], ...] = _ENERGY_WORKFLOW_CATALOG.all_workflows()
 
 
 def resolve_workflow_type_name(workflow_cls: type[object]) -> str:
     """Resolve the registered Temporal workflow type name directly from @workflow.defn metadata."""
-    defn = TemporalWorkflowDefinition.from_class(workflow_cls)
-    if defn is not None and defn.name:
-        return defn.name
-    return workflow_cls.__name__
+    resolved = _resolve_wf_name(workflow_cls)
+    return resolved if resolved is not None else workflow_cls.__name__
 
 
-ENERGY_WORKFLOW_TYPE_NAMES: dict[type[object], str] = {
-    wf: resolve_workflow_type_name(wf) for wf in ALL_ENERGY_WORKFLOWS
-}
+ENERGY_WORKFLOW_TYPE_NAMES: Mapping[type[object], str] = (
+    _ENERGY_WORKFLOW_CATALOG.workflow_type_names()
+)
 
 
 def _extract_workflow_type_name(history_json: str) -> str | None:

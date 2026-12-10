@@ -31,9 +31,8 @@ from canonical import (
     ServiceOrder,
     WorkOrder,
 )
-from database import (
-    DatabaseError,
-    DatabaseProvider,
+from database import DatabaseError, DatabaseProvider, intercept_db_errors
+from energy_store import (
     SqlAlchemyAuditLogRepository,
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyExtractionJobRepository,
@@ -41,7 +40,6 @@ from database import (
     SqlAlchemyMeterAssetRepository,
     SqlAlchemyOpsReadRepository,
     SqlAlchemyRawEventAuditRepository,
-    intercept_db_errors,
 )
 from seedwork import DomainError, Result, TransientError
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO

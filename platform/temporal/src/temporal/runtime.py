@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import Executor
 from datetime import timedelta
 from pathlib import Path
-from typing import Never
 
 import structlog
 from temporalio.client import Client, TLSConfig
@@ -18,6 +17,7 @@ from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
 from temporal.contracts import (
+    TemporalActivityFn,
     TemporalConnectionConfig,
     TemporalTlsConfig,
     WorkerPoolSpec,
@@ -30,13 +30,7 @@ DEFAULT_PASSTHROUGH_MODULES: tuple[str, ...] = (
     "seedwork",
     "temporal.contracts",
     "temporal.errors",
-)
-
-type TemporalActivityFn = (
-    Callable[[], object]
-    | Callable[[Never], object]
-    | Callable[[Never, Never], object]
-    | Callable[[Never, Never, Never], object]
+    "temporal.registry",
 )
 
 

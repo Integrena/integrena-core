@@ -52,8 +52,8 @@ from canonical import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from database import (
-    DatabaseProvider,
+from database import DatabaseProvider
+from energy_store import (
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyDeliveryLedgerRepository,
     SqlAlchemyExtractionJobRepository,

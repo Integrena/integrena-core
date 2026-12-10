@@ -79,7 +79,7 @@ from seedwork import (
     ValidationError,
     generate_id,
 )
-from temporal import raise_temporal_non_retryable_error
+from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
 
@@ -352,6 +352,7 @@ class ReplayActivities:
         self._silver_sink = ParquetSilverSink(object_storage)
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.execute_replay")
     async def execute_replay(self, cmd: ReplayWorkflowInput) -> ReplayWorkflowOutcomeDto:
         """Route to the real Stage 0-3 replay handler matching cmd.replay_kind."""

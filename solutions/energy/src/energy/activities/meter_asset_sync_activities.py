@@ -9,7 +9,7 @@ from canonical import MeterAssetRepositoryPort
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import ErpSyncOutcomeDto, SyncMeterAssetActivityRequestDto
-from temporal import raise_temporal_non_retryable_error
+from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
 
@@ -26,6 +26,7 @@ class MeterAssetSyncActivities:
         self._meter_asset_repo = meter_asset_repo
         self._erp_registry = erp_registry
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.sync_meter_asset")
     async def sync_meter_asset(self, req: SyncMeterAssetActivityRequestDto) -> ErpSyncOutcomeDto:
         """Load current SCD-2 MeterAsset and sync idempotently to ERP/CIS."""

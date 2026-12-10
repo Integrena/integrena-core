@@ -25,6 +25,7 @@ COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
 COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
 COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
 COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
+COPY packages/energy_store/pyproject.toml ./packages/energy_store/pyproject.toml
 COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
 COPY packages/connectors/pyproject.toml ./packages/connectors/pyproject.toml
 COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
@@ -45,15 +46,20 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package strace \
     --package replay \
     --package canonical \
+    --package energy-store \
     --package ami \
     --package connectors \
     --package energy \
     --package api
 
 COPY platform/ ./platform/
-COPY packages/ ./packages/
+COPY packages/canonical/ ./packages/canonical/
+COPY packages/energy_store/ ./packages/energy_store/
+COPY packages/ami/ ./packages/ami/
+COPY packages/connectors/ ./packages/connectors/
 COPY solutions/ ./solutions/
 COPY apps/api/ ./apps/api/
+COPY migrations/ ./migrations/
 
 RUN uv sync --frozen --no-dev --no-cache \
     --package seedwork \
@@ -68,11 +74,12 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package strace \
     --package replay \
     --package canonical \
+    --package energy-store \
     --package ami \
     --package connectors \
     --package energy \
     --package api \
-    && chmod -R a-w /app/.venv /app/platform /app/packages /app/solutions /app/apps/api
+    && chmod -R a-w /app/.venv /app/platform /app/packages /app/solutions /app/apps/api /app/migrations
 
 
 FROM python:3.13.3-slim AS runtime
@@ -95,8 +102,9 @@ COPY --from=builder --chown=root:10001 /app/platform /app/platform
 COPY --from=builder --chown=root:10001 /app/packages /app/packages
 COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
 COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
+COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
-# Enforce strict test/prod separation at image build time: simulators MUST NOT exist in runtime.
-RUN python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('simulators') is None else 1)"
+# Enforce strict test/prod separation and runtime/migrator completeness at image build time.
+RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'database', 'energy_store', 'energy', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

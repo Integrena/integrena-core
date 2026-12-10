@@ -13,7 +13,7 @@ from energy.activities import GemCrosswalkActivities, ServiceOrderSyncActivities
 from energy.contracts import ParentLinkedSignal, ServiceOrderSyncInput
 from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
 from energy.workflows import ServiceOrderSyncWorkflow
-from temporal import WorkflowTaskQueue, replay_workflow_history_json
+from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryServiceOrderRepo
 
@@ -39,8 +39,8 @@ async def test_service_order_sync_workflow_filters_parent_signal_before_sync() -
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = build_default_worker(
             client=env.client,
-            gem_activities=gem_acts,
-            service_order_activities=sro_acts,
+            activity_handlers=(gem_acts, sro_acts),
+            workflow_catalog=WorkflowCatalog.from_workflows((ServiceOrderSyncWorkflow,)),
         )
         async with worker:
             handle = await env.client.start_workflow(
@@ -110,8 +110,8 @@ async def test_service_order_sync_workflow_times_out_when_parent_never_links() -
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = build_default_worker(
             client=env.client,
-            gem_activities=gem_acts,
-            service_order_activities=sro_acts,
+            activity_handlers=(gem_acts, sro_acts),
+            workflow_catalog=WorkflowCatalog.from_workflows((ServiceOrderSyncWorkflow,)),
         )
         async with worker:
             timed_out = await env.client.execute_workflow(

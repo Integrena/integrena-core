@@ -42,7 +42,7 @@ from energy.contracts import (
 from energy.workers import build_default_worker
 from energy.workflows import ReplayWorkflow
 from seedwork import DomainError, Result
-from temporal import WorkflowTaskQueue
+from temporal import WorkflowCatalog, WorkflowTaskQueue
 
 from .._fakes import (
     FakeErpConnector,
@@ -468,7 +468,8 @@ async def test_replay_workflow_executes_durably_in_temporal() -> None:
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = build_default_worker(
             client=env.client,
-            replay_activities=activities,
+            activity_handlers=(activities,),
+            workflow_catalog=WorkflowCatalog.from_workflows((ReplayWorkflow,)),
         )
         async with worker:
             outcome = await env.client.execute_workflow(

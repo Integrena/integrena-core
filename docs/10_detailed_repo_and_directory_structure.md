@@ -153,27 +153,22 @@ integrena-core/
 │   │   ├── pyproject.toml
 │   │   ├── src/security/
 │   │   └── tests/unit/
-│   ├── database/                                    # database: Centralized SQLAlchemy async engine, UoW, PG16 repos, Alembic
+│   ├── database/                                    # database: 100% domain-agnostic SQLAlchemy async engine, Base, UoW & COPY bulk ingestor
 │   │   ├── pyproject.toml
-│   │   ├── alembic.ini
-│   │   ├── migrations/
-│   │   │   ├── env.py
-│   │   │   └── versions/0001_initial_utility_cell_schema.py   # Single V1 development migration file
 │   │   ├── src/database/
-│   │   │   ├── {constants,exceptions,interceptors,models,provider,uow,utils,bulk_ingestor}.py
-│   │   │   └── repositories/{meter_asset,batch_manifest,crosswalk,delivery_ledger,extraction_job,outage,service_order,work_order}_repository.py
-│   │   └── tests/{unit,integration}/                # Unit mapper/state-machine tests + real PG16 SAVEPOINT integration tests
-│   ├── strace/                                      # strace: Unified trace events, lineage aggregation & chunked retention
+│   │   │   └── {base,constants,exceptions,interceptors,provider,uow,utils,bulk_ingestor}.py
+│   │   └── tests/{unit,integration}/                # Foundation unit tests + domain-agnostic PG16 bulk COPY integration tests
+│   ├── strace/                                      # strace: Unified trace events ORM, lineage aggregation & chunked retention
 │   │   ├── pyproject.toml
 │   │   ├── src/strace/
 │   │   │   ├── domain/{enums,lineage,replay,trace_event}.py
-│   │   │   └── {orm,ports,repository,retention}.py
+│   │   │   └── {models,orm,ports,repository,retention}.py
 │   │   └── tests/{unit,integration}/
-│   ├── replay/                                      # replay: Audited surgical replay coordinator & PostgreSQL repository
+│   ├── replay/                                      # replay: Audited replay coordinator, ReplayLedgerRecord ORM & PostgreSQL repository
 │   │   ├── pyproject.toml
 │   │   ├── src/replay/
-│   │   │   ├── domain/{dtos,enums,exceptions}.py
-│   │   │   └── {ports,repository,coordinator}.py
+│   │   │   ├── domain/{dtos,enums}.py
+│   │   │   └── {coordinator,models,ports,repository}.py
 │   │   └── tests/{unit,integration}/
 │   ├── pubsub/                                      # pubsub: 100% domain-agnostic multi-broker ports, registry, kafka:// (librdkafka) & memory://
 │   │   ├── pyproject.toml
@@ -323,8 +318,8 @@ utility-acme-power/
 
 ## 5. Strict Placement & Anti-Entropy Rules (Enforced in CI)
 
-1. **Zero Circular Imports (`tach.toml`):** `packages/canonical` → `{packages/ami, platform/secret_store, platform/database}` → `{packages/connectors, platform/strace, platform/replay}` → `apps/api`. Never import upward; `packages/ami` MUST NEVER depend on `packages/connectors` or any concrete storage/parser/sink library.
-2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`packages/ami/src/ami/pipeline/*.py`, `apps/api/src/api/use_cases/*.py`) — never create a monolithic `dto.py` god file.
+1. **Zero Circular Imports (`tach.toml`):** `platform/*` (100% domain-agnostic) → `packages/{canonical,energy_store,ami,connectors}` → `{solutions/energy, apps/api}`. Never import upward; `platform/*` MUST NEVER import `canonical` or `energy_store`, and `packages/ami` MUST NEVER depend on `packages/connectors` or any concrete storage/parser/sink library.
+2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`packages/ami/src/ami/pipeline/*.py`, `apps/api/src/api/application/*.py`) — never create a monolithic `dto.py` god file.
 3. **Zero Utility-Specific Hardcoding in `integrena-core`:** Custom SAP Z-tables, customer-specific tariff schedules, and customer sample meter data belong **strictly** inside `utility-<customer>`, never in `integrena-core`.
-4. **One Single Development Migration File:** Keep a single clean `0001_initial_utility_cell_schema.py` inside `platform/database/migrations/versions/` during active V1 development, amended in place until first production utility cutover.
+4. **One Single Development Migration File:** Keep a single clean `0001_initial_utility_cell_schema.py` inside repo-root `migrations/versions/` (`migrations/alembic.ini`) during active V1 development, amended in place until first production utility cutover.
 5. **Single Image per Utility, Multiple Entrypoints:** `utility-<customer>/Dockerfile` builds **one** immutable Cosign-signed OCI image per release, deployed as physically isolated Kubernetes Deployments via distinct command entrypoints (`storm_outage_worker`, `ami_bulk_worker`, `command_erp_worker`).

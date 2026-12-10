@@ -57,7 +57,8 @@ def build_staging_copy_ddl(
     )
     insert_sql = (
         f'INSERT INTO "{safe_schema}"."{safe_table}" ({cols_clause}) '
-        f'SELECT {cols_clause} FROM "{staging_table}"'
+        f'SELECT {cols_clause} FROM "{staging_table}" '
+        "ON CONFLICT DO NOTHING"
     )
     drop_sql = f'DROP TABLE IF EXISTS "{staging_table}"'
     return create_sql, insert_sql, drop_sql
@@ -125,8 +126,8 @@ class SqlAlchemyBulkRecordIngestor(BulkRecordIngestorPort):
                 staging_table=staging_table,
                 safe_columns=safe_columns,
             )
-            await self._session.execute(text(create_sql))
-            try:
+            async with self._session.begin_nested():
+                await self._session.execute(text(create_sql))
                 await driver_conn.copy_records_to_table(
                     staging_table,
                     records=records,
@@ -134,7 +135,6 @@ class SqlAlchemyBulkRecordIngestor(BulkRecordIngestorPort):
                     schema_name="pg_temp",
                 )
                 await self._session.execute(text(insert_sql))
-            finally:
                 await self._session.execute(text(drop_sql))
         row_count = len(records)
         logger.info(

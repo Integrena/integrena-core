@@ -97,44 +97,51 @@ integrena-core/
 
 ```mermaid
 flowchart TD
-    CAN["packages/canonical<br/>(canonical — 100% Pure Stdlib)"]
+    SEED["platform/seedwork<br/>(seedwork — 100% Pure Stdlib Kernel)"]
+    CAN["packages/canonical<br/>(canonical — 100% Pure Domain)"]
     CFG["platform/config<br/>(config)"]
     OBS["platform/observability<br/>(observability)"]
     SEC["platform/secret_store<br/>(secret-store)"]
     SECU["platform/security<br/>(security)"]
-    DB["platform/database<br/>(database — SQLAlchemy, Alembic)"]
+    DB["platform/database<br/>(database — 100% Pure SQLAlchemy Engine, Base & UoW)"]
+    EST["packages/energy_store<br/>(energy-store — Energy ORM Models & PG16 Repositories)"]
     PUB["platform/pubsub<br/>(pubsub — librdkafka + memory)"]
-    TMP["platform/temporal<br/>(temporal — Runtime + Replayer)"]
+    TMP["platform/temporal<br/>(temporal — Runtime, Registry & Replayer)"]
     STR["platform/strace<br/>(strace)"]
     REP["platform/replay<br/>(replay)"]
     AMI["packages/ami<br/>(ami — Pure Polars + PyArrow Engine)"]
     CONN["packages/connectors<br/>(connectors — obstore, PyIceberg, DuckDB, lxml, httpx)"]
-    ENG["solutions/energy<br/>(energy — Reusable Energy Workflows, Activities & Bulkheads)"]
+    ENG["solutions/energy<br/>(energy — Reusable Energy Workflows, Activities & Tier Pools)"]
     API["apps/api<br/>(api — Composition Root, FastAPI)"]
     CUST["utility-<customer><br/>(Plain Python Temporal Flows & Mappers)"]
 
-    SEC --> CAN
-    SECU --> CAN
-    DB --> CAN
-    PUB --> CAN
+    CAN --> SEED
+    SEC --> SEED
+    SECU --> SEED
+    PUB --> SEED
     PUB --> SECU
-    TMP --> CAN
+    TMP --> SEED
     TMP --> SECU
-    STR --> CAN
+    STR --> SEED
     STR --> DB
-    REP --> CAN
+    REP --> SEED
     REP --> DB
+    EST --> CAN
+    EST --> DB
+    EST --> SECU
     AMI --> CAN
     CONN --> CAN
     CONN --> AMI
     CONN --> SEC
     CONN --> SECU
     ENG --> CAN
+    ENG --> EST
     ENG --> AMI
     ENG --> CONN
     ENG --> PUB
     ENG --> TMP
     API --> CAN
+    API --> EST
     API --> AMI
     API --> CONN
     API --> CFG

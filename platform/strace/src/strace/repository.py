@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import TraceEventRecord
 from seedwork import unfreeze_json_mapping
 from strace.domain.enums import TraceStatus
 from strace.domain.lineage import (
@@ -16,6 +15,7 @@ from strace.domain.lineage import (
     aggregate_trace_lineage_attempts,
 )
 from strace.domain.trace_event import TraceEvent
+from strace.models import TraceEventRecord
 from strace.orm import TraceStageSpecPort
 from strace.ports import TraceRepositoryPort
 

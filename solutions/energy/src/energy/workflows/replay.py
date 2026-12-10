@@ -12,10 +12,15 @@ from energy.contracts import (
 )
 from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
+from temporal.registry import workflow_tier
 
 _ACTIVITY_EXECUTE_REPLAY = "energy.execute_replay"
 
 
+@workflow_tier(
+    WorkflowTaskQueue.DEFAULT,
+    required_activities=(_ACTIVITY_EXECUTE_REPLAY,),
+)
 @workflow.defn(name="energy.ReplayWorkflow")
 class ReplayWorkflow:
     """Durable workflow executing real Stage 0-3 replays across HES, Bronze, Quarantine, and Egress."""

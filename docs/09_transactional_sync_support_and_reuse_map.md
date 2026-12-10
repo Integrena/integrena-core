@@ -119,7 +119,7 @@ Integrena **does NOT rebuild solved engineering from scratch**. Roughly **75–8
 | **`cache`** | **✅ REUSE ~80%** | `platform/cache` (planned) | L1 in-memory TTL cache (OIDC JWKS, secrets, topology snapshots). |
 | **`secret-store`** | **✅ REUSE ~80%** | `platform/secret_store` (`secret-store`) | Keep abstract `SecretProviderPort` + K8s External Secrets Operator `..data` symlink-safe tmpfs loader (zero AWS lock-in). |
 | **`schemas`** | **✅ REUSE ~75%** | `packages/canonical` / `packages/ami` | Shared Arrow/JSON Schema & payload validation helpers. |
-| **`database`** | **✅ REUSE ~70%** | `platform/database` (`database`) | Keep centralized SQLAlchemy async engine, UoW, explicit mappers & single V1 Alembic migration; **drop multi-tenant shard router**. |
+| **`database`** | **✅ REUSE ~70%** | `platform/database` (`database`) + `packages/energy_store` + `migrations/` | Keep domain-agnostic SQLAlchemy async engine, `Base`, UoW & COPY ingestor in `platform/database`; host Energy ORM mappers/repos in `packages/energy_store` and Utility Cell Alembic schema in `migrations/`; **drop multi-tenant shard router**. |
 | **`notification`** | **✅ OPTIONAL (~70%)** | `platform/notification` (optional) | Reuse if utilities want built-in email/Slack/Teams/PagerDuty alerting for Quarantine spikes, Cert expiry, or SLA breaches. |
 | **`sharding`** | **❌ DROP (0%)** | — | Multi-tenant DB sharding — eliminated by Single-Tenant Utility Cells (1 Postgres DB per utility). |
 | **`config-sync`** | **❌ DROP (0%)** | — | Control-Plane → Data-Plane SSE replication — eliminated by Single-Tenant Utility Cells. |

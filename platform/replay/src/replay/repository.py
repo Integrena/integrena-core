@@ -9,9 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.exceptions import DuplicateEntityError
 from database.interceptors import intercept_db_errors
-from database.models import ReplayLedgerRecord
 from replay.domain.dtos import ReplayAuditRecord
 from replay.domain.enums import ReplayStage, ReplayStatus, ReplayTargetType
+from replay.models import ReplayLedgerRecord
 from replay.ports import ReplayLedgerRepositoryPort
 from seedwork import ConflictError, DomainError, Result
 

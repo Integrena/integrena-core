@@ -16,6 +16,7 @@ source_roots = [
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
+    "packages/energy_store/src",
     "packages/ami/src",
     "packages/connectors/src",
     "solutions/energy/src",
@@ -91,13 +92,13 @@ depends_on = [
     "authz.adapters",
 ]
 
-# NOTE (Deferred Energy Vertical Extraction PR):
-# `database` currently co-hosts the 16 Energy ORM models/repositories alongside the generic DB engine,
-# which creates the sole remaining `platform/* -> canonical` dependency. Splitting Energy ORM/repos
-# into `solutions/energy` (leaving `platform/database` 100% domain-agnostic) is tracked as a follow-up PR.
 [[modules]]
 path = "database"
-depends_on = ["seedwork", "security", "canonical"]
+depends_on = []
+
+[[modules]]
+path = "energy_store"
+depends_on = ["seedwork", "security", "canonical", "database"]
 
 # Intra-package hexagonal boundaries inside pubsub:
 # domain/ports/topics/registry are 100% adapter-agnostic; memory and kafka adapters are isolated.
@@ -165,8 +166,16 @@ path = "temporal.errors"
 depends_on = ["seedwork", "security"]
 
 [[modules]]
+path = "temporal.registry"
+depends_on = ["temporal.contracts"]
+
+[[modules]]
 path = "temporal.runtime"
 depends_on = ["temporal.contracts"]
+
+[[modules]]
+path = "temporal.discovery"
+depends_on = ["temporal.contracts", "temporal.registry"]
 
 [[modules]]
 path = "temporal.replayer"
@@ -183,6 +192,8 @@ depends_on = [
     "security",
     "temporal.contracts",
     "temporal.errors",
+    "temporal.registry",
+    "temporal.discovery",
     "temporal.runtime",
     "temporal.replayer",
     "temporal.schedules",
@@ -195,7 +206,14 @@ depends_on = ["seedwork", "canonical"]
 
 [[modules]]
 path = "energy.workflows"
-depends_on = ["seedwork", "canonical", "temporal.contracts", "temporal.errors", "energy.contracts"]
+depends_on = [
+    "seedwork",
+    "canonical",
+    "temporal.contracts",
+    "temporal.errors",
+    "temporal.registry",
+    "energy.contracts",
+]
 
 [[modules]]
 path = "energy.activities.ingestors"
@@ -236,6 +254,7 @@ path = "energy.workers"
 depends_on = [
     "seedwork",
     "canonical",
+    "energy_store",
     "config",
     "database",
     "secret_store",
@@ -256,16 +275,69 @@ path = "strace.domain"
 depends_on = ["seedwork"]
 
 [[modules]]
+path = "strace.ports"
+depends_on = ["strace.domain"]
+
+[[modules]]
+path = "strace.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "strace.orm"
+depends_on = ["strace.domain"]
+
+[[modules]]
+path = "strace.repository"
+depends_on = ["seedwork", "strace.domain", "strace.models", "strace.orm", "strace.ports"]
+
+[[modules]]
+path = "strace.retention"
+depends_on = ["database", "strace.models", "strace.ports"]
+
+[[modules]]
 path = "strace"
-depends_on = ["seedwork", "database", "strace.domain"]
+depends_on = [
+    "seedwork",
+    "database",
+    "strace.domain",
+    "strace.ports",
+    "strace.models",
+    "strace.orm",
+    "strace.repository",
+    "strace.retention",
+]
 
 [[modules]]
 path = "replay.domain"
 depends_on = ["seedwork"]
 
 [[modules]]
+path = "replay.ports"
+depends_on = ["seedwork", "replay.domain"]
+
+[[modules]]
+path = "replay.coordinator"
+depends_on = ["seedwork", "replay.domain", "replay.ports"]
+
+[[modules]]
+path = "replay.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "replay.repository"
+depends_on = ["seedwork", "database", "replay.domain", "replay.models", "replay.ports"]
+
+[[modules]]
 path = "replay"
-depends_on = ["seedwork", "database", "replay.domain"]
+depends_on = [
+    "seedwork",
+    "database",
+    "replay.domain",
+    "replay.ports",
+    "replay.coordinator",
+    "replay.models",
+    "replay.repository",
+]
 
 [[modules]]
 path = "ami"
@@ -421,6 +493,7 @@ depends_on = [
     "strace",
     "replay",
     "canonical",
+    "energy_store",
     "ami",
     "connectors",
 ]
@@ -453,7 +526,7 @@ depends_on = ["seedwork", "canonical", "ami", "connectors.ports", "simulators.co
 
 [[modules]]
 path = "simulators.replay_gate"
-depends_on = ["seedwork", "canonical", "temporal", "energy.workers", "energy.workflows"]
+depends_on = ["seedwork", "temporal", "energy.workflows"]
 
 [[modules]]
 path = "simulators.storm_chaos_bench"

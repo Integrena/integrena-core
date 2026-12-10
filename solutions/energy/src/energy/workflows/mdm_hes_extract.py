@@ -35,6 +35,7 @@ from temporal.contracts import (
     validate_temporal_payload_size,
 )
 from temporal.errors import build_activity_retry_policy
+from temporal.registry import workflow_tier
 
 _ACTIVITY_PLAN_SLICES = "energy.resolve_and_plan_hes_slices"
 _ACTIVITY_DISPATCH_SLICE = "energy.dispatch_hes_extract_slice"
@@ -47,6 +48,7 @@ _MAX_SLICES_PER_CHILD = 500
 _PROGRESS_REPORT_MIN_INTERVAL_SECONDS = 10.0
 
 
+@workflow_tier(WorkflowTaskQueue.DEFAULT)
 @workflow.defn(name="energy.HesVendorExtractChildWorkflow")
 class HesVendorExtractChildWorkflow:
     """Isolated per-HES Child Workflow preventing Temporal's 50K history limit on multi-HES extracts."""
@@ -322,6 +324,10 @@ class HesVendorExtractChildWorkflow:
         )
 
 
+@workflow_tier(
+    WorkflowTaskQueue.DEFAULT,
+    required_activities=(_ACTIVITY_PLAN_SLICES, _ACTIVITY_FINALIZE_JOB),
+)
 @workflow.defn(name="energy.MdmHesExtractWorkflow")
 class MdmHesExtractWorkflow:
     """Parent scatter-gather orchestrator spawning 1+ sharded HesVendorExtractChildWorkflow per HES."""

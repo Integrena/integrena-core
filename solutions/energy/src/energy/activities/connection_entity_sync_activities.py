@@ -24,7 +24,7 @@ from energy.contracts import ConnectionEntitySyncInput, ConnectionEntitySyncOutc
 from secret_store import SecretProviderPort
 from security import scrub_string_value
 from seedwork import JsonDict, Result
-from temporal.errors import raise_temporal_non_retryable_error
+from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
 
@@ -103,6 +103,7 @@ class ConnectionEntitySyncActivities:
         )
         await self._save_failed_run_best_effort(failed)
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.execute_connection_entity_sync")
     async def execute_connection_entity_sync(
         self, cmd: ConnectionEntitySyncInput

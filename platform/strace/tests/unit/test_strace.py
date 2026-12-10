@@ -12,7 +12,6 @@ import pytest
 from sqlalchemy import SQLColumnExpression
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import TraceEventRecord
 from database.provider import DatabaseProvider
 from strace import (
     DEAD_LETTERED_TRACE_STATUS,
@@ -23,6 +22,7 @@ from strace import (
     TracedAggregateRoot,
     TraceErrorDetails,
     TraceEvent,
+    TraceEventRecord,
     TraceReplayMetadata,
     TraceRetentionRepositoryPort,
     TraceStageAttemptRow,

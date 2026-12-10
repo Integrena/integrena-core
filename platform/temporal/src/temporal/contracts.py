@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Never
 
 from temporalio.converter import DataConverter
 
@@ -19,6 +21,16 @@ DEFAULT_HISTORY_CONTINUE_AS_NEW_EVENTS = 10_000
 
 EGRESS_TASK_QUEUE_PREFIX = "egress."
 _EGRESS_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+type TemporalActivityFn = (
+    Callable[[], object]
+    | Callable[[Never], object]
+    | Callable[[Never, Never], object]
+    | Callable[[Never, Never, Never], object]
+    | Callable[[Never, Never, Never, Never], object]
+    | Callable[[Never, Never, Never, Never, Never], object]
+    | Callable[[Never, Never, Never, Never, Never, Never], object]
+)
 
 
 class WorkflowTaskQueue(StrEnum):

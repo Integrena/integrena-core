@@ -10,18 +10,22 @@ See the complete 12-document architecture suite in [docs/00_master_architecture_
 ## Workspace Layout
 
 ### Domain & Integration Packages (`packages/`)
-* `packages/canonical` (`canonical`) — 100% pure IEC 62056-61 (OBIS) + IEC 61968-9 (CIM) domain models, `Result[T, E]`, prefix IDs (`ig_*`), zero external dependencies
+* `packages/canonical` (`canonical`) — 100% pure IEC 62056-61 (OBIS) + IEC 61968-9 (CIM) domain models, prefix IDs (`ig_*`), zero external dependencies
+* `packages/energy_store` (`energy-store`) — Energy Utility Cell SQLAlchemy 2.0 ORM models, explicit dot-notation Data Mappers, and 14 PostgreSQL 16 repositories implementing `canonical` ports
 * `packages/ami` (`ami`) — 100% source- and sink-agnostic Polars/PyArrow columnar Pre-VEE engine, DST 23h/25h normalization, Quarantine-and-Continue pipelines, native PyArrow C++ streaming codecs, micro-batch coalescer, and hexagonal ports (`ObjectStoragePort`, `AmiVendorParserPort`, `SilverReadingsSinkPort`, `SilverReadingsQueryPort`)
 * `packages/connectors` (`connectors`) — Concrete vendor HES streaming parsers (Landis+Gyr, Itron, ZONOS, Siemens, canonical generic), cloud-agnostic object storage adapters (`obstore`, POSIX filesystem), swappable Silver sinks & query adapters (Parquet, Apache Iceberg REST, ClickHouse ArrowStream + OLAP HTTP, Composite, DuckDB), and utility protocol adapters (Oracle MDM, SAP IS-U, OMS, SFTPGo, SOAP/WS-Security/mTLS, Kafka + Schema Registry)
 * `packages/ui` (`@integrena/ui`) — Shared React 19 + Radix UI + Tailwind v4 UI primitive kit
 
 ### Single-Capability Platform Libraries (`platform/`)
+* `platform/seedwork` (`seedwork`) — 100% domain-agnostic DDD primitives (`Result[T, E]`, `DomainError` taxonomy, `AggregateRoot`, `DomainEvent`, deeply-frozen JSON types, prefix IDs)
 * `platform/config` (`config`) — Typed Utility Cell environment & YAML configuration settings
 * `platform/observability` (`observability`) — OpenTelemetry traces/metrics + `structlog` structured logging & secret scrubbing
 * `platform/secret_store` (`secret-store`) — `SecretProviderPort` + Kubernetes ESO `..data` symlink-safe mounted secrets provider
-* `platform/database` (`database`) — Centralized SQLAlchemy async engine, Unit of Work, explicit dot-notation mappers, PostgreSQL 16 repositories, `COPY` bulk ingestor, and single V1 Alembic migration
-* `platform/strace` (`strace`) — Unified trace event lineage model, multi-stage aggregation, and chunked retention sweeper
-* `platform/replay` (`replay`) — Audited surgical replay coordinator and execution repository
+* `platform/database` (`database`) — 100% domain-agnostic SQLAlchemy async engine, `DeclarativeBase`, Unit of Work, `COPY` bulk ingestor, and DB error interceptors
+* `platform/temporal` (`temporal`) — Domain-agnostic Temporal runtime, sandbox-pure `@workflow_tier` / `@activity_tier` registry, startup discovery, schedules, and Replayer
+* `platform/strace` (`strace`) — Unified trace event ORM/lineage model, multi-stage aggregation, and chunked retention sweeper
+* `platform/replay` (`replay`) — Audited replay coordinator, `ReplayLedgerRecord` ORM, and PostgreSQL repository
+* `migrations/` — Repo-root Utility Cell Alembic Composition Root (`migrations/alembic.ini`, `migrations/versions/0001_initial_utility_cell_schema.py`)
 
 ### Applications, Simulators & Container Packaging
 * `apps/api` (`api`) — Pure HTTP FastAPI Energy Operations Cockpit API (Composition Root, OIDC + Hierarchical Local PDP)

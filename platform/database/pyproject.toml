@@ -1,22 +1,18 @@
 [project]
 name = "database"
 version = "0.1.0"
-description = "Single-Tenant Utility Cell async PostgreSQL engine, UoW, Alembic migrations & explicit Data Mapper repositories"
+description = "100% domain-agnostic async PostgreSQL engine, DeclarativeBase, UoW, Bulk Ingestor & error interceptors"
 requires-python = ">=3.13"
 dependencies = [
-    "seedwork",
-    "security",
-    "canonical",
-    "alembic>=1.14.0",
     "asyncpg>=0.30.0",
     "sqlalchemy[asyncio]>=2.0.36",
     "structlog>=25.1.0",
 ]
 
-[tool.uv.sources]
-seedwork = { workspace = true }
-security = { workspace = true }
-canonical = { workspace = true }
+[project.optional-dependencies]
+migrations = [
+    "alembic>=1.14.0",
+]
 
 [build-system]
 requires = ["hatchling"]

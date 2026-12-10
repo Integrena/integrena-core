@@ -11,6 +11,7 @@ from replay.domain import (
     ReplayStatus,
     ReplayTargetType,
 )
+from replay.models import ReplayLedgerRecord
 from replay.ports import (
     ReplayCoordinatorPort,
     ReplayLedgerRepositoryPort,
@@ -28,6 +29,7 @@ __all__ = [
     "ReplayAuditRecord",
     "ReplayCoordinatorPort",
     "ReplayExecutionResultDTO",
+    "ReplayLedgerRecord",
     "ReplayLedgerRepositoryPort",
     "ReplayPreviewRequestDTO",
     "ReplayPreviewResponseDTO",

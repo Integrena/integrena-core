@@ -680,7 +680,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
             clock=lambda: t_sweep,
         )
         async with await WorkflowEnvironment.start_time_skipping() as env:
-            worker = build_critical_worker(client=env.client, activities=esc_acts)
+            worker = build_critical_worker(client=env.client, activity_handlers=(esc_acts,))
             async with worker:
                 summary = await env.client.execute_workflow(
                     OutageEscalationSweepWorkflow.run,

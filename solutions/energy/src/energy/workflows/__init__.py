@@ -11,7 +11,10 @@ from energy.workflows.replay import ReplayWorkflow
 from energy.workflows.service_order_sync import ServiceOrderSyncWorkflow
 from energy.workflows.work_order_sync import WorkOrderSyncWorkflow
 
+ENERGY_PASSTHROUGH_MODULES: tuple[str, ...] = ("canonical", "energy.contracts")
+
 __all__ = [
+    "ENERGY_PASSTHROUGH_MODULES",
     "ConnectionEntitySyncWorkflow",
     "HesVendorExtractChildWorkflow",
     "MdmHesExtractWorkflow",

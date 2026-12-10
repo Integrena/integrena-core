@@ -12,10 +12,15 @@ from energy.contracts import (
 )
 from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
+from temporal.registry import workflow_tier
 
 _ACTIVITY_EXECUTE_CONNECTION_ENTITY_SYNC = "energy.execute_connection_entity_sync"
 
 
+@workflow_tier(
+    WorkflowTaskQueue.DEFAULT,
+    required_activities=(_ACTIVITY_EXECUTE_CONNECTION_ENTITY_SYNC,),
+)
 @workflow.defn(name="energy.ConnectionEntitySyncWorkflow")
 class ConnectionEntitySyncWorkflow:
     """Durable workflow executing connection entity pulls or webhook ingestion into canonical tables."""

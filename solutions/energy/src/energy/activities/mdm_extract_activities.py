@@ -45,8 +45,12 @@ from energy.contracts import (
     resolve_extraction_job_status,
 )
 from seedwork import ConflictError, NotFoundError, generate_id
-from temporal.contracts import validate_temporal_payload_size
-from temporal.errors import raise_temporal_non_retryable_error
+from temporal import (
+    ActivityQueueTarget,
+    activity_tier,
+    raise_temporal_non_retryable_error,
+    validate_temporal_payload_size,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -214,6 +218,7 @@ class MdmExtractActivities:
                 raise_for_domain_error(put_unmapped.unwrap_err())
         return (endpoint_uris, unmapped_uri)
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.resolve_and_plan_hes_slices")
     async def resolve_and_plan_hes_slices(
         self, cmd: MdmExtractWorkflowInput
@@ -427,6 +432,7 @@ class MdmExtractActivities:
         )
         return plan
 
+    @activity_tier(ActivityQueueTarget.EGRESS)
     @activity.defn(name="energy.dispatch_hes_extract_slice")
     async def dispatch_hes_extract_slice(
         self, req: DispatchSliceRequestDto
@@ -483,6 +489,7 @@ class MdmExtractActivities:
             delivery_ledger_id=ack.delivery_ledger_id or "",
         )
 
+    @activity_tier(ActivityQueueTarget.BATCH)
     @activity.defn(name="energy.deliver_silver_slice_to_mdm")
     async def deliver_silver_slice_to_mdm(
         self, req: SliceDeliverRequestDto
@@ -532,6 +539,7 @@ class MdmExtractActivities:
             delivered=True,
         )
 
+    @activity_tier(ActivityQueueTarget.BATCH)
     @activity.defn(name="energy.deliver_consolidated_batches_to_mdm")
     async def deliver_consolidated_batches_to_mdm(
         self, req: ConsolidatedDeliverRequestDto
@@ -583,6 +591,7 @@ class MdmExtractActivities:
                 )
         return results
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.finalize_extraction_job")
     async def finalize_extraction_job(self, req: FinalizeExtractJobRequestDto) -> str:
         """Mark failed/timed-out slices FAILED in PG (preventing Tier 2 poisoning) and close job."""

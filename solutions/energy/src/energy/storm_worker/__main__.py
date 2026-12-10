@@ -161,7 +161,7 @@ async def run_storm_outage_worker(
                     )
                     escalation_worker = build_critical_worker(
                         client=temporal_client,
-                        activities=escalation_activities,
+                        activity_handlers=(escalation_activities,),
                         identity=f"{settings.utility_id}-critical-worker",
                     )
                     await stack.enter_async_context(escalation_worker)
