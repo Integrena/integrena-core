@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import re
 
-import httpx
 import pyarrow as pa
 import structlog
 
@@ -16,7 +15,7 @@ from ami.ports.storage import (
     SilverCommitReceipt,
 )
 from ami.schemas.arrow_schemas import table_to_arrow_ipc_stream
-from canonical import DomainError, Result
+from seedwork import DomainError, InternalError, Result, UpstreamFailureError
 
 logger = structlog.get_logger(__name__)
 
@@ -68,34 +67,45 @@ class ClickHouseSilverSink:
 
         hasher = hashlib.sha256()
         total_bytes = 0
-        try:
-            for offset in range(0, table.num_rows, self._chunk_rows):
-                chunk = table.slice(offset, self._chunk_rows)
+        for offset in range(0, table.num_rows, self._chunk_rows):
+            chunk = table.slice(offset, self._chunk_rows)
+            try:
                 arrow_ipc_bytes = await asyncio.to_thread(table_to_arrow_ipc_stream, chunk)
-                hasher.update(arrow_ipc_bytes)
-                total_bytes += len(arrow_ipc_bytes)
-                await self._transport.insert_arrow_stream(
-                    self._table_name,
-                    arrow_ipc_bytes,
-                    dedup_token=f"{context.batch_id}:{offset}",
+            except (pa.ArrowException, OSError, ValueError) as exc:
+                logger.exception(
+                    "clickhouse_silver_arrow_encode_failed",
+                    batch_id=context.batch_id,
+                    table=self._table_name,
+                    rows=table.num_rows,
                 )
-        except (httpx.HTTPError, pa.ArrowException, OSError, RuntimeError, ValueError) as exc:
-            logger.exception(
-                "clickhouse_silver_arrow_stream_failed",
-                batch_id=context.batch_id,
-                table=self._table_name,
-                rows=table.num_rows,
-            )
-            return Result.fail(
-                DomainError(
-                    code="CLICKHOUSE_SILVER_WRITE_FAILED",
-                    message=(
-                        f"Failed to stream {table.num_rows} rows to ClickHouse table "
-                        f"'{self._table_name}': {exc}"
-                    ),
-                    remediation_hint="Check ClickHouse availability and target table schema alignment.",
+                return Result.fail(
+                    UpstreamFailureError(
+                        code="CLICKHOUSE_SILVER_WRITE_FAILED",
+                        message=(
+                            f"Failed to encode {table.num_rows} rows for ClickHouse table "
+                            f"'{self._table_name}': {exc}"
+                        ),
+                        remediation_hint="Verify Silver table schema conforms to SILVER_READINGS_SCHEMA.",
+                    )
                 )
+            hasher.update(arrow_ipc_bytes)
+            total_bytes += len(arrow_ipc_bytes)
+            stream_res = await self._transport.insert_arrow_stream(
+                self._table_name,
+                arrow_ipc_bytes,
+                dedup_token=f"{context.batch_id}:{offset}",
             )
+            if stream_res.is_err:
+                err = stream_res.unwrap_err()
+                logger.error(
+                    "clickhouse_silver_arrow_stream_failed",
+                    batch_id=context.batch_id,
+                    table=self._table_name,
+                    rows=table.num_rows,
+                    error_code=err.code,
+                    error=err.message,
+                )
+                return Result.fail(err)
 
         digest = hasher.hexdigest()[:16]
         logger.info(
@@ -129,7 +139,7 @@ class ClickHouseSilverSink:
                 quarantined_rows=table.num_rows,
             )
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="QUARANTINE_STORAGE_UNCONFIGURED",
                     message=(
                         f"Refusing to discard {table.num_rows} quarantined rows for batch "

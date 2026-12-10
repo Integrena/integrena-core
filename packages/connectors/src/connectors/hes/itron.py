@@ -7,10 +7,7 @@ from datetime import UTC, datetime
 from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
-    DomainError,
     HesVendor,
-    JsonDict,
-    Result,
 )
 from connectors.ports.outbound import (
     DeliveryExecutionRequest,
@@ -29,6 +26,7 @@ from connectors.transports.soap_mtls import (
     inspect_soap_vendor_body,
 )
 from security import scrub_xml_secrets
+from seedwork import DomainError, JsonDict, Result
 
 _MULTISPEAK_MR_NS = "http://www.multispeak.org/Version_4.1_Release"
 _MULTISPEAK_ERROR_TAGS: frozenset[str] = frozenset({"errorobject", "errorstring", "error"})

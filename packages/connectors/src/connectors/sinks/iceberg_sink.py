@@ -29,7 +29,7 @@ from ami.ports.storage import (
     SilverCommitReceipt,
 )
 from ami.schemas.arrow_schemas import SILVER_READINGS_SCHEMA
-from canonical import DomainError, Result
+from seedwork import DomainError, Result, UpstreamFailureError
 
 logger = structlog.get_logger(__name__)
 
@@ -229,7 +229,7 @@ class IcebergRestSilverSink:
                 table_name=self._config.table_name,
             )
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="ICEBERG_CATALOG_COMMIT_FAILED",
                     message=(
                         f"Iceberg catalog commit failed for batch '{context.batch_id}': {exc}"

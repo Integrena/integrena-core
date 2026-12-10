@@ -14,14 +14,21 @@ import structlog
 
 from ami.codecs import StorageCodec
 from ami.ports.sinks import QuarantineQueryFilter, SilverQueryFilter
-from ami.ports.storage import CompressionCodec, ObjectStoragePort
+from ami.ports.storage import CompressionCodec, ObjectNotFoundError, ObjectStoragePort
 from ami.schemas.arrow_schemas import (
     MAX_UNCOMPRESSED_TABLE_BYTES,
     QUARANTINE_READINGS_SCHEMA,
     SILVER_READINGS_SCHEMA,
     empty_table,
 )
-from canonical import DomainError, Result
+from seedwork import (
+    DomainError,
+    NotFoundError,
+    PayloadTooLargeError,
+    Result,
+    UpstreamFailureError,
+    ValidationError,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -48,7 +55,7 @@ def _read_filtered_parquet(
     """Read Parquet with PyArrow row-group predicate pushdown and decoded byte bomb guard."""
     if not data.startswith(b"PAR1"):
         return Result.fail(
-            DomainError(
+            UpstreamFailureError(
                 code="MALFORMED_PARQUET",
                 message="Invalid Parquet payload: missing 'PAR1' magic header.",
                 remediation_hint="Verify the Silver or Quarantine object is a valid Parquet file.",
@@ -63,7 +70,7 @@ def _read_filtered_parquet(
         )
         if uncompressed_total > max_uncompressed_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="PARQUET_BOMB_DETECTED",
                     message=(
                         f"Parquet uncompressed size ({uncompressed_total} bytes) exceeds "
@@ -76,7 +83,7 @@ def _read_filtered_parquet(
         table = pq.read_table(buf, filters=filter_expr)
         if int(table.nbytes) > max_uncompressed_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="PARQUET_BOMB_DETECTED",
                     message=(
                         f"Decoded Parquet payload ({table.nbytes} bytes) exceeds "
@@ -88,7 +95,7 @@ def _read_filtered_parquet(
         return Result.ok(table)
     except (pa.ArrowException, OSError, ValueError) as exc:
         return Result.fail(
-            DomainError(
+            UpstreamFailureError(
                 code="MALFORMED_PARQUET",
                 message=f"Failed to read Parquet payload: {exc}",
                 remediation_hint="Inspect object integrity and SHA-256 digest.",
@@ -148,7 +155,7 @@ class DuckDbSilverQueryAdapter:
             remaining_budget = self._max_total_decoded_bytes - cumulative_decoded_bytes
             if remaining_budget <= 0:
                 return Result.fail(
-                    DomainError(
+                    PayloadTooLargeError(
                         code="PARQUET_BOMB_DETECTED",
                         message=(
                             f"Cumulative decoded Parquet size exceeds query safety ceiling "
@@ -160,18 +167,15 @@ class DuckDbSilverQueryAdapter:
             bytes_res = await self._storage.get_bytes(uri)
             if bytes_res.is_err:
                 err = bytes_res.unwrap_err()
-                code = (
-                    "PARQUET_OBJECT_NOT_FOUND"
-                    if err.code == "OBJECT_NOT_FOUND"
-                    else "PARQUET_READ_FAILED"
-                )
-                return Result.fail(
-                    DomainError(
-                        code=code,
-                        message=err.message,
-                        remediation_hint=err.remediation_hint,
+                if isinstance(err, ObjectNotFoundError):
+                    return Result.fail(
+                        NotFoundError(
+                            code="PARQUET_OBJECT_NOT_FOUND",
+                            message=err.message,
+                            remediation_hint=err.remediation_hint,
+                        )
                     )
-                )
+                return Result.fail(err)
             decoded_res = await asyncio.to_thread(
                 _read_filtered_parquet,
                 bytes_res.unwrap(),
@@ -185,7 +189,7 @@ class DuckDbSilverQueryAdapter:
                 cumulative_decoded_bytes += int(tbl.nbytes)
                 if cumulative_decoded_bytes > self._max_total_decoded_bytes:
                     return Result.fail(
-                        DomainError(
+                        PayloadTooLargeError(
                             code="PARQUET_BOMB_DETECTED",
                             message=(
                                 f"Cumulative decoded Parquet size ({cumulative_decoded_bytes} bytes) "
@@ -205,7 +209,7 @@ class DuckDbSilverQueryAdapter:
         except (pa.ArrowException, ValueError) as exc:
             logger.exception("parquet_concat_failed", uri_count=len(tables))
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="MALFORMED_PARQUET",
                     message=f"Failed to combine Parquet partitions: {exc}",
                     remediation_hint="Verify all queried Parquet partitions share compatible schemas.",
@@ -224,7 +228,7 @@ class DuckDbSilverQueryAdapter:
             or query_filter.measured_from_utc.utcoffset() is None
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="SilverQueryFilter.measured_from_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info to measured_from_utc.",
@@ -235,7 +239,7 @@ class DuckDbSilverQueryAdapter:
             or query_filter.measured_to_utc.utcoffset() is None
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="SilverQueryFilter.measured_to_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info to measured_to_utc.",
@@ -301,7 +305,7 @@ class DuckDbSilverQueryAdapter:
         except duckdb.Error as exc:
             logger.exception("duckdb_silver_query_failed", uri_count=len(parquet_uris))
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="ANALYTICS_QUERY_FAILED",
                     message=f"DuckDB Silver query failed: {exc}",
                     remediation_hint="Verify Silver dataset schema and narrow query bounds or memory_limit.",
@@ -364,7 +368,7 @@ class DuckDbSilverQueryAdapter:
         except duckdb.Error as exc:
             logger.exception("duckdb_quarantine_query_failed", uri_count=len(parquet_uris))
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="ANALYTICS_QUERY_FAILED",
                     message=f"DuckDB Quarantine query failed: {exc}",
                     remediation_hint="Verify Quarantine dataset schema and narrow query bounds.",
@@ -382,7 +386,7 @@ class DuckDbSilverQueryAdapter:
         """Fetch an exact raw vendor snippet from either uncompressed (O(1)) or .gz/.zst Bronze."""
         if raw_byte_offset < 0 or raw_byte_length < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BYTE_RANGE",
                     message=(
                         f"Invalid Bronze byte range offset={raw_byte_offset}, "
@@ -402,24 +406,21 @@ class DuckDbSilverQueryAdapter:
             )
             if range_res.is_err:
                 err = range_res.unwrap_err()
-                code = (
-                    "BRONZE_OBJECT_NOT_FOUND"
-                    if err.code == "OBJECT_NOT_FOUND"
-                    else "BRONZE_BYTE_RANGE_FAILED"
-                )
-                return Result.fail(
-                    DomainError(
-                        code=code,
-                        message=err.message,
-                        remediation_hint=err.remediation_hint,
+                if isinstance(err, ObjectNotFoundError):
+                    return Result.fail(
+                        NotFoundError(
+                            code="BRONZE_OBJECT_NOT_FOUND",
+                            message=err.message,
+                            remediation_hint=err.remediation_hint,
+                        )
                     )
-                )
+                return Result.fail(err)
             return Result.ok(range_res.unwrap().decode("utf-8", errors="replace"))
 
         target_end = raw_byte_offset + clamped_length
         if target_end > MAX_COMPRESSED_SNIPPET_SCAN_BYTES:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="BRONZE_SNIPPET_OFFSET_TOO_DEEP",
                     message=(
                         f"Compressed Bronze offset {target_end} exceeds streaming scan cap "
@@ -432,14 +433,15 @@ class DuckDbSilverQueryAdapter:
         stream_res = await self._storage.open_read_stream(bronze_uri)
         if stream_res.is_err:
             err = stream_res.unwrap_err()
-            code = (
-                "BRONZE_OBJECT_NOT_FOUND"
-                if err.code == "OBJECT_NOT_FOUND"
-                else "BRONZE_BYTE_RANGE_FAILED"
-            )
-            return Result.fail(
-                DomainError(code=code, message=err.message, remediation_hint=err.remediation_hint)
-            )
+            if isinstance(err, ObjectNotFoundError):
+                return Result.fail(
+                    NotFoundError(
+                        code="BRONZE_OBJECT_NOT_FOUND",
+                        message=err.message,
+                        remediation_hint=err.remediation_hint,
+                    )
+                )
+            return Result.fail(err)
 
         collected = bytearray()
         cursor = 0

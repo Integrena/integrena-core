@@ -4,14 +4,14 @@ version = "0.1.0"
 description = "4-Stage surgical replay coordinator and audit ledger platform package"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
     "database",
     "sqlalchemy[asyncio]>=2.0.36",
     "structlog>=25.1.0",
 ]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 database = { workspace = true }
 
 [build-system]

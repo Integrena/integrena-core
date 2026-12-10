@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from datetime import UTC, timedelta
 from decimal import Decimal
 
-from canonical import JsonDict, ProfileType
+from canonical import ProfileType
+from seedwork import JsonDict
 from simulators.common.payload_spec import (
     IntervalGenerationSpec,
     deterministic_kwh,

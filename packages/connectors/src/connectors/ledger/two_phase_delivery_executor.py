@@ -17,11 +17,7 @@ from canonical import (
     DeliveryClaimOutcome,
     DeliveryLedgerEntry,
     DeliveryLedgerRepositoryPort,
-    DomainError,
     IdPrefix,
-    JsonDict,
-    Result,
-    generate_id,
 )
 from connectors.ports.outbound import (
     DeliveryExecutionRequest,
@@ -31,6 +27,7 @@ from connectors.ports.outbound import (
     DeliveryTransportOutcome,
 )
 from security import scrub_json_dict, scrub_string_value, scrub_xml_secrets
+from seedwork import ConflictError, DomainError, JsonDict, Result, TransientError, generate_id
 
 logger = structlog.get_logger(__name__)
 
@@ -287,7 +284,7 @@ class TwoPhaseDeliveryExecutor(DeliveryExecutorPort):
                 attempt_count=entry.attempt_count,
             )
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_STALE_IN_FLIGHT_RECONCILIATION_REQUIRED",
                     message=(
                         f"Outbound delivery '{entry.idempotency_key}' to '{entry.target_system}' "
@@ -302,7 +299,7 @@ class TwoPhaseDeliveryExecutor(DeliveryExecutorPort):
 
         if not claim.is_claimed_for_execution:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_IN_FLIGHT",
                     message=(
                         f"Outbound delivery '{entry.idempotency_key}' to '{entry.target_system}' "
@@ -362,7 +359,7 @@ class TwoPhaseDeliveryExecutor(DeliveryExecutorPort):
                     error_detail=spill_err.message,
                 )
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="AUDIT_SPILL_FAILED",
                         message=f"Failed to persist outbound audit payload: {spill_err.message}",
                         remediation_hint="Verify Object Storage availability before retrying outbound delivery.",

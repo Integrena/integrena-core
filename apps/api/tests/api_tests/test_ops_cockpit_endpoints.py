@@ -42,7 +42,6 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -58,10 +57,9 @@ from canonical import (
     PipelineGraphSpec,
     PipelineStageNode,
     QuarantineReasonCode,
-    Result,
-    generate_id,
 )
 from config import CellSettings
+from seedwork import DomainError, Result, generate_id
 from strace import TraceLineageItemDTO, TraceStatus
 
 from ._fakes import (

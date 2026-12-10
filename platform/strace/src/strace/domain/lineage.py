@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from canonical import JsonDict
+from seedwork import JsonDict
 from strace.domain.enums import (
     DEAD_LETTERED_TRACE_STATUS,
     TERMINAL_FAILURE_TRACE_STATUSES,

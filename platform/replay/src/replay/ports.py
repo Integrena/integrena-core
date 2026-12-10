@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from canonical import DomainError, JsonDict, Result
 from replay.domain.dtos import (
     ExecuteReplayCommandDTO,
     ReplayAuditRecord,
@@ -13,6 +12,7 @@ from replay.domain.dtos import (
     ReplayPreviewResponseDTO,
 )
 from replay.domain.enums import ReplayStage, ReplayStatus
+from seedwork import DomainError, JsonDict, Result
 
 
 class ReplayLedgerRepositoryPort(Protocol):

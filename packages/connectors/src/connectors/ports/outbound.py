@@ -12,16 +12,14 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
     DeviceCommandType,
-    DomainError,
     HesVendor,
-    JsonDict,
     MeterAsset,
     OutageRecord,
-    Result,
     ServiceOrder,
     WorkOrder,
 )
 from security import scrub_headers
+from seedwork import DomainError, JsonDict, Result
 
 
 def _is_valid_sha256(value: str) -> bool:

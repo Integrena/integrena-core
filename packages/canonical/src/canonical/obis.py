@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from canonical.enums import QuarantineReasonCode, ReadingKind
-from canonical.result import DomainError, Result
+from seedwork import DomainError, Result, ValidationError
 
 _OBIS_PATTERN = re.compile(
     r"^(?P<a>\d{1,3})-(?P<b>\d{1,3}):(?P<c>\d{1,3})\.(?P<d>\d{1,3})\.(?P<e>\d{1,3})(?:\*(?P<f>\d{1,3}))?$"
@@ -36,7 +36,7 @@ class ObisCode:
         match = _OBIS_PATTERN.match(raw.strip())
         if not match:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_OBIS_CODE",
                     message=f"Malformed OBIS code '{raw}'.",
                     remediation_hint=(
@@ -55,7 +55,7 @@ class ObisCode:
         )
         if any(value < 0 or value > 255 for value in groups):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_OBIS_CODE",
                     message=f"OBIS group out of 0..255 range in '{raw}'.",
                     remediation_hint="Each OBIS group (A..F) must be an integer between 0 and 255.",
@@ -192,7 +192,7 @@ class ObisMappingRegistry:
         found = self._entries.get(canonical)
         if found is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code=QuarantineReasonCode.UNSUPPORTED_UNIT_OR_OBIS.value,
                     message=f"OBIS code '{canonical}' is not registered.",
                     remediation_hint=QuarantineReasonCode.UNSUPPORTED_UNIT_OR_OBIS.remediation_hint,

@@ -17,8 +17,6 @@ from canonical import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
-    DomainError,
-    Result,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
@@ -28,6 +26,7 @@ from canonical import (
 from database.exceptions import DuplicateEntityError, ForeignKeyViolationError
 from database.interceptors import intercept_db_errors
 from database.models import ConnectionEntityRecord, ConnectionRecord, SyncRunRecord
+from seedwork import ConflictError, DomainError, NotFoundError, Result
 
 
 def connection_to_domain(record: ConnectionRecord) -> ConnectionSpec:
@@ -197,11 +196,10 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
                 return Result.ok(connection_to_domain(existing))
         except DuplicateEntityError:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_CONNECTION_SLUG",
                     message=f"A connection with slug '{spec.slug}' already exists.",
                     remediation_hint="Choose a unique connection slug.",
-                    retryable=False,
                 )
             )
 
@@ -267,23 +265,21 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
                 return Result.ok(connection_entity_to_domain(existing))
         except ForeignKeyViolationError:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_NOT_FOUND",
                     message=f"Parent connection '{entity.connection_id}' does not exist.",
                     remediation_hint="Create the parent connection before adding sync entities.",
-                    retryable=False,
                 )
             )
         except DuplicateEntityError:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_CONNECTION_ENTITY",
                     message=(
                         f"Entity '{entity.source_entity_name}' is already configured on "
                         f"connection '{entity.connection_id}'."
                     ),
                     remediation_hint="Update the existing entity configuration instead.",
-                    retryable=False,
                 )
             )
 
@@ -313,11 +309,10 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
             await self._session.flush()
         if updated is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_ENTITY_NOT_FOUND",
                     message=f"ConnectionEntity '{entity_id}' was not found.",
                     remediation_hint="Verify connection_entity_id before recording sync progress.",
-                    retryable=False,
                 )
             )
         return Result.ok(connection_entity_to_domain(updated))
@@ -333,7 +328,7 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
 
 
 class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
-    """PostgreSQL repository for MasterDataSyncWorkflow execution history."""
+    """PostgreSQL repository for ConnectionEntitySyncWorkflow execution history."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -358,11 +353,10 @@ class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
                 return Result.ok(sync_run_to_domain(existing))
         except ForeignKeyViolationError:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_ENTITY_NOT_FOUND",
                     message=f"ConnectionEntity '{run.connection_entity_id}' does not exist.",
                     remediation_hint="Verify connection_entity_id before saving SyncRun.",
-                    retryable=False,
                 )
             )
 

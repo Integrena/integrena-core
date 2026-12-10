@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from canonical import JsonDict
 from replay.domain.enums import ReplayStage, ReplayStatus, ReplayTargetType
+from seedwork import JsonDict
 
 
 @dataclass(frozen=True, slots=True)

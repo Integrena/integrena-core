@@ -17,9 +17,16 @@ from canonical.enums import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from canonical.ids import IdPrefix, generate_id
-from canonical.result import DomainError, Result
-from canonical.types import JsonDict
+from canonical.ids import IdPrefix
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    PayloadTooLargeError,
+    Result,
+    ValidationError,
+    generate_id,
+)
 
 # Payloads <= 100 KiB are stored inline in PostgreSQL JSONB for <10ms Support inspection;
 # larger payloads spill to Object Storage via bronze_uri / outbound_payload_uri.
@@ -123,7 +130,7 @@ def _is_valid_sha256(value: str) -> bool:
 
 def _require_aware_utc(ts: datetime, field_name: str) -> DomainError | None:
     if ts.tzinfo is None or ts.utcoffset() is None:
-        return DomainError(
+        return ValidationError(
             code="NAIVE_TIMESTAMP",
             message=f"{field_name} must be timezone-aware UTC.",
             remediation_hint="Attach explicit UTC tzinfo before constructing canonical records.",
@@ -135,7 +142,7 @@ def _validate_http_status_code(http_status_code: int | None) -> DomainError | No
     if http_status_code is None:
         return None
     if isinstance(http_status_code, bool) or http_status_code < 100 or http_status_code > 599:
-        return DomainError(
+        return ValidationError(
             code="INVALID_HTTP_STATUS_CODE",
             message=f"http_status_code must be between 100 and 599 (got {http_status_code!r}).",
             remediation_hint="Record a valid RFC 9110 HTTP status code or leave None.",
@@ -188,7 +195,7 @@ class RawEventAudit:
         evt = event_type.strip()
         if not src or not evt:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_RAW_EVENT_METADATA",
                     message="source_system and event_type must be non-empty.",
                     remediation_hint="Provide non-blank source_system and event_type.",
@@ -197,7 +204,7 @@ class RawEventAudit:
         digest = payload_sha256.strip().lower()
         if not _is_valid_sha256(digest):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PAYLOAD_SHA256",
                     message="payload_sha256 must be a 64-character lowercase hex SHA-256 digest.",
                     remediation_hint="Compute SHA-256 over the raw inbound payload bytes.",
@@ -205,7 +212,7 @@ class RawEventAudit:
             )
         if isinstance(payload_bytes, bool) or payload_bytes < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PAYLOAD_BYTES",
                     message="payload_bytes cannot be negative.",
                     remediation_hint="Measure raw payload byte length before persistence.",
@@ -225,7 +232,7 @@ class RawEventAudit:
             and request_payload_json is not None
         ):
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="INLINE_PAYLOAD_TOO_LARGE",
                     message=(
                         f"payload_bytes ({payload_bytes}) exceeds inline JSONB limit "
@@ -236,7 +243,7 @@ class RawEventAudit:
             )
         if request_payload_json is None and cleaned_uri is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_RAW_PAYLOAD_REFERENCE",
                     message="RawEventAudit requires either request_payload_json or bronze_uri.",
                     remediation_hint="Store <=100 KiB payloads inline in JSONB or spill larger payloads to bronze_uri.",
@@ -282,7 +289,7 @@ class RawEventAudit:
         http_status_code: int | None,
     ) -> DomainError | None:
         if not self.can_transition_to(target):
-            return DomainError(
+            return ConflictError(
                 code="INVALID_RAW_EVENT_TRANSITION",
                 message=(
                     f"Cannot transition RawEventAudit '{self.id}' from "
@@ -294,7 +301,7 @@ class RawEventAudit:
         if ts_err is not None:
             return ts_err
         if processed_at_utc.astimezone(UTC) < self.received_at_utc:
-            return DomainError(
+            return ValidationError(
                 code="INVALID_TIMESTAMP_ORDER",
                 message="processed_at_utc cannot precede received_at_utc.",
                 remediation_hint="Use monotonic UTC clock timestamps when processing inbound events.",
@@ -343,7 +350,7 @@ class RawEventAudit:
         cleaned_reason = reason_code.strip()
         if not cleaned_reason:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_QUARANTINE_REASON",
                     message="reason_code must be non-empty when quarantining a raw event.",
                     remediation_hint="Provide a QuarantineReasonCode string.",
@@ -384,7 +391,7 @@ class RawEventAudit:
         cleaned_code = error_code.strip()
         if not cleaned_code:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_FAILURE_REASON",
                     message="error_code must be non-empty when marking a raw event FAILED.",
                     remediation_hint="Provide a structured error code for operational triage.",
@@ -447,7 +454,7 @@ class GlobalEntityMapEntry:
         ext_id = external_id.strip()
         if not c_id or not ext_sys or not ext_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_GEM_MAPPING",
                     message="canonical_id, external_system, and external_id must be non-empty.",
                     remediation_hint="Provide valid identifiers for GEM crosswalk registration.",
@@ -461,7 +468,7 @@ class GlobalEntityMapEntry:
             cleaned_hash = last_synced_hash.strip().lower()
             if not _is_valid_sha256(cleaned_hash):
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_SYNC_HASH",
                         message="last_synced_hash must be a 64-character lowercase hex SHA-256 digest.",
                         remediation_hint="Compute SHA-256 over the canonical outbound projection.",
@@ -497,7 +504,7 @@ class GlobalEntityMapEntry:
         digest = synced_hash.strip().lower()
         if not _is_valid_sha256(digest):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SYNC_HASH",
                     message="synced_hash must be a 64-character lowercase hex SHA-256 digest.",
                     remediation_hint="Pass a valid SHA-256 hex digest.",
@@ -509,7 +516,7 @@ class GlobalEntityMapEntry:
         utc_ts = synced_at_utc.astimezone(UTC)
         if utc_ts < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="synced_at_utc cannot precede GlobalEntityMapEntry.updated_at_utc.",
                     remediation_hint="Pass a monotonic UTC timestamp when recording sync state.",
@@ -533,7 +540,7 @@ class GlobalEntityMapEntry:
         cleaned = new_external_id.strip()
         if not cleaned:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_GEM_MAPPING",
                     message="new_external_id must be non-empty.",
                     remediation_hint="Provide a non-blank replacement external identifier.",
@@ -545,7 +552,7 @@ class GlobalEntityMapEntry:
         utc_upd = updated_at_utc.astimezone(UTC)
         if utc_upd < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="updated_at_utc cannot precede GlobalEntityMapEntry.updated_at_utc.",
                     remediation_hint="Pass a monotonic UTC timestamp when reassigning GEM.",
@@ -605,7 +612,7 @@ class ServiceOrder:
         sp_id = service_point_id.strip()
         if not ext_id or not sp_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SERVICE_ORDER",
                     message="external_order_id and service_point_id must be non-empty.",
                     remediation_hint="Provide non-blank external_order_id and service_point_id.",
@@ -629,7 +636,7 @@ class ServiceOrder:
             utc_comp = completed_at_utc.astimezone(UTC)
             if utc_comp < utc_req:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_TIMESTAMP_ORDER",
                         message="completed_at_utc cannot precede requested_at_utc.",
                         remediation_hint="Ensure completion timestamp is >= requested_at_utc.",
@@ -638,7 +645,7 @@ class ServiceOrder:
 
         if status is ServiceOrderStatus.COMPLETED and utc_comp is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SERVICE_ORDER_COMPLETION_STATE",
                     message="ServiceOrder with status COMPLETED requires completed_at_utc.",
                     remediation_hint="Pass completed_at_utc when constructing a COMPLETED ServiceOrder.",
@@ -646,7 +653,7 @@ class ServiceOrder:
             )
         if status is not ServiceOrderStatus.COMPLETED and utc_comp is not None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_SERVICE_ORDER_COMPLETION_STATE",
                     message=(
                         f"ServiceOrder with non-COMPLETED status '{status.value}' cannot set completed_at_utc."
@@ -663,7 +670,7 @@ class ServiceOrder:
             utc_upd = updated_at_utc.astimezone(UTC)
             if utc_upd < utc_req or (utc_comp is not None and utc_upd < utc_comp):
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_TIMESTAMP_ORDER",
                         message="updated_at_utc cannot precede requested_at_utc or completed_at_utc.",
                         remediation_hint="Provide monotonic UTC timestamps on ServiceOrder.",
@@ -709,7 +716,7 @@ class ServiceOrder:
     ) -> Result[ServiceOrder, DomainError]:
         if not self.can_transition_to(target):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="INVALID_SERVICE_ORDER_TRANSITION",
                     message=(
                         f"Cannot transition ServiceOrder '{self.id}' from "
@@ -724,7 +731,7 @@ class ServiceOrder:
         utc_upd = updated_at_utc.astimezone(UTC)
         if utc_upd < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="updated_at_utc cannot precede current ServiceOrder.updated_at_utc.",
                     remediation_hint="Ignore stale out-of-order updates or pass a newer UTC timestamp.",
@@ -808,7 +815,7 @@ class WorkOrder:
         w_type = work_type.strip()
         if not ext_id or not sp_id or not w_type:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_WORK_ORDER",
                     message="external_work_order_id, service_point_id, and work_type must be non-empty.",
                     remediation_hint="Provide non-blank identifiers and work_type.",
@@ -816,7 +823,7 @@ class WorkOrder:
             )
         if isinstance(priority, bool):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_WORK_ORDER_PRIORITY",
                     message=f"WorkOrder priority must be 1..5 (got bool {priority!r}).",
                     remediation_hint="Use WorkOrderPriority (1=EMERGENCY .. 5=ROUTINE).",
@@ -826,7 +833,7 @@ class WorkOrder:
             typed_priority = WorkOrderPriority(priority)
         except ValueError:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_WORK_ORDER_PRIORITY",
                     message=f"WorkOrder priority must be between 1 and 5 (got {priority}).",
                     remediation_hint="Map vendor urgency to WorkOrderPriority (1=EMERGENCY .. 5=ROUTINE).",
@@ -845,7 +852,7 @@ class WorkOrder:
             utc_comp = completed_at_utc.astimezone(UTC)
             if utc_comp < utc_created:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_TIMESTAMP_ORDER",
                         message="completed_at_utc cannot precede created_at_utc.",
                         remediation_hint="Ensure completion timestamp is >= created_at_utc.",
@@ -854,7 +861,7 @@ class WorkOrder:
 
         if status is WorkOrderStatus.COMPLETED and utc_comp is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_WORK_ORDER_COMPLETION_STATE",
                     message="WorkOrder with status COMPLETED requires completed_at_utc.",
                     remediation_hint="Pass completed_at_utc when constructing a COMPLETED WorkOrder.",
@@ -862,7 +869,7 @@ class WorkOrder:
             )
         if status is not WorkOrderStatus.COMPLETED and utc_comp is not None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_WORK_ORDER_COMPLETION_STATE",
                     message=(
                         f"WorkOrder with non-COMPLETED status '{status.value}' cannot set completed_at_utc."
@@ -879,7 +886,7 @@ class WorkOrder:
             utc_upd = updated_at_utc.astimezone(UTC)
             if utc_upd < utc_created or (utc_comp is not None and utc_upd < utc_comp):
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_TIMESTAMP_ORDER",
                         message="updated_at_utc cannot precede created_at_utc or completed_at_utc.",
                         remediation_hint="Provide monotonic UTC timestamps on WorkOrder.",
@@ -927,7 +934,7 @@ class WorkOrder:
     ) -> Result[WorkOrder, DomainError]:
         if not self.can_transition_to(target):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="INVALID_WORK_ORDER_TRANSITION",
                     message=(
                         f"Cannot transition WorkOrder '{self.id}' from "
@@ -942,7 +949,7 @@ class WorkOrder:
         utc_upd = updated_at_utc.astimezone(UTC)
         if utc_upd < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="updated_at_utc cannot precede current WorkOrder.updated_at_utc.",
                     remediation_hint="Ignore stale out-of-order updates or pass a newer UTC timestamp.",
@@ -964,7 +971,7 @@ class WorkOrder:
         cleaned_crew = assigned_crew.strip()
         if not cleaned_crew:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CREW_ASSIGNMENT",
                     message="assigned_crew must be non-empty.",
                     remediation_hint="Provide a non-blank crew identifier when assigning a WorkOrder.",
@@ -1053,7 +1060,7 @@ class DeliveryLedgerEntry:
         ref = source_ref_id.strip()
         if not idem or not tgt or not ref:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_DELIVERY_LEDGER_ENTRY",
                     message="idempotency_key, target_system, and source_ref_id must be non-empty.",
                     remediation_hint="Construct a deterministic idempotency_key before Phase 1 claim.",
@@ -1062,7 +1069,7 @@ class DeliveryLedgerEntry:
         digest = payload_sha256.strip().lower()
         if not _is_valid_sha256(digest):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PAYLOAD_SHA256",
                     message="payload_sha256 must be a 64-character lowercase hex SHA-256 digest.",
                     remediation_hint="Hash the serialized outbound wire payload before Phase 1 claim.",
@@ -1070,7 +1077,7 @@ class DeliveryLedgerEntry:
             )
         if isinstance(record_count, bool) or record_count < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_RECORD_COUNT",
                     message="record_count cannot be negative.",
                     remediation_hint="Set record_count to the exact number of records in the payload.",
@@ -1078,7 +1085,7 @@ class DeliveryLedgerEntry:
             )
         if isinstance(attempt_count, bool) or attempt_count < 1:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ATTEMPT_COUNT",
                     message="attempt_count must be >= 1.",
                     remediation_hint="Start attempt_count at 1 and increment on each reclaim.",
@@ -1086,7 +1093,7 @@ class DeliveryLedgerEntry:
             )
         if isinstance(lease_seconds, bool) or lease_seconds <= 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_LEASE_DURATION",
                     message="lease_seconds must be positive.",
                     remediation_hint="Configure a positive IN_FLIGHT lease window (default 300s).",
@@ -1102,7 +1109,7 @@ class DeliveryLedgerEntry:
         )
         if request_payload_json is None and cleaned_uri is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_DELIVERY_PAYLOAD_REFERENCE",
                     message="DeliveryLedgerEntry requires request_payload_json or outbound_payload_uri.",
                     remediation_hint="Store <=100 KiB scrubbed payload inline or pre-allocate an audit outbound_payload_uri.",
@@ -1153,7 +1160,7 @@ class DeliveryLedgerEntry:
     ) -> Result[DeliveryLedgerEntry, DomainError]:
         if self.status not in (DeliveryStatus.FAILED, DeliveryStatus.RETRYING):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="INVALID_DELIVERY_RECLAIM",
                     message=(
                         f"Cannot reclaim delivery '{self.id}' from status '{self.status.value}'."
@@ -1166,7 +1173,7 @@ class DeliveryLedgerEntry:
             return Result.fail(ts_err)
         if isinstance(lease_seconds, bool) or lease_seconds <= 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_LEASE_DURATION",
                     message="lease_seconds must be positive.",
                     remediation_hint="Pass a positive IN_FLIGHT lease window.",
@@ -1175,7 +1182,7 @@ class DeliveryLedgerEntry:
         utc_now = claimed_at_utc.astimezone(UTC)
         if utc_now < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="claimed_at_utc cannot precede current DeliveryLedgerEntry.updated_at_utc.",
                     remediation_hint="Use monotonic UTC timestamps when reclaiming a delivery.",
@@ -1219,7 +1226,7 @@ class DeliveryLedgerEntry:
     ) -> Result[DeliveryLedgerEntry, DomainError]:
         if self.status is not DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_FINALIZED"
                     if self.status is DeliveryStatus.DELIVERED
                     else "INVALID_DELIVERY_TRANSITION",
@@ -1235,7 +1242,7 @@ class DeliveryLedgerEntry:
         utc_deliv = delivered_at_utc.astimezone(UTC)
         if utc_deliv < self.created_at_utc or utc_deliv < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="delivered_at_utc cannot precede created_at_utc or updated_at_utc.",
                     remediation_hint="Use monotonic UTC clock timestamps when finalizing delivery.",
@@ -1286,7 +1293,7 @@ class DeliveryLedgerEntry:
     ) -> Result[DeliveryLedgerEntry, DomainError]:
         if self.status is not DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_FINALIZED"
                     if self.status is DeliveryStatus.DELIVERED
                     else "INVALID_DELIVERY_TRANSITION",
@@ -1302,7 +1309,7 @@ class DeliveryLedgerEntry:
         utc_upd = updated_at_utc.astimezone(UTC)
         if utc_upd < self.created_at_utc or utc_upd < self.updated_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_TIMESTAMP_ORDER",
                     message="updated_at_utc cannot precede created_at_utc or current updated_at_utc.",
                     remediation_hint="Use monotonic UTC clock timestamps when updating delivery status.",
@@ -1348,7 +1355,7 @@ class DeliveryLedgerEntry:
     ) -> Result[DeliveryLedgerEntry, DomainError]:
         if self.status is not DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_FINALIZED"
                     if self.status is DeliveryStatus.DELIVERED
                     else "INVALID_DELIVERY_TRANSITION",
@@ -1366,7 +1373,7 @@ class DeliveryLedgerEntry:
             utc_fail = failed_at_utc.astimezone(UTC)
             if utc_fail < self.created_at_utc or utc_fail < self.updated_at_utc:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="INVALID_TIMESTAMP_ORDER",
                         message="failed_at_utc cannot precede created_at_utc or updated_at_utc.",
                         remediation_hint="Use monotonic UTC clock timestamps when finalizing delivery.",

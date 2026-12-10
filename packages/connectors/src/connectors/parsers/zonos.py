@@ -9,7 +9,7 @@ from typing import BinaryIO
 import pyarrow as pa
 
 from ami.ports.storage import BatchIngestContext
-from canonical import DomainError, HesVendor, QualityFlag, Result
+from canonical import HesVendor, QualityFlag
 from connectors.parsers._batch_builder import (
     JsonByteSpan,
     RawParsedRow,
@@ -24,6 +24,7 @@ from connectors.parsers._batch_builder import (
     resolve_profile_type,
     validate_parse_stream_inputs,
 )
+from seedwork import DomainError, Result
 
 _ZONOS_POWER_FAIL_MASK = 0x08
 

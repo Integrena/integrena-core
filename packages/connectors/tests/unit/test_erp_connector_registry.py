@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from canonical import DomainError, MeterAsset, Result, ServiceOrder, TargetSystem, WorkOrder
+from canonical import MeterAsset, ServiceOrder, TargetSystem, WorkOrder
 from connectors.enterprise import ErpConnectorRegistry
 from connectors.ports import ErpSyncResult
+from seedwork import DomainError, Result
 
 
 class _StubErpConnector:

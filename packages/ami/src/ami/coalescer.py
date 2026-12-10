@@ -10,7 +10,8 @@ from collections.abc import Iterable
 import structlog
 
 from ami.ports.storage import BatchFlusherPort, CoalescerMetrics
-from canonical import IdPrefix, generate_id
+from canonical import IdPrefix
+from seedwork import generate_id
 
 logger = structlog.get_logger(__name__)
 

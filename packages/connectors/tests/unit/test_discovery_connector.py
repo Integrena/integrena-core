@@ -7,9 +7,10 @@ from collections.abc import Callable, Mapping
 
 import pytest
 
-from canonical import CanonicalSyncEntityType, DomainError, JsonDict, Result
+from canonical import CanonicalSyncEntityType
 from connectors.discovery import GenericRestDiscoveryConnector
 from connectors.ports import HttpResponseSnapshot
+from seedwork import DomainError, JsonDict, Result
 
 
 class _StubHttpClient:

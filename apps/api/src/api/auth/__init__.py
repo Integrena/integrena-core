@@ -5,7 +5,6 @@ from api.auth.dependencies import (
     RequireCapability,
     extract_bearer_token,
     get_api_runtime,
-    http_status_for_authz_error,
     resolve_client_ip,
 )
 
@@ -14,6 +13,5 @@ __all__ = [
     "RequireCapability",
     "extract_bearer_token",
     "get_api_runtime",
-    "http_status_for_authz_error",
     "resolve_client_ip",
 ]

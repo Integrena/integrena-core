@@ -42,10 +42,10 @@ from canonical import (
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionStatus,
-    JsonDict,
     SyncMode,
     SyncRun,
 )
+from seedwork import JsonDict
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
 
@@ -454,6 +454,7 @@ async def update_connection(
     res = await UpdateConnectionUseCase(
         connection_repo=runtime.connection_repo,
         ops_store=runtime.ops_store,
+        oauth2_token_store=runtime.oauth2_token_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
         allowed_cert_root=runtime.allowed_cert_root,
     ).execute(
@@ -508,6 +509,7 @@ async def test_connection(
         connection_repo=runtime.connection_repo,
         discovery_connector=runtime.discovery_connector,
         secret_provider=runtime.secret_provider,
+        oauth2_token_manager=runtime.oauth2_token_manager,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
@@ -534,6 +536,7 @@ async def discover_connection_entities(
         connection_repo=runtime.connection_repo,
         discovery_connector=runtime.discovery_connector,
         secret_provider=runtime.secret_provider,
+        oauth2_token_manager=runtime.oauth2_token_manager,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "100% source- and sink-agnostic Polars/PyArrow AMI columnar engine, Pre-VEE Quarantine & hexagonal ports"
 requires-python = ">=3.13"
 dependencies = [
+    "seedwork",
     "canonical",
     "polars>=1.24.0",
     "pyarrow>=19.0.0",
@@ -11,6 +12,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+seedwork = { workspace = true }
 canonical = { workspace = true }
 
 [build-system]

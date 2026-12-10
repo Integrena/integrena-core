@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from canonical import DomainError, Result
+from seedwork import DomainError, Result, ValidationError
 
 MIN_REGISTER_DIGITS = 4
 MAX_REGISTER_DIGITS = 18
@@ -25,7 +25,7 @@ def register_modulus(register_digits: int) -> Result[Decimal, DomainError]:
     """Return the dial rollover modulus (e.g. 5 digits -> 100000, 6 digits -> 1000000)."""
     if register_digits < MIN_REGISTER_DIGITS or register_digits > MAX_REGISTER_DIGITS:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_REGISTER_DIGITS",
                 message=(
                     f"register_digits must be between {MIN_REGISTER_DIGITS} and "

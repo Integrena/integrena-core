@@ -11,7 +11,8 @@ import pyarrow as pa
 import pyarrow.ipc as pa_ipc
 import pyarrow.parquet as pq
 
-from canonical import DomainError, MeterAsset, Result
+from canonical import MeterAsset
+from seedwork import DomainError, PayloadTooLargeError, Result, ValidationError
 
 MAX_ARROW_IPC_BYTES = 200 * 1024 * 1024  # 200 MiB compressed wire guard
 MAX_UNCOMPRESSED_TABLE_BYTES = 512 * 1024 * 1024  # 512 MiB decoded Arrow bomb guard
@@ -175,7 +176,7 @@ def arrow_ipc_stream_to_table(
     """Deserialize an Arrow IPC Stream buffer batch-by-batch with wire & decoded size guards."""
     if max_bytes <= 0 or max_uncompressed_bytes <= 0:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_DECODE_LIMIT",
                 message="max_bytes and max_uncompressed_bytes must be positive.",
                 remediation_hint="Configure positive byte limits for Arrow IPC decoding.",
@@ -183,7 +184,7 @@ def arrow_ipc_stream_to_table(
         )
     if len(buffer) > max_bytes:
         return Result.fail(
-            DomainError(
+            PayloadTooLargeError(
                 code="ARROW_IPC_SIZE_EXCEEDED",
                 message=f"Arrow IPC stream size {len(buffer)} exceeds limit {max_bytes} bytes.",
                 remediation_hint="Split incoming Arrow IPC payloads into smaller micro-batches.",
@@ -198,7 +199,7 @@ def arrow_ipc_stream_to_table(
                 decoded_bytes += int(batch.nbytes)
                 if decoded_bytes > max_uncompressed_bytes:
                     return Result.fail(
-                        DomainError(
+                        PayloadTooLargeError(
                             code="ARROW_IPC_BOMB_DETECTED",
                             message=(
                                 f"Decoded Arrow IPC payload ({decoded_bytes} bytes) exceeds "
@@ -213,7 +214,7 @@ def arrow_ipc_stream_to_table(
         return Result.ok(pa.Table.from_batches(batches, schema=schema))
     except (pa.ArrowException, OSError, ValueError) as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_ARROW_IPC",
                 message=f"Failed to decode Arrow IPC stream: {exc}",
                 remediation_hint="Verify producer emitted a valid Arrow IPC stream (not IPC file format).",
@@ -240,7 +241,7 @@ def parquet_bytes_to_table(
     """Deserialize Parquet bytes into a PyArrow Table after inspecting footer size for bombs."""
     if max_uncompressed_bytes <= 0:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_DECODE_LIMIT",
                 message="max_uncompressed_bytes must be positive.",
                 remediation_hint="Configure a positive byte limit for Parquet decoding.",
@@ -248,7 +249,7 @@ def parquet_bytes_to_table(
         )
     if not data.startswith(b"PAR1"):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_PARQUET",
                 message="Invalid Parquet payload: missing 'PAR1' magic header.",
                 remediation_hint="Verify the Bronze or Silver object is a valid Parquet file.",
@@ -262,7 +263,7 @@ def parquet_bytes_to_table(
         )
         if uncompressed_total > max_uncompressed_bytes:
             return Result.fail(
-                DomainError(
+                PayloadTooLargeError(
                     code="PARQUET_BOMB_DETECTED",
                     message=(
                         f"Parquet uncompressed row-group size ({uncompressed_total} bytes) "
@@ -277,7 +278,7 @@ def parquet_bytes_to_table(
             decoded_bytes += int(batch.nbytes)
             if decoded_bytes > max_uncompressed_bytes:
                 return Result.fail(
-                    DomainError(
+                    PayloadTooLargeError(
                         code="PARQUET_BOMB_DETECTED",
                         message=(
                             f"Decoded Parquet payload ({decoded_bytes} bytes) exceeds "
@@ -292,7 +293,7 @@ def parquet_bytes_to_table(
         return Result.ok(pa.Table.from_batches(batches, schema=pf.schema_arrow))
     except (pa.ArrowException, OSError, ValueError) as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_PARQUET",
                 message=f"Failed to read Parquet bytes: {exc}",
                 remediation_hint="Inspect object integrity and SHA-256 digest.",

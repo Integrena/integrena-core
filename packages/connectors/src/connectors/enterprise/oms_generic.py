@@ -8,11 +8,7 @@ import json
 from canonical import (
     DeliverySourceRefType,
     DeliveryTransport,
-    DomainError,
-    JsonDict,
-    JsonValue,
     OutageRecord,
-    Result,
     TargetSystem,
 )
 from connectors.ports.outbound import (
@@ -31,6 +27,7 @@ from connectors.transports.response_parsing import (
     try_parse_json_dict,
     validate_endpoint_url_format,
 )
+from seedwork import DomainError, JsonDict, JsonValue, Result, ValidationError
 
 
 class OmsHttpPublisher:
@@ -61,7 +58,7 @@ class OmsHttpPublisher:
     ) -> Result[OutageAlertReceipt, DomainError]:
         if not outages:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="EMPTY_OUTAGE_BATCH",
                     message="Cannot publish an empty outage tuple to OMS.",
                     remediation_hint="Provide at least one OutageRecord.",

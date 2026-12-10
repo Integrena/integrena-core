@@ -6,7 +6,6 @@ from collections.abc import Sequence
 
 import pytest
 
-from canonical import DomainError, Result
 from pubsub import (
     BatchDisposition,
     BrokerTransportRegistry,
@@ -18,6 +17,7 @@ from pubsub import (
     PubSubEnvelope,
     ReceivedMessage,
 )
+from seedwork import DomainError, Result, ValidationError
 
 
 class _PassSchemaValidator:
@@ -35,7 +35,7 @@ class _RejectSecondSchemaValidator:
         _ = (topic, schema_id)
         if b"invalid" in payload_bytes:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SCHEMA_VALIDATION_FAILED", message="Payload failed JSON Schema check."
                 )
             )

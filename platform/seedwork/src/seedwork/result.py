@@ -1,31 +1,8 @@
-"""First-class Result[T, E] error handling for pure Integrena domain and application logic."""
+"""First-class Result[T, E] outcome container eliminating exceptions for expected failures."""
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class DomainError:
-    """Typed domain failure value object carrying machine code, remediation hint, and retry metadata."""
-
-    code: str
-    message: str
-    remediation_hint: str = ""
-    retryable: bool | None = None
-    retry_after_seconds: float | None = None
-
-    def __post_init__(self) -> None:
-        if self.retry_after_seconds is not None:
-            if (
-                isinstance(self.retry_after_seconds, bool)
-                or not math.isfinite(self.retry_after_seconds)
-                or self.retry_after_seconds < 0.0
-            ):
-                raise ValueError("retry_after_seconds must be a finite non-negative float")
-            if self.retryable is False:
-                raise ValueError("retry_after_seconds cannot be set on a non-retryable DomainError")
 
 
 class _MissingType:

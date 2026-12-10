@@ -17,7 +17,7 @@ from authz.domain import (
     TokenClaims,
     TrustedIssuerDTO,
 )
-from canonical import DomainError, Result
+from seedwork import DomainError, Result
 
 
 class TokenVerifierPort(Protocol):

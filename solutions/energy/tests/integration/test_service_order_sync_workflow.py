@@ -10,10 +10,10 @@ from temporalio.testing import WorkflowEnvironment
 from canonical import ServiceOrder, ServiceOrderStatus, ServiceOrderType
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities import GemCrosswalkActivities, ServiceOrderSyncActivities
-from energy.contracts import ParentLinkedSignal, ServiceOrderSyncInput, UtilityTaskQueue
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_command_erp_worker
+from energy.contracts import ParentLinkedSignal, ServiceOrderSyncInput
+from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
 from energy.workflows import ServiceOrderSyncWorkflow
-from temporal import replay_workflow_history_json
+from temporal import WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryServiceOrderRepo
 
@@ -37,7 +37,7 @@ async def test_service_order_sync_workflow_filters_parent_signal_before_sync() -
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_command_erp_worker(
+        worker = build_default_worker(
             client=env.client,
             gem_activities=gem_acts,
             service_order_activities=sro_acts,
@@ -53,7 +53,7 @@ async def test_service_order_sync_workflow_filters_parent_signal_before_sync() -
                     parent_wait_timeout_seconds=300,
                 ),
                 id="sro-sync-wait-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             # Wrong target_system and wrong canonical_id signals MUST be ignored
             await handle.signal(
@@ -108,7 +108,7 @@ async def test_service_order_sync_workflow_times_out_when_parent_never_links() -
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_command_erp_worker(
+        worker = build_default_worker(
             client=env.client,
             gem_activities=gem_acts,
             service_order_activities=sro_acts,
@@ -124,7 +124,7 @@ async def test_service_order_sync_workflow_times_out_when_parent_never_links() -
                     parent_wait_timeout_seconds=10,
                 ),
                 id="sro-sync-timeout-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             assert timed_out.parent_wait_timed_out
             assert timed_out.external_entity_id is None

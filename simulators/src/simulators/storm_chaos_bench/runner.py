@@ -27,10 +27,8 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
-    DomainError,
     HesVendor,
     MeterAsset,
-    Result,
 )
 from connectors.enterprise.oms_generic import OmsHttpPublisher
 from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecutor
@@ -52,6 +50,7 @@ from pubsub import (
     ReceivedMessage,
     dlq_topic_for,
 )
+from seedwork import DomainError, Result, TransientError
 from simulators.common.asgi_transport import AsgiHttpClientAdapter
 from simulators.common.payload_spec import (
     ErrorInjectionProfile,
@@ -164,11 +163,10 @@ class _FailOnceSilverSink:
         if not self._failed_once:
             self._failed_once = True
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="SIMULATED_AMI_WORKER_CRASH",
                     message="Simulated mid-batch worker failure during Silver commit.",
                     remediation_hint="Retry ProcessBronzeBatchCoordinator from FAILED manifest.",
-                    retryable=True,
                 )
             )
         return await self._inner.write_silver(table, context)

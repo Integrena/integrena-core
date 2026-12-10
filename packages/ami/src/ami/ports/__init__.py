@@ -1,6 +1,10 @@
 """Public hexagonal ports for ami (100% adapter-free, zero cloud/storage SDK imports)."""
 
-from ami.ports.parsers import AmiVendorParserPort, VendorParserRegistryPort
+from ami.ports.parsers import (
+    AmiVendorParserPort,
+    StreamPayloadLimitExceededError,
+    VendorParserRegistryPort,
+)
 from ami.ports.sinks import (
     ArrowStreamTransportPort,
     MeterAssetSnapshotPort,
@@ -20,6 +24,7 @@ from ami.ports.storage import (
     CoalescerMetrics,
     CompressionCodec,
     DecompressionLimits,
+    ObjectNotFoundError,
     ObjectStoragePort,
     SilverCommitReceipt,
     StorageLayer,
@@ -38,6 +43,7 @@ __all__ = [
     "CompressionCodec",
     "DecompressionLimits",
     "MeterAssetSnapshotPort",
+    "ObjectNotFoundError",
     "ObjectStoragePort",
     "QuarantineQueryFilter",
     "QuarantineSinkPort",
@@ -47,6 +53,7 @@ __all__ = [
     "SilverReadingsQueryPort",
     "SilverReadingsSinkPort",
     "StorageLayer",
+    "StreamPayloadLimitExceededError",
     "VendorParserRegistryPort",
     "build_partitioned_key",
 ]

@@ -247,7 +247,6 @@ export type ConnectionTestStatusValue =
 
 export const CanonicalSyncEntityType = {
   METER_ASSET: 'METER_ASSET',
-  SERVICE_POINT: 'SERVICE_POINT',
   SERVICE_ORDER: 'SERVICE_ORDER',
   WORK_ORDER: 'WORK_ORDER',
   INTERVAL_READINGS: 'INTERVAL_READINGS',

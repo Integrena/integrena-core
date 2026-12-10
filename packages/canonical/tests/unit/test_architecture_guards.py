@@ -73,15 +73,76 @@ def _matches_forbidden_prefix(module_name: str, prefixes: tuple[str, ...]) -> bo
 
 
 @pytest.mark.unit
-def test_canonical_package_has_zero_third_party_imports() -> None:
-    canonical_src = _REPO_ROOT / "packages" / "canonical" / "src"
-    py_files = sorted(canonical_src.rglob("*.py"))
-    assert py_files, f"Expected canonical source files under {canonical_src}"
-    allowed = _STDLIB_NAMES | {"canonical"}
+def test_seedwork_package_has_zero_external_or_domain_imports() -> None:
+    seedwork_src = _REPO_ROOT / "platform" / "seedwork" / "src"
+    py_files = sorted(seedwork_src.rglob("*.py"))
+    assert py_files, f"Expected seedwork source files under {seedwork_src}"
+    allowed = _STDLIB_NAMES | {"seedwork"}
     for py_file in py_files:
         imported = _extract_top_level_imports(py_file)
         violations = sorted(imported - allowed)
         assert not violations, f"{py_file} imports non-stdlib modules: {violations}"
+
+
+@pytest.mark.unit
+def test_canonical_package_has_zero_third_party_imports() -> None:
+    canonical_src = _REPO_ROOT / "packages" / "canonical" / "src"
+    py_files = sorted(canonical_src.rglob("*.py"))
+    assert py_files, f"Expected canonical source files under {canonical_src}"
+    allowed = _STDLIB_NAMES | {"canonical", "seedwork"}
+    for py_file in py_files:
+        imported = _extract_top_level_imports(py_file)
+        violations = sorted(imported - allowed)
+        assert not violations, f"{py_file} imports non-stdlib modules: {violations}"
+
+
+@pytest.mark.unit
+def test_domain_agnostic_platform_packages_never_import_canonical() -> None:
+    # NOTE: `platform/database` is intentionally excluded until the deferred Energy Vertical
+    # Extraction PR splits the 16 Energy ORM tables/repositories into `solutions/energy`.
+    domain_agnostic_platform = (
+        "seedwork",
+        "config",
+        "observability",
+        "security",
+        "authz",
+        "secret_store",
+        "pubsub",
+        "temporal",
+        "strace",
+        "replay",
+    )
+    for pkg in domain_agnostic_platform:
+        pkg_src = _REPO_ROOT / "platform" / pkg / "src"
+        py_files = sorted(pkg_src.rglob("*.py"))
+        assert py_files, f"Expected platform source files under {pkg_src}"
+        for py_file in py_files:
+            imported = _extract_top_level_imports(py_file)
+            assert "canonical" not in imported, (
+                f"Domain-agnostic platform package '{pkg}' ({py_file}) must not import 'canonical'"
+            )
+
+
+@pytest.mark.unit
+def test_temporal_default_passthrough_includes_seedwork_not_canonical() -> None:
+    runtime_file = _REPO_ROOT / "platform" / "temporal" / "src" / "temporal" / "runtime.py"
+    tree = ast.parse(runtime_file.read_text(encoding="utf-8"), filename=str(runtime_file))
+    passthrough_values: list[str] | None = None
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "DEFAULT_PASSTHROUGH_MODULES"
+            and isinstance(node.value, ast.Tuple)
+        ):
+            passthrough_values = [
+                elt.value
+                for elt in node.value.elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+    assert passthrough_values is not None
+    assert "seedwork" in passthrough_values
+    assert "canonical" not in passthrough_values
 
 
 @pytest.mark.unit

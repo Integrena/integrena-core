@@ -16,6 +16,7 @@ from ami.ports import (
     CompressionCodec,
     DecompressionLimits,
     MeterAssetSnapshotPort,
+    ObjectNotFoundError,
     ObjectStoragePort,
     QuarantineQueryFilter,
     QuarantineSinkPort,
@@ -25,6 +26,7 @@ from ami.ports import (
     SilverReadingsQueryPort,
     SilverReadingsSinkPort,
     StorageLayer,
+    StreamPayloadLimitExceededError,
     VendorParserRegistryPort,
     build_partitioned_key,
 )
@@ -41,6 +43,7 @@ __all__ = [
     "CompressionCodec",
     "DecompressionLimits",
     "MeterAssetSnapshotPort",
+    "ObjectNotFoundError",
     "ObjectStoragePort",
     "QuarantineQueryFilter",
     "QuarantineSinkPort",
@@ -50,6 +53,7 @@ __all__ = [
     "SilverReadingsQueryPort",
     "SilverReadingsSinkPort",
     "StorageLayer",
+    "StreamPayloadLimitExceededError",
     "VendorParserRegistryPort",
     "build_partitioned_key",
 ]

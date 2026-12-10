@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from authz.domain.dtos import MembershipDTO, OrgUnitNodeDTO, RoleAssignmentDTO
 from authz.domain.enums import MembershipScope
-from canonical import DomainError, Result
+from seedwork import ConflictError, DomainError, Result, ValidationError
 
 _LTREE_LABEL_PATTERN = re.compile(r"^[A-Za-z0-9_]{1,255}$")
 
@@ -18,11 +18,10 @@ def validate_ltree_label(label: str) -> Result[str, DomainError]:
     clean = label.strip()
     if not _LTREE_LABEL_PATTERN.fullmatch(clean):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_LTREE_LABEL",
                 message=f"Invalid ltree hierarchy label '{label}'.",
                 remediation_hint="Use 1..255 ASCII alphanumeric or underscore characters only.",
-                retryable=False,
             )
         )
     return Result.ok(clean)
@@ -59,11 +58,10 @@ def build_hierarchy_path(parent_path: str | None, node_id: str) -> Result[str, D
         ancestors.append(anc_res.unwrap())
     if clean_node in ancestors:
         return Result.fail(
-            DomainError(
+            ConflictError(
                 code="HIERARCHY_CYCLE_DETECTED",
                 message=f"Adding org unit '{clean_node}' under '{parent_path}' creates a cycle.",
                 remediation_hint="Choose a parent org unit that is not a descendant of this node.",
-                retryable=False,
             )
         )
     return Result.ok(f"{'.'.join(ancestors)}.{clean_node}")

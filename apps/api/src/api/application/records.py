@@ -13,15 +13,13 @@ from canonical import (
     BatchStatus,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     GlobalEntityMapEntry,
-    JsonDict,
     MeterAsset,
-    Result,
     ServiceOrder,
     WorkOrder,
 )
 from replay import ReplayStage, ReplayTargetType
+from seedwork import DomainError, JsonDict, NotFoundError, Result
 from strace import TraceLineageItemDTO
 
 
@@ -819,11 +817,10 @@ class GetRecordDetailUseCase:
                 if fallback is not None:
                     return Result.ok(fallback)
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="RECORD_NOT_FOUND",
                     message=f"Silver interval record '{record_id}' was not found.",
                     remediation_hint="Verify the batch ID and meter serial in Data Explorer.",
-                    retryable=False,
                 )
             )
 
@@ -938,27 +935,25 @@ class GetRecordDetailUseCase:
         )
         if snapshot is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="RECORD_NOT_FOUND",
                     message=(
                         f"Record '{query.record_id}' of type '{query.entity_type.value}' "
                         "was not found."
                     ),
                     remediation_hint="Verify the record ID or search via Global Lineage Search.",
-                    retryable=False,
                 )
             )
         detail = _build_record_detail(snapshot)
         if detail is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="RECORD_NOT_FOUND",
                     message=(
                         f"Record '{query.record_id}' of type '{query.entity_type.value}' "
                         "was not found."
                     ),
                     remediation_hint="Verify the record ID or search via Global Lineage Search.",
-                    retryable=False,
                 )
             )
         return Result.ok(detail)

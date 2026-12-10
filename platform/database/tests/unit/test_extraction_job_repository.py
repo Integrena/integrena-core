@@ -15,7 +15,6 @@ from canonical import (
     ExtractionSlice,
     ExtractionSliceStatus,
     IdPrefix,
-    generate_id,
 )
 from database.repositories.extraction_job_repository import (
     apply_slice_status_update,
@@ -25,6 +24,7 @@ from database.repositories.extraction_job_repository import (
     extraction_slice_to_domain,
     extraction_slice_to_record,
 )
+from seedwork import generate_id
 
 
 @pytest.mark.unit

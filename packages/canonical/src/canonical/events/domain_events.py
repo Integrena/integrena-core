@@ -1,21 +1,10 @@
-"""Pure frozen dataclass domain events for Integrena bounded contexts."""
+"""Pure frozen dataclass domain events for Integrena energy models."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 
-from canonical.ids import IdPrefix, generate_id
-
-
-@dataclass(frozen=True)
-class DomainEvent:
-    """Immutable base domain event recorded on DDD Aggregate Roots."""
-
-    event_type: str
-    aggregate_id: str
-    event_id: str = field(default_factory=lambda: generate_id(IdPrefix.DOMAIN_EVENT))
-    occurred_at_utc: datetime = field(default_factory=lambda: datetime.now(UTC))
+from seedwork import DomainEvent
 
 
 @dataclass(frozen=True)

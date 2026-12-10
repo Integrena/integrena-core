@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from fastapi import Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
-from canonical import JsonDict, Result
+from seedwork import JsonDict, Result
 from simulators.common.chaos import ChaosEngine, FaultMode
 
 IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"

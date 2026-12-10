@@ -8,7 +8,8 @@ import polars as pl
 import pyarrow as pa
 
 from ami.vee.policy import FeederOutageCluster, StormOutagePolicy
-from canonical import IdPrefix, OutageSeverity, QualityFlag, generate_id
+from canonical import IdPrefix, OutageSeverity, QualityFlag
+from seedwork import generate_id
 
 _DEFAULT_FEEDER = "FDR-UNASSIGNED"
 

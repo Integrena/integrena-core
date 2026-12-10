@@ -5,22 +5,24 @@
 
 ---
 
-## 1. Physical Bulkhead Architecture (3 Independent Worker Pools)
+## 1. Workload-Tier Execution Pools & Physical Isolation (`platform/temporal`)
 
-To guarantee that a 500M-row historical billing backfill **never** degrades a hurricane *"Last Gasp"* outage alert, every Utility Cell deploys **3 physically isolated worker pools** backed by dedicated `platform/pubsub` topics and Temporal Task Queues:
+To guarantee that a 500M-row historical billing backfill **never** degrades a hurricane *"Last Gasp"* outage alert, Temporal execution pools are defined domain-agnostically in `platform/temporal` (`WorkflowTaskQueue` + `egress_task_queue()`) by **SLA and resource profile** — never by business event names — and run via one unified worker CLI (`python -m energy.workers`):
 
 ### Broker-Agnostic Pub/Sub (`platform/pubsub`) + Pluggable `BrokerTransportRegistry`
 Application workflows and storm workers depend **strictly** on broker-agnostic ports (`MessagePublisherPort`, `BatchConsumerPort`, `ConsumerManagerPort`) — never on Kafka or cloud SDK types:
 * **`platform/pubsub` Core (100% Cloud-SDK-Free):** Ships `BrokerTransportRegistry` (dynamic URI-scheme routing), the open **Apache Kafka wire-protocol adapter (`kafka://`)** built on **`confluent-kafka` (`librdkafka`)** supporting `PLAINTEXT`, `SSL`/mTLS, and `SASL_SSL` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`, `OAUTHBEARER`) — covering **AWS MSK, Azure Event Hubs, GCP Managed Kafka, Confluent Cloud, Redpanda, and Air-Gapped On-Prem Strimzi** with one high-throughput C-backed adapter — plus **`memory://`** for deterministic unit tests.
 * **Optional Cloud-Native / Alternative Broker Plugins (On-Demand):** When a specific utility mandates AWS SQS/SNS (`sqs://`), GCP Pub/Sub (`gcp-pubsub://`), or RabbitMQ/Azure Service Bus (`amqp://`), a thin optional adapter package (`pubsub-aws`, `pubsub-gcp`, `pubsub-amqp`) registers itself into `BrokerTransportRegistry` at startup. Air-gapped and open-protocol OCI images never install cloud vendor SDKs, keeping Trivy CVE and NERC-CIP audit surfaces minimal.
 
-| Bulkhead Pool | Kafka Topic(s) | Temporal Task Queue(s) | K8s Pod Sizing Profile | SLA / Priority |
+| Execution Pool / CLI Role | Event Stream / Purpose | Temporal Task Queue | K8s Pod Sizing Profile | SLA / Priority |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. `storm-outage-worker`** | `energy.outages.realtime` (32+ partitions, key=`meter_serial`) | Micro-batch consumer (NO per-meter Temporal start); `storm-escalations` queue for Transformer/Feeder group workflows & escalation sweeps | Low RAM (1–2 GB), high horizontal auto-scale (2→30 tasks on Kafka lag) | **<1–5 sec P99** even during 500K-event / 2-min storm bursts |
-| **2. `ami-bulk-worker`** | `energy.ami.batch_ready` | `ami-bulk` | High CPU/RAM (4 vCPU / 8–16 GB RAM for Polars + PyArrow streaming) | Minute-scale throughput (1B rows/day) |
-| **3. `command-erp-worker`** | `energy.commands.inbound`, `energy.master_data` | `commands-erp`, `hes-landis_gyr`, `hes-itron`, `hes-siemens`, `hes-zonos`, `hes-sensus` | Medium CPU/RAM (2 vCPU / 4 GB RAM); **per-HES Task Queue rate limits** (`max_task_queue_activities_per_second`) | Strict rate-limit isolation per HES/ERP |
+| **1. `critical` tier (`python -m energy.workers --tier critical`)** + Kafka stream (`python -m energy.storm_worker`) | `energy.outages.realtime` micro-batch consumer + urgent escalation sweeps | `critical` | Low RAM (1–2 GB), high horizontal auto-scale (2→30 pods on lag) | **<1–5 sec P99** strict-SLA life-safety & urgent workflows |
+| **2. `default` tier (`python -m energy.workers --tier default`)** | General-purpose workflows (entity syncs, replays, service/work orders, meter assets, orchestration roots) | `default` | Medium CPU/RAM (2 vCPU / 4 GB RAM) | Low-latency interactive workflows |
+| **3. `batch` tier (`python -m energy.workers --tier batch`)** | High-RAM throughput deliveries (Silver Parquet to MDM, bulk backfills) | `batch` | High CPU/RAM (4 vCPU / 8–16 GB RAM) | Minute-scale throughput (1B rows/day) |
+| **4. Dedicated Egress (`python -m energy.workers --egress <slug> --max-rps <rps>`)** | Rate-limited outbound fan-out per external API/connection | `egress.<connection_slug>` | Lightweight pods with server-side `max_task_queue_activities_per_second` | Strict per-endpoint rate-limit isolation |
+| **Local Dev (`pnpm worker:dev`)** | Single combined local process (`--tier all`) | `critical`, `default`, `batch`, + manifest `egress.*` | Single developer terminal | Zero multi-terminal worker juggling |
 
-> **Per-HES Rate Limiting Built Into Temporal:** Because each HES gets its own Temporal Task Queue (`hes-landis_gyr`, `hes-itron`, `hes-siemens`, `hes-zonos`, `hes-sensus`), if Itron's SOAP gateway only tolerates 10 requests/sec, setting `max_task_queue_activities_per_second=10` on `hes-itron` throttles Itron cleanly with **zero impact** on Landis+Gyr running at 100 requests/sec.
+> **Config-Driven Per-Connection Rate Limiting:** Rather than hardcoding vendor enums or speed limits in code, any high-fanout external system gets a dynamic `egress.<connection_slug>` queue whose `max_task_queue_activities_per_second` is configured in `connectors-manifest.json` (`max_rps`) or `--max-rps`. Throttling a 10 req/s endpoint has **zero impact** on 100 req/s endpoints or `default` workflows.
 
 ---
 
@@ -56,17 +58,17 @@ sequenceDiagram
         Parent->>Child: HesVendorExtractChildWorkflow(hes=itron, 7 daily slices)
         Parent->>Child: HesVendorExtractChildWorkflow(hes=zonos, 7 daily slices)
     end
-    Child->>HES: Dispatch slices on hes-<vendor> Task Queue (per-HES rate limit)
+    Child->>HES: Dispatch slices on egress.<connection_slug> Task Queue (config-driven rate limit)
     Note over Child: Parks durably waiting on @workflow.signal<br/>Ops UI calls @workflow.query -> "19/21 slices delivered"
     HES-->>SFTP: Async HES drops CMEP / MultiSpeak XML / ZONOS JSON hours later
     SFTP->>AMI: Object Storage Bronze -> Polars Silver Iceberg + Quarantine
     AMI->>AMI: 3-Tier Correlation Resolver:<br/>(1) Explicit correlation_id in header/path<br/>(2) Open extraction_slices half-open window match<br/>(3) Unsolicited scheduled drop -> Deliver directly to MDM!
     AMI->>Child: Signal slice_batch_ready(slice_id, batch_id, silver_uri)
     alt delivery_mode == STREAMING (default)
-        Child->>Kafka: Stream Silver batch immediately to MDM on ami-bulk
+        Child->>Kafka: Stream Silver batch immediately to MDM on batch tier
     else delivery_mode == CONSOLIDATED
         Child->>Parent: Return ready (undelivered) slice metadata after vendor SLA
-        Parent->>Kafka: Parent evaluates PartialSlaPolicy & delivers consolidated batches on ami-bulk
+        Parent->>Kafka: Parent evaluates PartialSlaPolicy & delivers consolidated batches on batch tier
     end
 ```
 
@@ -95,7 +97,7 @@ class MdmHesExtractWorkflow:
         plan: MultiHesSlicePlan = await workflow.execute_activity(
             resolve_and_plan_hes_slices,
             cmd,
-            task_queue="commands-erp",
+            task_queue=WorkflowTaskQueue.DEFAULT.value,
             start_to_close_timeout=timedelta(minutes=2),
         )
 
@@ -113,7 +115,7 @@ class MdmHesExtractWorkflow:
                     sla_timeout_hours=cmd.sla_timeout_hours,
                 ),
                 id=f"{cmd.correlation_id}:hes:{group.hes_vendor.value}",
-                task_queue="commands-erp",
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             for group in plan.vendor_groups
         ]

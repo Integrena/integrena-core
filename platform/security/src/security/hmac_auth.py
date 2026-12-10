@@ -7,7 +7,7 @@ import hmac
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from canonical import DomainError, Result
+from seedwork import AuthenticationError, DomainError, InternalError, Result, ValidationError
 
 _SHA256_HEX_LENGTH = 64
 
@@ -36,7 +36,7 @@ class TimestampWindowValidator:
     ) -> Result[int, DomainError]:
         if isinstance(timestamp_unix, bool) or timestamp_unix < 0:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="INVALID_WEBHOOK_TIMESTAMP",
                     message="Webhook timestamp_unix must be a non-negative integer epoch.",
                     remediation_hint="Parse X-Integrena-Timestamp as a non-negative integer Unix epoch.",
@@ -45,7 +45,7 @@ class TimestampWindowValidator:
         current = now_utc or datetime.now(UTC)
         if current.tzinfo is None or current.utcoffset() is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="now_utc must be timezone-aware UTC.",
                     remediation_hint="Pass an explicit UTC datetime.",
@@ -55,7 +55,7 @@ class TimestampWindowValidator:
         age_seconds = now_epoch - timestamp_unix
         if age_seconds > self._max_past_seconds:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="WEBHOOK_TIMESTAMP_OUT_OF_WINDOW",
                     message=(
                         f"Webhook timestamp is {age_seconds}s in the past "
@@ -66,7 +66,7 @@ class TimestampWindowValidator:
             )
         if -age_seconds > self._max_future_seconds:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="WEBHOOK_TIMESTAMP_OUT_OF_WINDOW",
                     message=(
                         f"Webhook timestamp is {-age_seconds}s in the future "
@@ -90,7 +90,7 @@ class HmacSha256Signer:
     ) -> Result[str, DomainError]:
         if not secret:
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="EMPTY_WEBHOOK_SECRET",
                     message="HMAC signing secret must not be empty.",
                     remediation_hint="Mount a non-empty webhook signing secret via SecretProviderPort.",
@@ -98,7 +98,7 @@ class HmacSha256Signer:
             )
         if isinstance(timestamp_unix, bool) or timestamp_unix < 0:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="INVALID_WEBHOOK_TIMESTAMP",
                     message="timestamp_unix must be a non-negative integer epoch.",
                     remediation_hint="Use current UTC epoch seconds when signing webhooks.",
@@ -139,7 +139,7 @@ class HmacSha256Verifier:
         )
         if not candidate_secrets or any(not item for item in candidate_secrets):
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="EMPTY_WEBHOOK_SECRET",
                     message="Configured webhook HMAC secret list is empty or contains an empty key.",
                     remediation_hint="Mount non-empty active/previous signing secrets via SecretProviderPort.",
@@ -155,7 +155,7 @@ class HmacSha256Verifier:
         provided_bytes = _decode_sha256_hex_safe(normalized)
         if provided_bytes is None:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="INVALID_WEBHOOK_SIGNATURE",
                     message="HMAC-SHA256 signature is malformed or contains non-hex characters.",
                     remediation_hint="Send a 64-character hex SHA-256 HMAC digest (optionally prefixed with sha256=).",
@@ -178,7 +178,7 @@ class HmacSha256Verifier:
 
         if not matched:
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code="INVALID_WEBHOOK_SIGNATURE",
                     message="HMAC-SHA256 signature verification failed.",
                     remediation_hint="Verify shared signing secret and raw request body bytes.",

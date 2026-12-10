@@ -16,7 +16,8 @@ from lxml import etree
 
 from ami.ports.storage import BatchIngestContext
 from ami.schemas.arrow_schemas import RAW_PARSED_SCHEMA
-from canonical import DomainError, ProfileType, QualityFlag, QuarantineReasonCode, Result
+from canonical import ProfileType, QualityFlag, QuarantineReasonCode
+from seedwork import DomainError, Result, ValidationError
 
 DEFAULT_IMPORT_OBIS = "1-0:1.8.0*255"
 DEFAULT_EXPORT_OBIS = "1-0:2.8.0*255"
@@ -67,13 +68,13 @@ def validate_parse_stream_inputs(
 ) -> DomainError | None:
     """Eagerly validate parser inputs before returning a lazy RecordBatch iterator."""
     if chunk_size <= 0:
-        return DomainError(
+        return ValidationError(
             code="INVALID_CHUNK_SIZE",
             message=f"chunk_size must be positive, got {chunk_size}.",
             remediation_hint="Provide a positive integer chunk_size (e.g. 50_000).",
         )
     if not stream.seekable():
-        return DomainError(
+        return ValidationError(
             code="NON_SEEKABLE_STREAM",
             message="AMI vendor parser requires a seekable BinaryIO stream.",
             remediation_hint="Buffer or spool compressed streams into a seekable TemporaryFile first.",
@@ -866,7 +867,7 @@ def iter_json_stream_spans(
     """Stream JSON array, object-wrapped array, single object, or NDJSON in bounded RAM."""
     if not stream.seekable():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NON_SEEKABLE_STREAM",
                 message="JSON streaming parser requires a seekable BinaryIO stream.",
                 remediation_hint="Spool incoming streams into a seekable file handle before parsing.",
@@ -893,7 +894,7 @@ def iter_json_stream_spans(
 
     if first_byte not in (0x5B, 0x7B):  # '[' or '{'
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_JSON_PAYLOAD",
                 message="JSON payload must start with '[' or '{'.",
                 remediation_hint="Verify the Bronze file matches the configured vendor format.",
@@ -906,7 +907,7 @@ def iter_json_stream_spans(
         next_pos = window.skip_ws_from(1)
         if next_pos >= len(window.buf) and not window.ensure(next_pos + 1):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MALFORMED_JSON_PAYLOAD",
                     message="Unterminated JSON array payload.",
                     remediation_hint="Inspect Bronze file JSON syntax.",
@@ -917,7 +918,7 @@ def iter_json_stream_spans(
                 _scan_window_value_end(window, next_pos)
             except ValueError as exc:
                 return Result.fail(
-                    DomainError(
+                    ValidationError(
                         code="MALFORMED_JSON_PAYLOAD",
                         message=f"Invalid JSON array payload: {exc}",
                         remediation_hint="Inspect Bronze file JSON syntax.",
@@ -949,7 +950,7 @@ def iter_json_stream_spans(
         if b"\n" in prefix or b"\n" in obj_window.buf:
             return Result.ok(_iter_ndjson_stream(stream))
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_JSON_PAYLOAD",
                 message=f"Invalid JSON object payload: {exc}",
                 remediation_hint="Inspect Bronze file JSON syntax.",
@@ -967,7 +968,7 @@ def iter_json_stream_spans(
         if b"\n" in obj_bytes:
             return Result.ok(_iter_ndjson_stream(stream))
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_JSON_PAYLOAD",
                 message=f"Invalid JSON object payload: {exc}",
                 remediation_hint="Inspect Bronze file JSON syntax.",
@@ -1032,7 +1033,7 @@ def iter_csv_stream_spans(stream: BinaryIO) -> Result[Iterator[CsvRowSpan], Doma
     """Stream RFC-4180 CSV rows in O(1) RAM with BOM stripping and bounded multiline quotes."""
     if not stream.seekable():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NON_SEEKABLE_STREAM",
                 message="CSV streaming parser requires a seekable BinaryIO stream.",
                 remediation_hint="Spool incoming streams into a seekable file handle before parsing.",
@@ -1056,7 +1057,7 @@ def iter_csv_stream_spans(stream: BinaryIO) -> Result[Iterator[CsvRowSpan], Doma
         headers = [h.strip().lower() for h in next(csv.reader(io.StringIO(header_text)))]
     except (UnicodeDecodeError, csv.Error, StopIteration) as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_CSV_HEADER",
                 message=f"Failed to parse CSV header row: {exc}",
                 remediation_hint="Verify Bronze CSV encoding (UTF-8) and header syntax.",
@@ -1341,7 +1342,7 @@ def iter_xml_stream_records(
     """Stream XML readings via lxml.etree.iterparse with full DTD/XXE rejection & O(1) RAM."""
     if not stream.seekable():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NON_SEEKABLE_STREAM",
                 message="XML streaming parser requires a seekable BinaryIO stream.",
                 remediation_hint="Spool incoming streams into a seekable file handle before parsing.",
@@ -1351,7 +1352,7 @@ def iter_xml_stream_records(
     head_bytes = peek_stream_prefix(stream, 8192)
     if _FORBIDDEN_XML_DECL_RE.search(head_bytes):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_XML_PAYLOAD",
                 message=f"Rejected {vendor_label} XML containing forbidden DTD/ENTITY declaration.",
                 remediation_hint="Remove <!DOCTYPE> and <!ENTITY> declarations from HES XML exports.",
@@ -1374,7 +1375,7 @@ def iter_xml_stream_records(
         first_event = next(context, None)
     except etree.XMLSyntaxError as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="MALFORMED_XML_PAYLOAD",
                 message=f"Invalid {vendor_label} XML payload: {exc}",
                 remediation_hint="Inspect Bronze XML syntax for unclosed or corrupt tags.",
@@ -1385,7 +1386,7 @@ def iter_xml_stream_records(
         docinfo = first_event[1].getroottree().docinfo
         if docinfo.doctype or docinfo.internalDTD is not None or docinfo.externalDTD is not None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MALFORMED_XML_PAYLOAD",
                     message=f"Rejected {vendor_label} XML containing forbidden DTD/ENTITY declaration.",
                     remediation_hint="Remove <!DOCTYPE> and <!ENTITY> declarations from HES XML exports.",

@@ -12,19 +12,25 @@ from api.ports import OpsPage, OpsStorePort
 from canonical import (
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
-    IdPrefix,
     OperatorAuditAction,
     OperatorAuditEntry,
-    Result,
-    generate_id,
 )
 from replay import (
+    REPLAY_ID_PREFIX,
     ExecuteReplayCommandDTO,
     ReplayCoordinatorPort,
     ReplayStage,
     ReplayStatus,
     ReplayTargetType,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    NotFoundError,
+    Result,
+    TransientError,
+    ValidationError,
+    generate_id,
 )
 
 logger = structlog.get_logger(__name__)
@@ -102,49 +108,45 @@ class ReplayDeliveryUseCase:
     ) -> Result[ReplayDeliveryResultDto, DomainError]:
         if not cmd.reason.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="VALIDATION_ERROR",
                     message="A non-empty audit reason is required to replay an outbound delivery.",
                     remediation_hint="Provide an incident ticket or explanation in 'reason'.",
-                    retryable=False,
                 )
             )
         if self._replay_coordinator is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="REPLAY_UNAVAILABLE",
                     message="Replay coordinator is not configured on ApiRuntime.",
                     remediation_hint="Wire UniversalReplayCoordinator on ApiRuntime at startup.",
-                    retryable=True,
                 )
             )
         entry = await self._ops_store.get_delivery_by_id(cmd.delivery_id)
         if entry is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="DELIVERY_LEDGER_NOT_FOUND",
                     message=f"Delivery ledger entry '{cmd.delivery_id}' was not found.",
                     remediation_hint="Verify delivery_id from GET /api/v1/deliveries.",
-                    retryable=False,
                 )
             )
         if entry.status in (DeliveryStatus.DELIVERED, DeliveryStatus.IN_FLIGHT):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_NOT_REPLAYABLE",
                     message=(
                         f"Delivery '{entry.id}' is currently {entry.status.value} and cannot be "
                         "replayed to prevent duplicate downstream billing."
                     ),
                     remediation_hint="Only FAILED or RETRYING delivery ledger rows can be replayed.",
-                    retryable=False,
                 )
             )
 
         idem_key = (
             cmd.idempotency_key.strip()
             if cmd.idempotency_key and cmd.idempotency_key.strip()
-            else f"replay:delivery:{entry.id}:{generate_id(IdPrefix.REPLAY)}"
+            else f"replay:delivery:{entry.id}:{generate_id(REPLAY_ID_PREFIX)}"
         )
 
         # Persist immutable NERC CIP audit intent BEFORE triggering downstream replay side effect.
@@ -194,14 +196,13 @@ class ReplayDeliveryUseCase:
 
         if replay_out.was_idempotency_hit and replay_out.status is ReplayStatus.FAILED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="REPLAY_PREVIOUSLY_FAILED",
                     message=(
                         f"Prior replay '{replay_out.replay_id}' for idempotency key '{idem_key}' "
                         "ended in FAILED status."
                     ),
                     remediation_hint="Submit a new idempotency key to trigger a fresh replay attempt.",
-                    retryable=False,
                 )
             )
 

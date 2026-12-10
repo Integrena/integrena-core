@@ -22,6 +22,8 @@ from strace.domain.replay import (
     TraceReplayResultDTO,
 )
 from strace.domain.trace_event import (
+    TRACE_EVENT_ID_PREFIX,
+    TRACE_ID_PREFIX,
     TracedAggregateRoot,
     TraceErrorDetails,
     TraceEvent,
@@ -31,6 +33,8 @@ __all__ = [
     "DEAD_LETTERED_TRACE_STATUS",
     "REJECTED_TRACE_STATUS",
     "TERMINAL_FAILURE_TRACE_STATUSES",
+    "TRACE_EVENT_ID_PREFIX",
+    "TRACE_ID_PREFIX",
     "HasTraceLineageFields",
     "TraceBulkReplayFailureItemDTO",
     "TraceBulkReplayResultDTO",

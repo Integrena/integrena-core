@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from canonical import JsonDict, JsonValue, ProfileType
+from canonical import ProfileType
+from seedwork import JsonDict, JsonValue
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,7 @@
 exact = false
 forbid_circular_dependencies = true
 source_roots = [
+    "platform/seedwork/src",
     "platform/config/src",
     "platform/observability/src",
     "platform/secret_store/src",
@@ -23,6 +24,10 @@ source_roots = [
 ]
 
 [[modules]]
+path = "seedwork"
+depends_on = []
+
+[[modules]]
 path = "config"
 depends_on = []
 
@@ -32,24 +37,24 @@ depends_on = []
 
 [[modules]]
 path = "canonical"
-depends_on = []
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "secret_store"
-depends_on = ["canonical"]
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "security"
-depends_on = ["canonical"]
+depends_on = ["seedwork"]
 
 # Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
 [[modules]]
 path = "authz.domain"
-depends_on = ["canonical"]
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "authz.ports"
-depends_on = ["canonical", "authz.domain"]
+depends_on = ["seedwork", "authz.domain"]
 
 [[modules]]
 path = "authz.engine"
@@ -65,7 +70,7 @@ depends_on = ["authz.domain"]
 
 [[modules]]
 path = "authz.adapters.oidc_jwks"
-depends_on = ["canonical", "security", "authz.domain", "authz.ports"]
+depends_on = ["seedwork", "security", "authz.domain", "authz.ports"]
 
 [[modules]]
 path = "authz.adapters"
@@ -78,7 +83,7 @@ depends_on = [
 [[modules]]
 path = "authz"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "authz.domain",
     "authz.ports",
@@ -86,9 +91,13 @@ depends_on = [
     "authz.adapters",
 ]
 
+# NOTE (Deferred Energy Vertical Extraction PR):
+# `database` currently co-hosts the 16 Energy ORM models/repositories alongside the generic DB engine,
+# which creates the sole remaining `platform/* -> canonical` dependency. Splitting Energy ORM/repos
+# into `solutions/energy` (leaving `platform/database` 100% domain-agnostic) is tracked as a follow-up PR.
 [[modules]]
 path = "database"
-depends_on = ["canonical"]
+depends_on = ["seedwork", "security", "canonical"]
 
 # Intra-package hexagonal boundaries inside pubsub:
 # domain/ports/topics/registry are 100% adapter-agnostic; memory and kafka adapters are isolated.
@@ -98,20 +107,20 @@ depends_on = []
 
 [[modules]]
 path = "pubsub.domain"
-depends_on = ["canonical"]
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "pubsub.ports"
-depends_on = ["canonical", "pubsub.domain"]
+depends_on = ["seedwork", "pubsub.domain"]
 
 [[modules]]
 path = "pubsub.registry"
-depends_on = ["canonical", "pubsub.ports", "pubsub.topics"]
+depends_on = ["seedwork", "pubsub.ports", "pubsub.topics"]
 
 [[modules]]
 path = "pubsub.adapters.memory"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "pubsub.domain",
     "pubsub.ports",
@@ -122,7 +131,7 @@ depends_on = [
 [[modules]]
 path = "pubsub.adapters.kafka"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "pubsub.domain",
     "pubsub.ports",
@@ -137,7 +146,7 @@ depends_on = ["pubsub.adapters.memory", "pubsub.adapters.kafka"]
 [[modules]]
 path = "pubsub"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "pubsub.topics",
     "pubsub.domain",
@@ -149,11 +158,11 @@ depends_on = [
 # 100% domain-agnostic Temporal runtime engine: isolate deterministic contracts/errors from I/O runtime!
 [[modules]]
 path = "temporal.contracts"
-depends_on = ["canonical"]
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "temporal.errors"
-depends_on = ["security"]
+depends_on = ["seedwork", "security"]
 
 [[modules]]
 path = "temporal.runtime"
@@ -161,16 +170,16 @@ depends_on = ["temporal.contracts"]
 
 [[modules]]
 path = "temporal.replayer"
-depends_on = ["canonical", "security", "temporal.runtime"]
+depends_on = ["seedwork", "security", "temporal.runtime"]
 
 [[modules]]
 path = "temporal.schedules"
-depends_on = ["canonical", "temporal.contracts"]
+depends_on = ["seedwork", "temporal.contracts"]
 
 [[modules]]
 path = "temporal"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "temporal.contracts",
     "temporal.errors",
@@ -182,26 +191,34 @@ depends_on = [
 # Reusable Energy Solution layer: workflows MUST remain 100% deterministic (zero I/O imports).
 [[modules]]
 path = "energy.contracts"
-depends_on = ["canonical"]
+depends_on = ["seedwork", "canonical"]
 
 [[modules]]
 path = "energy.workflows"
-depends_on = ["canonical", "temporal.contracts", "temporal.errors", "energy.contracts"]
+depends_on = ["seedwork", "canonical", "temporal.contracts", "temporal.errors", "energy.contracts"]
+
+[[modules]]
+path = "energy.activities.ingestors"
+depends_on = ["seedwork", "canonical"]
 
 [[modules]]
 path = "energy.activities"
 depends_on = [
+    "seedwork",
     "canonical",
     "ami",
     "connectors",
     "secret_store",
+    "security",
     "temporal",
     "energy.contracts",
+    "energy.activities.ingestors",
 ]
 
 [[modules]]
 path = "energy.storm_worker"
 depends_on = [
+    "seedwork",
     "canonical",
     "config",
     "database",
@@ -217,6 +234,7 @@ depends_on = [
 [[modules]]
 path = "energy.workers"
 depends_on = [
+    "seedwork",
     "canonical",
     "config",
     "database",
@@ -234,22 +252,30 @@ path = "energy"
 depends_on = []
 
 [[modules]]
+path = "strace.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
 path = "strace"
-depends_on = ["canonical", "database"]
+depends_on = ["seedwork", "database", "strace.domain"]
+
+[[modules]]
+path = "replay.domain"
+depends_on = ["seedwork"]
 
 [[modules]]
 path = "replay"
-depends_on = ["canonical", "database"]
+depends_on = ["seedwork", "database", "replay.domain"]
 
 [[modules]]
 path = "ami"
-depends_on = ["canonical"]
+depends_on = ["seedwork", "canonical"]
 
 # Intra-package hexagonal boundaries inside connectors:
 # zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
 [[modules]]
 path = "connectors.ports"
-depends_on = ["canonical", "security"]
+depends_on = ["seedwork", "canonical", "security"]
 
 [[modules]]
 path = "connectors.transports.http_tls"
@@ -260,34 +286,47 @@ path = "connectors.transports.http_retry"
 depends_on = []
 
 [[modules]]
+path = "connectors.transports.http_error_classifier"
+depends_on = ["seedwork", "connectors.transports.http_retry"]
+
+[[modules]]
 path = "connectors.transports.http_circuit_breaker"
 depends_on = []
 
 [[modules]]
 path = "connectors.transports.http_ssrf"
-depends_on = ["canonical", "security"]
+depends_on = ["seedwork", "security"]
 
 [[modules]]
 path = "connectors.transports.response_parsing"
-depends_on = ["canonical", "security", "connectors.ports"]
+depends_on = [
+    "seedwork",
+    "security",
+    "connectors.ports",
+    "connectors.transports.http_error_classifier",
+]
 
 [[modules]]
 path = "connectors.transports.http_oauth2"
 depends_on = [
+    "seedwork",
     "canonical",
     "security",
+    "connectors.transports.http_error_classifier",
     "connectors.transports.http_retry",
     "connectors.transports.http_ssrf",
+    "connectors.transports.http_tls",
     "connectors.transports.response_parsing",
 ]
 
 [[modules]]
 path = "connectors.transports.http_rest"
 depends_on = [
-    "canonical",
+    "seedwork",
     "security",
     "connectors.ports",
     "connectors.transports.http_circuit_breaker",
+    "connectors.transports.http_error_classifier",
     "connectors.transports.http_oauth2",
     "connectors.transports.http_retry",
     "connectors.transports.http_ssrf",
@@ -297,12 +336,14 @@ depends_on = [
 [[modules]]
 path = "connectors.transports"
 depends_on = [
+    "seedwork",
     "canonical",
     "ami",
     "security",
     "connectors.ports",
     "connectors.transports.http_tls",
     "connectors.transports.http_retry",
+    "connectors.transports.http_error_classifier",
     "connectors.transports.http_circuit_breaker",
     "connectors.transports.http_ssrf",
     "connectors.transports.response_parsing",
@@ -312,11 +353,12 @@ depends_on = [
 
 [[modules]]
 path = "connectors.ledger"
-depends_on = ["canonical", "ami", "security", "connectors.ports"]
+depends_on = ["seedwork", "canonical", "ami", "security", "connectors.ports"]
 
 [[modules]]
 path = "connectors.hes"
 depends_on = [
+    "seedwork",
     "canonical",
     "security",
     "connectors.ports",
@@ -328,6 +370,7 @@ depends_on = [
 [[modules]]
 path = "connectors.enterprise"
 depends_on = [
+    "seedwork",
     "canonical",
     "security",
     "connectors.ports",
@@ -337,8 +380,21 @@ depends_on = [
 ]
 
 [[modules]]
+path = "connectors.olap.ports"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "connectors.olap.adapters"
+depends_on = ["seedwork", "security", "connectors.olap.ports", "connectors.transports"]
+
+[[modules]]
+path = "connectors.olap"
+depends_on = ["connectors.olap.ports", "connectors.olap.adapters"]
+
+[[modules]]
 path = "connectors"
 depends_on = [
+    "seedwork",
     "canonical",
     "ami",
     "secret_store",
@@ -348,11 +404,13 @@ depends_on = [
     "connectors.ledger",
     "connectors.hes",
     "connectors.enterprise",
+    "connectors.olap",
 ]
 
 [[modules]]
 path = "api"
 depends_on = [
+    "seedwork",
     "config",
     "observability",
     "secret_store",
@@ -371,35 +429,36 @@ depends_on = [
 # NO production module may ever depend on simulators (strict test/prod separation).
 [[modules]]
 path = "simulators.common"
-depends_on = ["canonical", "connectors.ports", "connectors.transports.http_retry"]
+depends_on = ["seedwork", "canonical", "connectors.ports", "connectors.transports.http_retry"]
 
 [[modules]]
 path = "simulators.landis_sim"
-depends_on = ["canonical", "ami", "simulators.common"]
+depends_on = ["seedwork", "canonical", "ami", "simulators.common"]
 
 [[modules]]
 path = "simulators.itron_sim"
-depends_on = ["canonical", "ami", "connectors.transports", "simulators.common"]
+depends_on = ["seedwork", "canonical", "ami", "connectors.transports", "simulators.common"]
 
 [[modules]]
 path = "simulators.zonos_sim"
-depends_on = ["canonical", "simulators.common"]
+depends_on = ["seedwork", "canonical", "simulators.common"]
 
 [[modules]]
 path = "simulators.siemens_sim"
-depends_on = ["canonical", "simulators.common"]
+depends_on = ["seedwork", "canonical", "simulators.common"]
 
 [[modules]]
 path = "simulators.mdm_sap_sim"
-depends_on = ["canonical", "ami", "connectors.ports", "simulators.common"]
+depends_on = ["seedwork", "canonical", "ami", "connectors.ports", "simulators.common"]
 
 [[modules]]
 path = "simulators.replay_gate"
-depends_on = ["canonical", "temporal", "energy.workers", "energy.workflows"]
+depends_on = ["seedwork", "canonical", "temporal", "energy.workers", "energy.workflows"]
 
 [[modules]]
 path = "simulators.storm_chaos_bench"
 depends_on = [
+    "seedwork",
     "canonical",
     "ami",
     "connectors",

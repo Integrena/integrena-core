@@ -5,10 +5,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 
-from ami import CompressionCodec, StorageLayer
+from ami import CompressionCodec, ObjectNotFoundError, StorageLayer
 from canonical import (
     DeliveryTransport,
-    DomainError,
     ExtractionJob,
     ExtractionSlice,
     ExtractionSliceStatus,
@@ -20,10 +19,8 @@ from canonical import (
     MeterStatus,
     OutageRecord,
     OutageStatus,
-    Result,
     ServiceOrder,
     WorkOrder,
-    generate_id,
 )
 from connectors.ports import (
     BatchDeliveryMetadata,
@@ -33,6 +30,15 @@ from connectors.ports import (
     HesDispatchAck,
     HesSliceDispatchSpec,
     OutageAlertReceipt,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    NotFoundError,
+    Result,
+    TransientError,
+    ValidationError,
+    generate_id,
 )
 
 
@@ -145,18 +151,17 @@ class InMemoryExtractionJobRepo:
         existing = self.slices.get(slice_id)
         if existing is None:
             return Result.fail(
-                DomainError(code="EXTRACTION_SLICE_NOT_FOUND", message=f"Missing {slice_id}")
+                NotFoundError(code="EXTRACTION_SLICE_NOT_FOUND", message=f"Missing {slice_id}")
             )
         if (
             existing.status is ExtractionSliceStatus.DELIVERED
             and status is not ExtractionSliceStatus.DELIVERED
         ):
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="INVALID_EXTRACTION_SLICE_TRANSITION",
                     message="Cannot transition DELIVERED slice.",
                     remediation_hint="DELIVERED slices are immutable.",
-                    retryable=False,
                 )
             )
         updated = ExtractionSlice(
@@ -241,7 +246,7 @@ class FakeHesConnector:
         self, command: DeviceControlCommand
     ) -> Result[HesDispatchAck, DomainError]:
         _ = command
-        return Result.fail(DomainError(code="UNSUPPORTED", message="Not used"))
+        return Result.fail(ValidationError(code="UNSUPPORTED", message="Not used"))
 
 
 class InMemoryObjectStorage:
@@ -251,7 +256,9 @@ class InMemoryObjectStorage:
     async def get_bytes(self, uri: str) -> Result[bytes, DomainError]:
         data = self.blobs.get(uri)
         if data is None:
-            return Result.fail(DomainError(code="NOT_FOUND", message=f"Missing {uri}"))
+            return Result.fail(
+                ObjectNotFoundError(code="OBJECT_NOT_FOUND", message=f"Missing {uri}")
+            )
         return Result.ok(data)
 
     async def get_byte_range(
@@ -346,10 +353,9 @@ class FakeMdmEgress:
     ) -> Result[DeliveryReceipt, DomainError]:
         if metadata.batch_id in self.fail_batch_ids:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MDM_SCHEMA_REJECTED",
                     message=f"MDM rejected batch {metadata.batch_id}",
-                    retryable=False,
                 )
             )
         self.deliveries.append((idempotency_key, metadata, payload_bytes))
@@ -378,7 +384,7 @@ class InMemoryOutageRepo:
         self, records: Sequence[OutageRecord]
     ) -> Result[tuple[OutageRecord, ...], DomainError]:
         if self.fail_upsert:
-            return Result.fail(DomainError(code="DB_UNAVAILABLE", message="PG connection lost"))
+            return Result.fail(TransientError(code="DB_UNAVAILABLE", message="PG connection lost"))
         deduped: dict[str, OutageRecord] = {}
         for rec in records:
             existing = self.records.get(rec.external_outage_id)
@@ -442,7 +448,7 @@ class InMemoryOutageRepo:
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]:
         if self.fail_confirm:
-            return Result.fail(DomainError(code="DB_UNAVAILABLE", message="Confirm failed"))
+            return Result.fail(TransientError(code="DB_UNAVAILABLE", message="Confirm failed"))
         id_set = set(outage_ids)
         count = 0
         for ext_id, rec in list(self.records.items()):
@@ -506,7 +512,7 @@ class InMemoryOutageRepo:
     ) -> Result[OutageRecord, DomainError]:
         rec = self.records.get(external_outage_id)
         if rec is None:
-            return Result.fail(DomainError(code="OUTAGE_NOT_FOUND", message="Not found"))
+            return Result.fail(NotFoundError(code="OUTAGE_NOT_FOUND", message="Not found"))
         if rec.status is OutageStatus.RESTORED:
             return Result.ok(rec)
         updated = OutageRecord(
@@ -555,7 +561,7 @@ class FakeOmsPublisher:
         if self.fail_publish or (
             self.fail_after_n_calls is not None and self.call_count > self.fail_after_n_calls
         ):
-            return Result.fail(DomainError(code="OMS_UNAVAILABLE", message="OMS timeout"))
+            return Result.fail(TransientError(code="OMS_UNAVAILABLE", message="OMS timeout"))
         self.published.append((idempotency_key, cluster_ref_id, outages))
         return Result.ok(
             OutageAlertReceipt(
@@ -625,7 +631,7 @@ class InMemoryGemRepo:
         updated_at_utc: datetime,
     ) -> Result[GlobalEntityMapEntry, DomainError]:
         _ = (entity_type, canonical_id, external_system, new_external_id, updated_at_utc)
-        return Result.fail(DomainError(code="UNSUPPORTED", message="Not used"))
+        return Result.fail(ValidationError(code="UNSUPPORTED", message="Not used"))
 
 
 class InMemoryServiceOrderRepo:

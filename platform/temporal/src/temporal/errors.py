@@ -10,8 +10,10 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 from security import scrub_string_value
+from seedwork import DomainErrorProtocol, ErrorCategory
 
 DEFAULT_MAX_RATE_LIMIT_DELAY_SECONDS = 3600.0
+MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS = 86_400.0 * 365.0
 
 
 def raise_temporal_rate_limit_error(
@@ -26,8 +28,12 @@ def raise_temporal_rate_limit_error(
         isinstance(max_delay_seconds, bool)
         or not math.isfinite(max_delay_seconds)
         or max_delay_seconds < 0.1
+        or max_delay_seconds > MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS
     ):
-        raise ValueError("max_delay_seconds must be finite and >= 0.1")
+        raise ValueError(
+            "max_delay_seconds must be finite and between 0.1 and "
+            f"{MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS}"
+        )
     if isinstance(retry_after_seconds, bool) or math.isnan(retry_after_seconds):
         clamped = min(1.0, max_delay_seconds)
     elif math.isinf(retry_after_seconds):
@@ -62,6 +68,30 @@ def raise_temporal_non_retryable_error(*, code: str, message: str) -> NoReturn:
     )
 
 
+def raise_temporal_for_domain_error(
+    err: DomainErrorProtocol,
+    *,
+    max_delay_seconds: float = DEFAULT_MAX_RATE_LIMIT_DELAY_SECONDS,
+) -> NoReturn:
+    """Translate any platform DomainErrorProtocol into the exact Temporal ApplicationError."""
+    hint = err.remediation_hint.strip()
+    formatted_msg = f"{err.message} [Remediation: {hint}]" if hint else err.message
+    if err.retryable and (
+        err.retry_after_seconds is not None or err.category is ErrorCategory.RATE_LIMITED
+    ):
+        raise_temporal_rate_limit_error(
+            code=err.code,
+            message=formatted_msg,
+            retry_after_seconds=(
+                err.retry_after_seconds if err.retry_after_seconds is not None else 1.0
+            ),
+            max_delay_seconds=max_delay_seconds,
+        )
+    if err.retryable:
+        raise_temporal_retryable_error(code=err.code, message=formatted_msg)
+    raise_temporal_non_retryable_error(code=err.code, message=formatted_msg)
+
+
 def build_activity_retry_policy(
     *,
     initial_interval_seconds: float = 2.0,
@@ -75,14 +105,22 @@ def build_activity_retry_policy(
         isinstance(initial_interval_seconds, bool)
         or not math.isfinite(initial_interval_seconds)
         or initial_interval_seconds <= 0.0
+        or initial_interval_seconds > MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS
     ):
-        raise ValueError("initial_interval_seconds must be finite and > 0")
+        raise ValueError(
+            "initial_interval_seconds must be finite, > 0, and <= "
+            f"{MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS}"
+        )
     if (
         isinstance(maximum_interval_seconds, bool)
         or not math.isfinite(maximum_interval_seconds)
         or maximum_interval_seconds < initial_interval_seconds
+        or maximum_interval_seconds > MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS
     ):
-        raise ValueError("maximum_interval_seconds must be finite and >= initial_interval_seconds")
+        raise ValueError(
+            "maximum_interval_seconds must be finite, >= initial_interval_seconds, and <= "
+            f"{MAX_SUPPORTED_TEMPORAL_DELAY_SECONDS}"
+        )
     if (
         isinstance(backoff_coefficient, bool)
         or not math.isfinite(backoff_coefficient)

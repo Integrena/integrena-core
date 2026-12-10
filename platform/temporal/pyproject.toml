@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "100% domain-agnostic Temporal runtime, mTLS connection factory, rate-limited worker pools, 2 MB payload guard, and Replayer"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
     "security",
     "temporalio>=1.9.0",
     "structlog>=24.4.0",
@@ -18,5 +18,5 @@ build-backend = "hatchling.build"
 packages = ["src/temporal"]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 security = { workspace = true }

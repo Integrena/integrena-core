@@ -7,14 +7,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import ClassVar
 
+import pytest
+
 from canonical import (
-    UNSET,
-    AggregateRoot,
     BatchManifest,
     BatchStatus,
     CanonicalMeterReading,
     DeliveryMode,
-    DomainEvent,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -40,8 +39,10 @@ from canonical import (
     ServiceOrder,
     ServiceOrderType,
     WorkOrder,
-    resolve_unset,
 )
+from seedwork import UNSET, AggregateRoot, DomainEvent, resolve_unset
+
+pytestmark = pytest.mark.unit
 
 
 def _utc(year: int, month: int, day: int, hour: int = 0) -> datetime:
@@ -385,10 +386,10 @@ def test_aggregate_root_drains_domain_events() -> None:
     assert len(agg.domain_events) == 1
     pulled = agg.pull_domain_events()
     assert pulled == [evt]
-    assert agg.domain_events == []
+    assert not agg.domain_events
     agg.add_domain_event(evt)
     agg.clear_domain_events()
-    assert agg.domain_events == []
+    assert not agg.domain_events
 
 
 def test_unset_sentinel_resolves_defaults() -> None:

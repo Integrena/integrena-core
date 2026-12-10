@@ -21,7 +21,7 @@ from temporalio.client import (
 )
 from temporalio.service import RPCError, RPCStatusCode
 
-from canonical import DomainError, Result
+from seedwork import DomainError, NotFoundError, Result, TransientError, ValidationError
 
 
 class ScheduleHandlePort(Protocol):
@@ -90,11 +90,10 @@ def parse_schedule_interval(spec: str) -> Result[ParsedScheduleCadence, DomainEr
     cleaned = spec.strip()
     if not cleaned:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_SCHEDULE_INTERVAL",
                 message="Schedule interval must be non-empty.",
                 remediation_hint="Use an interval like '5m', '15m', '1h', '6h', '24h', or a 5-field cron.",
-                retryable=False,
             )
         )
     match = _SIMPLE_INTERVAL_RE.match(cleaned.lower())
@@ -111,11 +110,10 @@ def parse_schedule_interval(spec: str) -> Result[ParsedScheduleCadence, DomainEr
             delta = timedelta(days=amount)
         if delta < timedelta(minutes=1):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SCHEDULE_INTERVAL_TOO_SHORT",
                     message=f"Schedule interval '{spec}' is shorter than the 1-minute minimum.",
                     remediation_hint="Use an interval of at least '1m' (recommended: '5m', '15m', or '1h').",
-                    retryable=False,
                 )
             )
         return Result.ok(ParsedScheduleCadence(raw=cleaned, interval=delta))
@@ -128,11 +126,10 @@ def parse_schedule_interval(spec: str) -> Result[ParsedScheduleCadence, DomainEr
         return Result.ok(ParsedScheduleCadence(raw=cleaned, cron_expression=cleaned))
 
     return Result.fail(
-        DomainError(
+        ValidationError(
             code="INVALID_SCHEDULE_INTERVAL",
             message=f"Unsupported schedule interval '{spec}'.",
             remediation_hint="Use '5m', '15m', '1h', '6h', '24h', or a 5-field cron expression.",
-            retryable=False,
         )
     )
 
@@ -191,11 +188,10 @@ class TemporalScheduleManager:
                     workflow_name=workflow_name,
                 )
                 return Result.fail(
-                    DomainError(
+                    TransientError(
                         code="TEMPORAL_SCHEDULE_CREATE_FAILED",
                         message=f"Failed to create Temporal Schedule '{schedule_id}': {exc}",
                         remediation_hint="Verify Temporal server connectivity and retry.",
-                        retryable=True,
                     )
                 )
 
@@ -221,11 +217,10 @@ class TemporalScheduleManager:
                 workflow_name=workflow_name,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_SCHEDULE_UPDATE_FAILED",
                     message=f"Failed to update Temporal Schedule '{schedule_id}': {exc}",
                     remediation_hint="Verify Temporal server connectivity and retry.",
-                    retryable=True,
                 )
             )
 
@@ -246,11 +241,10 @@ class TemporalScheduleManager:
                 return Result.ok(None)
             logger.exception("temporal_schedule_delete_failed", schedule_id=schedule_id)
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_SCHEDULE_DELETE_FAILED",
                     message=f"Failed to delete Temporal Schedule '{schedule_id}': {exc}",
                     remediation_hint="Verify Temporal server connectivity and retry.",
-                    retryable=True,
                 )
             )
 
@@ -268,12 +262,19 @@ class TemporalScheduleManager:
             return Result.ok(None)
         except RPCError as exc:
             logger.exception("temporal_schedule_trigger_failed", schedule_id=schedule_id)
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                return Result.fail(
+                    NotFoundError(
+                        code="TEMPORAL_SCHEDULE_NOT_FOUND",
+                        message=f"Temporal Schedule '{schedule_id}' was not found: {exc}",
+                        remediation_hint="Verify the schedule exists before triggering it.",
+                    )
+                )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_SCHEDULE_TRIGGER_FAILED",
                     message=f"Failed to trigger Temporal Schedule '{schedule_id}': {exc}",
-                    remediation_hint="Verify the schedule exists and Temporal is reachable.",
-                    retryable=exc.status != RPCStatusCode.NOT_FOUND,
+                    remediation_hint="Verify Temporal is reachable and retry.",
                 )
             )
 

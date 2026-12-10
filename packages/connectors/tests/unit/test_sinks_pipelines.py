@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import BinaryIO
 
+import obstore.exceptions as obstore_exc
 import pyarrow as pa
 import pytest
 from pyiceberg.catalog.sql import SqlCatalog
@@ -21,6 +22,7 @@ from ami import (
     SilverQueryFilter,
     StorageLayer,
 )
+from ami.codecs import StorageCodec
 from ami.pipeline import (
     InMemoryMeterAssetSnapshot,
     ProcessBronzeBatchCommand,
@@ -36,12 +38,10 @@ from ami.vee import PolarsPreVeeEngine
 from canonical import (
     BatchManifest,
     BatchStatus,
-    DomainError,
     HesVendor,
     MeterAsset,
     ProfileType,
     QuarantineReasonCode,
-    Result,
 )
 from connectors.parsers import default_vendor_parser_registry
 from connectors.sinks import (
@@ -53,6 +53,7 @@ from connectors.sinks import (
     ParquetSilverSink,
 )
 from connectors.storage import ObstoreObjectStorage
+from seedwork import ConflictError, DomainError, Result, TransientError
 
 
 class _InMemoryManifestRepo:
@@ -70,7 +71,7 @@ class _InMemoryManifestRepo:
         existing = self.by_id.get(manifest.id)
         if existing is not None and existing.bronze_sha256 != manifest.bronze_sha256:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="BATCH_ID_CONFLICT",
                     message="Batch ID already exists with different SHA-256.",
                     remediation_hint="Use a unique batch_id.",
@@ -92,11 +93,17 @@ class _RecordingArrowTransport:
         arrow_ipc_bytes: bytes,
         *,
         dedup_token: str | None = None,
-    ) -> None:
+    ) -> Result[None, DomainError]:
         if self._fail_times > 0:
             self._fail_times -= 1
-            raise RuntimeError("clickhouse transient error")
+            return Result.fail(
+                TransientError(
+                    code="CLICKHOUSE_INSERT_FAILED",
+                    message="clickhouse transient error",
+                )
+            )
         self.calls.append((table, arrow_ipc_bytes, dedup_token))
+        return Result.ok(None)
 
 
 class _CrashingParser:
@@ -305,7 +312,8 @@ async def test_process_bronze_batch_marks_failed_on_sink_error_recovers_on_retry
         )
     )
     assert failed.is_err
-    assert failed.unwrap_err().code == "CLICKHOUSE_SILVER_WRITE_FAILED"
+    assert failed.unwrap_err().code == "CLICKHOUSE_INSERT_FAILED"
+    assert failed.unwrap_err().retryable is True
     stored_failed = await manifest_repo.get_by_id("ig_bat_retry_orig")
     assert stored_failed is not None
     assert stored_failed.status is BatchStatus.FAILED
@@ -451,7 +459,8 @@ async def test_composite_sink_cleans_only_parquet_files_across_three_sinks() -> 
     tbl = pa.table({"meter_serial": ["MTR-1"]})
     res = await composite.write_silver(tbl, ctx)
     assert res.is_err
-    assert res.unwrap_err().code == "CLICKHOUSE_SILVER_WRITE_FAILED"
+    assert res.unwrap_err().code == "CLICKHOUSE_INSERT_FAILED"
+    assert res.unwrap_err().retryable is True
     assert (await storage.iter_keys("silver")).unwrap() == ()
 
 
@@ -1022,3 +1031,45 @@ async def test_clickhouse_sink_handles_empty_silver_delegates_quarantine() -> No
     q_uri = (await sink.write_quarantine(pa.table({"row_index": [0]}), ctx)).unwrap()
     assert q_uri is not None
     assert (await storage.exists(q_uri)).unwrap() is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_obstore_mid_stream_generic_error_yields_storage_io_error_on_none_codec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FailingObstoreStream:
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            return self._iterate()
+
+        async def _iterate(self) -> AsyncIterator[bytes]:
+            yield b"first-chunk"
+            raise obstore_exc.GenericError("socket reset Bearer secret-token-xyz")
+
+    async def _fake_get_async(_store: object, _key: str) -> _FailingObstoreStream:
+        return _FailingObstoreStream()
+
+    monkeypatch.setattr(
+        "connectors.storage.obstore_adapter.obstore.get_async",
+        _fake_get_async,
+    )
+    storage = ObstoreObjectStorage.in_memory()
+    stream_res = await storage.open_read_stream(f"{storage.base_uri}/bronze/batch.json")
+    assert stream_res.is_ok
+
+    chunks: list[bytes] = []
+    errors: list[DomainError] = []
+    async for chunk_res in StorageCodec.iter_decompress_stream(
+        stream_res.unwrap(),
+        CompressionCodec.NONE,
+    ):
+        if chunk_res.is_ok:
+            chunks.append(chunk_res.unwrap())
+        else:
+            errors.append(chunk_res.unwrap_err())
+
+    assert chunks == [b"first-chunk"]
+    assert len(errors) == 1
+    assert isinstance(errors[0], TransientError)
+    assert errors[0].code == "STORAGE_IO_ERROR"
+    assert "secret-token-xyz" not in errors[0].message

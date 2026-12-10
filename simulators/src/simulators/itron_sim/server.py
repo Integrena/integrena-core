@@ -18,8 +18,9 @@ from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
 from ami.ports.storage import ObjectStoragePort
-from canonical import HesVendor, Result
+from canonical import HesVendor
 from connectors.transports.soap_mtls import WsSecurityPasswordMode, WsSecurityUsernameToken
+from seedwork import Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy, FaultMode
 from simulators.common.http_helpers import (
     IDEMPOTENCY_KEY_HEADER,

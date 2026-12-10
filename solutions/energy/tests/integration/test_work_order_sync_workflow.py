@@ -14,14 +14,14 @@ from canonical import (
     WorkOrder,
     WorkOrderPriority,
     WorkOrderStatus,
-    generate_id,
 )
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities import GemCrosswalkActivities, WorkOrderSyncActivities
-from energy.contracts import UtilityTaskQueue, WorkOrderSyncInput
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_command_erp_worker
+from energy.contracts import WorkOrderSyncInput
+from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
 from energy.workflows import WorkOrderSyncWorkflow
-from temporal import replay_workflow_history_json
+from seedwork import generate_id
+from temporal import WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryWorkOrderRepo
 
@@ -55,7 +55,7 @@ async def test_work_order_sync_workflow_uses_existing_gem_parent_link() -> None:
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_command_erp_worker(
+        worker = build_default_worker(
             client=env.client,
             gem_activities=gem_acts,
             work_order_activities=wko_acts,
@@ -70,7 +70,7 @@ async def test_work_order_sync_workflow_uses_existing_gem_parent_link() -> None:
                     required_service_point_id="SP-LINKED",
                 ),
                 id="wko-sync-10",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             outcome = await handle.result()
             assert not outcome.parent_wait_timed_out

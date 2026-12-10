@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-from canonical import DomainError, Result
 from pubsub.ports import (
     BatchConsumerPort,
     BatchMessageHandler,
@@ -13,6 +12,7 @@ from pubsub.ports import (
     SchemaValidatorPort,
 )
 from pubsub.topics import validate_topic_name
+from seedwork import DomainError, Result, ValidationError
 
 _SCHEME_RE = re.compile(r"\A[a-z][a-z0-9+.-]*\Z")
 
@@ -22,7 +22,7 @@ def parse_broker_uri(uri: str) -> Result[tuple[str, str], DomainError]:
     raw = uri.strip()
     if "://" not in raw:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_BROKER_URI",
                 message=f"Broker URI '{uri}' must follow '<scheme>://<topic>' format.",
                 remediation_hint="Use an explicit scheme such as 'kafka://events.ingested.v1' or 'memory://test.topic'.",
@@ -32,7 +32,7 @@ def parse_broker_uri(uri: str) -> Result[tuple[str, str], DomainError]:
     scheme = scheme_part.strip().lower()
     if not _SCHEME_RE.fullmatch(scheme):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_BROKER_SCHEME",
                 message=f"Invalid broker URI scheme '{scheme_part}'.",
                 remediation_hint="Broker schemes must be lowercase RFC 3986 identifiers (e.g. kafka, memory, amqp).",
@@ -42,7 +42,7 @@ def parse_broker_uri(uri: str) -> Result[tuple[str, str], DomainError]:
         topic = validate_topic_name(topic_part)
     except ValueError as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_TOPIC_NAME",
                 message=str(exc),
                 remediation_hint="Provide a clean topic identifier matching [A-Za-z0-9._-]{1,249}.",
@@ -79,7 +79,7 @@ class BrokerTransportRegistry:
         plugin = self._plugins.get(scheme)
         if plugin is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="UNSUPPORTED_BROKER_SCHEME",
                     message=(
                         f"No pubsub broker plugin registered for scheme '{scheme}://' "
@@ -107,13 +107,12 @@ class BrokerTransportRegistry:
             return Result.ok(plugin.build_publisher(schema_validator=schema_validator))
         except ValueError as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BROKER_CONFIG",
                     message=str(exc),
                     remediation_hint=(
                         "Verify broker URI, bootstrap_servers, client_id, and TLS/SASL settings."
                     ),
-                    retryable=False,
                 )
             )
 
@@ -130,29 +129,26 @@ class BrokerTransportRegistry:
     ) -> Result[BatchConsumerPort, DomainError]:
         if not group_id.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CONSUMER_GROUP",
                     message="Consumer group_id must be non-empty.",
                     remediation_hint="Provide a non-blank consumer group_id (e.g. 'storm-workers').",
-                    retryable=False,
                 )
             )
         if isinstance(max_batch_size, bool) or max_batch_size <= 0 or max_batch_size > 10_000:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_SIZE",
                     message="max_batch_size must be between 1 and 10000.",
                     remediation_hint="Configure max_batch_size between 1 and 10000.",
-                    retryable=False,
                 )
             )
         if isinstance(max_batch_wait_ms, bool) or max_batch_wait_ms <= 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_WAIT",
                     message="max_batch_wait_ms must be positive.",
                     remediation_hint="Configure max_batch_wait_ms as a positive millisecond integer.",
-                    retryable=False,
                 )
             )
         if dlq_destination_uri is not None:
@@ -177,13 +173,12 @@ class BrokerTransportRegistry:
             )
         except ValueError as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BROKER_CONFIG",
                     message=str(exc),
                     remediation_hint=(
                         "Verify broker URI, topic length (<=245 for auto-.dlq), client_id, "
                         "and consumer batch timing parameters."
                     ),
-                    retryable=False,
                 )
             )

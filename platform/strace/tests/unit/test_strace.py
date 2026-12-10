@@ -127,9 +127,9 @@ def test_traced_aggregate_tracks_trace_events() -> None:
         metadata={"batch_id": "ig_bat_1"},
     )
     agg.add_trace_event(evt)
-    assert agg.trace_events == [evt]
+    assert agg.trace_events == (evt,)
     agg.clear_trace_events()
-    assert agg.trace_events == []
+    assert not agg.trace_events
 
 
 def test_trace_event_mapper_round_trips_all_fields() -> None:

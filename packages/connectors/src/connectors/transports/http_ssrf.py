@@ -9,8 +9,8 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 import httpcore
 import httpx
 
-from canonical import DomainError
 from security import AsyncHostResolverPort, HostResolverPort, SsrfPolicy, validate_target_url_async
+from seedwork import DomainError, ValidationError
 
 DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024  # 16 MiB
 
@@ -145,7 +145,7 @@ class SsrfPinnedAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
     ) -> httpcore.AsyncNetworkStream:
         _ = (path, timeout, socket_options)
         raise SsrfPinnedConnectionError(
-            DomainError(
+            ValidationError(
                 code="SSRF_BLOCKED",
                 message="Unix domain socket connections are forbidden by outbound SSRF policy.",
                 remediation_hint="Use HTTPS TCP endpoints exclusively.",
@@ -196,7 +196,7 @@ class SsrfPinnedAsyncTransport(httpx.AsyncBaseTransport):
         allowed_schemes = ("https", "http") if self._ssrf_policy.allow_http else ("https",)
         if request.url.scheme.lower() not in allowed_schemes:
             raise SsrfPinnedConnectionError(
-                DomainError(
+                ValidationError(
                     code="SSRF_BLOCKED",
                     message=(
                         f"URL scheme '{request.url.scheme}' is not permitted "

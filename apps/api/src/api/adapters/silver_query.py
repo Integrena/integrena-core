@@ -23,7 +23,7 @@ from ami.schemas.arrow_schemas import (
     SILVER_READINGS_SCHEMA,
     empty_table,
 )
-from canonical import DomainError, Result
+from seedwork import DomainError, NotFoundError, Result, UpstreamFailureError
 
 logger = structlog.get_logger(__name__)
 
@@ -150,7 +150,7 @@ class ParquetSilverQueryAdapter(SilverReadingsQueryPort):
             blob_res = await self._storage.get_bytes(uri)
             if blob_res.is_err:
                 err = blob_res.unwrap_err()
-                if err.code in ("OBJECT_NOT_FOUND", "NOT_FOUND"):
+                if isinstance(err, NotFoundError):
                     continue
                 return Result.fail(err)
             try:
@@ -163,21 +163,19 @@ class ParquetSilverQueryAdapter(SilverReadingsQueryPort):
             except _ParquetBombError as exc:
                 logger.exception("silver_parquet_bomb_detected", uri=uri)
                 return Result.fail(
-                    DomainError(
+                    UpstreamFailureError(
                         code="PARQUET_BOMB_DETECTED",
                         message=str(exc),
                         remediation_hint="Inspect Silver Parquet artifact size.",
-                        retryable=False,
                     )
                 )
             except (pa.ArrowException, OSError, ValueError) as exc:
                 logger.exception("silver_parquet_read_failed", uri=uri)
                 return Result.fail(
-                    DomainError(
+                    UpstreamFailureError(
                         code="SILVER_READ_ERROR",
                         message=f"Failed to read Silver Parquet '{uri}': {exc}",
                         remediation_hint="Verify silver_uri points to a valid Silver Parquet file.",
-                        retryable=False,
                     )
                 )
             if filtered.num_rows > 0:
@@ -216,7 +214,7 @@ class ParquetSilverQueryAdapter(SilverReadingsQueryPort):
             blob_res = await self._storage.get_bytes(uri)
             if blob_res.is_err:
                 err = blob_res.unwrap_err()
-                if err.code in ("OBJECT_NOT_FOUND", "NOT_FOUND"):
+                if isinstance(err, NotFoundError):
                     continue
                 return Result.fail(err)
             try:
@@ -231,21 +229,19 @@ class ParquetSilverQueryAdapter(SilverReadingsQueryPort):
             except _ParquetBombError as exc:
                 logger.exception("quarantine_parquet_bomb_detected", uri=uri)
                 return Result.fail(
-                    DomainError(
+                    UpstreamFailureError(
                         code="PARQUET_BOMB_DETECTED",
                         message=str(exc),
                         remediation_hint="Inspect Quarantine Parquet artifact size.",
-                        retryable=False,
                     )
                 )
             except (pa.ArrowException, OSError, ValueError) as exc:
                 logger.exception("quarantine_parquet_read_failed", uri=uri)
                 return Result.fail(
-                    DomainError(
+                    UpstreamFailureError(
                         code="QUARANTINE_READ_ERROR",
                         message=f"Failed to read Quarantine Parquet '{uri}': {exc}",
                         remediation_hint="Verify quarantine_uri points to a valid Quarantine Parquet file.",
-                        retryable=False,
                     )
                 )
             if filtered.num_rows > 0:

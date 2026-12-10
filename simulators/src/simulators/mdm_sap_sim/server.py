@@ -16,8 +16,9 @@ from fastapi.responses import JSONResponse, Response
 
 from ami.codecs import StorageCodec
 from ami.ports.storage import ObjectStoragePort
-from canonical import JsonDict, Result, TargetSystem
+from canonical import TargetSystem
 from connectors.ports.outbound import ClaimCheckMode
+from seedwork import JsonDict, Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.http_helpers import (
     IDEMPOTENCY_KEY_HEADER,

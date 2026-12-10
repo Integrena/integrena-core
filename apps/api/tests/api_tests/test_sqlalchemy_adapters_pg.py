@@ -51,7 +51,6 @@ from canonical import (
     WorkOrder,
     WorkOrderPriority,
     WorkOrderStatus,
-    generate_id,
 )
 from database import (
     DatabaseProvider,
@@ -63,7 +62,8 @@ from database import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,
 )
-from replay import ReplayAuditRecord, ReplayStage, ReplayStatus, ReplayTargetType
+from replay import REPLAY_ID_PREFIX, ReplayAuditRecord, ReplayStage, ReplayStatus, ReplayTargetType
+from seedwork import generate_id
 
 
 @pytest_asyncio.fixture
@@ -195,7 +195,7 @@ async def test_database_provider_replay_ledger_adapter_lifecycle_pg(
 ) -> None:
     adapter = DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
     tag = generate_id(IdPrefix.BATCH_MANIFEST)[-10:]
-    replay_id = generate_id(IdPrefix.REPLAY)
+    replay_id = generate_id(REPLAY_ID_PREFIX)
     idem_key = f"idem-api-pg-{tag}"
     now = datetime.now(UTC)
     record = ReplayAuditRecord(

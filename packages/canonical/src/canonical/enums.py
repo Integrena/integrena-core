@@ -336,7 +336,6 @@ class CanonicalSyncEntityType(StrEnum):
     """Target canonical entity type populated by a connection entity sync."""
 
     METER_ASSET = "METER_ASSET"
-    SERVICE_POINT = "SERVICE_POINT"
     SERVICE_ORDER = "SERVICE_ORDER"
     WORK_ORDER = "WORK_ORDER"
     INTERVAL_READINGS = "INTERVAL_READINGS"
@@ -351,7 +350,7 @@ class SyncMode(StrEnum):
 
 
 class SyncTriggerType(StrEnum):
-    """What initiated a specific master data sync run."""
+    """What initiated a specific connection entity sync run."""
 
     MANUAL = "MANUAL"
     SCHEDULED = "SCHEDULED"
@@ -359,7 +358,7 @@ class SyncTriggerType(StrEnum):
 
 
 class SyncRunStatus(StrEnum):
-    """Lifecycle status of an individual master data sync run."""
+    """Lifecycle status of an individual connection entity sync run."""
 
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"

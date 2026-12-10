@@ -28,7 +28,6 @@ from ami.vee.policy import (
 from ami.vee.rollover import MAX_REGISTER_DIGITS, MIN_REGISTER_DIGITS
 from ami.vee.timezone_dst import resolve_timestamps_polars
 from canonical import (
-    DomainError,
     HesVendor,
     MeterAsset,
     ObisMappingRegistry,
@@ -36,8 +35,8 @@ from canonical import (
     QualityFlag,
     QuarantineReasonCode,
     ReadingKind,
-    Result,
 )
+from seedwork import DomainError, InternalError, Result, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -348,7 +347,7 @@ class PolarsPreVeeEngine:
         effective_storm = storm_policy or self._storm_policy
         if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="NAIVE_TIMESTAMP",
                     message="now_utc must be timezone-aware UTC.",
                     remediation_hint="Attach explicit UTC timezone info when invoking PolarsPreVeeEngine.",
@@ -381,7 +380,7 @@ class PolarsPreVeeEngine:
         raw_df_obj = pl.from_arrow(raw_table)
         if not isinstance(raw_df_obj, pl.DataFrame):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_RAW_TABLE",
                     message="Expected PyArrow Table convertible to Polars DataFrame.",
                     remediation_hint="Ensure vendor parser emits RAW_PARSED_SCHEMA RecordBatches.",
@@ -404,7 +403,7 @@ class PolarsPreVeeEngine:
         )
         if not isinstance(assets_df_obj, pl.DataFrame):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ASSET_SNAPSHOT",
                     message="Expected MeterAsset snapshot convertible to Polars DataFrame.",
                     remediation_hint="Ensure MeterAssetSnapshotPort emits METER_ASSET_SNAPSHOT_SCHEMA.",
@@ -1357,7 +1356,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=counts.duplicate_row_count,
             )
             return Result.fail(
-                DomainError(
+                InternalError(
                     code="ZERO_LOSS_RECONCILIATION_MISMATCH",
                     message=(
                         f"Batch '{context.batch_id}' failed Zero-Loss accounting: "

@@ -21,6 +21,7 @@ from ami import (
     DecompressionLimits,
     ObjectStoragePort,
     StorageLayer,
+    StreamPayloadLimitExceededError,
     VendorParserRegistryPort,
 )
 from ami.codecs import StorageCodec
@@ -46,18 +47,15 @@ from canonical import (
     DeliveryLedgerRepositoryPort,
     DeliverySourceRefType,
     DeliveryStatus,
-    DomainError,
     ExtractionJobRepositoryPort,
     ExtractionSliceStatus,
     HesVendor,
+    IdempotencyPayloadMismatchError,
     IdPrefix,
-    JsonDict,
     MeterAssetRepositoryPort,
-    Result,
     ServiceOrderRepositoryPort,
     TargetSystem,
     WorkOrderRepositoryPort,
-    generate_id,
 )
 from connectors.enterprise import ErpConnectorRegistry, MdmEgressRegistry
 from connectors.hes import HesConnectorRegistry
@@ -70,9 +68,22 @@ from energy.contracts import (
     ReplayWorkflowInput,
     ReplayWorkflowOutcomeDto,
 )
+from security import scrub_string_value
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    NotFoundError,
+    PayloadTooLargeError,
+    Result,
+    ValidationError,
+    generate_id,
+)
 from temporal import raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
+
+_REPLAY_ID_PREFIX = "ig_rpl"
 
 _EDITABLE_QUARANTINE_STR_COLS: frozenset[str] = frozenset(
     {
@@ -167,7 +178,7 @@ def _resolve_quarantine_target_indices(
     )
     if num_rows > 1 and not has_selector:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="AMBIGUOUS_QUARANTINE_OVERRIDE",
                 message=(
                     f"Quarantine artifact contains {num_rows} rows; payload_override must target "
@@ -177,7 +188,6 @@ def _resolve_quarantine_target_indices(
                 remediation_hint=(
                     "Supply {'target_meter_serial': '<old>', 'field_overrides': {'meter_serial': '<new>'}}."
                 ),
-                retryable=False,
             )
         )
     if apply_all or (num_rows == 1 and not has_selector):
@@ -448,7 +458,7 @@ class ReplayActivities:
                 ),
             )
 
-        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
+        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
         spec = HesSliceDispatchSpec(
             slice_id=slc.id,
             job_id=slc.job_id,
@@ -479,10 +489,7 @@ class ReplayActivities:
         )
         if update_res.is_err:
             err = update_res.unwrap_err()
-            if err.code not in (
-                "EXTRACTION_SLICE_NOT_FOUND",
-                "INVALID_EXTRACTION_SLICE_TRANSITION",
-            ):
+            if not isinstance(err, (NotFoundError, ConflictError)):
                 raise_for_domain_error(err)
             logger.info(
                 "replay_slice_status_unchanged",
@@ -600,7 +607,18 @@ class ReplayActivities:
                     else empty_table(RAW_PARSED_SCHEMA)
                 )
 
-            raw_table = await asyncio.to_thread(_drain)
+            try:
+                raw_table = await asyncio.to_thread(_drain)
+            except StreamPayloadLimitExceededError as exc:
+                raise_for_domain_error(
+                    PayloadTooLargeError(
+                        code="STREAM_PAYLOAD_LIMIT_EXCEEDED",
+                        message=str(exc),
+                        remediation_hint=(
+                            "Split the oversized Bronze payload or inspect streaming parser limits."
+                        ),
+                    )
+                )
         finally:
             with contextlib.suppress(OSError):
                 await asyncio.to_thread(temp_binary.close)
@@ -663,10 +681,11 @@ class ReplayActivities:
                     if norm_res.is_ok:
                         saved = await self._batch_manifest_repo.save(norm_res.unwrap())
                         if saved.is_err:
-                            logger.warning(
-                                "bronze_replay_child_manifest_save_skipped",
+                            logger.error(
+                                "bronze_replay_child_manifest_save_failed",
                                 batch_id=replay_batch_id,
                                 error_code=saved.unwrap_err().code,
+                                error_message=scrub_string_value(saved.unwrap_err().message),
                             )
 
         detail = (
@@ -830,7 +849,7 @@ class ReplayActivities:
 
         payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
         reuse_key = payload_sha256 == entry.payload_sha256 and not cmd.payload_override
-        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
+        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
         idempotency_key = (
             entry.idempotency_key
             if reuse_key
@@ -854,9 +873,8 @@ class ReplayActivities:
             idempotency_key=idempotency_key,
             metadata=metadata,
         )
-        if (
-            deliver_res.is_err
-            and deliver_res.unwrap_err().code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+        if deliver_res.is_err and isinstance(
+            deliver_res.unwrap_err(), IdempotencyPayloadMismatchError
         ):
             deliver_res = await adapter.deliver_silver_batch(
                 payload_bytes=payload_bytes,
@@ -892,7 +910,7 @@ class ReplayActivities:
             raise_for_domain_error(erp_res.unwrap_err())
         connector = erp_res.unwrap()
 
-        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
+        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
         primary_key = (
             f"{entry.idempotency_key}:replay:{replay_suffix}"[:256]
             if cmd.payload_override
@@ -917,7 +935,9 @@ class ReplayActivities:
                     order, payload=_merge_json_override(dict(order.payload), cmd.payload_override)
                 )
             sync_res = await connector.sync_service_order(order, idempotency_key=primary_key)
-            if sync_res.is_err and sync_res.unwrap_err().code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH":
+            if sync_res.is_err and isinstance(
+                sync_res.unwrap_err(), IdempotencyPayloadMismatchError
+            ):
                 sync_res = await connector.sync_service_order(order, idempotency_key=fallback_key)
         elif entry.source_ref_type is DeliverySourceRefType.WORK_ORDER:
             if self._work_order_repo is None:
@@ -937,7 +957,9 @@ class ReplayActivities:
                     payload=_merge_json_override(dict(work_order.payload), cmd.payload_override),
                 )
             sync_res = await connector.sync_work_order(work_order, idempotency_key=primary_key)
-            if sync_res.is_err and sync_res.unwrap_err().code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH":
+            if sync_res.is_err and isinstance(
+                sync_res.unwrap_err(), IdempotencyPayloadMismatchError
+            ):
                 sync_res = await connector.sync_work_order(work_order, idempotency_key=fallback_key)
         elif entry.source_ref_type is DeliverySourceRefType.METER_ASSET:
             if self._meter_asset_repo is None:
@@ -952,7 +974,9 @@ class ReplayActivities:
                     message=f"MeterAsset '{entry.source_ref_id}' not found for delivery replay.",
                 )
             sync_res = await connector.sync_meter_asset(asset, idempotency_key=primary_key)
-            if sync_res.is_err and sync_res.unwrap_err().code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH":
+            if sync_res.is_err and isinstance(
+                sync_res.unwrap_err(), IdempotencyPayloadMismatchError
+            ):
                 sync_res = await connector.sync_meter_asset(asset, idempotency_key=fallback_key)
         else:
             raise_temporal_non_retryable_error(
@@ -1047,7 +1071,7 @@ class ReplayActivities:
             raise_for_domain_error(mdm_res.unwrap_err())
         adapter = mdm_res.unwrap()
 
-        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
+        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
         metadata = BatchDeliveryMetadata(
             batch_id=batch.id if batch is not None else cmd.target_id,
             hes_vendor=batch.hes_vendor if batch is not None else target_system,
@@ -1072,7 +1096,14 @@ class ReplayActivities:
         ):
             delivered_res = batch.mark_delivered()
             if delivered_res.is_ok:
-                await self._batch_manifest_repo.save(delivered_res.unwrap())
+                save_res = await self._batch_manifest_repo.save(delivered_res.unwrap())
+                if save_res.is_err:
+                    logger.error(
+                        "replay_manifest_status_save_failed",
+                        batch_id=batch.id,
+                        error_code=save_res.unwrap_err().code,
+                        error_message=scrub_string_value(save_res.unwrap_err().message),
+                    )
 
         return ReplayWorkflowOutcomeDto(
             replay_kind=ReplayKind.DELIVERY_REPLAY.value,

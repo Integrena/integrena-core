@@ -1,14 +1,14 @@
 """Public Energy Solution workflow/activity contracts, queues, topics, and pipeline manifests."""
 
+from energy.contracts.connection_entity_sync import (
+    ConnectionEntitySyncInput,
+    ConnectionEntitySyncOutcomeDto,
+)
 from energy.contracts.gem_parent import (
     ErpSyncOutcomeDto,
     ParentLinkCheckRequestDto,
     ParentLinkCheckResultDto,
     ParentLinkedSignal,
-)
-from energy.contracts.master_data_sync import (
-    MasterDataSyncInput,
-    MasterDataSyncOutcomeDto,
 )
 from energy.contracts.mdm_extract import (
     MAX_INLINE_METER_SERIALS,
@@ -45,7 +45,7 @@ from energy.contracts.pipeline_graphs import (
     build_storm_outage_pipeline_graph,
     build_work_order_sync_pipeline_graph,
 )
-from energy.contracts.queues import UtilityTaskQueue, UtilityTopic, hes_task_queue_for
+from energy.contracts.queues import UtilityTopic
 from energy.contracts.replay import (
     ReplayKind,
     ReplayWorkflowInput,
@@ -73,6 +73,8 @@ __all__ = [
     "MAX_SWEEP_BATCH_LIMIT",
     "MAX_SWEEP_CHUNKS_PER_RUN",
     "BatchCorrelationResolution",
+    "ConnectionEntitySyncInput",
+    "ConnectionEntitySyncOutcomeDto",
     "ConsolidatedDeliverRequestDto",
     "CorrelationTier",
     "DispatchSliceRequestDto",
@@ -84,8 +86,6 @@ __all__ = [
     "HesVendorExtractInput",
     "HesVendorExtractResultDto",
     "HesVendorProgressDto",
-    "MasterDataSyncInput",
-    "MasterDataSyncOutcomeDto",
     "MdmExtractWorkflowInput",
     "MeterAssetSyncInput",
     "MultiHesSlicePlanDto",
@@ -109,7 +109,6 @@ __all__ = [
     "SyncMeterAssetActivityRequestDto",
     "SyncServiceOrderActivityRequestDto",
     "SyncWorkOrderActivityRequestDto",
-    "UtilityTaskQueue",
     "UtilityTopic",
     "VendorSliceGroupDto",
     "WorkOrderSyncInput",
@@ -118,6 +117,5 @@ __all__ = [
     "build_service_order_sync_pipeline_graph",
     "build_storm_outage_pipeline_graph",
     "build_work_order_sync_pipeline_graph",
-    "hes_task_queue_for",
     "resolve_extraction_job_status",
 ]

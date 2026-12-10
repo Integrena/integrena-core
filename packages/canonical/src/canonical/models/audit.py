@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from types import MappingProxyType
 
-from canonical.ids import IdPrefix, generate_id
+from canonical.ids import IdPrefix
+from seedwork import generate_id
 
 _EMPTY_METADATA: Mapping[str, str] = MappingProxyType({})
 

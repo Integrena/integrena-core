@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from canonical import JsonDict
+from seedwork import JsonDict
 
 
 class ReplayKind(StrEnum):
@@ -19,7 +19,7 @@ class ReplayKind(StrEnum):
 
 @dataclass(frozen=True)
 class ReplayWorkflowInput:
-    """Claim-Check safe input passed from Operations API to Temporal commands-erp workers."""
+    """Claim-Check safe input passed from Operations API to Temporal default-tier workers."""
 
     replay_kind: str
     target_id: str

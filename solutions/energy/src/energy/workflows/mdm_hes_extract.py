@@ -27,11 +27,13 @@ from energy.contracts import (
     SliceDeliverRequestDto,
     SliceDeliverResultDto,
     SliceFailedSignal,
-    UtilityTaskQueue,
-    hes_task_queue_for,
     resolve_extraction_job_status,
 )
-from temporal.contracts import validate_temporal_payload_size
+from temporal.contracts import (
+    WorkflowTaskQueue,
+    egress_task_queue,
+    validate_temporal_payload_size,
+)
 from temporal.errors import build_activity_retry_policy
 
 _ACTIVITY_PLAN_SLICES = "energy.resolve_and_plan_hes_slices"
@@ -195,7 +197,7 @@ class HesVendorExtractChildWorkflow:
                     payload_sha256=signal.payload_sha256,
                     hes_vendor=signal.hes_vendor,
                 ),
-                task_queue=UtilityTaskQueue.AMI_BULK.value,
+                task_queue=WorkflowTaskQueue.BATCH.value,
                 start_to_close_timeout=timedelta(minutes=5),
                 retry_policy=build_activity_retry_policy(maximum_attempts=5),
                 result_type=SliceDeliverResultDto,
@@ -235,7 +237,7 @@ class HesVendorExtractChildWorkflow:
             self._accept_failed_signal(early_failed)
         self._early_failed_signals.clear()
 
-        hes_queue = hes_task_queue_for(self._hes_vendor)
+        hes_queue = egress_task_queue(self._hes_vendor)
 
         # 1. Dispatch slices with bounded concurrency on this vendor's rate-limited queue.
         sem = asyncio.Semaphore(_MAX_CONCURRENT_SLICE_DISPATCHES)
@@ -353,7 +355,7 @@ class MdmHesExtractWorkflow:
         plan: MultiHesSlicePlanDto = await workflow.execute_activity(
             _ACTIVITY_PLAN_SLICES,
             cmd,
-            task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+            task_queue=WorkflowTaskQueue.DEFAULT.value,
             start_to_close_timeout=timedelta(minutes=5),
             heartbeat_timeout=timedelta(seconds=30),
             retry_policy=build_activity_retry_policy(maximum_attempts=3),
@@ -403,7 +405,7 @@ class MdmHesExtractWorkflow:
                     callback_url=cmd.callback_url,
                 ),
                 id=child_id,
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             for vendor, shard_slices, child_id in child_specs
         ]
@@ -474,7 +476,7 @@ class MdmHesExtractWorkflow:
                                         payload_sha256=single.payload_sha256,
                                         hes_vendor=single.hes_vendor,
                                     ),
-                                    task_queue=UtilityTaskQueue.AMI_BULK.value,
+                                    task_queue=WorkflowTaskQueue.BATCH.value,
                                     start_to_close_timeout=timedelta(minutes=5),
                                     retry_policy=build_activity_retry_policy(maximum_attempts=5),
                                     result_type=SliceDeliverResultDto,
@@ -491,7 +493,7 @@ class MdmHesExtractWorkflow:
                         ] = await workflow.execute_activity(
                             _ACTIVITY_DELIVER_CONSOLIDATED,
                             req_dto,
-                            task_queue=UtilityTaskQueue.AMI_BULK.value,
+                            task_queue=WorkflowTaskQueue.BATCH.value,
                             start_to_close_timeout=timedelta(minutes=10),
                             heartbeat_timeout=timedelta(seconds=60),
                             retry_policy=build_activity_retry_policy(maximum_attempts=5),
@@ -527,7 +529,7 @@ class MdmHesExtractWorkflow:
                 failed_slice_ids=sorted(set(all_failed_ids)),
                 timed_out_slice_ids=sorted(set(all_timed_out_ids)),
             ),
-            task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+            task_queue=WorkflowTaskQueue.DEFAULT.value,
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=build_activity_retry_policy(maximum_attempts=5),
         )

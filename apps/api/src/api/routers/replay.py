@@ -17,12 +17,12 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import JsonDict
 from replay import (
     ReplayPreviewRequestDTO,
     ReplayStage,
     ReplayTargetType,
 )
+from seedwork import JsonDict
 
 router = APIRouter(prefix="/api/v1/replay", tags=["replay"])
 

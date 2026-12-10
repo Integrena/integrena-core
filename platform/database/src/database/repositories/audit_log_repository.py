@@ -7,11 +7,12 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from canonical import AuditLogRepositoryPort, DomainError, OperatorAuditEntry, Result
+from canonical import AuditLogRepositoryPort, OperatorAuditEntry
 from database.exceptions import DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from database.models import AuditLogRecord
 from database.repositories._validation import validate_aware_utc
+from seedwork import ConflictError, DomainError, Result
 
 
 def _validate_pagination(limit: int, offset: int) -> tuple[int, int]:
@@ -100,11 +101,10 @@ class SqlAlchemyAuditLogRepository(AuditLogRepositoryPort):
                 await self._session.flush()
         except DuplicateEntityError:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_AUDIT_LOG_ID",
                     message=f"Audit log entry '{entry.id}' already exists.",
                     remediation_hint="Generate a fresh audit log ID via IdPrefix.AUDIT_LOG.",
-                    retryable=False,
                 )
             )
         return Result.ok(audit_log_to_domain(record))

@@ -9,10 +9,10 @@ from temporalio.testing import WorkflowEnvironment
 
 from canonical import OutageEvent, OutageRecord, OutageSeverity
 from energy.activities import StormEscalationActivities
-from energy.contracts import OutageEscalationSweepInput, UtilityTaskQueue
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_storm_escalation_worker
+from energy.contracts import OutageEscalationSweepInput
+from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_critical_worker
 from energy.workflows import OutageEscalationSweepWorkflow
-from temporal import replay_workflow_history_json
+from temporal import WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeOmsPublisher, InMemoryOutageRepo
 
@@ -58,7 +58,7 @@ async def test_outage_escalation_sweep_workflow_processes_multiple_chunks() -> N
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_storm_escalation_worker(client=env.client, activities=storm_acts)
+        worker = build_critical_worker(client=env.client, activities=storm_acts)
         async with worker:
             handle = await env.client.start_workflow(
                 OutageEscalationSweepWorkflow.run,
@@ -68,7 +68,7 @@ async def test_outage_escalation_sweep_workflow_processes_multiple_chunks() -> N
                     max_chunks_per_run=5,
                 ),
                 id="outage-sweep-test-1",
-                task_queue=UtilityTaskQueue.STORM_ESCALATIONS.value,
+                task_queue=WorkflowTaskQueue.CRITICAL.value,
             )
             summary = await handle.result()
             assert summary.total_claimed == 3

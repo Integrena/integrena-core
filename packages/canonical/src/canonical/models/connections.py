@@ -17,9 +17,8 @@ from canonical.enums import (
     SyncRunStatus,
     SyncTriggerType,
 )
-from canonical.ids import IdPrefix, generate_id
-from canonical.result import DomainError, Result
-from canonical.types import JsonDict
+from canonical.ids import IdPrefix
+from seedwork import DomainError, JsonDict, Result, ValidationError, generate_id
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 _SAFE_SECRET_REF_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,256}$")
@@ -44,14 +43,13 @@ def _validate_relative_cert_path(raw_path: str | None) -> Result[str | None, Dom
         or any(part in ("", ".", "..") for part in cleaned.split("/"))
     ):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_MTLS_CERT_PATH",
                 message=(
                     f"mTLS certificate path '{cleaned}' must be a clean relative path "
                     "without '..' or leading '/'."
                 ),
                 remediation_hint="Provide a relative path inside the mounted mTLS directory (e.g. 'client.crt' or 'hes/client.crt').",
-                retryable=False,
             )
         )
     return Result.ok(cleaned)
@@ -65,11 +63,10 @@ def _validate_secret_ref(
     cleaned = raw_ref.strip()
     if not _SAFE_SECRET_REF_RE.match(cleaned):
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_SECRET_REF",
                 message=f"{field_name} must be a logical key reference, never a raw secret or whitespace.",
                 remediation_hint="Reference a key stored in secret_store (e.g. 'sap_isu_oauth').",
-                retryable=False,
             )
         )
     return Result.ok(cleaned)
@@ -119,14 +116,13 @@ class ConnectionSpec:
         clean_slug = slug.strip().lower()
         if not _SLUG_RE.match(clean_slug):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CONNECTION_SLUG",
                     message=(
                         f"Connection slug '{slug}' must be 2-63 lowercase alphanumeric characters, "
                         "hyphens, or underscores."
                     ),
                     remediation_hint="Use a slug like 'sap-isu-prod' or 'landis-west-01'.",
-                    retryable=False,
                 )
             )
         clean_name = name.strip()
@@ -134,11 +130,10 @@ class ConnectionSpec:
         clean_url = endpoint_url.strip()
         if not clean_name or not clean_vendor or not clean_url:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CONNECTION",
                     message="Connection name, vendor, and endpoint_url must be non-empty.",
                     remediation_hint="Provide non-blank connection details.",
-                    retryable=False,
                 )
             )
         secret_res = _validate_secret_ref(secret_ref, field_name="secret_ref")
@@ -153,20 +148,18 @@ class ConnectionSpec:
 
         if auth_type in _AUTH_REQUIRING_SECRET_REF and clean_secret_ref is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_SECRET_REF",
                     message=f"auth_type '{auth_type.value}' requires a non-empty secret_ref.",
                     remediation_hint="Provide a logical secret_store key in secret_ref.",
-                    retryable=False,
                 )
             )
         if auth_type is ConnectionAuthType.MTLS and clean_mtls_cert_path is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_MTLS_CERT_PATH",
                     message="auth_type 'MTLS' requires a non-empty relative mtls_cert_path.",
                     remediation_hint="Provide a relative certificate path (e.g. 'client.crt').",
-                    retryable=False,
                 )
             )
         ts = (now_utc or _utc_now()).astimezone(UTC)
@@ -217,20 +210,18 @@ class ConnectionSpec:
 
         if next_auth in _AUTH_REQUIRING_SECRET_REF and clean_secret is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_SECRET_REF",
                     message=f"auth_type '{next_auth.value}' requires a non-empty secret_ref.",
                     remediation_hint="Provide a logical secret_store key in secret_ref.",
-                    retryable=False,
                 )
             )
         if next_auth is ConnectionAuthType.MTLS and clean_cert is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_MTLS_CERT_PATH",
                     message="auth_type 'MTLS' requires a non-empty relative mtls_cert_path.",
                     remediation_hint="Provide a relative certificate path (e.g. 'client.crt').",
-                    retryable=False,
                 )
             )
         ts = (now_utc or _utc_now()).astimezone(UTC)
@@ -294,11 +285,10 @@ class ConnectionEntityConfig:
         clean_source = source_entity_name.strip()
         if not clean_conn or not clean_source:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CONNECTION_ENTITY",
                     message="connection_id and source_entity_name must be non-empty.",
                     remediation_hint="Provide valid connection_id and source_entity_name.",
-                    retryable=False,
                 )
             )
         clean_interval = (
@@ -306,11 +296,10 @@ class ConnectionEntityConfig:
         )
         if sync_mode is SyncMode.SCHEDULED and clean_interval is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_SCHEDULE_INTERVAL",
                     message="SCHEDULED sync_mode requires a non-empty schedule_interval.",
                     remediation_hint="Provide an interval such as '15m', '1h', or '24h'.",
-                    retryable=False,
                 )
             )
         wh_res = _validate_secret_ref(webhook_secret_ref, field_name="webhook_secret_ref")
@@ -319,14 +308,13 @@ class ConnectionEntityConfig:
         clean_webhook_secret = wh_res.unwrap()
         if sync_mode is SyncMode.WEBHOOK and clean_webhook_secret is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_WEBHOOK_SECRET_REF",
                     message=(
                         "WEBHOOK sync_mode requires a non-empty webhook_secret_ref for "
                         "fail-closed HMAC-SHA256 verification."
                     ),
                     remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
-                    retryable=False,
                 )
             )
         ts = (now_utc or _utc_now()).astimezone(UTC)
@@ -362,11 +350,10 @@ class ConnectionEntityConfig:
         )
         if sync_mode is SyncMode.SCHEDULED and clean_interval is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_SCHEDULE_INTERVAL",
                     message="SCHEDULED sync_mode requires a non-empty schedule_interval.",
                     remediation_hint="Provide an interval such as '15m', '1h', or '24h'.",
-                    retryable=False,
                 )
             )
         wh_res = _validate_secret_ref(webhook_secret_ref, field_name="webhook_secret_ref")
@@ -375,14 +362,13 @@ class ConnectionEntityConfig:
         clean_webhook_secret = wh_res.unwrap()
         if sync_mode is SyncMode.WEBHOOK and clean_webhook_secret is None:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MISSING_WEBHOOK_SECRET_REF",
                     message=(
                         "WEBHOOK sync_mode requires a non-empty webhook_secret_ref for "
                         "fail-closed HMAC-SHA256 verification."
                     ),
                     remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
-                    retryable=False,
                 )
             )
         ts = (now_utc or _utc_now()).astimezone(UTC)

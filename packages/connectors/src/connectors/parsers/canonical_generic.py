@@ -9,9 +9,10 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ami.ports.parsers import StreamPayloadLimitExceededError
 from ami.ports.storage import BatchIngestContext
 from ami.schemas.arrow_schemas import MAX_UNCOMPRESSED_TABLE_BYTES, RAW_PARSED_SCHEMA
-from canonical import DomainError, ProfileType, QualityFlag, Result
+from canonical import ProfileType, QualityFlag
 from connectors.parsers._batch_builder import (
     DEFAULT_IMPORT_OBIS,
     CsvRowSpan,
@@ -30,6 +31,7 @@ from connectors.parsers._batch_builder import (
     resolve_profile_type,
     validate_parse_stream_inputs,
 )
+from seedwork import DomainError, PayloadTooLargeError, Result, ValidationError
 
 GENERIC_VENDOR_KEY = "canonical"
 
@@ -125,7 +127,7 @@ class CanonicalGenericParser:
             )
             if uncompressed_total > self._max_uncompressed_parquet_bytes:
                 return Result.fail(
-                    DomainError(
+                    PayloadTooLargeError(
                         code="PARQUET_BOMB_DETECTED",
                         message=(
                             f"Parquet uncompressed row-group size ({uncompressed_total} bytes) "
@@ -136,7 +138,7 @@ class CanonicalGenericParser:
                 )
         except (pa.ArrowException, OSError, ValueError) as exc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="MALFORMED_PARQUET",
                     message=f"Failed to open Parquet stream: {exc}",
                     remediation_hint="Verify the Bronze Parquet file integrity.",
@@ -152,9 +154,10 @@ class CanonicalGenericParser:
             for batch in pf.iter_batches(batch_size=effective_batch_size):
                 decoded_bytes += int(batch.nbytes)
                 if decoded_bytes > max_bytes:
-                    raise ValueError(
+                    raise StreamPayloadLimitExceededError(
                         f"PARQUET_BOMB_DETECTED: Decoded Parquet payload ({decoded_bytes} bytes) "
-                        f"exceeds safety ceiling ({max_bytes} bytes)."
+                        f"exceeds safety ceiling ({max_bytes} bytes).",
+                        code="PARQUET_BOMB_DETECTED",
                     )
                 n = batch.num_rows
                 if n == 0:

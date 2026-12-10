@@ -4,12 +4,12 @@ version = "0.1.0"
 description = "Cloud-agnostic mounted secrets provider (Kubernetes ESO / Vault / CSI)"
 requires-python = ">=3.13"
 dependencies = [
-    "canonical",
+    "seedwork",
     "structlog>=25.1.0",
 ]
 
 [tool.uv.sources]
-canonical = { workspace = true }
+seedwork = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

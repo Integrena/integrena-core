@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 
 import structlog
 from fastapi import HTTPException, Request
@@ -17,25 +18,23 @@ from authz import (
     TokenVerifierPort,
     UtilityCapability,
 )
-from canonical import DomainError, Result
+from security import scrub_string_value
+from seedwork import (
+    AuthenticationError,
+    AuthorizationError,
+    DomainError,
+    ErrorCategory,
+    Result,
+    TransientError,
+)
 
 logger = structlog.get_logger(__name__)
 
-_AUTHN_DENY_CODES: frozenset[str] = frozenset(
+_AUTHN_REASON_CODES: frozenset[AuthzReasonCode] = frozenset(
     {
-        AuthzReasonCode.DENIED_UNAUTHENTICATED.value,
-        AuthzReasonCode.DENIED_UNTRUSTED_ISSUER.value,
-        AuthzReasonCode.DENIED_TOKEN_REVOKED.value,
-        "OIDC_UNKNOWN_KID",
-        "OIDC_INVALID_SIGNATURE",
-    }
-)
-_UNAVAILABLE_CODES: frozenset[str] = frozenset(
-    {
-        AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value,
-        "OIDC_JWKS_UNAVAILABLE",
-        "OIDC_JWKS_EMPTY",
-        "SSRF_BLOCKED",
+        AuthzReasonCode.DENIED_UNAUTHENTICATED,
+        AuthzReasonCode.DENIED_UNTRUSTED_ISSUER,
+        AuthzReasonCode.DENIED_TOKEN_REVOKED,
     }
 )
 
@@ -111,14 +110,13 @@ def resolve_client_ip(
     return str(peer_ip)
 
 
-def http_status_for_authz_error(code: str) -> int:
-    """Map an authz DomainError code strictly to HTTP 401, 403, or fail-closed 503."""
-    upper = code.strip().upper()
-    if upper in _UNAVAILABLE_CODES:
-        return 503
-    if upper in _AUTHN_DENY_CODES:
+def _authz_http_status_for_category(category: ErrorCategory) -> int:
+    """Map an authz DomainError category strictly to 401, 403, or fail-closed 503."""
+    if category is ErrorCategory.AUTHENTICATION:
         return 401
-    return 403
+    if category is ErrorCategory.AUTHORIZATION:
+        return 403
+    return 503
 
 
 class LocalPdpAuthzRuntime(AuthzRuntimePort):
@@ -149,11 +147,10 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
     ) -> Result[AuthenticatedOperator, DomainError]:
         if not bearer_token or not bearer_token.strip():
             return Result.fail(
-                DomainError(
+                AuthenticationError(
                     code=AuthzReasonCode.DENIED_UNAUTHENTICATED.value,
                     message="Missing Bearer authorization token.",
                     remediation_hint="Authenticate via OIDC SSO and pass Authorization: Bearer <jwt>.",
-                    retryable=False,
                 )
             )
         try:
@@ -163,11 +160,10 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
         ):  # Fail-closed security boundary: verifier failure must return 503 DENIED_PDP_UNAVAILABLE
             logger.exception("authz_token_verifier_crashed", resource_type=resource_type)
             return Result.fail(
-                DomainError(
+                TransientError(
                     code=AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value,
                     message="OIDC token verifier encountered an unexpected failure (fail-closed).",
                     remediation_hint="Inspect OIDC verifier logs and IdP connectivity.",
-                    retryable=True,
                 )
             )
         if claims_res.is_err:
@@ -212,11 +208,10 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
                 resource_type=resource_type,
             )
             return Result.fail(
-                DomainError(
+                TransientError(
                     code=AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value,
                     message="Authorization Local PDP encountered an unexpected failure (fail-closed).",
                     remediation_hint="Inspect Local PDP directory and PostgreSQL health.",
-                    retryable=True,
                 )
             )
         if not decision.is_allowed:
@@ -225,17 +220,34 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
                 if decision.obligations
                 else ""
             )
+            deny_message = (
+                f"Access denied for capability '{required_capability.value}' "
+                f"in org unit '{target_org}' ({decision.reason_code.value}).{obligations_suffix}"
+            )
+            deny_hint = (
+                "Verify utility org-unit membership, assigned role, and MFA/policy requirements."
+            )
+            if decision.reason_code is AuthzReasonCode.DENIED_PDP_UNAVAILABLE:
+                return Result.fail(
+                    TransientError(
+                        code=decision.reason_code.value,
+                        message=deny_message,
+                        remediation_hint=deny_hint,
+                    )
+                )
+            if decision.reason_code in _AUTHN_REASON_CODES:
+                return Result.fail(
+                    AuthenticationError(
+                        code=decision.reason_code.value,
+                        message=deny_message,
+                        remediation_hint=deny_hint,
+                    )
+                )
             return Result.fail(
-                DomainError(
+                AuthorizationError(
                     code=decision.reason_code.value,
-                    message=(
-                        f"Access denied for capability '{required_capability.value}' "
-                        f"in org unit '{target_org}' ({decision.reason_code.value}).{obligations_suffix}"
-                    ),
-                    remediation_hint=(
-                        "Verify utility org-unit membership, assigned role, and MFA/policy requirements."
-                    ),
-                    retryable=decision.reason_code is AuthzReasonCode.DENIED_PDP_UNAVAILABLE,
+                    message=deny_message,
+                    remediation_hint=deny_hint,
                 )
             )
         return Result.ok(
@@ -336,22 +348,35 @@ class RequireCapability:
             ) from None
         if res.is_err:
             err = res.unwrap_err()
-            status_code = http_status_for_authz_error(err.code)
+            status_code = _authz_http_status_for_category(err.category)
+            scrubbed_message = scrub_string_value(err.message)
             logger.error(
                 "api_request_authz_rejected",
                 path=request.url.path,
                 capability=self._capability.value,
                 error_code=err.code,
+                error_category=err.category.value,
                 status_code=status_code,
+                message=scrubbed_message,
             )
-            headers = {"WWW-Authenticate": "Bearer"} if status_code == 401 else None
+            headers: dict[str, str] = {}
+            if status_code == 401:
+                headers["WWW-Authenticate"] = "Bearer"
+            if err.retry_after_seconds is not None:
+                headers["Retry-After"] = str(max(1, math.ceil(err.retry_after_seconds)))
+            if err.category is ErrorCategory.INTERNAL:
+                client_message = "Authorization runtime failed unexpectedly (fail-closed)."
+                client_hint = "Inspect Operations API logs and Local PDP health."
+            else:
+                client_message = scrubbed_message
+                client_hint = scrub_string_value(err.remediation_hint)
             raise HTTPException(
                 status_code=status_code,
                 detail={
                     "code": err.code,
-                    "message": err.message,
-                    "remediation_hint": err.remediation_hint,
+                    "message": client_message,
+                    "remediation_hint": client_hint,
                 },
-                headers=headers,
+                headers=headers or None,
             )
         return res.unwrap()

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Zero-external-dependency utility HES/MDM/SAP/OMS simulators, Temporal replay gate, and 10M-meter storm chaos verification harness"
 requires-python = ">=3.13"
 dependencies = [
+    "seedwork",
     "canonical",
     "ami",
     "connectors",
@@ -25,6 +26,7 @@ build-backend = "hatchling.build"
 packages = ["src/simulators"]
 
 [tool.uv.sources]
+seedwork = { workspace = true }
 canonical = { workspace = true }
 ami = { workspace = true }
 connectors = { workspace = true }

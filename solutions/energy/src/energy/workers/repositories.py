@@ -21,7 +21,6 @@ from canonical import (
     DeliveryLedgerEntry,
     DeliveryLedgerRepositoryPort,
     DeliverySourceRefType,
-    DomainError,
     ExtractionJob,
     ExtractionJobRepositoryPort,
     ExtractionSlice,
@@ -31,11 +30,12 @@ from canonical import (
     GlobalEntityMapRepositoryPort,
     MeterAsset,
     MeterAssetRepositoryPort,
+    OAuth2TokenRecord,
+    OAuth2TokenStorePort,
     OutageRecord,
     OutageRepositoryPort,
     RawEventAudit,
     RawEventAuditRepositoryPort,
-    Result,
     ServiceOrder,
     ServiceOrderRepositoryPort,
     SyncRun,
@@ -51,12 +51,15 @@ from database import (
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyGlobalEntityMapRepository,
     SqlAlchemyMeterAssetRepository,
+    SqlAlchemyOAuth2TokenRepository,
     SqlAlchemyOutageRepository,
     SqlAlchemyRawEventAuditRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemySyncRunRepository,
     SqlAlchemyWorkOrderRepository,
 )
+from security import TokenCipherPort
+from seedwork import DomainError, Result
 
 
 async def _run_read[T](
@@ -647,4 +650,43 @@ class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort):
         return await _run_read(
             self._db,
             lambda s: SqlAlchemySyncRunRepository(s).count_runs_by_connection(connection_id),
+        )
+
+
+class DatabaseProviderOAuth2TokenRepository(OAuth2TokenStorePort):
+    """Session-per-operation OAuth2TokenStorePort backed by PostgreSQL ``SELECT ... FOR UPDATE``."""
+
+    def __init__(self, db_provider: DatabaseProvider, *, cipher: TokenCipherPort) -> None:
+        self._db = db_provider
+        self._cipher = cipher
+
+    async def get_token(self, connection_id: str) -> OAuth2TokenRecord | None:
+        return await _run_read(
+            self._db,
+            lambda s: SqlAlchemyOAuth2TokenRepository(s, cipher=self._cipher).get_token(
+                connection_id
+            ),
+        )
+
+    async def refresh_under_lock(
+        self,
+        connection_id: str,
+        refresher: Callable[
+            [OAuth2TokenRecord | None],
+            Awaitable[Result[OAuth2TokenRecord, DomainError]],
+        ],
+    ) -> Result[OAuth2TokenRecord, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOAuth2TokenRepository(s, cipher=self._cipher).refresh_under_lock(
+                connection_id, refresher
+            ),
+        )
+
+    async def delete_token(self, connection_id: str) -> Result[bool, DomainError]:
+        return await _run_write_result(
+            self._db,
+            lambda s: SqlAlchemyOAuth2TokenRepository(s, cipher=self._cipher).delete_token(
+                connection_id
+            ),
         )

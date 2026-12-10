@@ -3,17 +3,41 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
+from enum import StrEnum
 
 from temporalio.converter import DataConverter
 
-from canonical import DomainError, Result
+from seedwork import DomainError, PayloadTooLargeError, Result, ValidationError
 
 # Safe ceiling below Temporal Server's hard 2 MiB gRPC blob payload limit (Claim-Check Law).
 MAX_TEMPORAL_PAYLOAD_BYTES = 1_500_000
 HARD_TEMPORAL_GRPC_PAYLOAD_BYTES = 2_000_000
 # Safe ceiling well below Temporal's 50,000-event workflow history limit.
 DEFAULT_HISTORY_CONTINUE_AS_NEW_EVENTS = 10_000
+
+EGRESS_TASK_QUEUE_PREFIX = "egress."
+_EGRESS_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+class WorkflowTaskQueue(StrEnum):
+    """Domain-agnostic Temporal execution tiers isolated by SLA and resource profile."""
+
+    CRITICAL = "critical"
+    DEFAULT = "default"
+    BATCH = "batch"
+
+
+def egress_task_queue(connection_slug: str) -> str:
+    """Resolve a dedicated rate-limited outbound egress queue for a connection slug."""
+    normalized = connection_slug.strip().lower()
+    if not normalized or not _EGRESS_SLUG_RE.fullmatch(normalized):
+        raise ValueError(
+            "connection_slug must match ^[a-z0-9][a-z0-9_-]{0,63}$ "
+            "(lowercase alphanumeric start, up to 64 chars)"
+        )
+    return f"{EGRESS_TASK_QUEUE_PREFIX}{normalized}"
 
 
 def _reject_blank_optional(value: str | None, *, field_name: str) -> str | None:
@@ -45,18 +69,17 @@ def validate_temporal_payload_size(
         wire_payload = converter.payload_converter.to_payload(payload_obj)
     except (TypeError, ValueError) as exc:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="TEMPORAL_PAYLOAD_NOT_SERIALIZABLE",
                 message=f"Temporal payload cannot be serialized by PayloadConverter: {exc}",
                 remediation_hint="Pass JSON/dataclass-serializable DTOs across Temporal boundaries.",
-                retryable=False,
             )
         )
 
     size_bytes = wire_payload.ByteSize()
     if size_bytes > max_bytes:
         return Result.fail(
-            DomainError(
+            PayloadTooLargeError(
                 code="TEMPORAL_PAYLOAD_TOO_LARGE",
                 message=(
                     f"Temporal wire payload ({size_bytes} bytes) exceeds Claim-Check ceiling "
@@ -66,7 +89,6 @@ def validate_temporal_payload_size(
                     "Persist bulk data to Object Storage / Iceberg and pass only lightweight "
                     "URI/batch_id references inside Temporal workflow inputs and outputs."
                 ),
-                retryable=False,
             )
         )
     return Result.ok(size_bytes)

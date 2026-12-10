@@ -9,8 +9,8 @@ from temporalio import workflow
 from energy.contracts import (
     ReplayWorkflowInput,
     ReplayWorkflowOutcomeDto,
-    UtilityTaskQueue,
 )
+from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
 
 _ACTIVITY_EXECUTE_REPLAY = "energy.execute_replay"
@@ -25,7 +25,7 @@ class ReplayWorkflow:
         outcome: ReplayWorkflowOutcomeDto = await workflow.execute_activity(
             _ACTIVITY_EXECUTE_REPLAY,
             cmd,
-            task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+            task_queue=WorkflowTaskQueue.DEFAULT.value,
             start_to_close_timeout=timedelta(minutes=5),
             retry_policy=build_activity_retry_policy(maximum_attempts=3),
             result_type=ReplayWorkflowOutcomeDto,

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from canonical import DeliveryTransport, DomainError, IdPrefix, Result, TargetSystem, generate_id
+from canonical import DeliveryTransport, IdPrefix, TargetSystem
 from connectors.enterprise import MdmEgressRegistry
 from connectors.ports import BatchDeliveryMetadata, DeliveryReceipt
+from seedwork import DomainError, Result, generate_id
 
 
 class _StubMdmAdapter:

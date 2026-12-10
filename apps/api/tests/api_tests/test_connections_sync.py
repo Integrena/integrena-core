@@ -2,30 +2,52 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from temporalio.client import Client
 
 from api.adapters.temporal_ops import TemporalOpsAdapter
+from api.application.connections import (
+    DiscoverConnectionEntitiesUseCase,
+    TestConnectionUseCase,
+    UpdateConnectionCommand,
+    UpdateConnectionUseCase,
+)
 from api.main import create_app
-from api.ports import ApiRuntime
+from api.ports import ApiRuntime, AuthenticatedOperator
+from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
 from canonical import (
     CanonicalSyncEntityType,
+    ConnectionAuthType,
+    ConnectionCategory,
     ConnectionEntityConfig,
+    ConnectionProtocol,
     ConnectionSpec,
-    DomainError,
+    ConnectionTestStatus,
+    OAuth2TokenRecord,
+    OAuth2TokenStorePort,
     RawEventAudit,
-    Result,
     SyncRun,
 )
 from connectors.discovery import DiscoveredEntityField, DiscoveredEntitySchema, EntityBatchPage
-from security import HmacSha256Signer
+from connectors.transports import DistributedOAuth2TokenManager, HttpAuthExpiredError
+from security import HmacSha256Signer, SsrfPolicy
+from seedwork import (
+    AuthorizationError,
+    DomainError,
+    ErrorCategory,
+    InternalError,
+    NotFoundError,
+    Result,
+)
 from temporal import TemporalConnectionConfig
 
 from ._fakes import InMemoryOpsStore, OidcTestHarness
@@ -81,7 +103,7 @@ class _InMemoryConnectionRepo:
         existing = self.entities.get(entity_id)
         if existing is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="CONNECTION_ENTITY_NOT_FOUND",
                     message=f"Entity '{entity_id}' not found",
                     remediation_hint="Save entity first",
@@ -219,7 +241,7 @@ class _FakeSyncOrchestrator:
         self.schedules.pop(schedule_id, None)
         return Result.ok(None)
 
-    async def trigger_master_data_sync(
+    async def trigger_connection_entity_sync(
         self,
         *,
         connection_id: str,
@@ -244,7 +266,7 @@ class _FakeSecretProvider:
         val = self._secrets.get(secret_ref)
         if val is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="SECRET_NOT_FOUND",
                     message=f"Secret '{secret_ref}' not found",
                     remediation_hint="Configure secret",
@@ -500,7 +522,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
         f"/api/v1/webhooks/connections/{conn_id}/{meter_entity['id']}",
         content=wh_body,
     )
-    assert wrong_mode.status_code == 422
+    assert wrong_mode.status_code == 409
 
     # Oversized webhook body (>2 MiB) -> 413 PAYLOAD_TOO_LARGE
     too_big = client.post(
@@ -559,10 +581,431 @@ async def test_temporal_ops_adapter_sync_methods_fail_closed_when_unreachable() 
     ).is_err
     assert (await adapter.delete_sync_schedule(schedule_id="s1")).is_err
     assert (
-        await adapter.trigger_master_data_sync(
+        await adapter.trigger_connection_entity_sync(
             connection_id="c1",
             connection_entity_id="e1",
             trigger_type="MANUAL",
             correlation_id="corr-1",
         )
     ).is_err
+
+
+class _InMemoryOAuth2TokenStore(OAuth2TokenStorePort):
+    def __init__(self, initial: OAuth2TokenRecord | None = None) -> None:
+        self._lock = asyncio.Lock()
+        self.tokens: dict[str, OAuth2TokenRecord] = {}
+        if initial is not None:
+            self.tokens[initial.connection_id] = initial
+        self.deleted_ids: list[str] = []
+
+    async def get_token(self, connection_id: str) -> OAuth2TokenRecord | None:
+        return self.tokens.get(connection_id)
+
+    async def refresh_under_lock(
+        self,
+        connection_id: str,
+        refresher: Callable[
+            [OAuth2TokenRecord | None],
+            Awaitable[Result[OAuth2TokenRecord, DomainError]],
+        ],
+    ) -> Result[OAuth2TokenRecord, DomainError]:
+        async with self._lock:
+            res = await refresher(self.tokens.get(connection_id))
+            if res.is_ok:
+                self.tokens[connection_id] = res.unwrap()
+            return res
+
+    async def delete_token(self, connection_id: str) -> Result[bool, DomainError]:
+        self.deleted_ids.append(connection_id)
+        return Result.ok(self.tokens.pop(connection_id, None) is not None)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_update_connection_evicts_cached_oauth2_token_on_secret_change() -> None:
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    repo = _InMemoryConnectionRepo()
+    spec = ConnectionSpec.create(
+        slug="sap-oauth-evict",
+        name="SAP OAuth",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="https://sap.utility.internal/api",
+        auth_type=ConnectionAuthType.OAUTH2_CC,
+        secret_ref="sap_secret_v1",
+        now_utc=now,
+    ).unwrap()
+    await repo.save_connection(spec)
+    token_store = _InMemoryOAuth2TokenStore(
+        OAuth2TokenRecord(
+            connection_id=spec.id,
+            access_token="cached-v1-token",
+            expires_at_utc=now + timedelta(hours=1),
+            updated_at_utc=now,
+        )
+    )
+    operator = AuthenticatedOperator(
+        subject="op-1",
+        email="op@utility.local",
+        actor_type=ActorType.HUMAN,
+        org_unit_id="opco_root",
+        decision=AuthzDecision(
+            effect=AuthzEffect.ALLOW,
+            reason_code=AuthzReasonCode.ALLOWED_BY_RBAC,
+        ),
+    )
+    uc = UpdateConnectionUseCase(
+        connection_repo=repo,
+        oauth2_token_store=token_store,
+        clock=lambda: now,
+    )
+
+    name_only = await uc.execute(
+        UpdateConnectionCommand(connection_id=spec.id, name="SAP OAuth Renamed"),
+        operator=operator,
+    )
+    assert name_only.is_ok
+    assert await token_store.get_token(spec.id) is not None
+    assert token_store.deleted_ids == []
+
+    rotated_secret = await uc.execute(
+        UpdateConnectionCommand(connection_id=spec.id, secret_ref="sap_secret_v2"),
+        operator=operator,
+    )
+    assert rotated_secret.is_ok
+    assert await token_store.get_token(spec.id) is None
+    assert token_store.deleted_ids == [spec.id]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_discover_entities_does_not_rotate_oauth2_token_on_http_403() -> None:
+    class _ForbiddenDiscovery:
+        async def test_connection(
+            self,
+            endpoint_url: str,
+            *,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[str, DomainError]:
+            _ = (endpoint_url, headers)
+            return Result.ok("ok")
+
+        async def discover_entities(
+            self,
+            endpoint_url: str,
+            *,
+            vendor: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
+            _ = (endpoint_url, vendor, headers)
+            return Result.fail(
+                AuthorizationError(
+                    code="DISCOVERY_AUTH_FAILED",
+                    message="HTTP 403 Forbidden",
+                    remediation_hint="Grant read scope.",
+                )
+            )
+
+        async def fetch_entity_batch(
+            self,
+            endpoint_url: str,
+            *,
+            entity_name: str,
+            cursor: str | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[EntityBatchPage, DomainError]:
+            _ = (endpoint_url, entity_name, cursor, headers)
+            return Result.ok(EntityBatchPage(entity_name="MeterAssets", records=()))
+
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    repo = _InMemoryConnectionRepo()
+    spec = ConnectionSpec.create(
+        slug="sap-oauth-403",
+        name="SAP 403",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/enterprise",
+        auth_type=ConnectionAuthType.OAUTH2_CC,
+        secret_ref="sap_oauth_json",
+        now_utc=now,
+    ).unwrap()
+    await repo.save_connection(spec)
+    token_store = _InMemoryOAuth2TokenStore(
+        OAuth2TokenRecord(
+            connection_id=spec.id,
+            access_token="valid-tok-missing-scope",
+            expires_at_utc=now + timedelta(hours=1),
+            updated_at_utc=now,
+        )
+    )
+    idp_calls = 0
+
+    def _idp_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal idp_calls
+        idp_calls += 1
+        return httpx.Response(200, json={"access_token": "should-not-mint", "expires_in": 3600})
+
+    secrets = _FakeSecretProvider(
+        {
+            "sap_oauth_json": json.dumps(
+                {
+                    "token_url": "http://127.0.0.1:9100/oauth/token",
+                    "client_id": "cid",
+                    "client_secret": "csec",
+                }
+            )
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_idp_handler)) as idp_client:
+        oauth2_mgr = DistributedOAuth2TokenManager(
+            token_store=token_store,
+            http_client=idp_client,
+            ssrf_policy=SsrfPolicy(allow_http=True, allow_loopback=True),
+            clock=lambda: now,
+        )
+        res = await DiscoverConnectionEntitiesUseCase(
+            connection_repo=repo,
+            discovery_connector=_ForbiddenDiscovery(),
+            secret_provider=secrets,
+            oauth2_token_manager=oauth2_mgr,
+        ).execute(spec.id)
+        assert res.is_err
+        assert res.unwrap_err().code == "DISCOVERY_AUTH_FAILED"
+        assert idp_calls == 0
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_test_connection_replays_once_after_oauth2_401_rotation() -> None:
+    class _RotateOn401ProbeDiscovery:
+        def __init__(self) -> None:
+            self.seen_headers: list[str | None] = []
+
+        async def test_connection(
+            self,
+            endpoint_url: str,
+            *,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[str, DomainError]:
+            _ = endpoint_url
+            auth = (headers or {}).get("Authorization")
+            self.seen_headers.append(auth)
+            if auth == "Bearer revoked-tok":
+                return Result.fail(
+                    HttpAuthExpiredError(
+                        code="HTTP_401",
+                        message="Token revoked.",
+                        remediation_hint="Refresh.",
+                        status_code=401,
+                    )
+                )
+            return Result.ok("HTTP 200 OK")
+
+        async def discover_entities(
+            self,
+            endpoint_url: str,
+            *,
+            vendor: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
+            _ = (endpoint_url, vendor, headers)
+            return Result.ok(())
+
+        async def fetch_entity_batch(
+            self,
+            endpoint_url: str,
+            *,
+            entity_name: str,
+            cursor: str | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[EntityBatchPage, DomainError]:
+            _ = (endpoint_url, entity_name, cursor, headers)
+            return Result.ok(EntityBatchPage(entity_name="MeterAssets", records=()))
+
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    repo = _InMemoryConnectionRepo()
+    spec = ConnectionSpec.create(
+        slug="sap-oauth-401-probe",
+        name="SAP 401 Probe",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/enterprise",
+        auth_type=ConnectionAuthType.OAUTH2_CC,
+        secret_ref="sap_oauth_json",
+        now_utc=now,
+    ).unwrap()
+    await repo.save_connection(spec)
+    token_store = _InMemoryOAuth2TokenStore(
+        OAuth2TokenRecord(
+            connection_id=spec.id,
+            access_token="revoked-tok",
+            expires_at_utc=now + timedelta(hours=1),
+            updated_at_utc=now,
+        )
+    )
+
+    def _idp_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"access_token": "fresh-probe-tok", "expires_in": 3600})
+
+    secrets = _FakeSecretProvider(
+        {
+            "sap_oauth_json": json.dumps(
+                {
+                    "token_url": "http://127.0.0.1:9100/oauth/token",
+                    "client_id": "cid",
+                    "client_secret": "csec",
+                }
+            )
+        }
+    )
+    discovery = _RotateOn401ProbeDiscovery()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_idp_handler)) as idp_client:
+        oauth2_mgr = DistributedOAuth2TokenManager(
+            token_store=token_store,
+            http_client=idp_client,
+            ssrf_policy=SsrfPolicy(allow_http=True, allow_loopback=True),
+            clock=lambda: now,
+        )
+        res = await TestConnectionUseCase(
+            connection_repo=repo,
+            discovery_connector=discovery,
+            secret_provider=secrets,
+            oauth2_token_manager=oauth2_mgr,
+            clock=lambda: now,
+        ).execute(spec.id)
+        assert res.is_ok
+        assert res.unwrap().status is ConnectionTestStatus.HEALTHY
+        assert discovery.seen_headers == ["Bearer revoked-tok", "Bearer fresh-probe-tok"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_discover_connection_isolates_upstream_401_as_upstream_failure() -> None:
+    class _Upstream401Discovery:
+        async def test_connection(
+            self,
+            endpoint_url: str,
+            *,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[str, DomainError]:
+            _ = (endpoint_url, headers)
+            return Result.ok("ok")
+
+        async def discover_entities(
+            self,
+            endpoint_url: str,
+            *,
+            vendor: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
+            _ = (endpoint_url, vendor, headers)
+            return Result.fail(
+                HttpAuthExpiredError(
+                    code="HTTP_401",
+                    message="Remote ERP rejected API key.",
+                    remediation_hint="Rotate ERP credential.",
+                    status_code=401,
+                )
+            )
+
+        async def fetch_entity_batch(
+            self,
+            endpoint_url: str,
+            *,
+            entity_name: str,
+            cursor: str | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[EntityBatchPage, DomainError]:
+            _ = (endpoint_url, entity_name, cursor, headers)
+            return Result.ok(EntityBatchPage(entity_name=entity_name, records=()))
+
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    repo = _InMemoryConnectionRepo()
+    spec = ConnectionSpec.create(
+        slug="sap-static-401",
+        name="SAP Static 401",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/enterprise",
+        auth_type=ConnectionAuthType.API_KEY,
+        secret_ref="sap_api_key",
+        now_utc=now,
+    ).unwrap()
+    await repo.save_connection(spec)
+    res = await DiscoverConnectionEntitiesUseCase(
+        connection_repo=repo,
+        discovery_connector=_Upstream401Discovery(),
+        secret_provider=_FakeSecretProvider({"sap_api_key": "expired-key"}),
+    ).execute(spec.id)
+    assert res.is_err
+    err = res.unwrap_err()
+    assert err.category is ErrorCategory.UPSTREAM_FAILURE
+    assert err.code == "HTTP_401"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_discover_connection_preserves_internal_error_without_downgrading() -> None:
+    class _InternalFailureDiscovery:
+        async def test_connection(
+            self,
+            endpoint_url: str,
+            *,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[str, DomainError]:
+            _ = (endpoint_url, headers)
+            return Result.ok("ok")
+
+        async def discover_entities(
+            self,
+            endpoint_url: str,
+            *,
+            vendor: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
+            _ = (endpoint_url, vendor, headers)
+            return Result.fail(
+                InternalError(
+                    code="TOKEN_CIPHER_MISCONFIGURED",
+                    message="Internal KDF invariant failure",
+                )
+            )
+
+        async def fetch_entity_batch(
+            self,
+            endpoint_url: str,
+            *,
+            entity_name: str,
+            cursor: str | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[EntityBatchPage, DomainError]:
+            _ = (endpoint_url, entity_name, cursor, headers)
+            return Result.ok(EntityBatchPage(entity_name=entity_name, records=()))
+
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    repo = _InMemoryConnectionRepo()
+    spec = ConnectionSpec.create(
+        slug="sap-internal-err",
+        name="SAP Internal Error",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/enterprise",
+        auth_type=ConnectionAuthType.API_KEY,
+        secret_ref="sap_api_key",
+        now_utc=now,
+    ).unwrap()
+    await repo.save_connection(spec)
+    res = await DiscoverConnectionEntitiesUseCase(
+        connection_repo=repo,
+        discovery_connector=_InternalFailureDiscovery(),
+        secret_provider=_FakeSecretProvider({"sap_api_key": "valid-key"}),
+    ).execute(spec.id)
+    assert res.is_err
+    err = res.unwrap_err()
+    assert err.category is ErrorCategory.INTERNAL
+    assert err.code == "TOKEN_CIPHER_MISCONFIGURED"

@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 
-from canonical import JsonDict
+from seedwork import JsonDict
 
 
 class StormChaosPreset(StrEnum):

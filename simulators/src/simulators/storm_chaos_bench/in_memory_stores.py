@@ -14,16 +14,15 @@ from canonical import (
     DeliveryLedgerEntry,
     DeliverySourceRefType,
     DeliveryStatus,
-    DomainError,
     GemEntityType,
     GlobalEntityMapEntry,
-    JsonDict,
+    IdempotencyPayloadMismatchError,
     MeterAsset,
     OutageRecord,
     OutageSeverity,
     OutageStatus,
-    Result,
 )
+from seedwork import ConflictError, DomainError, JsonDict, NotFoundError, Result, ValidationError
 
 _SEVERITY_RANK: dict[OutageSeverity, int] = {
     OutageSeverity.SINGLE_METER: 1,
@@ -49,11 +48,10 @@ _COMPACT_PAYLOAD_SENTINEL: JsonDict = {"_compact_omitted": True}
 def _require_aware_utc(ts: datetime, *, field_name: str) -> Result[datetime, DomainError]:
     if ts.tzinfo is None or ts.utcoffset() is None:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NAIVE_TIMESTAMP",
                 message=f"{field_name} must be timezone-aware UTC.",
                 remediation_hint="Attach explicit UTC tzinfo before calling repository methods.",
-                retryable=False,
             )
         )
     return Result.ok(ts.astimezone(UTC))
@@ -117,11 +115,10 @@ class InMemoryMeterAssetStore:
             return Result.fail(eff_res.unwrap_err())
         if asset.id in self._by_id:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_METER_ASSET_ID",
                     message=f"MeterAsset id '{asset.id}' already exists.",
                     remediation_hint="Generate a fresh asset ID for each SCD-2 version.",
-                    retryable=False,
                 )
             )
         serial = asset.meter_serial.strip()
@@ -130,14 +127,13 @@ class InMemoryMeterAssetStore:
             if existing.is_current:
                 if asset.effective_from_utc <= existing.effective_from_utc:
                     return Result.fail(
-                        DomainError(
+                        ValidationError(
                             code="INVALID_SCD2_TRANSITION",
                             message=(
                                 f"New MeterAsset version for '{serial}' must have "
                                 "effective_from_utc strictly greater than current version."
                             ),
                             remediation_hint="Provide a strictly newer UTC effective_from_utc timestamp.",
-                            retryable=False,
                         )
                     )
                 versions[idx] = replace(
@@ -272,11 +268,10 @@ class InMemoryOutageStore:
         clean_wf_id = escalation_workflow_id.strip()
         if not clean_wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Pass the Temporal workflow ID owning the escalation lease.",
-                    retryable=False,
                 )
             )
         cutoff_res = _require_aware_utc(older_than_utc, field_name="older_than_utc")
@@ -290,11 +285,10 @@ class InMemoryOutageStore:
             return Result.fail(lease_res.unwrap_err())
         if isinstance(limit, bool) or not (1 <= limit <= 2_000):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_LIMIT",
                     message=f"limit must be an integer between 1 and 2000, got {limit!r}.",
                     remediation_hint="Use a chunked claim limit in [1, 2000].",
-                    retryable=False,
                 )
             )
 
@@ -303,11 +297,10 @@ class InMemoryOutageStore:
         lease_exp = lease_res.unwrap()
         if lease_exp <= now:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_LEASE",
                     message="lease_expires_at_utc must be strictly greater than now_utc.",
                     remediation_hint="Set lease_expires_at_utc into the future relative to now_utc.",
-                    retryable=False,
                 )
             )
 
@@ -350,11 +343,10 @@ class InMemoryOutageStore:
         clean_wf_id = escalation_workflow_id.strip()
         if not clean_wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Provide the Temporal workflow ID confirming escalation.",
-                    retryable=False,
                 )
             )
         esc_res = _require_aware_utc(escalated_at_utc, field_name="escalated_at_utc")
@@ -387,11 +379,10 @@ class InMemoryOutageStore:
         clean_wf_id = escalation_workflow_id.strip()
         if not clean_wf_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_ESCALATION_WORKFLOW_ID",
                     message="escalation_workflow_id must be non-empty.",
                     remediation_hint="Provide the Temporal workflow ID releasing the escalation claim.",
-                    retryable=False,
                 )
             )
         id_set = set(outage_ids)
@@ -420,11 +411,10 @@ class InMemoryOutageStore:
         ext_id = external_outage_id.strip()
         if not ext_id:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_EXTERNAL_OUTAGE_ID",
                     message="external_outage_id must be non-empty.",
                     remediation_hint="Provide a non-blank external_outage_id to mark restored.",
-                    retryable=False,
                 )
             )
         restored_res = _require_aware_utc(restored_at_utc, field_name="restored_at_utc")
@@ -435,22 +425,20 @@ class InMemoryOutageStore:
         existing = self._by_external_id.get(ext_id)
         if existing is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="OUTAGE_NOT_FOUND",
                     message=f"Outage '{ext_id}' not found.",
                     remediation_hint="Ensure the outage exists before marking it restored.",
-                    retryable=False,
                 )
             )
         if existing.status is OutageStatus.RESTORED:
             return Result.ok(existing)
         if restored_ts < existing.detected_at_utc:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_RESTORE_TIMESTAMP",
                     message="restored_at_utc cannot precede outage detected_at_utc.",
                     remediation_hint="Verify HES restore clock synchronization.",
-                    retryable=False,
                 )
             )
         restored = replace(
@@ -487,11 +475,10 @@ class InMemoryBatchManifestStore:
             or manifest.duplicate_row_count < 0
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_BATCH_METRICS",
                     message=f"Refusing to persist negative row counts for batch '{manifest.id}'.",
                     remediation_hint="All batch reconciliation counts must be non-negative.",
-                    retryable=False,
                 )
             )
         norm_sha = manifest.bronze_sha256.strip().lower()
@@ -499,33 +486,30 @@ class InMemoryBatchManifestStore:
         if existing_by_id is not None:
             if existing_by_id.bronze_sha256.strip().lower() != norm_sha:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="BATCH_ID_CONFLICT",
                         message=f"Batch '{manifest.id}' already exists with a different bronze_sha256.",
                         remediation_hint="Use a unique batch_id per Bronze file.",
-                        retryable=False,
                     )
                 )
             if manifest.status not in _ALLOWED_BATCH_TRANSITIONS[existing_by_id.status]:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="ILLEGAL_BATCH_TRANSITION",
                         message=(
                             f"Illegal BatchManifest transition {existing_by_id.status.value} "
                             f"-> {manifest.status.value} for '{manifest.id}'."
                         ),
                         remediation_hint="Respect the monotonic BatchManifest lifecycle.",
-                        retryable=False,
                     )
                 )
         existing_by_sha = self._by_sha.get(norm_sha)
         if existing_by_sha is not None and existing_by_sha.id != manifest.id:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DUPLICATE_BRONZE_FILE",
                     message=f"Bronze SHA-256 '{norm_sha}' is already claimed by batch '{existing_by_sha.id}'.",
                     remediation_hint="Reuse the existing batch manifest for idempotent replay.",
-                    retryable=False,
                 )
             )
         if (
@@ -533,7 +517,7 @@ class InMemoryBatchManifestStore:
             and not manifest.is_zero_loss_balanced
         ):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="ZERO_LOSS_RECONCILIATION_MISMATCH",
                     message=(
                         f"Batch '{manifest.id}' violates raw == valid + quarantined + duplicate: "
@@ -541,7 +525,6 @@ class InMemoryBatchManifestStore:
                         f"{manifest.quarantined_row_count} + {manifest.duplicate_row_count}."
                     ),
                     remediation_hint="Reconcile all parsed Bronze rows before saving NORMALIZED/DELIVERED.",
-                    retryable=False,
                 )
             )
         stored = (
@@ -609,11 +592,10 @@ class InMemoryDeliveryLedgerStore:
     ) -> Result[DeliveryClaimResult, DomainError]:
         if entry.status is not DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_CLAIM_STATE",
                     message="Phase 1 claim_in_flight requires DeliveryStatus.IN_FLIGHT.",
                     remediation_hint="Construct entry via DeliveryLedgerEntry.in_flight(...).",
-                    retryable=False,
                 )
             )
         raw_now = (
@@ -639,14 +621,13 @@ class InMemoryDeliveryLedgerStore:
             or existing.target_system != entry.target_system
         ):
             return Result.fail(
-                DomainError(
+                IdempotencyPayloadMismatchError(
                     code="IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
                     message=(
                         f"Idempotency key '{entry.idempotency_key}' was previously used for "
                         f"target='{existing.target_system}', sha256='{existing.payload_sha256}'."
                     ),
                     remediation_hint="Use a distinct idempotency_key for modified payloads or targets.",
-                    retryable=False,
                 )
             )
 
@@ -694,54 +675,49 @@ class InMemoryDeliveryLedgerStore:
     ) -> Result[DeliveryLedgerEntry, DomainError]:
         if entry.status is DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_DELIVERY_TRANSITION",
                     message="update_final() cannot transition a delivery ledger row back to IN_FLIGHT.",
                     remediation_hint="Use claim_in_flight() to reclaim FAILED/RETRYING rows.",
-                    retryable=False,
                 )
             )
         existing = self._by_key.get(entry.idempotency_key)
         if existing is None or existing.id != entry.id:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="DELIVERY_NOT_FOUND",
                     message=f"Delivery '{entry.id}' does not exist.",
                     remediation_hint="Claim the delivery in Phase 1 before updating its final state.",
-                    retryable=False,
                 )
             )
         if existing.status is DeliveryStatus.DELIVERED:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="DELIVERY_ALREADY_FINALIZED",
                     message=f"Delivery '{entry.idempotency_key}' is already DELIVERED and immutable.",
                     remediation_hint="Never overwrite an already DELIVERED ledger entry.",
-                    retryable=False,
                 )
             )
         if existing.status is not DeliveryStatus.IN_FLIGHT:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="INVALID_DELIVERY_TRANSITION",
                     message=(
                         f"Cannot finalize delivery '{entry.idempotency_key}' from status "
                         f"'{existing.status.value}'."
                     ),
                     remediation_hint="Reclaim the delivery into IN_FLIGHT before finalizing.",
-                    retryable=False,
                 )
             )
         if entry.attempt_count != existing.attempt_count:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="STALE_DELIVERY_ATTEMPT",
                     message=(
                         f"Stale worker attempted to finalize attempt {entry.attempt_count}; "
                         f"current ledger attempt is {existing.attempt_count}."
                     ),
                     remediation_hint="Abort stale worker update; a newer attempt owns the lease.",
-                    retryable=False,
                 )
             )
         merged = replace(
@@ -807,23 +783,21 @@ class InMemoryGlobalEntityMapStore:
         if existing is not None:
             if existing.external_id != clean_ext:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="GEM_EXTERNAL_ID_IMMUTABLE",
                         message=(
                             f"GEM entry for {entry.entity_type.value}:{clean_cid} "
                             f"is bound to external_id='{existing.external_id}'."
                         ),
                         remediation_hint="Use reassign_external_id() for audited external ID changes.",
-                        retryable=False,
                     )
                 )
             if entry.updated_at_utc < existing.updated_at_utc:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="STALE_GEM_UPDATE",
                         message="GEM upsert updated_at_utc precedes current entry.",
                         remediation_hint="Use monotonic UTC timestamps for GEM sync metadata.",
-                        retryable=False,
                     )
                 )
             merged = replace(
@@ -847,14 +821,13 @@ class InMemoryGlobalEntityMapStore:
         conflict = self._by_external.get((entry.entity_type, ext_sys, clean_ext))
         if conflict is not None and conflict.canonical_id != clean_cid:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="GEM_CONFLICT",
                     message=(
                         f"External ID '{clean_ext}' on '{ext_sys}' is already mapped to "
                         f"canonical_id='{conflict.canonical_id}'."
                     ),
                     remediation_hint="Resolve cross-entity ID collision before upserting GEM.",
-                    retryable=False,
                 )
             )
 
@@ -876,11 +849,10 @@ class InMemoryGlobalEntityMapStore:
         existing = self._by_canonical.get((entity_type, clean_cid, ext_sys))
         if existing is None:
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code="GEM_NOT_FOUND",
                     message=f"No GEM entry found for {entity_type.value}:{clean_cid} on '{ext_sys}'.",
                     remediation_hint="Upsert the initial GEM entry before reassigning.",
-                    retryable=False,
                 )
             )
         reassigned_res = existing.with_reassigned_external_id(
@@ -894,14 +866,13 @@ class InMemoryGlobalEntityMapStore:
         conflict = self._by_external.get((entity_type, ext_sys, updated.external_id))
         if conflict is not None and conflict.canonical_id != clean_cid:
             return Result.fail(
-                DomainError(
+                ConflictError(
                     code="GEM_CONFLICT",
                     message=(
                         f"Target external_id '{updated.external_id}' is already bound to "
                         f"canonical_id='{conflict.canonical_id}'."
                     ),
                     remediation_hint="Reassign or retire the conflicting GEM entry first.",
-                    retryable=False,
                 )
             )
         self._by_external.pop((entity_type, ext_sys, existing.external_id), None)

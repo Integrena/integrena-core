@@ -1,5 +1,13 @@
 """Cloud-agnostic security primitives: SSRF policy, HMAC webhook verification, secret scrubbing."""
 
+from security.cipher import (
+    DEFAULT_TOKEN_CIPHER_ENV_VAR,
+    DEFAULT_TOKEN_CIPHER_SECRET_NAME,
+    AesGcmTokenCipher,
+    TokenCipherPort,
+    TokenSecretLookupPort,
+    resolve_token_cipher,
+)
 from security.hmac_auth import (
     HmacSha256Signer,
     HmacSha256Verifier,
@@ -32,9 +40,12 @@ from security.ssrf import (
 )
 
 __all__ = [
+    "DEFAULT_TOKEN_CIPHER_ENV_VAR",
+    "DEFAULT_TOKEN_CIPHER_SECRET_NAME",
     "MAX_DEPTH_PLACEHOLDER",
     "MAX_SCRUB_DEPTH",
     "REDACTED_VALUE",
+    "AesGcmTokenCipher",
     "AsyncHostResolverPort",
     "AsyncSystemDnsResolver",
     "HmacSha256Signer",
@@ -46,9 +57,12 @@ __all__ = [
     "SsrfViolationReason",
     "SystemDnsResolver",
     "TimestampWindowValidator",
+    "TokenCipherPort",
+    "TokenSecretLookupPort",
     "ValidatedTarget",
     "evaluate_ip_ssrf_policy",
     "is_sensitive_key",
+    "resolve_token_cipher",
     "sanitize_url_for_logging",
     "scrub_headers",
     "scrub_json_dict",

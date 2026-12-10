@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from canonical import AggregateRoot, JsonDict
+from seedwork import AggregateRoot, JsonDict, ReadOnlyJsonValue, freeze_json_mapping
+
+TRACE_ID_PREFIX = "ig_trc"
+TRACE_EVENT_ID_PREFIX = "ig_tev"
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class TraceEvent:
     """Immutable audit ledger trace event attached to a workflow or aggregate execution."""
 
@@ -20,7 +24,21 @@ class TraceEvent:
     original_trace_id: str | None = None
     correlation_id: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    metadata: JsonDict | None = None
+    metadata: Mapping[str, ReadOnlyJsonValue] | None = field(default=None, hash=False)
+
+    def __post_init__(self) -> None:
+        if (
+            not self.id.strip()
+            or not self.trace_id.strip()
+            or not self.event_type.strip()
+            or not self.actor.strip()
+        ):
+            raise ValueError("TraceEvent id, trace_id, event_type, and actor must be non-empty.")
+        if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
+            raise ValueError("TraceEvent.created_at must be timezone-aware UTC.")
+        object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
+        if self.metadata is not None:
+            object.__setattr__(self, "metadata", freeze_json_mapping(self.metadata))
 
 
 @dataclass(kw_only=True, eq=False)
@@ -38,8 +56,8 @@ class TracedAggregateRoot(AggregateRoot):
     )
 
     @property
-    def trace_events(self) -> list[TraceEvent]:
-        return self._trace_events
+    def trace_events(self) -> tuple[TraceEvent, ...]:
+        return tuple(self._trace_events)
 
     def add_trace_event(self, event: TraceEvent) -> None:
         self._trace_events.append(event)

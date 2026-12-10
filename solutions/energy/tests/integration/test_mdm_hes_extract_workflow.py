@@ -22,16 +22,15 @@ from energy.contracts import (
     PartialSlaPolicy,
     SliceBatchReadySignal,
     SliceFailedSignal,
-    UtilityTaskQueue,
 )
 from energy.workers import (
     ENERGY_PASSTHROUGH_MODULES,
-    build_ami_bulk_worker,
-    build_command_erp_worker,
-    build_hes_vendor_worker,
+    build_batch_worker,
+    build_default_worker,
+    build_egress_worker,
 )
 from energy.workflows import HesVendorExtractChildWorkflow, MdmHesExtractWorkflow
-from temporal import replay_workflow_history_json
+from temporal import WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import (
     FakeHesConnector,
@@ -70,13 +69,13 @@ async def test_mdm_hes_extract_workflow_streaming_replayer_determinism() -> None
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
-        cmd_worker = build_command_erp_worker(client=client, mdm_activities=mdm_acts)
-        bulk_worker = build_ami_bulk_worker(client=client, mdm_activities=mdm_acts)
-        lg_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.LANDIS_GYR, mdm_activities=mdm_acts
+        cmd_worker = build_default_worker(client=client, mdm_activities=mdm_acts)
+        bulk_worker = build_batch_worker(client=client, mdm_activities=mdm_acts)
+        lg_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.LANDIS_GYR.value, mdm_activities=mdm_acts
         )
-        it_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.ITRON, mdm_activities=mdm_acts
+        it_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.ITRON.value, mdm_activities=mdm_acts
         )
 
         async with cmd_worker, bulk_worker, lg_worker, it_worker:
@@ -92,7 +91,7 @@ async def test_mdm_hes_extract_workflow_streaming_replayer_determinism() -> None
                     sla_timeout_seconds=3600,
                 ),
                 id="mdm-extract:corr-stream-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
 
             for _ in range(50):
@@ -203,10 +202,10 @@ async def test_mdm_hes_extract_workflow_survives_single_slice_delivery_failure()
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
-        cmd_worker = build_command_erp_worker(client=client, mdm_activities=mdm_acts)
-        bulk_worker = build_ami_bulk_worker(client=client, mdm_activities=mdm_acts)
-        lg_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.LANDIS_GYR, mdm_activities=mdm_acts
+        cmd_worker = build_default_worker(client=client, mdm_activities=mdm_acts)
+        bulk_worker = build_batch_worker(client=client, mdm_activities=mdm_acts)
+        lg_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.LANDIS_GYR.value, mdm_activities=mdm_acts
         )
         async with cmd_worker, bulk_worker, lg_worker:
             handle = await client.start_workflow(
@@ -221,7 +220,7 @@ async def test_mdm_hes_extract_workflow_survives_single_slice_delivery_failure()
                     sla_timeout_seconds=3600,
                 ),
                 id="mdm-extract:corr-slice-resilience",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
 
             for _ in range(50):
@@ -293,13 +292,13 @@ async def test_mdm_hes_extract_workflow_consolidated_delivers_at_parent() -> Non
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
-        cmd_worker = build_command_erp_worker(client=client, mdm_activities=mdm_acts)
-        bulk_worker = build_ami_bulk_worker(client=client, mdm_activities=mdm_acts)
-        lg_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.LANDIS_GYR, mdm_activities=mdm_acts
+        cmd_worker = build_default_worker(client=client, mdm_activities=mdm_acts)
+        bulk_worker = build_batch_worker(client=client, mdm_activities=mdm_acts)
+        lg_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.LANDIS_GYR.value, mdm_activities=mdm_acts
         )
-        it_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.ITRON, mdm_activities=mdm_acts
+        it_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.ITRON.value, mdm_activities=mdm_acts
         )
         async with cmd_worker, bulk_worker, lg_worker, it_worker:
             handle = await client.start_workflow(
@@ -315,7 +314,7 @@ async def test_mdm_hes_extract_workflow_consolidated_delivers_at_parent() -> Non
                     sla_timeout_seconds=3600,
                 ),
                 id="mdm-extract:corr-consol-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
 
             for _ in range(50):
@@ -374,9 +373,9 @@ async def test_mdm_hes_extract_workflow_consolidated_sla_timeout() -> None:
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
-        cmd_worker = build_command_erp_worker(client=client, mdm_activities=mdm_acts)
-        lg_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.LANDIS_GYR, mdm_activities=mdm_acts
+        cmd_worker = build_default_worker(client=client, mdm_activities=mdm_acts)
+        lg_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.LANDIS_GYR.value, mdm_activities=mdm_acts
         )
         async with cmd_worker, lg_worker:
             summary = await client.execute_workflow(
@@ -391,7 +390,7 @@ async def test_mdm_hes_extract_workflow_consolidated_sla_timeout() -> None:
                     sla_timeout_seconds=60,
                 ),
                 id="mdm-extract:corr-timeout-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
             assert summary.status == ExtractionJobStatus.FAILED.value
             assert summary.timed_out_slices == 1
@@ -423,10 +422,10 @@ async def test_mdm_hes_extract_workflow_routes_multi_mdm_cell_by_requested_syste
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
-        cmd_worker = build_command_erp_worker(client=client, mdm_activities=mdm_acts)
-        bulk_worker = build_ami_bulk_worker(client=client, mdm_activities=mdm_acts)
-        lg_worker = build_hes_vendor_worker(
-            client=client, hes_vendor=HesVendor.LANDIS_GYR, mdm_activities=mdm_acts
+        cmd_worker = build_default_worker(client=client, mdm_activities=mdm_acts)
+        bulk_worker = build_batch_worker(client=client, mdm_activities=mdm_acts)
+        lg_worker = build_egress_worker(
+            client=client, connection_slug=HesVendor.LANDIS_GYR.value, mdm_activities=mdm_acts
         )
         async with cmd_worker, bulk_worker, lg_worker:
             handle = await client.start_workflow(
@@ -441,7 +440,7 @@ async def test_mdm_hes_extract_workflow_routes_multi_mdm_cell_by_requested_syste
                     sla_timeout_seconds=3600,
                 ),
                 id="mdm-extract:corr-multi-mdm-1",
-                task_queue=UtilityTaskQueue.COMMANDS_ERP.value,
+                task_queue=WorkflowTaskQueue.DEFAULT.value,
             )
 
             for _ in range(50):

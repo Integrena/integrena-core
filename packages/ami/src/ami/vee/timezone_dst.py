@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import polars as pl
 
 from ami.vee.policy import DstAmbiguousPolicy
-from canonical import DomainError, QuarantineReasonCode, Result
+from canonical import QuarantineReasonCode
+from seedwork import DomainError, Result, ValidationError
 
 _EXPLICIT_OFFSET_REGEX = r"(?:[Zz]|[+-]\d{2}:?\d{2})$"
 
@@ -55,7 +56,7 @@ def resolve_timestamp(
     """
     if raw_ts is None or not raw_ts.strip():
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code=QuarantineReasonCode.INVALID_TIMESTAMP.value,
                 message="Missing reading timestamp.",
                 remediation_hint=QuarantineReasonCode.INVALID_TIMESTAMP.remediation_hint,
@@ -66,7 +67,7 @@ def resolve_timestamp(
         tz = ZoneInfo(iana_timezone)
     except ZoneInfoNotFoundError:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code=QuarantineReasonCode.INVALID_TIMESTAMP.value,
                 message=f"Unknown IANA timezone '{iana_timezone}'.",
                 remediation_hint=QuarantineReasonCode.INVALID_TIMESTAMP.remediation_hint,
@@ -79,7 +80,7 @@ def resolve_timestamp(
         parsed = datetime.fromisoformat(normalized_iso)
     except ValueError:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code=QuarantineReasonCode.INVALID_TIMESTAMP.value,
                 message=f"Unparseable ISO-8601 timestamp '{raw_ts}'.",
                 remediation_hint=QuarantineReasonCode.INVALID_TIMESTAMP.remediation_hint,
@@ -106,7 +107,7 @@ def resolve_timestamp(
     roundtrip_local = dt_fold0.astimezone(UTC).astimezone(tz).replace(tzinfo=None)
     if roundtrip_local != parsed:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code=QuarantineReasonCode.INVALID_TIMESTAMP.value,
                 message=(
                     f"Timestamp '{raw_ts}' falls inside non-existent DST Spring-Forward gap "
@@ -120,7 +121,7 @@ def resolve_timestamp(
     if is_ambiguous_fallback:
         if ambiguous_policy is DstAmbiguousPolicy.QUARANTINE_MISSING_OFFSET:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code=QuarantineReasonCode.AMBIGUOUS_DST_MISSING_OFFSET.value,
                     message=(
                         f"Ambiguous DST Fall-Back timestamp '{raw_ts}' in '{iana_timezone}' "
@@ -134,7 +135,7 @@ def resolve_timestamp(
         seen_count = tracker.get(key, 0)
         if seen_count >= 2:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code=QuarantineReasonCode.AMBIGUOUS_DST_MISSING_OFFSET.value,
                     message=(
                         f"More than two naive occurrences of ambiguous Fall-Back timestamp "

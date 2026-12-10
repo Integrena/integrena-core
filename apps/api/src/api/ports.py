@@ -16,13 +16,12 @@ from canonical import (
     ConnectionRepositoryPort,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     GlobalEntityMapEntry,
-    JsonDict,
     MeterAsset,
+    OAuth2TokenStorePort,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OutageRecord,
@@ -30,14 +29,15 @@ from canonical import (
     PipelineGraphSpec,
     RawEventAudit,
     RawEventAuditRepositoryPort,
-    Result,
     ServiceOrder,
     SyncRunRepositoryPort,
     WorkOrder,
 )
 from connectors.discovery import EntityDiscoveryPort
+from connectors.transports import DistributedOAuth2TokenManager
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
+from seedwork import DomainError, JsonDict, Result
 from strace import TraceLineageItemDTO
 
 
@@ -198,7 +198,7 @@ class ReplayWorkflowDispatcherPort(Protocol):
 
 
 class ConnectionSyncOrchestratorPort(Protocol):
-    """Outbound port managing Temporal Schedules & on-demand Master Data Sync workflows."""
+    """Outbound port managing Temporal Schedules & on-demand Connection Entity Sync workflows."""
 
     async def upsert_sync_schedule(
         self,
@@ -211,7 +211,7 @@ class ConnectionSyncOrchestratorPort(Protocol):
 
     async def delete_sync_schedule(self, *, schedule_id: str) -> Result[None, DomainError]: ...
 
-    async def trigger_master_data_sync(
+    async def trigger_connection_entity_sync(
         self,
         *,
         connection_id: str,
@@ -449,6 +449,8 @@ class ApiRuntime:
     discovery_connector: EntityDiscoveryPort | None = None
     sync_orchestrator: ConnectionSyncOrchestratorPort | None = None
     secret_provider: SecretProviderPort | None = None
+    oauth2_token_store: OAuth2TokenStorePort | None = None
+    oauth2_token_manager: DistributedOAuth2TokenManager | None = None
     allowed_cert_root: Path | None = None
     allow_http_endpoints: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ()

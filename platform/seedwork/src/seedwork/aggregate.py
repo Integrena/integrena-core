@@ -1,12 +1,12 @@
-"""Pure DDD AggregateRoot base class for Integrena domain models."""
+"""Pure DDD AggregateRoot base class for domain models."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-from canonical.events.domain_events import DomainEvent
-from canonical.ids import generate_id
+from seedwork.events import DomainEvent
+from seedwork.ids import generate_id
 
 
 @dataclass(kw_only=True, eq=False)
@@ -28,8 +28,8 @@ class AggregateRoot:
         return generate_id(cls.ID_PREFIX)
 
     @property
-    def domain_events(self) -> list[DomainEvent]:
-        return self._domain_events
+    def domain_events(self) -> tuple[DomainEvent, ...]:
+        return tuple(self._domain_events)
 
     def add_domain_event(self, event: DomainEvent) -> None:
         self._domain_events.append(event)

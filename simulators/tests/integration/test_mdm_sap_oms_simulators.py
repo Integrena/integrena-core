@@ -10,7 +10,6 @@ import pytest
 
 from canonical import (
     HesVendor,
-    JsonDict,
     MeterAsset,
     OutageEvent,
     OutageRecord,
@@ -26,6 +25,7 @@ from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecut
 from connectors.ports.outbound import BatchDeliveryMetadata
 from connectors.storage.filesystem import FileSystemObjectStorage
 from connectors.transports.claim_check import ClaimCheckRouter
+from seedwork import JsonDict
 from simulators.common import AsgiHttpClientAdapter, ChaosPolicy, FaultMode
 from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
 from simulators.storm_chaos_bench import (

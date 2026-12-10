@@ -11,17 +11,16 @@ from canonical import (
     BatchStatus,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     MeterAsset,
     OutageRecord,
-    Result,
     ServiceOrder,
     ServiceOrderStatus,
     WorkOrder,
     WorkOrderStatus,
 )
+from seedwork import DomainError, Result, ValidationError
 from strace import TraceLineageItemDTO, TraceStatus
 
 
@@ -190,11 +189,10 @@ class GlobalLineageSearchUseCase:
         clean = query.query.strip()
         if not clean:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="VALIDATION_ERROR",
                     message="Search query parameter 'q' must be non-empty.",
                     remediation_hint="Provide a meter_serial, batch_id, correlation_id, order_id, or ack_id.",
-                    retryable=False,
                 )
             )
 

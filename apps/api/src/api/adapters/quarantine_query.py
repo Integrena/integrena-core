@@ -11,7 +11,8 @@ import structlog
 
 from ami import ObjectStoragePort
 from api.ports import QuarantinePageResultDto, QuarantineQueryPort, QuarantineRowDto
-from canonical import DomainError, QuarantineReasonCode, Result
+from canonical import QuarantineReasonCode
+from seedwork import DomainError, Result, UpstreamFailureError, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -195,20 +196,18 @@ class ParquetQuarantineQueryAdapter(QuarantineQueryPort):
     ) -> Result[QuarantinePageResultDto, DomainError]:
         if isinstance(limit, bool) or limit <= 0 or limit > 500:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PAGINATION",
                     message="limit must be an integer between 1 and 500.",
                     remediation_hint="Pass limit in [1, 500].",
-                    retryable=False,
                 )
             )
         if isinstance(offset, bool) or offset < 0:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_PAGINATION",
                     message="offset must be a non-negative integer.",
                     remediation_hint="Pass offset >= 0.",
-                    retryable=False,
                 )
             )
         blob_res = await self._object_storage.get_bytes(quarantine_uri)
@@ -233,21 +232,19 @@ class ParquetQuarantineQueryAdapter(QuarantineQueryPort):
         except _ParquetBombError as exc:
             logger.exception("quarantine_parquet_bomb_detected", batch_id=batch_id)
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="PARQUET_BOMB_DETECTED",
                     message=str(exc),
                     remediation_hint="Investigate the quarantine artifact size before reprocessing.",
-                    retryable=False,
                 )
             )
         except (pa.ArrowException, OSError, ValueError) as exc:
             logger.exception("quarantine_parquet_read_failed", batch_id=batch_id)
             return Result.fail(
-                DomainError(
+                UpstreamFailureError(
                     code="QUARANTINE_READ_ERROR",
                     message=f"Failed to read quarantine parquet for batch '{batch_id}': {exc}",
                     remediation_hint="Verify quarantine_uri points to a valid Quarantine Parquet artifact.",
-                    retryable=False,
                 )
             )
         return Result.ok(page)

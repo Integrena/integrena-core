@@ -22,14 +22,13 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
-    DomainError,
     GemEntityType,
     GlobalEntityMapEntry,
     GlobalEntityMapRepositoryPort,
+    IdempotencyPayloadMismatchError,
     RawEventAudit,
     RawEventAuditRepositoryPort,
     RawEventStatus,
-    Result,
     ServiceOrder,
     ServiceOrderRepositoryPort,
     ServiceOrderStatus,
@@ -47,6 +46,14 @@ from database.models import (
     RawEventAuditRecord,
     ServiceOrderRecord,
     WorkOrderRecord,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    NotFoundError,
+    Result,
+    TransientError,
+    ValidationError,
 )
 
 _MAX_SOURCE_REF_LIMIT = 5000
@@ -305,7 +312,7 @@ def validate_raw_event_update(
     existing: RawEventAuditRecord, event: RawEventAudit
 ) -> DomainError | None:
     if existing.payload_sha256 != event.payload_sha256:
-        return DomainError(
+        return ConflictError(
             code="RAW_EVENT_PAYLOAD_IMMUTABLE",
             message=(
                 f"Cannot mutate payload_sha256 on RawEventAudit '{event.id}' "
@@ -318,7 +325,7 @@ def validate_raw_event_update(
         event.status is not current_status
         and event.status not in ALLOWED_RAW_EVENT_TRANSITIONS[current_status]
     ):
-        return DomainError(
+        return ConflictError(
             code="INVALID_RAW_EVENT_TRANSITION",
             message=(
                 f"Cannot transition persisted RawEventAudit '{event.id}' from "
@@ -409,7 +416,7 @@ def validate_gem_upsert(
     existing: GlobalEntityMapRecord, entry: GlobalEntityMapEntry
 ) -> DomainError | None:
     if existing.external_id != entry.external_id:
-        return DomainError(
+        return ConflictError(
             code="GEM_EXTERNAL_ID_IMMUTABLE",
             message=(
                 f"GEM mapping for ({entry.entity_type.value}, {entry.canonical_id}, "
@@ -420,7 +427,7 @@ def validate_gem_upsert(
             remediation_hint="Use reassign_external_id() for an audited cross-system ID reassignment.",
         )
     if entry.updated_at_utc < existing.updated_at_utc:
-        return DomainError(
+        return ConflictError(
             code="STALE_GEM_UPDATE",
             message=(
                 f"Incoming GEM entry updated_at_utc ({entry.updated_at_utc.isoformat()}) "
@@ -448,7 +455,7 @@ def apply_gem_reassignment(
 
 
 def duplicate_raw_event_error(event: RawEventAudit) -> DomainError:
-    return DomainError(
+    return ConflictError(
         code="DUPLICATE_RAW_EVENT",
         message=(
             f"Inbound event already exists for source='{event.source_system}', "
@@ -465,7 +472,7 @@ def gem_conflict_error(
     external_id: str,
     constraint_name: str | None = None,
 ) -> DomainError:
-    return DomainError(
+    return ConflictError(
         code="GEM_CONFLICT",
         message=(
             f"GEM external_id '{external_id}' for '{external_system}' "
@@ -479,7 +486,7 @@ def gem_conflict_error(
 def gem_not_found_error(
     *, entity_type: GemEntityType, canonical_id: str, external_system: str
 ) -> DomainError:
-    return DomainError(
+    return NotFoundError(
         code="GEM_NOT_FOUND",
         message=f"No GEM mapping found for ({entity_type.value}, {canonical_id}, {external_system}).",
         remediation_hint="Create the initial GEM mapping via upsert() before reassigning.",
@@ -487,7 +494,7 @@ def gem_not_found_error(
 
 
 def entity_conflict_error(*, code: str, entity_label: str, entity_id: str) -> DomainError:
-    return DomainError(
+    return ConflictError(
         code=code,
         message=f"{entity_label} id '{entity_id}' conflicts with an existing row.",
         remediation_hint=f"Let {entity_label} factory allocate a fresh canonical ID.",
@@ -495,7 +502,7 @@ def entity_conflict_error(*, code: str, entity_label: str, entity_id: str) -> Do
 
 
 def upsert_race_error(*, code: str, entity_label: str, key_value: str) -> DomainError:
-    return DomainError(
+    return TransientError(
         code=code,
         message=f"Conflicting {entity_label} '{key_value}' vanished during lock acquisition.",
         remediation_hint=f"Retry {entity_label} operation.",
@@ -503,7 +510,7 @@ def upsert_race_error(*, code: str, entity_label: str, key_value: str) -> Domain
 
 
 def delivery_not_found_error(delivery_id: str) -> DomainError:
-    return DomainError(
+    return NotFoundError(
         code="DELIVERY_NOT_FOUND",
         message=f"Delivery ledger entry '{delivery_id}' does not exist.",
         remediation_hint="Run Phase 1 claim_in_flight before finalizing.",
@@ -512,7 +519,7 @@ def delivery_not_found_error(delivery_id: str) -> DomainError:
 
 def validate_delivery_final_input(entry: DeliveryLedgerEntry) -> DomainError | None:
     if entry.status is DeliveryStatus.IN_FLIGHT:
-        return DomainError(
+        return ValidationError(
             code="INVALID_DELIVERY_TRANSITION",
             message="update_final() cannot transition a delivery ledger row back to IN_FLIGHT.",
             remediation_hint="Use claim_in_flight() to reclaim FAILED/RETRYING rows.",
@@ -521,7 +528,7 @@ def validate_delivery_final_input(entry: DeliveryLedgerEntry) -> DomainError | N
 
 
 def invalid_source_event_error(*, source_event_id: str | None, entity_label: str) -> DomainError:
-    return DomainError(
+    return ValidationError(
         code="INVALID_SOURCE_EVENT_REFERENCE",
         message=(
             f"Referenced source_event_id '{source_event_id}' does not exist in raw_event_audit."
@@ -574,7 +581,7 @@ def validate_service_order_upsert(
     existing: ServiceOrderRecord, order: ServiceOrder
 ) -> DomainError | None:
     if order.updated_at_utc < existing.updated_at_utc:
-        return DomainError(
+        return ConflictError(
             code="STALE_ORDER_UPDATE",
             message=(
                 f"Incoming ServiceOrder '{order.external_order_id}' updated_at_utc "
@@ -588,7 +595,7 @@ def validate_service_order_upsert(
         order.status is not current_status
         and order.status not in ALLOWED_SERVICE_ORDER_TRANSITIONS[current_status]
     ):
-        return DomainError(
+        return ConflictError(
             code="INVALID_SERVICE_ORDER_TRANSITION",
             message=(
                 f"Cannot regress persisted ServiceOrder '{order.external_order_id}' "
@@ -654,7 +661,7 @@ def build_lock_work_order_stmt(external_work_order_id: str) -> Select[WorkOrderR
 
 def validate_work_order_upsert(existing: WorkOrderRecord, order: WorkOrder) -> DomainError | None:
     if order.updated_at_utc < existing.updated_at_utc:
-        return DomainError(
+        return ConflictError(
             code="STALE_ORDER_UPDATE",
             message=(
                 f"Incoming WorkOrder '{order.external_work_order_id}' updated_at_utc "
@@ -668,7 +675,7 @@ def validate_work_order_upsert(existing: WorkOrderRecord, order: WorkOrder) -> D
         order.status is not current_status
         and order.status not in ALLOWED_WORK_ORDER_TRANSITIONS[current_status]
     ):
-        return DomainError(
+        return ConflictError(
             code="INVALID_WORK_ORDER_TRANSITION",
             message=(
                 f"Cannot regress persisted WorkOrder '{order.external_work_order_id}' "
@@ -699,7 +706,7 @@ def validate_delivery_claim_input(
 ) -> Result[datetime, DomainError]:
     if entry.status is not DeliveryStatus.IN_FLIGHT:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="INVALID_CLAIM_STATE",
                 message="Phase 1 claim_in_flight requires DeliveryStatus.IN_FLIGHT.",
                 remediation_hint="Construct entry via DeliveryLedgerEntry.in_flight(...).",
@@ -708,7 +715,7 @@ def validate_delivery_claim_input(
     ts_candidate = now_utc if now_utc is not None else entry.created_at_utc
     if ts_candidate.tzinfo is None or ts_candidate.utcoffset() is None:
         return Result.fail(
-            DomainError(
+            ValidationError(
                 code="NAIVE_TIMESTAMP",
                 message="now_utc must be timezone-aware UTC.",
                 remediation_hint="Pass an explicit UTC datetime to claim_in_flight().",
@@ -804,7 +811,7 @@ def evaluate_existing_delivery_claim(
         or existing.target_system != incoming.target_system
     ):
         return Result.fail(
-            DomainError(
+            IdempotencyPayloadMismatchError(
                 code="IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
                 message=(
                     f"Idempotency key '{incoming.idempotency_key}' already exists for "
@@ -876,13 +883,13 @@ def validate_delivery_final_update(
     existing: DeliveryLedgerRecord, entry: DeliveryLedgerEntry
 ) -> DomainError | None:
     if existing.status == DeliveryStatus.DELIVERED.value:
-        return DomainError(
+        return ConflictError(
             code="DELIVERY_ALREADY_FINALIZED",
             message=f"Delivery ledger entry '{entry.id}' is already DELIVERED.",
             remediation_hint="Immutable DELIVERED receipts cannot be overwritten.",
         )
     if existing.status != DeliveryStatus.IN_FLIGHT.value:
-        return DomainError(
+        return ConflictError(
             code="INVALID_DELIVERY_TRANSITION",
             message=(
                 f"Cannot finalize delivery '{entry.id}' from status '{existing.status}' "
@@ -891,7 +898,7 @@ def validate_delivery_final_update(
             remediation_hint="Re-claim FAILED/RETRYING entries before finalizing.",
         )
     if existing.attempt_count != entry.attempt_count:
-        return DomainError(
+        return ConflictError(
             code="STALE_DELIVERY_ATTEMPT",
             message=(
                 f"Delivery '{entry.id}' is on attempt {existing.attempt_count}, "

@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from canonical import DomainError, ExtractionSliceStatus, HesVendor
+from canonical import ExtractionSliceStatus, HesVendor
 from connectors.enterprise import MdmEgressRegistry
 from connectors.hes import HesConnectorRegistry
 from energy.activities import MdmExtractActivities
@@ -22,6 +22,7 @@ from energy.contracts import (
     SliceBatchReadySignal,
     SliceDeliverRequestDto,
 )
+from seedwork import PayloadTooLargeError, RateLimitedError, TransientError, ValidationError
 
 from .._fakes import (
     FakeHesConnector,
@@ -37,10 +38,9 @@ from .._fakes import (
 def test_raise_for_domain_error_honors_typed_retry_metadata() -> None:
     with pytest.raises(ApplicationError) as rl_exc:
         raise_for_domain_error(
-            DomainError(
+            RateLimitedError(
                 code="OMS_HTTP_ERROR",
                 message="Too many requests",
-                retryable=True,
                 retry_after_seconds=15.5,
             )
         )
@@ -49,22 +49,23 @@ def test_raise_for_domain_error_honors_typed_retry_metadata() -> None:
 
     with pytest.raises(ApplicationError) as non_retry_exc:
         raise_for_domain_error(
-            DomainError(
+            ValidationError(
                 code="OMS_HTTP_ERROR",
                 message="HTTP 400 Bad Request",
                 remediation_hint="Fix payload schema",
-                retryable=False,
             )
         )
     assert non_retry_exc.value.non_retryable
     assert "Fix payload schema" in str(non_retry_exc.value)
 
     with pytest.raises(ApplicationError) as payload_exc:
-        raise_for_domain_error(DomainError(code="TEMPORAL_PAYLOAD_TOO_LARGE", message="Over 2MB"))
+        raise_for_domain_error(
+            PayloadTooLargeError(code="TEMPORAL_PAYLOAD_TOO_LARGE", message="Over 2MB")
+        )
     assert payload_exc.value.non_retryable
 
     with pytest.raises(ApplicationError) as retry_exc:
-        raise_for_domain_error(DomainError(code="UPSTREAM_TIMEOUT", message="Timed out"))
+        raise_for_domain_error(TransientError(code="UPSTREAM_TIMEOUT", message="Timed out"))
     assert not retry_exc.value.non_retryable
 
 
@@ -330,7 +331,7 @@ async def test_mdm_extract_activities_routes_silver_delivery_to_requested_mdm() 
 async def test_mdm_extract_activities_supports_least_privilege_allowed_mdm_systems() -> None:
     asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east")])
     job_repo = InMemoryExtractionJobRepo()
-    # commands-erp pod mounts zero MDM egress credentials; validates against allowlist only.
+    # default-tier pod mounts zero MDM egress credentials; validates against allowlist only.
     acts = MdmExtractActivities(
         meter_asset_repo=asset_repo,
         extraction_job_repo=job_repo,

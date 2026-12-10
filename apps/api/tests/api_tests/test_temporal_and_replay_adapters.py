@@ -43,12 +43,10 @@ from canonical import (
     DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
-    DomainError,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    Result,
 )
 from config import CellSettings
 from replay import (
@@ -61,6 +59,7 @@ from replay import (
     ReplayTargetType,
     UniversalReplayCoordinator,
 )
+from seedwork import DomainError, Result
 from temporal import TemporalConnectionConfig
 
 from ._fakes import FakeObjectStorage, FakeTemporalOps, InMemoryOpsStore
@@ -337,7 +336,7 @@ async def test_temporal_ops_starts_replay_workflow_with_expected_payload() -> No
     assert len(stub.started) == 1
     wf_name, arg, _wf_id, queue = stub.started[0]
     assert wf_name == "energy.ReplayWorkflow"
-    assert queue == "commands-erp"
+    assert queue == "default"
     assert isinstance(arg, dict)
     assert arg["replay_kind"] == "SLICE_REPLAY"
     assert arg["target_id"] == "ig_slc_1"

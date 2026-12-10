@@ -8,9 +8,9 @@ from types import TracebackType
 import httpx
 from fastapi import FastAPI
 
-from canonical import DomainError, JsonDict, Result
 from connectors.ports.outbound import HttpResponseSnapshot
 from connectors.transports.http_retry import parse_retry_after_seconds
+from seedwork import DomainError, JsonDict, Result, TransientError, ValidationError
 
 _MAX_SIMULATOR_RETRY_AFTER_SECONDS = 86_400.0
 
@@ -81,20 +81,18 @@ class AsgiHttpClientAdapter:
     ) -> Result[HttpResponseSnapshot, DomainError]:
         if self._closed:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SIMULATOR_HTTP_CLIENT_CLOSED",
                     message="AsgiHttpClientAdapter has been closed and cannot execute requests.",
                     remediation_hint="Keep the adapter open while simulator requests are in flight.",
-                    retryable=False,
                 )
             )
         if json_body is not None and (content is not None or content_factory is not None):
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="SIMULATOR_HTTP_AMBIGUOUS_BODY",
                     message="Cannot supply both json_body and raw content/content_factory.",
                     remediation_hint="Pass either json_body or content/content_factory, not both.",
-                    retryable=False,
                 )
             )
         body_bytes = content_factory() if content_factory is not None else content
@@ -109,11 +107,10 @@ class AsgiHttpClientAdapter:
             )
         except httpx.HTTPError as exc:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="SIMULATOR_HTTP_TRANSPORT_ERROR",
                     message=f"ASGI simulator transport failed for {method} {url}: {exc}",
                     remediation_hint="Verify the simulator ASGI route and request payload.",
-                    retryable=True,
                 )
             )
 

@@ -27,7 +27,8 @@ from ami.schemas import (
     table_to_arrow_ipc_stream,
     table_to_parquet_bytes,
 )
-from canonical import DomainError, HesVendor, MeterAsset, Result
+from canonical import HesVendor, MeterAsset
+from seedwork import DomainError, Result
 
 
 class _ControlledFlusher:

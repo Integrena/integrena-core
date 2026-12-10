@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from canonical import DomainError, Result
 from secret_store import SecretProviderPort
+from seedwork import DomainError, Result
 
 
 class _StubSecretProvider(SecretProviderPort):

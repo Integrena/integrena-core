@@ -15,18 +15,24 @@ from canonical import (
     BatchManifest,
     DeliveryLedgerEntry,
     DeliveryStatus,
-    DomainError,
     ExtractionJob,
     ExtractionSlice,
     ExtractionSliceStatus,
-    JsonDict,
-    Result,
 )
 from replay import (
     ReplayPreviewResponseDTO,
     ReplayStage,
     ReplayTargetType,
     StageReplayProcessorPort,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    NotFoundError,
+    Result,
+    TransientError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -46,11 +52,10 @@ class _ResolvedStageTarget:
 
 
 def _not_found_error(stage: ReplayStage, target_id: str) -> DomainError:
-    return DomainError(
+    return NotFoundError(
         code="REPLAY_TARGET_NOT_FOUND",
         message=f"Target '{target_id}' was not found for stage {stage.value}.",
         remediation_hint="Verify the batch, slice, extraction job, or delivery ID before replaying.",
-        retryable=False,
     )
 
 
@@ -95,11 +100,10 @@ class _BaseStageReplayProcessor(ABC):
     ) -> Result[str, DomainError]:
         if not uri or not uri.strip():
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code=missing_code,
                     message=missing_message,
                     remediation_hint=hint,
-                    retryable=False,
                 )
             )
         exists_res = await self._object_storage.exists(uri)
@@ -107,11 +111,10 @@ class _BaseStageReplayProcessor(ABC):
             return Result.fail(exists_res.unwrap_err())
         if not exists_res.unwrap():
             return Result.fail(
-                DomainError(
+                NotFoundError(
                     code=missing_code,
                     message=f"Object Storage artifact '{uri}' does not exist.",
                     remediation_hint=hint,
-                    retryable=False,
                 )
             )
         return Result.ok(uri)
@@ -202,7 +205,7 @@ class SourceRefetchReplayProcessor(_BaseStageReplayProcessor):
         if slc is not None:
             if slc.status is ExtractionSliceStatus.DELIVERED:
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="SLICE_ALREADY_DELIVERED",
                         message=(
                             f"Slice '{slc.id}' is already DELIVERED and cannot be re-fetched via Stage 0."
@@ -210,7 +213,6 @@ class SourceRefetchReplayProcessor(_BaseStageReplayProcessor):
                         remediation_hint=(
                             "Use Stage 1 Bronze or Stage 3 Silver Egress replay instead."
                         ),
-                        retryable=False,
                     )
                 )
             job = await self._ops_store.get_extraction_job_by_id(slc.job_id)
@@ -273,11 +275,10 @@ class SourceRefetchReplayProcessor(_BaseStageReplayProcessor):
         _ = new_trace_id
         if self._temporal_ops is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal operations adapter is not configured on ApiRuntime.",
                     remediation_hint="Wire TemporalOpsAdapter before executing Stage 0 replay.",
-                    retryable=True,
                 )
             )
         return await self._temporal_ops.trigger_slice_replay(
@@ -332,11 +333,10 @@ class BronzeReplayProcessor(_BaseStageReplayProcessor):
     ) -> Result[str, DomainError]:
         if self._workflow_dispatcher is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal replay dispatcher is not configured on ApiRuntime.",
                     remediation_hint="Wire TemporalOpsAdapter on ApiRuntime before Stage 1 replay.",
-                    retryable=True,
                 )
             )
         return await self._workflow_dispatcher.trigger_stage_replay(
@@ -394,11 +394,10 @@ class QuarantineReplayProcessor(_BaseStageReplayProcessor):
         _ = new_trace_id
         if self._temporal_ops is None or resolved.artifact_uri is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal operations adapter is not configured on ApiRuntime.",
                     remediation_hint="Wire TemporalOpsAdapter before Stage 2 quarantine replay.",
-                    retryable=True,
                 )
             )
         return await self._temporal_ops.trigger_quarantine_reprocess(
@@ -420,14 +419,13 @@ class SilverEgressReplayProcessor(_BaseStageReplayProcessor):
         if delivery is not None:
             if delivery.status in (DeliveryStatus.DELIVERED, DeliveryStatus.IN_FLIGHT):
                 return Result.fail(
-                    DomainError(
+                    ConflictError(
                         code="DELIVERY_NOT_REPLAYABLE",
                         message=(
                             f"Delivery '{delivery.id}' is currently {delivery.status.value} "
                             "and cannot be replayed."
                         ),
                         remediation_hint="Only FAILED or RETRYING delivery ledger entries can be replayed.",
-                        retryable=False,
                     )
                 )
             return Result.ok(
@@ -479,11 +477,10 @@ class SilverEgressReplayProcessor(_BaseStageReplayProcessor):
     ) -> Result[str, DomainError]:
         if self._workflow_dispatcher is None:
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="TEMPORAL_UNAVAILABLE",
                     message="Temporal replay dispatcher is not configured on ApiRuntime.",
                     remediation_hint="Wire TemporalOpsAdapter before Stage 3 egress replay.",
-                    retryable=True,
                 )
             )
         return await self._workflow_dispatcher.trigger_stage_replay(

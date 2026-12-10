@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from canonical import DomainError, Result
 from pubsub.domain import (
     BatchDisposition,
     OAuthBearerToken,
@@ -13,6 +12,7 @@ from pubsub.domain import (
     PubSubEnvelope,
     ReceivedMessage,
 )
+from seedwork import DomainError, Result
 
 BatchMessageHandler = Callable[[Sequence[ReceivedMessage]], Awaitable[BatchDisposition]]
 

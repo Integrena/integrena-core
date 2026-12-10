@@ -11,7 +11,7 @@ from ami.ports.storage import (
     ObjectStoragePort,
     SilverCommitReceipt,
 )
-from canonical import DomainError, Result
+from seedwork import DomainError, Result
 
 logger = structlog.get_logger(__name__)
 

@@ -12,9 +12,9 @@ from collections.abc import Awaitable, Callable, Mapping
 import httpx
 import structlog
 
-from canonical import DomainError, JsonDict, Result
 from connectors.ports.outbound import HttpClientPort, HttpResponseSnapshot
 from connectors.transports.http_circuit_breaker import CircuitPermit, EndpointCircuitBreaker
+from connectors.transports.http_error_classifier import DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS
 from connectors.transports.http_oauth2 import (
     OAuth2ClientCredentialsConfig,
     OAuth2SingleFlightTokenManager,
@@ -24,6 +24,7 @@ from connectors.transports.http_retry import (
     PRE_SEND_NETWORK_EXCEPTIONS,
     TRANSIENT_NETWORK_EXCEPTIONS,
     HttpRetryPolicy,
+    parse_rate_limit_headers,
     parse_retry_after_seconds,
 )
 from connectors.transports.http_ssrf import (
@@ -46,6 +47,15 @@ from security import (
     sanitize_url_for_logging,
     scrub_string_value,
     validate_target_url_async,
+)
+from seedwork import (
+    DomainError,
+    JsonDict,
+    PayloadTooLargeError,
+    Result,
+    TransientError,
+    UpstreamFailureError,
+    ValidationError,
 )
 
 logger = structlog.get_logger(__name__)
@@ -175,7 +185,7 @@ class ResilientHttpClient(HttpClientPort):
     ) -> DomainError:
         safe_err = scrub_string_value(str(err))
         logger.error("http_tls_error", method=upper_method, url=safe_url, error=safe_err)
-        return DomainError(
+        return UpstreamFailureError(
             code="HTTP_TLS_ERROR",
             message=f"TLS/mTLS handshake failed for {safe_url}: {safe_err}",
             remediation_hint="Verify CA bundle, server certificate SAN, and mTLS client key.",
@@ -204,7 +214,7 @@ class ResilientHttpClient(HttpClientPort):
         body_variants = sum(1 for item in (json_body, content, content_factory) if item is not None)
         if body_variants > 1:
             return Result.fail(
-                DomainError(
+                ValidationError(
                     code="INVALID_HTTP_REQUEST",
                     message="Provide at most one of json_body, content, or content_factory.",
                     remediation_hint="Pass a single request body representation.",
@@ -222,7 +232,7 @@ class ResilientHttpClient(HttpClientPort):
         if not permit.allowed:
             logger.error("http_circuit_breaker_open", method=method.upper(), url=safe_url)
             return Result.fail(
-                DomainError(
+                TransientError(
                     code="CIRCUIT_BREAKER_OPEN",
                     message=f"Circuit breaker is OPEN for outbound endpoint '{safe_url}'.",
                     remediation_hint="Wait for recovery timeout or verify downstream utility endpoint health.",
@@ -281,7 +291,7 @@ class ResilientHttpClient(HttpClientPort):
                         max_bytes=self._max_response_bytes,
                     )
                     return await self._fail_with_breaker(
-                        DomainError(
+                        PayloadTooLargeError(
                             code="HTTP_RESPONSE_TOO_LARGE",
                             message=(
                                 f"Outbound {upper_method} response exceeded limit of "
@@ -319,7 +329,7 @@ class ResilientHttpClient(HttpClientPort):
                             error=safe_err,
                         )
                         return await self._fail_with_breaker(
-                            DomainError(
+                            UpstreamFailureError(
                                 code="HTTP_TRANSPORT_ERROR",
                                 message=f"Outbound {upper_method} failed after send: {safe_err}",
                                 remediation_hint="Check delivery_ledger before retrying to prevent duplicate side effects.",
@@ -336,7 +346,7 @@ class ResilientHttpClient(HttpClientPort):
                             error=safe_err,
                         )
                         return await self._fail_with_breaker(
-                            DomainError(
+                            TransientError(
                                 code="HTTP_TRANSPORT_ERROR",
                                 message=f"Outbound {upper_method} failed after {total_attempts} attempts: {safe_err}",
                                 remediation_hint="Inspect network connectivity / VPN / PrivateLink health.",
@@ -347,7 +357,7 @@ class ResilientHttpClient(HttpClientPort):
                     if wait_s > self._retry_policy.max_inline_wait_seconds:
                         outcome_recorded = True
                         return await self._fail_with_breaker(
-                            DomainError(
+                            TransientError(
                                 code="HTTP_TRANSPORT_ERROR",
                                 message=(
                                     f"Outbound {upper_method} backoff ({wait_s:.1f}s) deferred "
@@ -384,8 +394,20 @@ class ResilientHttpClient(HttpClientPort):
                         url=safe_url,
                         error=safe_err,
                     )
+                    if not is_idempotent:
+                        return await self._fail_with_breaker(
+                            UpstreamFailureError(
+                                code="HTTP_TRANSPORT_ERROR",
+                                message=(
+                                    f"Non-idempotent {upper_method} HTTP error after transmission "
+                                    f"(not retried to prevent duplicate execution): {safe_err}"
+                                ),
+                                remediation_hint="Inspect downstream ledger before replaying.",
+                            ),
+                            permit=permit,
+                        )
                     return await self._fail_with_breaker(
-                        DomainError(
+                        TransientError(
                             code="HTTP_TRANSPORT_ERROR",
                             message=f"Outbound HTTP error: {safe_err}",
                             remediation_hint="Inspect TLS certificates and request formatting.",
@@ -403,14 +425,26 @@ class ResilientHttpClient(HttpClientPort):
                     req_headers["Authorization"] = f"Bearer {used_token}"
                     continue
 
-                retry_after_header = next(
-                    (v for k, v in resp_headers.items() if k.lower() == "retry-after"),
-                    None,
-                )
-                retry_after_s = parse_retry_after_seconds(
-                    retry_after_header,
-                    max_wait_seconds=self._retry_policy.max_wait_seconds,
-                )
+                if status_code == 429:
+                    retry_after_s = parse_rate_limit_headers(
+                        resp_headers,
+                        max_wait_seconds=DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS,
+                    )
+                elif status_code == 503:
+                    retry_after_header = next(
+                        (
+                            v.strip()
+                            for k, v in resp_headers.items()
+                            if k.lower() == "retry-after" and v.strip()
+                        ),
+                        None,
+                    )
+                    retry_after_s = parse_retry_after_seconds(
+                        retry_after_header,
+                        max_wait_seconds=DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS,
+                    )
+                else:
+                    retry_after_s = None
 
                 if status_code in self._retry_policy.transient_status_codes:
                     safe_non_idempotent = status_code == 429 or (
@@ -438,7 +472,9 @@ class ResilientHttpClient(HttpClientPort):
                             backoff_attempt += 1
                             continue
 
-                if status_code >= 500 or status_code == 429:
+                # HTTP 429 is explicit rate-limit backpressure (handled by Retry-After / Temporal
+                # next_retry_delay), not a downstream server outage — only trip breaker on 5xx.
+                if status_code >= 500:
                     await self._circuit_breaker.record_failure(permit)
                 else:
                     await self._circuit_breaker.record_success(permit)
