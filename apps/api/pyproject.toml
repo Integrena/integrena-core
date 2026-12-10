@@ -7,6 +7,7 @@ dependencies = [
     "seedwork",
     "config",
     "canonical",
+    "energy-store",
     "ami",
     "connectors",
     "database",
@@ -26,6 +27,7 @@ dependencies = [
 seedwork = { workspace = true }
 config = { workspace = true }
 canonical = { workspace = true }
+energy-store = { workspace = true }
 ami = { workspace = true }
 connectors = { workspace = true }
 database = { workspace = true }

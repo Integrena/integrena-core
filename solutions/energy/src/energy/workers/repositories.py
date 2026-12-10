@@ -43,8 +43,8 @@ from canonical import (
     WorkOrder,
     WorkOrderRepositoryPort,
 )
-from database import (
-    DatabaseProvider,
+from database import DatabaseProvider
+from energy_store import (
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyConnectionRepository,
     SqlAlchemyDeliveryLedgerRepository,

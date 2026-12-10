@@ -30,6 +30,7 @@ _FORBIDDEN_AMI_CONNECTOR_DEPS: frozenset[str] = frozenset(
         "asyncpg",
         "connectors",
         "database",
+        "energy_store",
         "secret_store",
     }
 )
@@ -49,6 +50,9 @@ def _iter_src_python_files() -> list[Path]:
         for py_file in base.rglob("*.py"):
             if "src" in py_file.parts and "tests" not in py_file.parts:
                 files.append(py_file)
+    migrations_dir = _REPO_ROOT / "migrations"
+    if migrations_dir.exists():
+        files.extend(migrations_dir.rglob("*.py"))
     return sorted(files)
 
 
@@ -96,30 +100,76 @@ def test_canonical_package_has_zero_third_party_imports() -> None:
         assert not violations, f"{py_file} imports non-stdlib modules: {violations}"
 
 
+_FORBIDDEN_PLATFORM_DOMAIN_DEPS: frozenset[str] = frozenset(
+    {"canonical", "energy_store", "ami", "connectors", "energy", "api", "simulators"}
+)
+
+
 @pytest.mark.unit
-def test_domain_agnostic_platform_packages_never_import_canonical() -> None:
-    # NOTE: `platform/database` is intentionally excluded until the deferred Energy Vertical
-    # Extraction PR splits the 16 Energy ORM tables/repositories into `solutions/energy`.
-    domain_agnostic_platform = (
-        "seedwork",
-        "config",
-        "observability",
-        "security",
-        "authz",
-        "secret_store",
-        "pubsub",
-        "temporal",
-        "strace",
-        "replay",
+def test_all_platform_packages_are_strictly_domain_agnostic() -> None:
+    platform_root = _REPO_ROOT / "platform"
+    platform_pkgs = sorted(
+        p.name for p in platform_root.iterdir() if p.is_dir() and (p / "src").is_dir()
     )
-    for pkg in domain_agnostic_platform:
-        pkg_src = _REPO_ROOT / "platform" / pkg / "src"
+    assert "database" in platform_pkgs
+    assert len(platform_pkgs) >= 11
+    for pkg in platform_pkgs:
+        pkg_src = platform_root / pkg / "src"
         py_files = sorted(pkg_src.rglob("*.py"))
         assert py_files, f"Expected platform source files under {pkg_src}"
         for py_file in py_files:
             imported = _extract_top_level_imports(py_file)
-            assert "canonical" not in imported, (
-                f"Domain-agnostic platform package '{pkg}' ({py_file}) must not import 'canonical'"
+            violations = sorted(imported & _FORBIDDEN_PLATFORM_DOMAIN_DEPS)
+            assert not violations, (
+                f"Domain-agnostic platform package '{pkg}' ({py_file}) "
+                f"must not import domain/vertical packages: {violations}"
+            )
+
+
+@pytest.mark.unit
+def test_platform_database_defines_zero_orm_tables() -> None:
+    db_src = _REPO_ROOT / "platform" / "database" / "src"
+    py_files = sorted(db_src.rglob("*.py"))
+    assert py_files
+    for py_file in py_files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "__tablename__":
+                        raise AssertionError(
+                            f"platform/database ({py_file}) must not define ORM tables (__tablename__)."
+                        )
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == "__tablename__"
+            ) or (isinstance(node, ast.FunctionDef) and node.name == "__tablename__"):
+                raise AssertionError(
+                    f"platform/database ({py_file}) must not define ORM tables (__tablename__)."
+                )
+
+
+@pytest.mark.unit
+def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
+    for pkg in ("strace", "replay", "authz", "pubsub"):
+        pkg_root = _REPO_ROOT / "platform" / pkg / "src" / pkg
+        domain_dir = pkg_root / "domain"
+        domain_file = pkg_root / "domain.py"
+        if domain_dir.is_dir():
+            py_files = sorted(domain_dir.rglob("*.py"))
+        elif domain_file.is_file():
+            py_files = [domain_file]
+        else:
+            py_files = []
+        assert py_files, f"Expected domain source files under {domain_dir} or {domain_file}"
+        allowed = _STDLIB_NAMES | {"seedwork", pkg}
+        for py_file in py_files:
+            imported = _extract_top_level_imports(py_file)
+            violations = sorted(imported - allowed)
+            assert not violations, (
+                f"Platform hexagonal domain '{pkg}.domain' ({py_file}) "
+                f"must remain pure (zero I/O/ORM): {violations}"
             )
 
 
@@ -142,7 +192,16 @@ def test_temporal_default_passthrough_includes_seedwork_not_canonical() -> None:
             ]
     assert passthrough_values is not None
     assert "seedwork" in passthrough_values
+    assert "temporal.registry" in passthrough_values
     assert "canonical" not in passthrough_values
+    for forbidden in (
+        "temporal",
+        "temporal.discovery",
+        "temporal.runtime",
+        "temporal.replayer",
+        "temporal.schedules",
+    ):
+        assert forbidden not in passthrough_values
 
 
 @pytest.mark.unit

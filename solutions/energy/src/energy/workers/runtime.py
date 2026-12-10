@@ -532,6 +532,18 @@ class WorkerDependencies:
     replay_activities: ReplayActivities
     connection_entity_sync_activities: ConnectionEntitySyncActivities
 
+    def all_activity_handlers(self) -> tuple[object, ...]:
+        """Return all constructed activity handler instances for declarative tier collection."""
+        return (
+            self.mdm_activities,
+            self.gem_activities,
+            self.service_order_activities,
+            self.work_order_activities,
+            self.meter_asset_activities,
+            self.replay_activities,
+            self.connection_entity_sync_activities,
+        )
+
     async def aclose(self) -> None:
         """Close pooled HTTP, OAuth2 IdP client, and PostgreSQL resources cleanly on shutdown."""
         try:

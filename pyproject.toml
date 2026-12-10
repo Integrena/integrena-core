@@ -12,6 +12,7 @@ members = [
     "platform/strace",
     "platform/replay",
     "packages/canonical",
+    "packages/energy_store",
     "packages/ami",
     "packages/connectors",
     "solutions/energy",
@@ -29,6 +30,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "alembic>=1.14.0",
     "mypy>=1.14.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
@@ -84,6 +86,7 @@ known-first-party = [
     "strace",
     "replay",
     "canonical",
+    "energy_store",
     "ami",
     "connectors",
     "energy",
@@ -115,6 +118,7 @@ mypy_path = [
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
+    "packages/energy_store/src",
     "packages/ami/src",
     "packages/connectors/src",
     "solutions/energy/src",
@@ -150,6 +154,7 @@ testpaths = [
     "platform/strace/tests",
     "platform/replay/tests",
     "packages/canonical/tests",
+    "packages/energy_store/tests",
     "packages/ami/tests",
     "packages/connectors/tests",
     "solutions/energy/tests",
@@ -172,6 +177,7 @@ source = [
     "platform/strace/src",
     "platform/replay/src",
     "packages/canonical/src",
+    "packages/energy_store/src",
     "packages/ami/src",
     "packages/connectors/src",
     "solutions/energy/src",

@@ -26,6 +26,7 @@ from energy.workers.pools import (
     build_critical_worker,
     build_default_worker,
     build_egress_worker,
+    default_energy_workflow_catalog,
 )
 from energy.workers.runtime import (
     DEFAULT_LOCAL_OMS_ENDPOINT,
@@ -72,6 +73,7 @@ def _build_workers_for_options(
 ) -> tuple[list[Worker], list[str]]:
     workers: list[Worker] = []
     task_queues: list[str] = []
+    handlers = deps.all_activity_handlers()
 
     if options.egress_slug is not None:
         slug = options.egress_slug
@@ -83,13 +85,15 @@ def _build_workers_for_options(
             build_egress_worker(
                 client=client,
                 connection_slug=slug,
-                mdm_activities=deps.mdm_activities,
+                activity_handlers=handlers,
                 max_requests_per_second=rate_limit,
                 identity=f"{settings.utility_id}-{queue_name}-worker",
             )
         )
         task_queues.append(queue_name)
         return workers, task_queues
+
+    workflow_catalog = default_energy_workflow_catalog()
 
     if options.tier in (WorkerTierOption.CRITICAL, WorkerTierOption.ALL):
         oms_url = _resolve_oms_endpoint_url(settings, options)
@@ -105,7 +109,8 @@ def _build_workers_for_options(
         workers.append(
             build_critical_worker(
                 client=client,
-                activities=escalation_activities,
+                activity_handlers=(*handlers, escalation_activities),
+                workflow_catalog=workflow_catalog,
                 identity=f"{settings.utility_id}-critical-worker",
             )
         )
@@ -115,13 +120,8 @@ def _build_workers_for_options(
         workers.append(
             build_default_worker(
                 client=client,
-                mdm_activities=deps.mdm_activities,
-                gem_activities=deps.gem_activities,
-                service_order_activities=deps.service_order_activities,
-                work_order_activities=deps.work_order_activities,
-                meter_asset_activities=deps.meter_asset_activities,
-                replay_activities=deps.replay_activities,
-                connection_entity_sync_activities=deps.connection_entity_sync_activities,
+                activity_handlers=handlers,
+                workflow_catalog=workflow_catalog,
                 identity=f"{settings.utility_id}-default-worker",
             )
         )
@@ -131,7 +131,8 @@ def _build_workers_for_options(
         workers.append(
             build_batch_worker(
                 client=client,
-                mdm_activities=deps.mdm_activities,
+                activity_handlers=handlers,
+                workflow_catalog=workflow_catalog,
                 identity=f"{settings.utility_id}-batch-worker",
             )
         )
@@ -144,7 +145,7 @@ def _build_workers_for_options(
                 build_egress_worker(
                     client=client,
                     connection_slug=slug,
-                    mdm_activities=deps.mdm_activities,
+                    activity_handlers=handlers,
                     max_requests_per_second=deps.egress_rate_limits.get(slug),
                     identity=f"{settings.utility_id}-{queue_name}-worker",
                 )

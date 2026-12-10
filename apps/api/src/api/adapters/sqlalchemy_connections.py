@@ -18,8 +18,8 @@ from canonical import (
     SyncRun,
     SyncRunRepositoryPort,
 )
-from database import (
-    DatabaseProvider,
+from database import DatabaseProvider
+from energy_store import (
     SqlAlchemyConnectionRepository,
     SqlAlchemyOAuth2TokenRepository,
     SqlAlchemyRawEventAuditRepository,

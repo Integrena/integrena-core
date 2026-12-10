@@ -13,10 +13,15 @@ from energy.contracts import (
 )
 from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
+from temporal.registry import workflow_tier
 
 _ACTIVITY_SWEEP_OUTAGES = "energy.sweep_overdue_open_outages"
 
 
+@workflow_tier(
+    WorkflowTaskQueue.CRITICAL,
+    required_activities=(_ACTIVITY_SWEEP_OUTAGES,),
+)
 @workflow.defn(name="energy.OutageEscalationSweepWorkflow")
 class OutageEscalationSweepWorkflow:
     """Periodic Feeder/Transformer outage escalation sweep (zero per-meter sleeping timers)."""

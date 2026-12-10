@@ -9,7 +9,7 @@ from canonical import WorkOrderRepositoryPort
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import ErpSyncOutcomeDto, SyncWorkOrderActivityRequestDto
-from temporal import raise_temporal_non_retryable_error
+from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
 
@@ -26,6 +26,7 @@ class WorkOrderSyncActivities:
         self._work_order_repo = work_order_repo
         self._erp_registry = erp_registry
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.sync_work_order")
     async def sync_work_order(self, req: SyncWorkOrderActivityRequestDto) -> ErpSyncOutcomeDto:
         """Load authoritative canonical WorkOrder and sync idempotently to ERP/FSM."""

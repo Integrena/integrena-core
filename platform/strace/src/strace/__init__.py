@@ -22,6 +22,7 @@ from strace.domain import (
     aggregate_trace_lineage_attempts,
     extract_deepest_lineage_context,
 )
+from strace.models import TraceEventRecord
 from strace.orm import (
     TraceableMixin,
     TraceLineageMixin,
@@ -60,6 +61,7 @@ __all__ = [
     "TraceBulkReplayResultDTO",
     "TraceErrorDetails",
     "TraceEvent",
+    "TraceEventRecord",
     "TraceEventType",
     "TraceLineageContext",
     "TraceLineageItemDTO",

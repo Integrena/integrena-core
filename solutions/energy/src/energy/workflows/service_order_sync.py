@@ -13,15 +13,21 @@ from energy.contracts import (
     SyncServiceOrderActivityRequestDto,
 )
 from energy.workflows._parent_wait import (
+    ACTIVITY_CHECK_PARENT_GEM,
     await_parent_service_point_link,
     buffer_parent_linked_signal,
 )
 from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
+from temporal.registry import workflow_tier
 
 _ACTIVITY_SYNC_SERVICE_ORDER = "energy.sync_service_order"
 
 
+@workflow_tier(
+    WorkflowTaskQueue.DEFAULT,
+    required_activities=(ACTIVITY_CHECK_PARENT_GEM, _ACTIVITY_SYNC_SERVICE_ORDER),
+)
 @workflow.defn(name="energy.ServiceOrderSyncWorkflow")
 class ServiceOrderSyncWorkflow:
     """Durable workflow syncing a canonical ServiceOrder with validated Signal parent GEM waiting."""

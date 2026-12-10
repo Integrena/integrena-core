@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from sqlalchemy import delete, select
 
-from database.models import TraceEventRecord
 from database.provider import DatabaseProvider
+from strace.models import TraceEventRecord
 from strace.ports import TraceRetentionRepositoryPort
 
 logger = structlog.get_logger(__name__)

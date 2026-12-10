@@ -6,7 +6,7 @@ from temporalio import activity
 
 from canonical import GemEntityType, GlobalEntityMapRepositoryPort
 from energy.contracts import ParentLinkCheckRequestDto, ParentLinkCheckResultDto
-from temporal import raise_temporal_non_retryable_error
+from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 
 class GemCrosswalkActivities:
@@ -15,6 +15,7 @@ class GemCrosswalkActivities:
     def __init__(self, *, gem_repo: GlobalEntityMapRepositoryPort) -> None:
         self._gem_repo = gem_repo
 
+    @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.check_parent_gem_link")
     async def check_parent_gem_link(
         self, req: ParentLinkCheckRequestDto

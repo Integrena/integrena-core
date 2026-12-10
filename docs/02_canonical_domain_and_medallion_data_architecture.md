@@ -2,7 +2,7 @@
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
 **Standard Alignment:** IEC 62056-61 (DLMS/COSEM OBIS), IEC 61968-9 (CIM — Meter Reading & Control) & MultiSpeak  
-**Package:** `packages/canonical` (`canonical`, 100% pure Python) + `platform/database` (`database`, PostgreSQL 16 repositories & Alembic schema)
+**Package:** `packages/canonical` (`canonical`, 100% pure Python) + `packages/energy_store` (`energy-store`, PostgreSQL 16 ORM models & repositories) + `platform/database` (domain-agnostic async engine) + repo-root `migrations/` (Utility Cell Alembic schema)
 
 ---
 

@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.worker import Worker
 
@@ -18,6 +19,12 @@ from config import CellSettings
 from database import DatabaseProvider
 from energy.storm_worker import __main__ as storm_worker_main
 from energy.workers import __main__ as workers_main
+from energy.workers.pools import (
+    build_batch_worker,
+    build_critical_worker,
+    build_default_worker,
+    default_energy_workflow_catalog,
+)
 from energy.workers.repositories import _run_read, _run_write_result
 from energy.workers.runtime import (
     WorkerTierOption,
@@ -30,6 +37,15 @@ from energy.workers.runtime import (
 )
 from pubsub import KafkaSaslMechanism, KafkaSecurityProtocol
 from seedwork import ConflictError, DomainError, Result
+from temporal import (
+    ActivityQueueTarget,
+    WorkflowCatalog,
+    WorkflowTaskQueue,
+    activity_tier,
+    collect_activities_for_tier,
+    resolve_activity_name,
+    workflow_tier,
+)
 
 
 class _StubSession:
@@ -626,3 +642,163 @@ async def test_build_workers_for_egress_cli_max_rps_overrides_manifest(
         assert recorded == [("egress.itron", 10.0), ("egress.itron", 42.0)]
     finally:
         await deps.aclose()
+
+
+@pytest.mark.unit
+def test_default_energy_workflow_catalog_discovers_all_8_tiered_workflows() -> None:
+    catalog = default_energy_workflow_catalog()
+    names = catalog.workflow_type_names()
+    assert len(catalog.all_workflows()) == 8
+    assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.CRITICAL)} == {
+        "energy.OutageEscalationSweepWorkflow"
+    }
+    assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.DEFAULT)} == {
+        "energy.ConnectionEntitySyncWorkflow",
+        "energy.HesVendorExtractChildWorkflow",
+        "energy.MdmHesExtractWorkflow",
+        "energy.MeterAssetSyncWorkflow",
+        "energy.ReplayWorkflow",
+        "energy.ServiceOrderSyncWorkflow",
+        "energy.WorkOrderSyncWorkflow",
+    }
+    assert catalog.workflows_for_tier(WorkflowTaskQueue.BATCH) == ()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_collect_activities_for_energy_handlers_isolates_all_4_queue_targets() -> None:
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://tier-activity-collect-test",
+        }
+    )
+    deps = build_worker_dependencies(settings)
+    try:
+        handlers = deps.all_activity_handlers()
+        default_names = [
+            resolve_activity_name(fn)
+            for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.DEFAULT)
+        ]
+        batch_names = [
+            resolve_activity_name(fn)
+            for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.BATCH)
+        ]
+        egress_names = [
+            resolve_activity_name(fn)
+            for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.EGRESS)
+        ]
+        assert default_names == [
+            "energy.check_parent_gem_link",
+            "energy.execute_connection_entity_sync",
+            "energy.execute_replay",
+            "energy.finalize_extraction_job",
+            "energy.resolve_and_plan_hes_slices",
+            "energy.sync_meter_asset",
+            "energy.sync_service_order",
+            "energy.sync_work_order",
+        ]
+        assert batch_names == [
+            "energy.deliver_consolidated_batches_to_mdm",
+            "energy.deliver_silver_slice_to_mdm",
+        ]
+        assert egress_names == ["energy.dispatch_hes_extract_slice"]
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_critical_worker_rejects_empty_activity_handlers() -> None:
+    with pytest.raises(ValueError, match=r"energy\.sweep_overdue_open_outages"):
+        build_critical_worker(client=cast("Client", object()), activity_handlers=())
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_default_worker_rejects_missing_gem_crosswalk_activity() -> None:
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://missing-gem-guard-test",
+        }
+    )
+    deps = build_worker_dependencies(settings)
+    try:
+        without_gem = tuple(h for h in deps.all_activity_handlers() if h is not deps.gem_activities)
+        with pytest.raises(ValueError, match=r"energy\.check_parent_gem_link"):
+            build_default_worker(
+                client=cast("Client", object()),
+                activity_handlers=without_gem,
+            )
+    finally:
+        await deps.aclose()
+
+
+@workflow_tier(
+    WorkflowTaskQueue.BATCH,
+    required_activities=("custom.batch_export",),
+)
+@workflow.defn(name="custom.BatchExportWorkflow")
+class _CustomBatchExportWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@workflow_tier(WorkflowTaskQueue.CRITICAL)
+@workflow.defn(name="custom.WrongTierWorkflow")
+class _WrongTierWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@pytest.mark.unit
+def test_build_batch_worker_validates_extra_workflow_required_activities() -> None:
+    with pytest.raises(ValueError, match=r"custom\.batch_export"):
+        build_batch_worker(
+            client=cast("Client", object()),
+            workflow_catalog=WorkflowCatalog.from_workflows(()),
+            extra_workflows=(_CustomBatchExportWorkflow,),
+        )
+
+
+@pytest.mark.unit
+def test_build_batch_worker_rejects_wrong_tier_extra_workflow() -> None:
+    with pytest.raises(ValueError, match="declares tier 'critical'"):
+        build_batch_worker(
+            client=cast("Client", object()),
+            workflow_catalog=WorkflowCatalog.from_workflows(()),
+            extra_workflows=(_WrongTierWorkflow,),
+        )
+
+
+@pytest.mark.unit
+def test_build_batch_worker_rejects_wrong_tier_extra_activity() -> None:
+    @activity_tier(ActivityQueueTarget.EGRESS)
+    @activity.defn(name="custom.egress_only")
+    async def _egress_only() -> str:
+        return "ok"
+
+    with pytest.raises(ValueError, match="declares target 'egress'"):
+        build_batch_worker(
+            client=cast("Client", object()),
+            workflow_catalog=WorkflowCatalog.from_workflows(()),
+            extra_activities=(_egress_only,),
+        )
+
+
+@pytest.mark.unit
+def test_build_batch_worker_rejects_duplicate_extra_activity() -> None:
+    @activity_tier(ActivityQueueTarget.BATCH)
+    @activity.defn(name="custom.dup_batch_act")
+    async def _dup_batch_act() -> str:
+        return "ok"
+
+    with pytest.raises(ValueError, match="Duplicate Temporal activity name"):
+        build_batch_worker(
+            client=cast("Client", object()),
+            workflow_catalog=WorkflowCatalog.from_workflows(()),
+            extra_activities=(_dup_batch_act, _dup_batch_act),
+        )

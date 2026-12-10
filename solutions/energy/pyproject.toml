@@ -6,8 +6,9 @@ requires-python = ">=3.13"
 dependencies = [
     "seedwork",
     "canonical",
+    "energy-store",
     "config",
-    "database",
+    "database[migrations]",
     "security",
     "ami",
     "connectors",
@@ -27,6 +28,7 @@ packages = ["src/energy"]
 [tool.uv.sources]
 seedwork = { workspace = true }
 canonical = { workspace = true }
+energy-store = { workspace = true }
 config = { workspace = true }
 database = { workspace = true }
 security = { workspace = true }

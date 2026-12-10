@@ -53,7 +53,7 @@ from canonical import (
 from config import CellSettings
 from connectors.storage import ObstoreObjectStorage
 from database import DatabaseProvider
-from database.models import (
+from energy_store.models import (
     AuditLogRecord,
     BatchManifestRecord,
     ConnectionEntityRecord,
@@ -64,8 +64,8 @@ from database.models import (
     MeterAssetRecord,
     OutageRecordOrm,
     SyncRunRecord,
-    TraceEventRecord,
 )
+from strace.models import TraceEventRecord
 
 logger = structlog.get_logger(__name__)
 

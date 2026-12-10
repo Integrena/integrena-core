@@ -14,6 +14,7 @@ from canonical import OutageRecord, OutageRepositoryPort
 from connectors.ports import OmsPublisherPort
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import OutageEscalationChunkResult, OutageEscalationSweepInput
+from temporal import ActivityQueueTarget, activity_tier
 
 logger = structlog.get_logger(__name__)
 
@@ -57,6 +58,7 @@ class StormEscalationActivities:
         self._oms_publisher = oms_publisher
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
+    @activity_tier(ActivityQueueTarget.CRITICAL)
     @activity.defn(name="energy.sweep_overdue_open_outages")
     async def sweep_overdue_open_outages(
         self, cmd: OutageEscalationSweepInput

@@ -18,6 +18,7 @@ members = [
     "connectors",
     "database",
     "energy",
+    "energy-store",
     "integrena-core",
     "observability",
     "pubsub",
@@ -108,6 +109,7 @@ dependencies = [
     { name = "connectors" },
     { name = "cryptography" },
     { name = "database" },
+    { name = "energy-store" },
     { name = "fastapi" },
     { name = "observability" },
     { name = "replay" },
@@ -128,6 +130,7 @@ requires-dist = [
     { name = "connectors", editable = "packages/connectors" },
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
     { name = "database", editable = "platform/database" },
+    { name = "energy-store", editable = "packages/energy_store" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "observability", editable = "platform/observability" },
     { name = "replay", editable = "platform/replay" },
@@ -746,25 +749,24 @@ name = "database"
 version = "0.1.0"
 source = { editable = "platform/database" }
 dependencies = [
-    { name = "alembic" },
     { name = "asyncpg" },
-    { name = "canonical" },
-    { name = "security" },
-    { name = "seedwork" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
 ]
 
+[package.optional-dependencies]
+migrations = [
+    { name = "alembic" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.14.0" },
+    { name = "alembic", marker = "extra == 'migrations'", specifier = ">=1.14.0" },
     { name = "asyncpg", specifier = ">=0.30.0" },
-    { name = "canonical", editable = "packages/canonical" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
+provides-extras = ["migrations"]
 
 [[package]]
 name = "duckdb"
@@ -790,7 +792,8 @@ dependencies = [
     { name = "canonical" },
     { name = "config" },
     { name = "connectors" },
-    { name = "database" },
+    { name = "database", extra = ["migrations"] },
+    { name = "energy-store" },
     { name = "pubsub" },
     { name = "security" },
     { name = "seedwork" },
@@ -805,13 +808,37 @@ requires-dist = [
     { name = "canonical", editable = "packages/canonical" },
     { name = "config", editable = "platform/config" },
     { name = "connectors", editable = "packages/connectors" },
-    { name = "database", editable = "platform/database" },
+    { name = "database", extras = ["migrations"], editable = "platform/database" },
+    { name = "energy-store", editable = "packages/energy_store" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "security", editable = "platform/security" },
     { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
+]
+
+[[package]]
+name = "energy-store"
+version = "0.1.0"
+source = { editable = "packages/energy_store" }
+dependencies = [
+    { name = "canonical" },
+    { name = "database" },
+    { name = "security" },
+    { name = "seedwork" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "structlog" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "canonical", editable = "packages/canonical" },
+    { name = "database", editable = "platform/database" },
+    { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
+    { name = "structlog", specifier = ">=25.1.0" },
 ]
 
 [[package]]
@@ -1037,6 +1064,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "alembic" },
     { name = "httpx" },
     { name = "lxml-stubs" },
     { name = "mypy" },
@@ -1053,6 +1081,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "alembic", specifier = ">=1.14.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "lxml-stubs", specifier = ">=0.5.1" },
     { name = "mypy", specifier = ">=1.14.0" },

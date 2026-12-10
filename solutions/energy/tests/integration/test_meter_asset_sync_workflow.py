@@ -11,7 +11,7 @@ from energy.activities import GemCrosswalkActivities, MeterAssetSyncActivities
 from energy.contracts import MeterAssetSyncInput
 from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
 from energy.workflows import MeterAssetSyncWorkflow
-from temporal import WorkflowTaskQueue, replay_workflow_history_json
+from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryMeterAssetRepo, make_meter_asset
 
@@ -29,8 +29,8 @@ async def test_meter_asset_sync_workflow_delivers_directly_without_parent() -> N
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = build_default_worker(
             client=env.client,
-            gem_activities=gem_acts,
-            meter_asset_activities=mtr_acts,
+            activity_handlers=(gem_acts, mtr_acts),
+            workflow_catalog=WorkflowCatalog.from_workflows((MeterAssetSyncWorkflow,)),
         )
         async with worker:
             handle = await env.client.start_workflow(
