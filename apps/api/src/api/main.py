@@ -41,6 +41,13 @@ from config import CellEnvironment, CellSettings
 from connectors.discovery import GenericRestDiscoveryConnector
 from connectors.transports import DistributedOAuth2TokenManager, ResilientHttpClient
 from database import DatabaseError, DatabaseProvider
+from notification import (
+    NotificationAdminService,
+    NotificationInboxService,
+    NotificationPreferenceService,
+    SqlAlchemyNotificationUnitOfWork,
+    TemporalNotificationDispatchTrigger,
+)
 from replay import UniversalReplayCoordinator
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
@@ -178,6 +185,20 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                     identity=f"{resolved.utility_id}-ops-api",
                 )
             )
+            resolved_db = db_provider
+
+            def _make_notification_uow() -> SqlAlchemyNotificationUnitOfWork:
+                return SqlAlchemyNotificationUnitOfWork(resolved_db)
+
+            notification_trigger = TemporalNotificationDispatchTrigger(
+                client_resolver=temporal_ops.resolve_client
+            )
+            notification_inbox = NotificationInboxService(uow_factory=_make_notification_uow)
+            notification_admin = NotificationAdminService(
+                uow_factory=_make_notification_uow,
+                dispatcher=notification_trigger,
+            )
+            notification_prefs = NotificationPreferenceService(uow_factory=_make_notification_uow)
             replay_coordinator = UniversalReplayCoordinator(
                 DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
             )
@@ -245,6 +266,10 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 silver_query=silver_query,
                 replay_coordinator=replay_coordinator,
                 temporal_ops=temporal_ops,
+                workflow_ops=temporal_ops,
+                notification_inbox=notification_inbox,
+                notification_admin=notification_admin,
+                notification_prefs=notification_prefs,
                 pipeline_catalog=pipeline_catalog,
                 connection_health=connection_health,
                 connection_repo=connection_repo,

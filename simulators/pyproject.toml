@@ -10,6 +10,7 @@ dependencies = [
     "connectors",
     "pubsub",
     "temporal",
+    "notification",
     "energy",
     "fastapi>=0.115.0",
     "httpx>=0.28.0",
@@ -32,4 +33,5 @@ ami = { workspace = true }
 connectors = { workspace = true }
 pubsub = { workspace = true }
 temporal = { workspace = true }
+notification = { workspace = true }
 energy = { workspace = true }

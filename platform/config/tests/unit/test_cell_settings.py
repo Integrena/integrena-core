@@ -12,6 +12,8 @@ def test_cell_settings_loads_local_defaults_in_local_env() -> None:
     assert settings.env is CellEnvironment.LOCAL
     assert settings.utility_id == "reference-sandbox"
     assert settings.clickhouse_enabled is False
+    assert settings.object_store_access_key == "rustfsadmin"
+    assert settings.object_store_secret_key == "rustfsadmin"
 
 
 def test_cell_settings_rejects_unsupported_env() -> None:
@@ -42,7 +44,7 @@ def test_cell_settings_loads_explicit_prod_configuration() -> None:
             "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://app@pg.internal:5432/integrena",
             "INTEGRENA_TEMPORAL_ADDRESS": "temporal.internal:7233",
             "INTEGRENA_KAFKA_BOOTSTRAP_SERVERS": "kafka.internal:9092",
-            "INTEGRENA_OBJECT_STORE_ENDPOINT": "https://minio.internal:9000",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "https://rustfs.internal:9000",
             "INTEGRENA_OBJECT_STORE_BUCKET": "acme-integrena-prod",
             "INTEGRENA_ICEBERG_REST_URI": "http://polaris.internal:8181/api/catalog",
             "INTEGRENA_CLICKHOUSE_ENABLED": "true",

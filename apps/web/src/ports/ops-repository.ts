@@ -1,6 +1,7 @@
 import type { ApiProblem, Result } from '@integrena/ui/network';
 import type {
   ActiveConnectionCard,
+  AlertCategoryValue,
   AuditLogItem,
   BatchManifest,
   BatchStatusValue,
@@ -22,6 +23,13 @@ import type {
   ExtractionJobStatusValue,
   HealthOverview,
   LineageSearchResult,
+  NotificationChannelValue,
+  NotificationDeliveriesPage,
+  NotificationDeliveryStatusValue,
+  NotificationInboxPage,
+  NotificationPreferenceItem,
+  NotificationRouteItem,
+  NotificationSeverityValue,
   OpsPage,
   OutageItem,
   OutageStatusValue,
@@ -34,10 +42,18 @@ import type {
   ReplayPreviewRequest,
   ReplayPreviewResult,
   ReprocessQuarantineResult,
+  RetryNotificationDeliveryResult,
   SaveConnectionEntityInput,
+  SendTestNotificationResult,
   SliceReplayResult,
   SyncRun,
   UpdateConnectionCommand,
+  UpsertNotificationRouteCommand,
+  WorkflowActionResult,
+  WorkflowExecutionDetail,
+  WorkflowExecutionPage,
+  WorkflowExecutionStatusValue,
+  WorkflowSchedulePage,
 } from '../domain';
 
 export interface ListBatchesParams {
@@ -222,4 +238,106 @@ export interface OpsCockpitRepositoryPort {
     connectionId: string,
     signal?: AbortSignal,
   ): Promise<Result<readonly SyncRun[], ApiProblem>>;
+
+  listWorkflows(
+    params?: ListWorkflowsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<WorkflowExecutionPage, ApiProblem>>;
+  getWorkflowDetail(
+    workflowId: string,
+    runId?: string,
+    signal?: AbortSignal,
+  ): Promise<Result<WorkflowExecutionDetail, ApiProblem>>;
+  cancelWorkflow(
+    workflowId: string,
+    reason: string,
+    runId?: string,
+  ): Promise<Result<WorkflowActionResult, ApiProblem>>;
+  terminateWorkflow(
+    workflowId: string,
+    reason: string,
+    runId?: string,
+  ): Promise<Result<WorkflowActionResult, ApiProblem>>;
+  listWorkflowSchedules(
+    params?: ListSchedulesParams,
+    signal?: AbortSignal,
+  ): Promise<Result<WorkflowSchedulePage, ApiProblem>>;
+  pauseSchedule(
+    scheduleId: string,
+    reason: string,
+  ): Promise<Result<WorkflowActionResult, ApiProblem>>;
+  unpauseSchedule(
+    scheduleId: string,
+    reason: string,
+  ): Promise<Result<WorkflowActionResult, ApiProblem>>;
+  triggerSchedule(scheduleId: string): Promise<Result<WorkflowActionResult, ApiProblem>>;
+
+  listNotificationInbox(
+    params?: ListNotificationInboxParams,
+    signal?: AbortSignal,
+  ): Promise<Result<NotificationInboxPage, ApiProblem>>;
+  getNotificationUnreadCount(signal?: AbortSignal): Promise<Result<number, ApiProblem>>;
+  markNotificationRead(notificationId: string): Promise<Result<void, ApiProblem>>;
+  markAllNotificationsRead(): Promise<Result<void, ApiProblem>>;
+  acknowledgeNotification(notificationId: string): Promise<Result<void, ApiProblem>>;
+  listNotificationDeliveries(
+    params?: ListNotificationDeliveriesParams,
+    signal?: AbortSignal,
+  ): Promise<Result<NotificationDeliveriesPage, ApiProblem>>;
+  retryNotificationDelivery(
+    deliveryId: string,
+    reason: string,
+  ): Promise<Result<RetryNotificationDeliveryResult, ApiProblem>>;
+  listNotificationRoutes(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly NotificationRouteItem[], ApiProblem>>;
+  upsertNotificationRoute(
+    command: UpsertNotificationRouteCommand,
+  ): Promise<Result<NotificationRouteItem, ApiProblem>>;
+  deleteNotificationRoute(routeId: string): Promise<Result<void, ApiProblem>>;
+  sendTestNotification(input: {
+    readonly eventType: string;
+    readonly severity: NotificationSeverityValue;
+    readonly title: string;
+    readonly summary: string;
+  }): Promise<Result<SendTestNotificationResult, ApiProblem>>;
+  listNotificationPreferences(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly NotificationPreferenceItem[], ApiProblem>>;
+  updateNotificationPreference(input: {
+    readonly eventType: string;
+    readonly channel: NotificationChannelValue;
+    readonly enabled: boolean;
+  }): Promise<Result<NotificationPreferenceItem, ApiProblem>>;
+}
+
+export interface ListWorkflowsParams {
+  readonly status?: WorkflowExecutionStatusValue;
+  readonly workflowType?: string;
+  readonly taskQueue?: string;
+  readonly workflowIdPrefix?: string;
+  readonly pageSize?: number;
+  readonly nextPageToken?: string;
+}
+
+export interface ListSchedulesParams {
+  readonly pageSize?: number;
+  readonly nextPageToken?: string;
+}
+
+export interface ListNotificationInboxParams {
+  readonly severity?: NotificationSeverityValue;
+  readonly category?: AlertCategoryValue;
+  readonly unreadOnly?: boolean;
+  readonly search?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+export interface ListNotificationDeliveriesParams {
+  readonly status?: NotificationDeliveryStatusValue;
+  readonly channel?: NotificationChannelValue;
+  readonly notificationId?: string;
+  readonly limit?: number;
+  readonly offset?: number;
 }

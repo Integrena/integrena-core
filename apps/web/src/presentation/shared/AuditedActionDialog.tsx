@@ -80,9 +80,9 @@ export function AuditedActionDialog({
       return;
     }
     const trimmedReason = reason.trim();
-    if (trimmedReason.length < 3) {
+    if (trimmedReason.length < 5 || trimmedReason.length > 500) {
       setValidationError(
-        'Enter an operational reason or incident ticket (minimum 3 characters) for the NERC CIP audit log.',
+        'Enter an operational reason or incident ticket (5–500 characters) for the NERC CIP audit log.',
       );
       return;
     }
@@ -139,6 +139,7 @@ export function AuditedActionDialog({
             <Textarea
               id={reasonId}
               rows={3}
+              maxLength={500}
               aria-required="true"
               placeholder="e.g. INC-48219: MDM endpoint recovered after maintenance window"
               value={reason}

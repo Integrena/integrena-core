@@ -259,6 +259,7 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
                 email=claims.email,
                 mfa_verified=claims.mfa_verified,
                 client_ip=client_ip,
+                roles=decision.effective_role_ids,
             )
         )
 

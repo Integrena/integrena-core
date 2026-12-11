@@ -16,6 +16,7 @@ import os
 from collections.abc import Mapping, Sequence
 
 import structlog
+from temporalio.client import Client
 
 from config import CellEnvironment, CellSettings
 from connectors.enterprise import OmsHttpPublisher
@@ -31,6 +32,7 @@ from energy.workers.runtime import (
     run_until_shutdown,
     validate_worker_startup_config,
 )
+from notification import TemporalNotificationDispatchTrigger
 from pubsub import (
     KafkaBatchConsumer,
     KafkaConsumerConfig,
@@ -40,6 +42,7 @@ from pubsub import (
     KafkaSecurityConfig,
     KafkaSecurityProtocol,
 )
+from seedwork import DomainError, Result
 from temporal import connect_temporal_client
 
 logger = structlog.get_logger(__name__)
@@ -155,13 +158,21 @@ async def run_storm_outage_worker(
                             identity=f"{settings.utility_id}-storm-critical-client",
                         )
                     )
+
+                    async def _resolve_client() -> Result[Client, DomainError]:
+                        return Result.ok(temporal_client)
+
+                    notification_trigger = TemporalNotificationDispatchTrigger(
+                        client_resolver=_resolve_client,
+                    )
                     escalation_activities = StormEscalationActivities(
                         outage_repo=deps.outage_repo,
                         oms_publisher=oms_publisher,
+                        notification_trigger=notification_trigger,
                     )
                     escalation_worker = build_critical_worker(
                         client=temporal_client,
-                        activity_handlers=(escalation_activities,),
+                        activity_handlers=(escalation_activities, deps.notification_activities),
                         identity=f"{settings.utility_id}-critical-worker",
                     )
                     await stack.enter_async_context(escalation_worker)

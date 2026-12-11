@@ -144,4 +144,114 @@ describe('HttpOpsCockpitRepository', () => {
     expect(res.ok).toBe(true);
     expect(captured.headers?.get('Idempotency-Key')).toBe('idem-inc-101');
   });
+
+  it('encodes slash-delimited workflow IDs per path segment without emitting %2F', async () => {
+    const capturedUrls: string[] = [];
+    const fetchMock: typeof fetch = async (input) => {
+      capturedUrls.push(String(input));
+      return buildJsonResponse({
+        summary: {
+          workflow_id: 'sync/sap/meter:001',
+          run_id: 'run-1',
+          workflow_type: 'energy.ConnectionEntitySyncWorkflow',
+          status: 'COMPLETED',
+          task_queue: 'default',
+          start_time_utc: '2026-12-11T10:00:00Z',
+          close_time_utc: '2026-12-11T10:00:05Z',
+          execution_duration_ms: 5000,
+          history_length: 12,
+        },
+        steps: [],
+        history_truncated: false,
+        total_history_length: 12,
+      });
+    };
+
+    const logger = new RecordingLoggerFake();
+    const client = new FetchHttpClientAdapter({
+      baseUrl: 'https://api.integrena.local',
+      fetchImpl: fetchMock,
+      logger,
+    });
+    const repo = new HttpOpsCockpitRepository(client, logger);
+
+    const res = await repo.getWorkflowDetail('sync/sap/meter:001');
+    expect(res.ok).toBe(true);
+    expect(capturedUrls[0]).toBe(
+      'https://api.integrena.local/api/v1/workflows/sync/sap/meter%3A001',
+    );
+  });
+
+  it('parses HTTP 202 schedule trigger response', async () => {
+    const captured: { url: string; method: string } = { url: '', method: '' };
+    const fetchMock: typeof fetch = async (input, init) => {
+      captured.url = String(input);
+      captured.method = init?.method ?? 'GET';
+      return buildJsonResponse(
+        {
+          status: 'TRIGGERED',
+          resource_id: 'sched/meters/15m',
+          audit_log_id: 'ig_aud_sched_1',
+        },
+        202,
+      );
+    };
+
+    const logger = new RecordingLoggerFake();
+    const client = new FetchHttpClientAdapter({
+      baseUrl: 'https://api.integrena.local',
+      fetchImpl: fetchMock,
+      logger,
+    });
+    const repo = new HttpOpsCockpitRepository(client, logger);
+
+    const res = await repo.triggerSchedule('sched/meters/15m');
+    expect(res.ok).toBe(true);
+    expect(captured.method).toBe('POST');
+    expect(captured.url).toBe(
+      'https://api.integrena.local/api/v1/workflows/schedules/sched/meters/15m/trigger',
+    );
+  });
+
+  it('maps notification inbox wire payload with typed AlertCategory', async () => {
+    const fetchMock: typeof fetch = async () =>
+      buildJsonResponse({
+        items: [
+          {
+            id: 'ntf_1',
+            event_type: 'energy.outage.escalated',
+            category: 'OUTAGE',
+            severity: 'CRITICAL',
+            title: 'Outage alert',
+            body: 'Feeder offline',
+            dedup_key: 'outage:1',
+            source_service: 'energy.storm_escalation',
+            correlation_id: 'wf-1',
+            deep_link_path: '/outages?feederId=FDR-1',
+            suppressed_count: 3,
+            created_at: '2026-12-11T10:00:00Z',
+            is_read: false,
+            read_at: null,
+            acknowledged_at: null,
+          },
+        ],
+        total: 1,
+        unread_count: 1,
+      });
+
+    const logger = new RecordingLoggerFake();
+    const client = new FetchHttpClientAdapter({
+      baseUrl: 'https://api.integrena.local',
+      fetchImpl: fetchMock,
+      logger,
+    });
+    const repo = new HttpOpsCockpitRepository(client, logger);
+
+    const res = await repo.listNotificationInbox();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.items[0]?.category).toBe('OUTAGE');
+      expect(res.value.unreadCount).toBe(1);
+    }
+  });
 });

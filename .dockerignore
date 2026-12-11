@@ -19,6 +19,7 @@ node_modules/
 docs/
 simulators/*
 !simulators/pyproject.toml
+!simulators/package.json
 scripts/
 **/tests/
 **/__pycache__/

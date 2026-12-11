@@ -1,17 +1,18 @@
-"""Composition-root unit test verifying all 17 Utility Cell ORM tables share database.Base."""
+"""Composition-root unit test verifying all 24 Utility Cell ORM tables share database.Base."""
 
 from __future__ import annotations
 
 import pytest
 
 import energy_store.models  # noqa: F401  # Registers 15 Energy Utility Cell tables on Base.metadata
+import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
 from database import Base
 from replay.models import ReplayLedgerRecord
 from strace.models import TraceEventRecord
 
 
 @pytest.mark.unit
-def test_utility_cell_base_metadata_composes_all_17_tables() -> None:
+def test_utility_cell_base_metadata_composes_all_24_tables() -> None:
     assert TraceEventRecord.__tablename__ == "trace_events"
     assert ReplayLedgerRecord.__tablename__ == "replay_ledger"
     expected = {
@@ -32,6 +33,13 @@ def test_utility_cell_base_metadata_composes_all_17_tables() -> None:
         "connection_oauth_tokens",
         "trace_events",
         "replay_ledger",
+        "notification_routes",
+        "notification_templates",
+        "notification_cooldown_buckets",
+        "notification_records",
+        "notification_deliveries",
+        "notification_inbox_states",
+        "notification_user_preferences",
     }
     assert expected.issubset(set(Base.metadata.tables.keys()))
     constraint_names = {c.name for c in Base.metadata.tables["batch_manifests"].constraints}

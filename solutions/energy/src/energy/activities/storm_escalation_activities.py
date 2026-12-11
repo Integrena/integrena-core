@@ -6,6 +6,7 @@ import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import structlog
 from temporalio import activity
@@ -14,6 +15,12 @@ from canonical import OutageRecord, OutageRepositoryPort
 from connectors.ports import OmsPublisherPort
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import OutageEscalationChunkResult, OutageEscalationSweepInput
+from notification import (
+    AlertCategory,
+    NotificationDispatchTriggerPort,
+    NotificationSeverity,
+    build_notification_idempotency_key,
+)
 from temporal import ActivityQueueTarget, activity_tier
 
 logger = structlog.get_logger(__name__)
@@ -52,10 +59,12 @@ class StormEscalationActivities:
         *,
         outage_repo: OutageRepositoryPort,
         oms_publisher: OmsPublisherPort,
+        notification_trigger: NotificationDispatchTriggerPort | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._outage_repo = outage_repo
         self._oms_publisher = oms_publisher
+        self._notification_trigger = notification_trigger
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
     @activity_tier(ActivityQueueTarget.CRITICAL)
@@ -161,6 +170,54 @@ class StormEscalationActivities:
                     feeder_groups += 1
                 else:
                     single_outages += confirmed_count
+                if self._notification_trigger is not None:
+                    cluster_ref = cluster_refs[group_key]
+                    dedup_key = f"outage-escalation:{group_key}"
+                    is_transformer = bool(cluster_ref and cluster_ref.startswith("xfmr:"))
+                    asset_label = "Transformer" if is_transformer else "Feeder"
+                    query_param = "transformerId" if is_transformer else "feederId"
+                    deep_link = (
+                        f"/outages?{query_param}={quote(cluster_ref, safe='')}"
+                        if cluster_ref and is_topology_group[group_key]
+                        else "/outages"
+                    )
+                    dispatch_res = await self._notification_trigger.dispatch(
+                        event_type="energy.outage.escalated",
+                        category=AlertCategory.OUTAGE,
+                        severity=NotificationSeverity.CRITICAL
+                        if is_topology_group[group_key]
+                        else NotificationSeverity.HIGH,
+                        title=(
+                            f"{asset_label} outage escalated: {cluster_ref} ({confirmed_count} meters)"
+                            if cluster_ref
+                            else f"Outage escalated ({confirmed_count} meter)"
+                        ),
+                        summary=(
+                            f"Confirmed OMS escalation for {confirmed_count} overdue outage(s) "
+                            f"under group '{group_key}'."
+                        ),
+                        dedup_key=dedup_key,
+                        idempotency_key=build_notification_idempotency_key(
+                            event_type="energy.outage.escalated",
+                            dedup_key=dedup_key,
+                            seed_token=workflow_id,
+                        ),
+                        source_service="energy.storm_escalation",
+                        correlation_id=workflow_id,
+                        deep_link_path=deep_link,
+                        payload={
+                            "group_key": group_key,
+                            "cluster_ref": cluster_ref or "",
+                            "confirmed_count": confirmed_count,
+                        },
+                    )
+                    if dispatch_res.is_err:
+                        logger.error(
+                            "storm_escalation_notification_dispatch_failed",
+                            workflow_id=workflow_id,
+                            group_key=group_key,
+                            error_code=dispatch_res.unwrap_err().code,
+                        )
 
         logger.info(
             "overdue_outages_escalated",

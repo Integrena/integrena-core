@@ -1,4 +1,4 @@
-"""IP-pinned SSRF-safe httpcore/httpx network backend and bounded response byte streaming."""
+"""Centralized IP-pinned SSRF-safe httpcore/httpx network backend and bounded response streaming."""
 
 from __future__ import annotations
 
@@ -9,7 +9,12 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 import httpcore
 import httpx
 
-from security import AsyncHostResolverPort, HostResolverPort, SsrfPolicy, validate_target_url_async
+from security.ssrf import (
+    AsyncHostResolverPort,
+    HostResolverPort,
+    SsrfPolicy,
+    validate_target_url_async,
+)
 from seedwork import DomainError, ValidationError
 
 DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024  # 16 MiB
@@ -37,7 +42,7 @@ SocketOption = (
 
 
 class SsrfPinnedConnectionError(Exception):
-    """Raised inside the IP-pinned network backend when SSRF policy blocks a resolved IP."""
+    """Raised inside the IP-pinned network backend when SSRF policy blocks a target or IP."""
 
     def __init__(self, domain_error: DomainError) -> None:
         super().__init__(domain_error.message)
@@ -112,7 +117,8 @@ class SsrfPinnedAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
         socket_options: Iterable[SocketOption] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
-        probe_url = f"https://{bracketed}:{port}"
+        probe_scheme = "http" if self._ssrf_policy.allow_http else "https"
+        probe_url = f"{probe_scheme}://{bracketed}:{port}"
         res = await validate_target_url_async(
             probe_url,
             policy=self._ssrf_policy,
@@ -178,21 +184,31 @@ class SsrfPinnedAsyncTransport(httpx.AsyncBaseTransport):
     def __init__(
         self,
         *,
-        ssl_context: ssl.SSLContext,
         ssrf_policy: SsrfPolicy,
+        ssl_context: ssl.SSLContext | None = None,
         resolver: AsyncHostResolverPort | HostResolverPort | None = None,
+        max_connections: int = 100,
+        max_keepalive_connections: int = 20,
     ) -> None:
         self._ssrf_policy = ssrf_policy
         backend = SsrfPinnedAsyncNetworkBackend(ssrf_policy=ssrf_policy, resolver=resolver)
         self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=ssl_context,
+            ssl_context=ssl_context or ssl.create_default_context(),
             network_backend=backend,
-            max_connections=100,
-            max_keepalive_connections=20,
+            max_connections=max_connections,
+            max_keepalive_connections=max_keepalive_connections,
             keepalive_expiry=5.0,
         )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.username or request.url.password:
+            raise SsrfPinnedConnectionError(
+                ValidationError(
+                    code="SSRF_BLOCKED",
+                    message="Embedded URL credentials (userinfo) are forbidden by outbound SSRF policy.",
+                    remediation_hint="Remove user:pass@ from the endpoint URL and use secret_store credentials.",
+                )
+            )
         allowed_schemes = ("https", "http") if self._ssrf_policy.allow_http else ("https",)
         if request.url.scheme.lower() not in allowed_schemes:
             raise SsrfPinnedConnectionError(
@@ -202,7 +218,7 @@ class SsrfPinnedAsyncTransport(httpx.AsyncBaseTransport):
                         f"URL scheme '{request.url.scheme}' is not permitted "
                         f"(allowed: {', '.join(allowed_schemes)})."
                     ),
-                    remediation_hint="Use HTTPS for outbound utility endpoints.",
+                    remediation_hint="Use HTTPS for outbound endpoints.",
                 )
             )
         core_req = httpcore.Request(
@@ -228,6 +244,31 @@ class SsrfPinnedAsyncTransport(httpx.AsyncBaseTransport):
 
     async def aclose(self) -> None:
         await self._pool.aclose()
+
+
+def build_ssrf_pinned_http_client(
+    *,
+    ssrf_policy: SsrfPolicy,
+    ssl_context: ssl.SSLContext | None = None,
+    resolver: AsyncHostResolverPort | HostResolverPort | None = None,
+    timeout_seconds: float = 10.0,
+    max_connections: int = 64,
+    max_keepalive_connections: int = 16,
+) -> httpx.AsyncClient:
+    """Build an IP-pinned, proxy-isolated, no-redirect ``httpx.AsyncClient``."""
+    transport = SsrfPinnedAsyncTransport(
+        ssrf_policy=ssrf_policy,
+        ssl_context=ssl_context,
+        resolver=resolver,
+        max_connections=max_connections,
+        max_keepalive_connections=max_keepalive_connections,
+    )
+    return httpx.AsyncClient(
+        transport=transport,
+        timeout=timeout_seconds,
+        trust_env=False,
+        follow_redirects=False,
+    )
 
 
 async def read_bounded_response_bytes(
@@ -261,6 +302,7 @@ __all__ = [
     "SsrfPinnedAsyncNetworkBackend",
     "SsrfPinnedAsyncTransport",
     "SsrfPinnedConnectionError",
+    "build_ssrf_pinned_http_client",
     "find_ssl_error",
     "map_httpcore_exceptions",
     "read_bounded_response_bytes",

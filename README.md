@@ -37,6 +37,16 @@ See the complete 12-document architecture suite in [docs/00_master_architecture_
 ```bash
 pnpm install
 pnpm setup
-pnpm check
-pnpm cell:up
+pnpm infra:up    # starts Docker infra, waits until healthy, migrates & seeds
+pnpm dev         # preflight + starts API, Worker, Simulators & Cockpit UI via Turborepo
+```
+
+Useful local commands:
+```bash
+pnpm status          # live UP/DOWN status of all infra & dev app ports
+pnpm bootstrap       # clean-slate wipe of Docker volumes + fresh infra:up
+pnpm ui              # start Cockpit Web UI only
+pnpm debug:temporal  # optional local Temporal Web UI on http://localhost:8233
+pnpm infra:down      # stop all local Docker containers
+pnpm check           # run full Python + TypeScript quality gates
 ```

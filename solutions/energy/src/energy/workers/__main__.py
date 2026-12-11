@@ -1,6 +1,6 @@
 """Unified runnable entrypoint for Energy Temporal workload-tier and egress workers.
 
-Invoked by ``Dockerfile.runtime`` (``ENTRYPOINT ["python", "-m"]``) or locally via ``pnpm worker:dev``:
+Invoked by ``Dockerfile.runtime`` (``ENTRYPOINT ["python", "-m"]``) or locally via ``pnpm dev`` (or ``pnpm --filter @integrena/worker dev``):
     python -m energy.workers --tier all [--check-config]
     python -m energy.workers --tier critical [--oms-endpoint-url <url>]
     python -m energy.workers --tier default
@@ -26,7 +26,7 @@ from energy.workers.pools import (
     build_critical_worker,
     build_default_worker,
     build_egress_worker,
-    default_energy_workflow_catalog,
+    default_cell_workflow_catalog,
 )
 from energy.workers.runtime import (
     DEFAULT_LOCAL_OMS_ENDPOINT,
@@ -39,6 +39,8 @@ from energy.workers.runtime import (
     run_until_shutdown,
     validate_worker_startup_config,
 )
+from notification import TemporalNotificationDispatchTrigger
+from seedwork import DomainError, Result
 from temporal import WorkflowTaskQueue, connect_temporal_client, egress_task_queue
 
 logger = structlog.get_logger(__name__)
@@ -93,7 +95,7 @@ def _build_workers_for_options(
         task_queues.append(queue_name)
         return workers, task_queues
 
-    workflow_catalog = default_energy_workflow_catalog()
+    workflow_catalog = default_cell_workflow_catalog()
 
     if options.tier in (WorkerTierOption.CRITICAL, WorkerTierOption.ALL):
         oms_url = _resolve_oms_endpoint_url(settings, options)
@@ -102,9 +104,17 @@ def _build_workers_for_options(
             http_client=deps.http_client,
             delivery_executor=deps.delivery_executor,
         )
+
+        async def _resolve_client() -> Result[Client, DomainError]:
+            return Result.ok(client)
+
+        notification_trigger = TemporalNotificationDispatchTrigger(
+            client_resolver=_resolve_client,
+        )
         escalation_activities = StormEscalationActivities(
             outage_repo=deps.outage_repo,
             oms_publisher=oms_publisher,
+            notification_trigger=notification_trigger,
         )
         workers.append(
             build_critical_worker(

@@ -7,7 +7,7 @@ from energy.workers.pools import (
     build_critical_worker,
     build_default_worker,
     build_egress_worker,
-    default_energy_workflow_catalog,
+    default_cell_workflow_catalog,
 )
 from energy.workers.runtime import (
     WorkerCliOptions,
@@ -34,7 +34,7 @@ __all__ = [
     "build_egress_worker",
     "build_temporal_connection_config",
     "build_worker_dependencies",
-    "default_energy_workflow_catalog",
+    "default_cell_workflow_catalog",
     "load_connector_registries_from_manifest",
     "parse_worker_cli_args",
     "resolve_mtls_config_from_dir",

@@ -20,6 +20,10 @@ import {
   ExtractionJobStatus,
   type HealthOverview,
   type LineageSearchResult,
+  type NotificationDeliveriesPage,
+  type NotificationInboxPage,
+  type NotificationPreferenceItem,
+  type NotificationRouteItem,
   type OpsPage,
   type OutageItem,
   type PipelineSummary,
@@ -27,6 +31,10 @@ import {
   type RawSnippet,
   type RecordDetail,
   type SyncRun,
+  type WorkflowExecutionDetail,
+  type WorkflowExecutionPage,
+  WorkflowExecutionStatus,
+  type WorkflowSchedulePage,
 } from '../domain';
 import type {
   GetRawSnippetParams,
@@ -34,9 +42,13 @@ import type {
   ListBatchesParams,
   ListDeliveriesParams,
   ListExtractionsParams,
+  ListNotificationDeliveriesParams,
+  ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
   ListRecordsParams,
+  ListSchedulesParams,
+  ListWorkflowsParams,
 } from '../ports';
 import { useOperatorSession, useOpsRepository } from './providers';
 import { opsQueryKeys } from './query-keys';
@@ -44,6 +56,7 @@ import { opsQueryKeys } from './query-keys';
 const HEALTH_POLL_MS = 15_000;
 const OUTAGE_POLL_MS = 15_000;
 const ACTIVE_EXTRACTION_POLL_MS = 5_000;
+const NOTIFICATION_UNREAD_POLL_MS = 30_000;
 
 function isTerminalAuthProblem<T>(data: Result<T, ApiProblem> | undefined): boolean {
   if (!data || data.ok) {
@@ -69,12 +82,12 @@ function keepPreviousWithinScope<T>(
       return undefined;
     }
     if (batchId !== undefined) {
-      const prevParams = previousQuery.queryKey[5];
+      const prevParams: unknown = previousQuery.queryKey[5];
       if (
         typeof prevParams !== 'object' ||
         prevParams === null ||
         !('batchId' in prevParams) ||
-        (prevParams as { readonly batchId?: unknown }).batchId !== batchId
+        prevParams.batchId !== batchId
       ) {
         return undefined;
       }
@@ -348,6 +361,142 @@ export function useConnectionRuns(
     queryKey: opsQueryKeys.connectionRuns(orgUnitId, subject, trimmed),
     queryFn: canQuery ? ({ signal }) => repo.listConnectionRuns(trimmed, signal) : skipToken,
     staleTime: resultQueryStaleTime(5_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useWorkflows(
+  params?: ListWorkflowsParams,
+  options?: { readonly autoRefresh?: boolean },
+): PlatformResultQueryView<WorkflowExecutionPage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<WorkflowExecutionPage, ApiProblem>>({
+    queryKey: opsQueryKeys.workflows(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listWorkflows(params, signal) : skipToken,
+    placeholderData: keepPreviousWithinScope<WorkflowExecutionPage>(orgUnitId, subject),
+    staleTime: resultQueryStaleTime(5_000),
+    refetchInterval: (q) =>
+      options?.autoRefresh && !isTerminalAuthProblem(q.state.data) ? 10_000 : false,
+    refetchIntervalInBackground: false,
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useWorkflowDetail(
+  workflowId: string,
+  runId?: string,
+): PlatformResultQueryView<WorkflowExecutionDetail> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const trimmed = workflowId.trim();
+  const canQuery = isAuthenticated && !isLoading && trimmed.length > 0;
+  const query = useQuery<Result<WorkflowExecutionDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.workflowDetail(orgUnitId, subject, trimmed, runId),
+    queryFn: canQuery
+      ? ({ signal }) => repo.getWorkflowDetail(trimmed, runId, signal)
+      : skipToken,
+    staleTime: resultQueryStaleTime(5_000),
+    refetchInterval: (q) => {
+      const data = q.state.data;
+      if (isTerminalAuthProblem(data)) {
+        return false;
+      }
+      return data?.ok && data.value.summary.status === WorkflowExecutionStatus.RUNNING
+        ? 5_000
+        : false;
+    },
+    refetchIntervalInBackground: false,
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useWorkflowSchedules(
+  params?: ListSchedulesParams,
+): PlatformResultQueryView<WorkflowSchedulePage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<WorkflowSchedulePage, ApiProblem>>({
+    queryKey: opsQueryKeys.workflowSchedules(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listWorkflowSchedules(params, signal) : skipToken,
+    placeholderData: keepPreviousWithinScope<WorkflowSchedulePage>(orgUnitId, subject),
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useNotificationInbox(
+  params?: ListNotificationInboxParams,
+  options?: { readonly enabled?: boolean },
+): PlatformResultQueryView<NotificationInboxPage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading && (options?.enabled ?? true);
+  const query = useQuery<Result<NotificationInboxPage, ApiProblem>>({
+    queryKey: opsQueryKeys.notificationInbox(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listNotificationInbox(params, signal) : skipToken,
+    placeholderData: keepPreviousWithinScope<NotificationInboxPage>(orgUnitId, subject),
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useNotificationUnreadCount(): PlatformResultQueryView<number> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<number, ApiProblem>>({
+    queryKey: opsQueryKeys.notificationUnreadCount(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.getNotificationUnreadCount(signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
+    refetchInterval: (q) =>
+      isTerminalAuthProblem(q.state.data) ? false : NOTIFICATION_UNREAD_POLL_MS,
+    refetchIntervalInBackground: false,
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useNotificationDeliveries(
+  params?: ListNotificationDeliveriesParams,
+): PlatformResultQueryView<NotificationDeliveriesPage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<NotificationDeliveriesPage, ApiProblem>>({
+    queryKey: opsQueryKeys.notificationDeliveries(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listNotificationDeliveries(params, signal) : skipToken,
+    placeholderData: keepPreviousWithinScope<NotificationDeliveriesPage>(orgUnitId, subject),
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useNotificationRoutes(): PlatformResultQueryView<
+  readonly NotificationRouteItem[]
+> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly NotificationRouteItem[], ApiProblem>>({
+    queryKey: opsQueryKeys.notificationRoutes(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listNotificationRoutes(signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useNotificationPreferences(): PlatformResultQueryView<
+  readonly NotificationPreferenceItem[]
+> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly NotificationPreferenceItem[], ApiProblem>>({
+    queryKey: opsQueryKeys.notificationPreferences(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listNotificationPreferences(signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
   });
   return projectPlatformResultQuery(query);
 }

@@ -1,4 +1,5 @@
 import type {
+  AlertCategoryValue,
   BatchStatusValue,
   CanonicalSyncEntityTypeValue,
   CertExpiryStatusValue,
@@ -13,6 +14,9 @@ import type {
   ExplorerEntityTypeValue,
   ExtractionJobStatusValue,
   ExtractionSliceStatusValue,
+  NotificationChannelValue,
+  NotificationDeliveryStatusValue,
+  NotificationSeverityValue,
   OutageSeverityValue,
   OutageStatusValue,
   PipelineStageStatusValue,
@@ -22,6 +26,7 @@ import type {
   SyncModeValue,
   SyncRunStatusValue,
   SyncTriggerTypeValue,
+  WorkflowExecutionStatusValue,
 } from './enums';
 
 export interface OpsPage<TItem> {
@@ -580,4 +585,157 @@ export interface SaveConnectionEntityInput {
   readonly scheduleInterval?: string | null;
   readonly webhookSecretRef?: string | null;
   readonly entitySchema?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface WorkflowExecutionSummary {
+  readonly workflowId: string;
+  readonly runId: string;
+  readonly workflowType: string;
+  readonly status: WorkflowExecutionStatusValue;
+  readonly taskQueue: string;
+  readonly startTimeUtc: string | null;
+  readonly closeTimeUtc: string | null;
+  readonly executionDurationMs: number | null;
+  readonly historyLength: number;
+}
+
+export interface WorkflowExecutionPage {
+  readonly items: readonly WorkflowExecutionSummary[];
+  readonly nextPageToken: string | null;
+}
+
+export interface WorkflowTimelineStep {
+  readonly eventId: number;
+  readonly stepKind: string;
+  readonly name: string;
+  readonly status: string;
+  readonly attempt: number;
+  readonly timestampUtc: string | null;
+  readonly durationMs: number | null;
+  readonly errorMessage: string | null;
+}
+
+export interface WorkflowExecutionDetail {
+  readonly summary: WorkflowExecutionSummary;
+  readonly steps: readonly WorkflowTimelineStep[];
+  readonly historyTruncated: boolean;
+  readonly totalHistoryLength: number;
+}
+
+export interface WorkflowScheduleSummary {
+  readonly scheduleId: string;
+  readonly workflowType: string;
+  readonly paused: boolean;
+  readonly notes: string | null;
+  readonly cadenceLabel: string;
+  readonly nextActionUtc: string | null;
+  readonly recentActionCount: number;
+}
+
+export interface WorkflowSchedulePage {
+  readonly items: readonly WorkflowScheduleSummary[];
+  readonly nextPageToken: string | null;
+}
+
+export interface WorkflowActionResult {
+  readonly status: string;
+  readonly resourceId: string;
+  readonly auditLogId: string;
+}
+
+export interface NotificationInboxItem {
+  readonly id: string;
+  readonly eventType: string;
+  readonly category: AlertCategoryValue;
+  readonly severity: NotificationSeverityValue;
+  readonly title: string;
+  readonly body: string;
+  readonly dedupKey: string;
+  readonly sourceService: string;
+  readonly correlationId: string | null;
+  readonly deepLinkPath: string | null;
+  readonly suppressedCount: number;
+  readonly createdAt: string;
+  readonly isRead: boolean;
+  readonly readAt: string | null;
+  readonly acknowledgedAt: string | null;
+}
+
+export interface NotificationInboxPage {
+  readonly items: readonly NotificationInboxItem[];
+  readonly total: number;
+  readonly unreadCount: number;
+}
+
+export interface NotificationDeliveryItem {
+  readonly id: string;
+  readonly notificationId: string;
+  readonly routeId: string | null;
+  readonly routeName: string;
+  readonly channel: NotificationChannelValue;
+  readonly status: NotificationDeliveryStatusValue;
+  readonly attemptCount: number;
+  readonly httpStatus: number | null;
+  readonly errorCode: string | null;
+  readonly errorMessage: string | null;
+  readonly externalMessageId: string | null;
+  readonly lastAttemptAt: string | null;
+  readonly deliveredAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface NotificationDeliveriesPage {
+  readonly items: readonly NotificationDeliveryItem[];
+  readonly total: number;
+}
+
+export interface NotificationRouteItem {
+  readonly id: string;
+  readonly name: string;
+  readonly eventType: string;
+  readonly channel: NotificationChannelValue;
+  readonly minSeverity: NotificationSeverityValue;
+  readonly targetAudiences: readonly string[];
+  readonly endpointUrl: string | null;
+  readonly secretRef: string | null;
+  readonly hasSecretRef: boolean;
+  readonly channelConfig: Readonly<Record<string, unknown>>;
+  readonly cooldownSeconds: number;
+  readonly nonSuppressible: boolean;
+  readonly enabled: boolean;
+  readonly createdAt: string | null;
+  readonly updatedAt: string | null;
+}
+
+export interface UpsertNotificationRouteCommand {
+  readonly routeId?: string;
+  readonly name: string;
+  readonly eventType: string;
+  readonly channel: NotificationChannelValue;
+  readonly minSeverity: NotificationSeverityValue;
+  readonly targetAudiences?: readonly string[];
+  readonly endpointUrl?: string | null;
+  readonly secretRef?: string | null;
+  readonly channelConfig?: Readonly<Record<string, unknown>>;
+  readonly cooldownSeconds?: number;
+  readonly nonSuppressible?: boolean;
+  readonly enabled?: boolean;
+}
+
+export interface NotificationPreferenceItem {
+  readonly eventType: string;
+  readonly channel: NotificationChannelValue;
+  readonly enabled: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface RetryNotificationDeliveryResult {
+  readonly deliveryId: string;
+  readonly workflowId: string;
+  readonly auditLogId: string;
+}
+
+export interface SendTestNotificationResult {
+  readonly workflowId: string;
+  readonly auditLogId: string;
 }

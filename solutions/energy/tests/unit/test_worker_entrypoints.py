@@ -16,14 +16,16 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from config import CellSettings
+from connectors.enterprise import OmsHttpPublisher
 from database import DatabaseProvider
+from energy.activities import StormEscalationActivities
 from energy.storm_worker import __main__ as storm_worker_main
 from energy.workers import __main__ as workers_main
 from energy.workers.pools import (
     build_batch_worker,
     build_critical_worker,
     build_default_worker,
-    default_energy_workflow_catalog,
+    default_cell_workflow_catalog,
 )
 from energy.workers.repositories import _run_read, _run_write_result
 from energy.workers.runtime import (
@@ -645,12 +647,13 @@ async def test_build_workers_for_egress_cli_max_rps_overrides_manifest(
 
 
 @pytest.mark.unit
-def test_default_energy_workflow_catalog_discovers_all_8_tiered_workflows() -> None:
-    catalog = default_energy_workflow_catalog()
+def test_default_cell_workflow_catalog_discovers_all_10_tiered_workflows() -> None:
+    catalog = default_cell_workflow_catalog()
     names = catalog.workflow_type_names()
-    assert len(catalog.all_workflows()) == 8
+    assert len(catalog.all_workflows()) == 10
     assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.CRITICAL)} == {
-        "energy.OutageEscalationSweepWorkflow"
+        "energy.OutageEscalationSweepWorkflow",
+        "platform.CriticalNotificationDispatchWorkflow",
     }
     assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.DEFAULT)} == {
         "energy.ConnectionEntitySyncWorkflow",
@@ -660,6 +663,7 @@ def test_default_energy_workflow_catalog_discovers_all_8_tiered_workflows() -> N
         "energy.ReplayWorkflow",
         "energy.ServiceOrderSyncWorkflow",
         "energy.WorkOrderSyncWorkflow",
+        "platform.NotificationDispatchWorkflow",
     }
     assert catalog.workflows_for_tier(WorkflowTaskQueue.BATCH) == ()
 
@@ -676,6 +680,10 @@ async def test_collect_activities_for_energy_handlers_isolates_all_4_queue_targe
     deps = build_worker_dependencies(settings)
     try:
         handlers = deps.all_activity_handlers()
+        critical_names = [
+            resolve_activity_name(fn)
+            for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.CRITICAL)
+        ]
         default_names = [
             resolve_activity_name(fn)
             for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.DEFAULT)
@@ -688,6 +696,32 @@ async def test_collect_activities_for_energy_handlers_isolates_all_4_queue_targe
             resolve_activity_name(fn)
             for fn in collect_activities_for_tier(handlers, ActivityQueueTarget.EGRESS)
         ]
+        assert critical_names == [
+            "platform.compile_notification",
+            "platform.deliver_notification_channel",
+        ]
+        # Verify real build_critical_worker composition succeeds when storm escalation + notification handlers are combined
+        storm_acts = StormEscalationActivities(
+            outage_repo=deps.outage_repo,
+            oms_publisher=OmsHttpPublisher(
+                endpoint_url="http://localhost:9100/oms",
+                http_client=deps.http_client,
+                delivery_executor=deps.delivery_executor,
+            ),
+        )
+        combined_critical = collect_activities_for_tier(
+            (storm_acts, deps.notification_activities),
+            ActivityQueueTarget.CRITICAL,
+        )
+        default_cell_workflow_catalog().validate_activities_for_tier(
+            WorkflowTaskQueue.CRITICAL,
+            combined_critical,
+        )
+        assert [resolve_activity_name(fn) for fn in combined_critical] == [
+            "energy.sweep_overdue_open_outages",
+            "platform.compile_notification",
+            "platform.deliver_notification_channel",
+        ]
         assert default_names == [
             "energy.check_parent_gem_link",
             "energy.execute_connection_entity_sync",
@@ -697,6 +731,8 @@ async def test_collect_activities_for_energy_handlers_isolates_all_4_queue_targe
             "energy.sync_meter_asset",
             "energy.sync_service_order",
             "energy.sync_work_order",
+            "platform.compile_notification",
+            "platform.deliver_notification_channel",
         ]
         assert batch_names == [
             "energy.deliver_consolidated_batches_to_mdm",

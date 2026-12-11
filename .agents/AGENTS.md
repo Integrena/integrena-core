@@ -23,5 +23,5 @@ These laws apply globally to every engineer, agent, PR, and package across `inte
    - `development` is the **default branch**. All `feat/*`, `fix/*`, and `chore/*` branches cut from `development` and merge back into `development` via PR (triggers **Staging** deployment).
    - `main` is the **Production** branch — promoted strictly via PR from `development` → `main` (triggers **Production** deployment / SemVer release).
 7. **Mandatory Quality Gates:**
-   - Unified Monorepo CLI (`pnpm` + Turborepo — never `npm` or `Makefile`): `pnpm check` (runs `ruff check`, `ruff format --check`, `mypy platform packages apps scripts`, `tach check`, `pytest`, plus Turborepo `lint`/`typecheck`/`test`).
-   - Local Utility Cell: `pnpm cell:up`, `pnpm cell:up:full`, `pnpm cell:down`.
+   - Unified Monorepo CLI (`pnpm` + Turborepo — never `npm` or `Makefile`): `pnpm check` (runs `ruff check`, `ruff format --check`, `mypy platform packages solutions apps simulators scripts migrations`, `tach check`, `pytest`, plus Turborepo `lint`/`typecheck`/`test`).
+   - Local Utility Cell: `pnpm infra:up`, `pnpm infra:up:full`, `pnpm bootstrap`, `pnpm dev`, `pnpm status`, `pnpm infra:down`.

@@ -20,6 +20,7 @@ members = [
     "energy",
     "energy-store",
     "integrena-core",
+    "notification",
     "observability",
     "pubsub",
     "replay",
@@ -111,6 +112,7 @@ dependencies = [
     { name = "database" },
     { name = "energy-store" },
     { name = "fastapi" },
+    { name = "notification" },
     { name = "observability" },
     { name = "replay" },
     { name = "secret-store" },
@@ -132,6 +134,7 @@ requires-dist = [
     { name = "database", editable = "platform/database" },
     { name = "energy-store", editable = "packages/energy_store" },
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "notification", editable = "platform/notification" },
     { name = "observability", editable = "platform/observability" },
     { name = "replay", editable = "platform/replay" },
     { name = "secret-store", editable = "platform/secret_store" },
@@ -794,6 +797,7 @@ dependencies = [
     { name = "connectors" },
     { name = "database", extra = ["migrations"] },
     { name = "energy-store" },
+    { name = "notification" },
     { name = "pubsub" },
     { name = "security" },
     { name = "seedwork" },
@@ -810,6 +814,7 @@ requires-dist = [
     { name = "connectors", editable = "packages/connectors" },
     { name = "database", extras = ["migrations"], editable = "platform/database" },
     { name = "energy-store", editable = "packages/energy_store" },
+    { name = "notification", editable = "platform/notification" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "security", editable = "platform/security" },
     { name = "seedwork", editable = "platform/seedwork" },
@@ -1092,6 +1097,18 @@ dev = [
     { name = "ruff", specifier = ">=0.9.0" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "tach", specifier = ">=0.24.0" },
+]
+
+[[package]]
+name = "jinja2"
+version = "3.1.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "markupsafe" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl", hash = "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67", size = 134899, upload-time = "2025-03-05T20:05:00.369Z" },
 ]
 
 [[package]]
@@ -1604,6 +1621,33 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/25/e5/25be948c92492cfc8ac24a524ad8828fe0cb9f71f46a974d7a37f0794a26/nexus_rpc-1.5.0.tar.gz", hash = "sha256:be2d6934414677bc9dd8e571fb5106c22b8769edc19562c3f49d9988edd24e1c", size = 97404, upload-time = "2026-10-28T17:12:21.82Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/33/e2/00541e7997f3dfb294f7be3dafea3307ea09b9d3fd332054fe4d30627efc/nexus_rpc-1.5.0-py3-none-any.whl", hash = "sha256:5d6e856972be812573948df02da2257344c407a8eaa99977b5d38be54448305a", size = 30406, upload-time = "2026-10-28T17:12:20.245Z" },
+]
+
+[[package]]
+name = "notification"
+version = "0.1.0"
+source = { editable = "platform/notification" }
+dependencies = [
+    { name = "database" },
+    { name = "httpx" },
+    { name = "jinja2" },
+    { name = "observability" },
+    { name = "secret-store" },
+    { name = "security" },
+    { name = "seedwork" },
+    { name = "temporal" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "database", editable = "platform/database" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "jinja2", specifier = ">=3.1.4" },
+    { name = "observability", editable = "platform/observability" },
+    { name = "secret-store", editable = "platform/secret_store" },
+    { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "temporal", editable = "platform/temporal" },
 ]
 
 [[package]]
@@ -2377,12 +2421,16 @@ version = "0.1.0"
 source = { editable = "platform/security" }
 dependencies = [
     { name = "cryptography" },
+    { name = "httpcore" },
+    { name = "httpx" },
     { name = "seedwork" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
+    { name = "httpcore", specifier = ">=1.0.0" },
+    { name = "httpx", specifier = ">=0.28.0" },
     { name = "seedwork", editable = "platform/seedwork" },
 ]
 
@@ -2403,6 +2451,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "lxml" },
+    { name = "notification" },
     { name = "pubsub" },
     { name = "pyarrow" },
     { name = "seedwork" },
@@ -2419,6 +2468,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "lxml", specifier = ">=5.3.0" },
+    { name = "notification", editable = "platform/notification" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "pyarrow", specifier = ">=18.1.0" },
     { name = "seedwork", editable = "platform/seedwork" },

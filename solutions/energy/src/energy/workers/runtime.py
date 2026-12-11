@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+import httpx
 import structlog
 
 from canonical import GlobalEntityMapRepositoryPort
@@ -78,8 +79,18 @@ from energy.workers.repositories import (
     DatabaseProviderSyncRunRepository,
     DatabaseProviderWorkOrderRepository,
 )
+from notification import (
+    CompileNotificationUseCase,
+    DeliverNotificationChannelUseCase,
+    Jinja2TemplateRenderer,
+    NotificationActivities,
+    NotificationRetentionService,
+    SqlAlchemyNotificationUnitOfWork,
+    build_default_channel_strategies,
+)
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
+from security.http_ssrf import build_ssrf_pinned_http_client
 from temporal import (
     TemporalConnectionConfig,
     TemporalTlsConfig,
@@ -531,6 +542,9 @@ class WorkerDependencies:
     meter_asset_activities: MeterAssetSyncActivities
     replay_activities: ReplayActivities
     connection_entity_sync_activities: ConnectionEntitySyncActivities
+    notification_http_client: httpx.AsyncClient
+    notification_activities: NotificationActivities
+    notification_retention_service: NotificationRetentionService
 
     def all_activity_handlers(self) -> tuple[object, ...]:
         """Return all constructed activity handler instances for declarative tier collection."""
@@ -542,6 +556,7 @@ class WorkerDependencies:
             self.meter_asset_activities,
             self.replay_activities,
             self.connection_entity_sync_activities,
+            self.notification_activities,
         )
 
     async def aclose(self) -> None:
@@ -551,9 +566,12 @@ class WorkerDependencies:
                 await self.oauth2_token_manager.aclose()
         finally:
             try:
-                await self.http_client.aclose()
+                await self.notification_http_client.aclose()
             finally:
-                await self.db_provider.close()
+                try:
+                    await self.http_client.aclose()
+                finally:
+                    await self.db_provider.close()
 
 
 def build_worker_dependencies(
@@ -696,6 +714,33 @@ def build_worker_dependencies(
         secret_provider=secret_provider,
         oauth2_token_manager=oauth2_token_manager,
     )
+    notification_http_client = build_ssrf_pinned_http_client(
+        ssrf_policy=ssrf_policy,
+        timeout_seconds=10.0,
+    )
+    notification_renderer = Jinja2TemplateRenderer()
+
+    def _make_notification_uow() -> SqlAlchemyNotificationUnitOfWork:
+        return SqlAlchemyNotificationUnitOfWork(db_provider)
+
+    notification_activities = NotificationActivities(
+        compile_use_case=CompileNotificationUseCase(
+            uow_factory=_make_notification_uow,
+            renderer=notification_renderer,
+        ),
+        deliver_use_case=DeliverNotificationChannelUseCase(
+            uow_factory=_make_notification_uow,
+            strategies=build_default_channel_strategies(
+                secret_provider=secret_provider,
+                ssrf_policy=ssrf_policy,
+                http_client=notification_http_client,
+            ),
+            text_scrubber=notification_renderer.scrub_text,
+        ),
+    )
+    notification_retention_service = NotificationRetentionService(
+        uow_factory=_make_notification_uow,
+    )
 
     return WorkerDependencies(
         settings=settings,
@@ -730,6 +775,9 @@ def build_worker_dependencies(
         meter_asset_activities=meter_asset_activities,
         replay_activities=replay_activities,
         connection_entity_sync_activities=connection_entity_sync_activities,
+        notification_http_client=notification_http_client,
+        notification_activities=notification_activities,
+        notification_retention_service=notification_retention_service,
     )
 
 

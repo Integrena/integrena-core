@@ -20,7 +20,7 @@ from temporal.contracts import WorkflowTaskQueue
 
 WORKFLOW_TIER_ATTR = "__integrena_workflow_tier__"
 WORKFLOW_REQUIRED_ACTIVITIES_ATTR = "__integrena_workflow_required_activities__"
-ACTIVITY_TIER_ATTR = "__integrena_activity_tier__"
+ACTIVITY_TIERS_ATTR = "__integrena_activity_tiers__"
 
 
 class ActivityQueueTarget(StrEnum):
@@ -36,7 +36,7 @@ class ActivityQueueTarget(StrEnum):
 class TieredActivityProtocol(Protocol):
     """Runtime-checkable protocol for activity callables tagged with ``@activity_tier``."""
 
-    __integrena_activity_tier__: ActivityQueueTarget
+    __integrena_activity_tiers__: tuple[ActivityQueueTarget, ...]
 
 
 @runtime_checkable
@@ -100,11 +100,39 @@ def workflow_tier[W: type[object]](
     return _decorator
 
 
+def normalize_activity_queue_targets(
+    target: WorkflowTaskQueue
+    | ActivityQueueTarget
+    | Sequence[WorkflowTaskQueue | ActivityQueueTarget],
+) -> tuple[ActivityQueueTarget, ...]:
+    """Normalize a single target or non-empty sequence of targets into a sorted, deduplicated tuple."""
+    if isinstance(target, (ActivityQueueTarget, WorkflowTaskQueue)):
+        return (normalize_activity_queue_target(target),)
+    if isinstance(target, (str, bytes, bytearray)) or not isinstance(target, Sequence):
+        raise TypeError(
+            "target must be WorkflowTaskQueue, ActivityQueueTarget, or a Sequence thereof, "
+            f"got {type(target).__name__}"
+        )
+    if not target:
+        raise ValueError("target sequence must contain at least one queue target")
+    seen: set[ActivityQueueTarget] = set()
+    for item in target:
+        if not isinstance(item, (ActivityQueueTarget, WorkflowTaskQueue)):
+            raise TypeError(
+                "target sequence entries must be WorkflowTaskQueue or ActivityQueueTarget, "
+                f"got {type(item).__name__}"
+            )
+        seen.add(normalize_activity_queue_target(item))
+    return tuple(sorted(seen, key=lambda item: item.value))
+
+
 def activity_tier[**P, R](
-    target: WorkflowTaskQueue | ActivityQueueTarget,
+    target: WorkflowTaskQueue
+    | ActivityQueueTarget
+    | Sequence[WorkflowTaskQueue | ActivityQueueTarget],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Attach an immutable queue target tag onto a Temporal ``@activity.defn`` callable."""
-    resolved = normalize_activity_queue_target(target)
+    """Attach one or more immutable queue target tags onto a Temporal ``@activity.defn`` callable."""
+    resolved = normalize_activity_queue_targets(target)
 
     def _decorator(fn: Callable[P, R]) -> Callable[P, R]:
         if isinstance(fn, (staticmethod, classmethod)):
@@ -117,14 +145,14 @@ def activity_tier[**P, R](
             )
         if not callable(fn):
             raise TypeError(f"@activity_tier can only decorate callables, got {type(fn).__name__}")
-        if get_activity_tier(fn) is not None:
+        if get_activity_tiers(fn):
             fn_name = fn.__name__ if isinstance(fn, _NamedCallableProtocol) else repr(fn)
             raise ValueError(
                 f"Callable '{fn_name}' is already decorated with @activity_tier; "
                 "duplicate decoration is forbidden."
             )
         try:
-            object.__setattr__(fn, ACTIVITY_TIER_ATTR, resolved)
+            object.__setattr__(fn, ACTIVITY_TIERS_ATTR, resolved)
         except AttributeError as exc:
             raise TypeError(
                 f"@activity_tier cannot attach metadata to callable of type '{type(fn).__qualname__}' "
@@ -165,18 +193,22 @@ def get_workflow_required_activities(workflow_cls: type[object]) -> tuple[str, .
     return raw
 
 
-def get_activity_tier(fn: object) -> ActivityQueueTarget | None:
-    """Return the declared ``ActivityQueueTarget`` for ``fn``, or ``None`` if untagged."""
+def get_activity_tiers(fn: object) -> tuple[ActivityQueueTarget, ...]:
+    """Return declared ``ActivityQueueTarget`` values for ``fn``, or ``()`` if untagged."""
     target: object = fn.__func__ if isinstance(fn, MethodType) else fn
     if isinstance(target, TieredActivityProtocol):
-        raw = target.__integrena_activity_tier__
-        if not isinstance(raw, ActivityQueueTarget):
+        raw = target.__integrena_activity_tiers__
+        if (
+            not isinstance(raw, tuple)
+            or not raw
+            or not all(isinstance(item, ActivityQueueTarget) for item in raw)
+        ):
             raise TypeError(
-                f"Invalid {ACTIVITY_TIER_ATTR} metadata: expected ActivityQueueTarget, "
+                f"Invalid {ACTIVITY_TIERS_ATTR} metadata: expected non-empty tuple[ActivityQueueTarget, ...], "
                 f"got {type(raw).__name__}"
             )
         return raw
-    return None
+    return ()
 
 
 def resolve_workflow_type_name(workflow_cls: type[object]) -> str | None:

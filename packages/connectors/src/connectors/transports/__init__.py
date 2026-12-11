@@ -56,10 +56,6 @@ from connectors.transports.http_retry import (
     parse_rate_limit_headers,
     parse_retry_after_seconds,
 )
-from connectors.transports.http_ssrf import (
-    DEFAULT_MAX_RESPONSE_BYTES,
-    SsrfPinnedAsyncNetworkBackend,
-)
 from connectors.transports.http_tls import (
     MtlsConfig,
     build_mtls_ssl_context,
@@ -88,6 +84,10 @@ from connectors.transports.soap_mtls import (
     inspect_soap_vendor_body,
     parse_soap_response_bytes,
     safe_xml_parser,
+)
+from security.http_ssrf import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    SsrfPinnedAsyncNetworkBackend,
 )
 
 __all__ = [

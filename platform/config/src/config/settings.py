@@ -220,11 +220,11 @@ class CellSettings:
             mtls_dir=Path(raw_mtls_dir) if raw_mtls_dir else None,
             object_store_access_key=env_map.get(
                 "INTEGRENA_OBJECT_STORE_ACCESS_KEY",
-                "minioadmin" if is_local else "",
+                "rustfsadmin" if is_local else "",
             ).strip(),
             object_store_secret_key=env_map.get(
                 "INTEGRENA_OBJECT_STORE_SECRET_KEY",
-                "minioadmin" if is_local else "",
+                "rustfsadmin" if is_local else "",
             ).strip(),
             object_store_allow_http=raw_allow_http.strip().lower() == "true",
             object_store_scheme=object_store_scheme,

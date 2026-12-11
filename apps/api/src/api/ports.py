@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -35,10 +36,31 @@ from canonical import (
 )
 from connectors.discovery import EntityDiscoveryPort
 from connectors.transports import DistributedOAuth2TokenManager
+from notification import (
+    AcknowledgeNotificationCommand,
+    DeliveriesPageDto,
+    InboxPageDto,
+    ListDeliveriesQuery,
+    ListInboxQuery,
+    MarkAllNotificationsReadCommand,
+    MarkAllReadResult,
+    MarkNotificationReadCommand,
+    NotificationRoute,
+    SendTestNotificationCommand,
+    UpdateUserPreferenceCommand,
+    UpsertNotificationRouteCommand,
+    UserNotificationPreference,
+)
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
 from seedwork import DomainError, JsonDict, Result
 from strace import TraceLineageItemDTO
+from temporal import (
+    WorkflowExecutionDetail,
+    WorkflowExecutionPage,
+    WorkflowExecutionStatus,
+    WorkflowSchedulePage,
+)
 
 
 class CircuitBreakerState(StrEnum):
@@ -109,6 +131,7 @@ class AuthenticatedOperator:
     email: str | None = None
     mfa_verified: bool = False
     client_ip: str | None = None
+    roles: tuple[str, ...] = ()
 
     def audit_context_metadata(self) -> dict[str, str]:
         """Build structured operator context fields recorded on every NERC CIP audit_log row."""
@@ -178,6 +201,129 @@ class TemporalOpsPort(Protocol):
         reason: str,
         payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]: ...
+
+
+class WorkflowOperationsPort(Protocol):
+    """Outbound port powering the native /workflows & Schedules Operations Cockpit UI."""
+
+    async def list_workflows(
+        self,
+        *,
+        status: WorkflowExecutionStatus | None = None,
+        workflow_type: str | None = None,
+        task_queue: str | None = None,
+        workflow_id_prefix: str | None = None,
+        page_size: int = 25,
+        next_page_token: str | None = None,
+    ) -> Result[WorkflowExecutionPage, DomainError]: ...
+
+    async def get_workflow_detail(
+        self,
+        *,
+        workflow_id: str,
+        run_id: str | None = None,
+    ) -> Result[WorkflowExecutionDetail, DomainError]: ...
+
+    async def cancel_workflow(
+        self,
+        *,
+        workflow_id: str,
+        reason: str = "",
+        run_id: str | None = None,
+    ) -> Result[None, DomainError]: ...
+
+    async def terminate_workflow(
+        self,
+        *,
+        workflow_id: str,
+        reason: str,
+        run_id: str | None = None,
+    ) -> Result[None, DomainError]: ...
+
+    async def list_schedules(
+        self,
+        *,
+        page_size: int = 25,
+        next_page_token: str | None = None,
+    ) -> Result[WorkflowSchedulePage, DomainError]: ...
+
+    async def pause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]: ...
+
+    async def unpause_schedule(
+        self, *, schedule_id: str, note: str
+    ) -> Result[None, DomainError]: ...
+
+    async def trigger_schedule(self, *, schedule_id: str) -> Result[None, DomainError]: ...
+
+
+class NotificationInboxPort(Protocol):
+    """Outbound port for per-user in-app notification inbox queries and state mutations."""
+
+    async def list_inbox(self, query: ListInboxQuery) -> Result[InboxPageDto, DomainError]: ...
+
+    async def unread_count(
+        self, *, user_subject: str, user_audiences: Sequence[str]
+    ) -> Result[int, DomainError]: ...
+
+    async def mark_read(
+        self, command: MarkNotificationReadCommand
+    ) -> Result[bool, DomainError]: ...
+
+    async def mark_all_read(
+        self, command: MarkAllNotificationsReadCommand
+    ) -> Result[MarkAllReadResult, DomainError]: ...
+
+    async def acknowledge(
+        self, command: AcknowledgeNotificationCommand
+    ) -> Result[bool, DomainError]: ...
+
+
+class NotificationAdminPort(Protocol):
+    """Outbound port for notification route CRUD, delivery log, manual retry, and test sends."""
+
+    async def list_routes(self) -> Result[tuple[NotificationRoute, ...], DomainError]: ...
+
+    async def get_route(self, route_id: str) -> Result[NotificationRoute | None, DomainError]: ...
+
+    def validate_route_command(
+        self, command: UpsertNotificationRouteCommand
+    ) -> Result[None, DomainError]: ...
+
+    async def create_route(
+        self, command: UpsertNotificationRouteCommand
+    ) -> Result[NotificationRoute, DomainError]: ...
+
+    async def update_route(
+        self, route_id: str, command: UpsertNotificationRouteCommand
+    ) -> Result[NotificationRoute, DomainError]: ...
+
+    async def delete_route(self, route_id: str) -> Result[bool, DomainError]: ...
+
+    async def list_deliveries(
+        self, query: ListDeliveriesQuery
+    ) -> Result[DeliveriesPageDto, DomainError]: ...
+
+    async def retry_delivery(self, delivery_id: str) -> Result[str, DomainError]: ...
+
+    async def send_test_notification(
+        self, command: SendTestNotificationCommand
+    ) -> Result[str, DomainError]: ...
+
+
+class NotificationPreferencePort(Protocol):
+    """Outbound port for per-user notification opt-in/opt-out preferences."""
+
+    async def list_for_user(
+        self, user_subject: str
+    ) -> Result[tuple[UserNotificationPreference, ...], DomainError]: ...
+
+    async def validate_preference_mutation(
+        self, command: UpdateUserPreferenceCommand
+    ) -> Result[str, DomainError]: ...
+
+    async def update_preference(
+        self, command: UpdateUserPreferenceCommand
+    ) -> Result[UserNotificationPreference, DomainError]: ...
 
 
 class ReplayWorkflowDispatcherPort(Protocol):
@@ -439,6 +585,10 @@ class ApiRuntime:
     object_storage: ObjectStoragePort | None = None
     replay_coordinator: ReplayCoordinatorPort | None = None
     temporal_ops: TemporalOpsPort | None = None
+    workflow_ops: WorkflowOperationsPort | None = None
+    notification_inbox: NotificationInboxPort | None = None
+    notification_admin: NotificationAdminPort | None = None
+    notification_prefs: NotificationPreferencePort | None = None
     quarantine_query: QuarantineQueryPort | None = None
     silver_query: SilverReadingsQueryPort | None = None
     pipeline_catalog: PipelineCatalogPort | None = None

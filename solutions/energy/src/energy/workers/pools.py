@@ -17,6 +17,8 @@ from temporalio.worker import Worker
 
 from energy import workflows as energy_workflows
 from energy.workflows import ENERGY_PASSTHROUGH_MODULES as ENERGY_PASSTHROUGH_MODULES
+from notification import NOTIFICATION_PASSTHROUGH_MODULES
+from notification.temporal import workflows as notification_workflows
 from temporal import (
     ActivityQueueTarget,
     TemporalActivityFn,
@@ -27,7 +29,7 @@ from temporal import (
     collect_activities_for_tier,
     discover_workflow_catalog,
     egress_task_queue,
-    get_activity_tier,
+    get_activity_tiers,
     get_workflow_tier,
     resolve_activity_name,
     resolve_workflow_type_name,
@@ -36,13 +38,13 @@ from temporal import (
 DEFAULT_EGRESS_RATE_LIMIT_RPS: float = 25.0
 
 
-def default_energy_workflow_catalog() -> WorkflowCatalog:
-    """Discover and validate all ``@workflow_tier`` workflows inside ``energy.workflows``."""
-    return discover_workflow_catalog(energy_workflows)
+def default_cell_workflow_catalog() -> WorkflowCatalog:
+    """Declaratively discover all ``@workflow_tier`` workflows in Energy + Platform Notification."""
+    return discover_workflow_catalog(energy_workflows, notification_workflows)
 
 
 def _resolve_catalog(workflow_catalog: WorkflowCatalog | None) -> WorkflowCatalog:
-    return workflow_catalog if workflow_catalog is not None else default_energy_workflow_catalog()
+    return workflow_catalog if workflow_catalog is not None else default_cell_workflow_catalog()
 
 
 def _merge_tier_catalog(
@@ -92,10 +94,11 @@ def _merge_tier_activities(
         act_name = resolve_activity_name(fn)
         if act_name is None:
             raise ValueError(f"Extra activity callable {fn!r} is missing @activity.defn.")
-        declared_target = get_activity_tier(fn)
-        if declared_target is not None and declared_target is not target:
+        declared_targets = get_activity_tiers(fn)
+        if declared_targets and target not in declared_targets:
+            declared_str = ", ".join(t.value for t in declared_targets)
             raise ValueError(
-                f"Extra activity '{act_name}' declares target '{declared_target.value}' and "
+                f"Extra activity '{act_name}' declares target '{declared_str}' and "
                 f"cannot be registered on '{target.value}' worker pool."
             )
         if act_name in seen_names:
@@ -149,7 +152,11 @@ def _build_tier_worker(
         activities=activities,
         interceptors=interceptors,
         on_fatal_error=on_fatal_error,
-        passthrough_modules=(*ENERGY_PASSTHROUGH_MODULES, *extra_passthrough_modules),
+        passthrough_modules=(
+            *ENERGY_PASSTHROUGH_MODULES,
+            *NOTIFICATION_PASSTHROUGH_MODULES,
+            *extra_passthrough_modules,
+        ),
     )
 
 
@@ -295,5 +302,9 @@ def build_egress_worker(
         activities=activities,
         interceptors=interceptors,
         on_fatal_error=on_fatal_error,
-        passthrough_modules=(*ENERGY_PASSTHROUGH_MODULES, *extra_passthrough_modules),
+        passthrough_modules=(
+            *ENERGY_PASSTHROUGH_MODULES,
+            *NOTIFICATION_PASSTHROUGH_MODULES,
+            *extra_passthrough_modules,
+        ),
     )

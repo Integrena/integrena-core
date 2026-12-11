@@ -889,11 +889,291 @@ def upgrade() -> None:
         ["expires_at_utc"],
     )
 
+    op.create_table(
+        "notification_routes",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("name", sa.String(length=160), nullable=False),
+        sa.Column("event_type", sa.String(length=128), nullable=False),
+        sa.Column("channel", sa.String(length=32), nullable=False),
+        sa.Column("min_severity", sa.String(length=16), nullable=False),
+        sa.Column(
+            "target_audiences",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column("endpoint_url", sa.String(length=1024), nullable=True),
+        sa.Column("secret_ref", sa.String(length=256), nullable=True),
+        sa.Column(
+            "channel_config_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("cooldown_seconds", sa.Integer(), nullable=False, server_default=sa.text("900")),
+        sa.Column(
+            "non_suppressible", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
+            name="ck_notification_routes_channel",
+        ),
+        sa.CheckConstraint(
+            "min_severity IN ('INFO','WARNING','HIGH','CRITICAL')",
+            name="ck_notification_routes_min_severity",
+        ),
+        sa.CheckConstraint(
+            "cooldown_seconds >= 0 AND cooldown_seconds <= 86400",
+            name="ck_notification_routes_cooldown_bounds",
+        ),
+        sa.CheckConstraint(
+            "(channel NOT IN ('SLACK','TEAMS','PAGERDUTY')) "
+            "OR (endpoint_url IS NULL AND secret_ref IS NOT NULL)",
+            name="ck_notification_routes_secret_bearing_channels",
+        ),
+    )
+    op.create_index("ix_notification_routes_event_type", "notification_routes", ["event_type"])
+    op.create_index("ix_notification_routes_enabled", "notification_routes", ["enabled"])
+
+    op.create_table(
+        "notification_templates",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("event_type", sa.String(length=128), nullable=False),
+        sa.Column("channel", sa.String(length=32), nullable=False),
+        sa.Column("subject_template", sa.Text(), nullable=False),
+        sa.Column("body_template", sa.Text(), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.UniqueConstraint(
+            "event_type", "channel", name="uq_notification_templates_event_channel"
+        ),
+        sa.CheckConstraint(
+            "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
+            name="ck_notification_templates_channel",
+        ),
+    )
+
+    op.create_table(
+        "notification_cooldown_buckets",
+        sa.Column(
+            "route_id",
+            sa.String(length=64),
+            sa.ForeignKey("notification_routes.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("dedup_key", sa.String(length=256), primary_key=True),
+        sa.Column("bucket_epoch", sa.BigInteger(), primary_key=True),
+        sa.Column("first_notification_id", sa.String(length=64), nullable=False),
+        sa.Column("suppressed_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "suppressed_count >= 0",
+            name="ck_notification_cooldown_buckets_suppressed_non_negative",
+        ),
+    )
+    op.create_index(
+        "ix_notification_cooldown_buckets_updated_at",
+        "notification_cooldown_buckets",
+        ["updated_at"],
+    )
+
+    op.create_table(
+        "notification_records",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("event_type", sa.String(length=128), nullable=False),
+        sa.Column("category", sa.String(length=32), nullable=False),
+        sa.Column("severity", sa.String(length=16), nullable=False),
+        sa.Column("title", sa.String(length=256), nullable=False),
+        sa.Column("body", sa.Text(), nullable=False),
+        sa.Column("dedup_key", sa.String(length=256), nullable=False),
+        sa.Column("idempotency_key", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("source_service", sa.String(length=128), nullable=False),
+        sa.Column("correlation_id", sa.String(length=128), nullable=True),
+        sa.Column("deep_link_path", sa.String(length=512), nullable=True),
+        sa.Column(
+            "payload_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "target_audiences",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column("recipient_subject", sa.String(length=256), nullable=True),
+        sa.Column("suppressed_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column(
+            "non_suppressible", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "category IN ('OUTAGE','DATA_QUALITY','SYNC','REPLAY','SECURITY','SYSTEM')",
+            name="ck_notification_records_category",
+        ),
+        sa.CheckConstraint(
+            "severity IN ('INFO','WARNING','HIGH','CRITICAL')",
+            name="ck_notification_records_severity",
+        ),
+        sa.CheckConstraint(
+            "suppressed_count >= 0",
+            name="ck_notification_records_suppressed_non_negative",
+        ),
+    )
+    op.create_index("ix_notification_records_event_type", "notification_records", ["event_type"])
+    op.create_index("ix_notification_records_category", "notification_records", ["category"])
+    op.create_index("ix_notification_records_severity", "notification_records", ["severity"])
+    op.create_index("ix_notification_records_dedup_key", "notification_records", ["dedup_key"])
+    op.create_index(
+        "ix_notification_records_correlation_id", "notification_records", ["correlation_id"]
+    )
+    op.create_index(
+        "ix_notification_records_recipient_subject", "notification_records", ["recipient_subject"]
+    )
+    op.create_index(
+        "ix_notification_records_created_desc",
+        "notification_records",
+        [sa.text("created_at DESC")],
+    )
+    op.create_index(
+        "ix_notification_records_audiences_gin",
+        "notification_records",
+        ["target_audiences"],
+        postgresql_using="gin",
+    )
+
+    op.create_table(
+        "notification_deliveries",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column(
+            "notification_id",
+            sa.String(length=64),
+            sa.ForeignKey("notification_records.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "route_id",
+            sa.String(length=64),
+            sa.ForeignKey("notification_routes.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("route_name", sa.String(length=160), nullable=False),
+        sa.Column("channel", sa.String(length=32), nullable=False),
+        sa.Column("status", sa.String(length=16), nullable=False),
+        sa.Column("attempt_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column("http_status", sa.Integer(), nullable=True),
+        sa.Column("error_code", sa.String(length=128), nullable=True),
+        sa.Column("error_message", sa.String(length=512), nullable=True),
+        sa.Column("external_message_id", sa.String(length=256), nullable=True),
+        sa.Column("rendered_title", sa.String(length=256), nullable=True),
+        sa.Column("rendered_body", sa.Text(), nullable=True),
+        sa.Column("last_attempt_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
+            name="ck_notification_deliveries_channel",
+        ),
+        sa.CheckConstraint(
+            "status IN ('PENDING','DELIVERED','FAILED')",
+            name="ck_notification_deliveries_status",
+        ),
+        sa.CheckConstraint(
+            "attempt_count >= 0",
+            name="ck_notification_deliveries_attempt_non_negative",
+        ),
+    )
+    op.create_index(
+        "ix_notification_deliveries_notification_id",
+        "notification_deliveries",
+        ["notification_id"],
+    )
+    op.create_index("ix_notification_deliveries_route_id", "notification_deliveries", ["route_id"])
+    op.create_index("ix_notification_deliveries_channel", "notification_deliveries", ["channel"])
+    op.create_index("ix_notification_deliveries_status", "notification_deliveries", ["status"])
+    op.create_index(
+        "ix_notification_deliveries_status_created",
+        "notification_deliveries",
+        ["status", "created_at"],
+    )
+
+    op.create_table(
+        "notification_inbox_states",
+        sa.Column(
+            "notification_id",
+            sa.String(length=64),
+            sa.ForeignKey("notification_records.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("user_subject", sa.String(length=256), primary_key=True),
+        sa.Column("read_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("acknowledged_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("dismissed_at", sa.DateTime(timezone=True), nullable=True),
+    )
+
+    op.create_table(
+        "notification_user_preferences",
+        sa.Column("user_subject", sa.String(length=256), primary_key=True),
+        sa.Column("event_type", sa.String(length=128), primary_key=True),
+        sa.Column("channel", sa.String(length=32), primary_key=True),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
+            name="ck_notification_user_prefs_channel",
+        ),
+    )
+
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON audit_log")
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
     op.execute("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()")
+    op.drop_table("notification_user_preferences", if_exists=True)
+    op.drop_table("notification_inbox_states", if_exists=True)
+    op.drop_table("notification_deliveries", if_exists=True)
+    op.drop_table("notification_records", if_exists=True)
+    op.drop_table("notification_cooldown_buckets", if_exists=True)
+    op.drop_table("notification_templates", if_exists=True)
+    op.drop_table("notification_routes", if_exists=True)
     op.drop_table("connection_oauth_tokens", if_exists=True)
     op.drop_table("sync_runs", if_exists=True)
     op.drop_table("connection_entities", if_exists=True)

@@ -15,6 +15,7 @@ source_roots = [
     "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
+    "platform/notification/src",
     "packages/canonical/src",
     "packages/energy_store/src",
     "packages/ami/src",
@@ -186,6 +187,10 @@ path = "temporal.schedules"
 depends_on = ["seedwork", "temporal.contracts"]
 
 [[modules]]
+path = "temporal.inspector"
+depends_on = ["seedwork", "security", "temporal.contracts"]
+
+[[modules]]
 path = "temporal"
 depends_on = [
     "seedwork",
@@ -197,6 +202,93 @@ depends_on = [
     "temporal.runtime",
     "temporal.replayer",
     "temporal.schedules",
+    "temporal.inspector",
+]
+
+# 100% domain-agnostic Notification Engine with strict intra-package hexagonal boundaries:
+[[modules]]
+path = "notification.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "notification.ports"
+depends_on = ["seedwork", "notification.domain"]
+
+[[modules]]
+path = "notification.application"
+depends_on = ["seedwork", "observability", "notification.domain", "notification.ports"]
+
+[[modules]]
+path = "notification.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "notification.adapters"
+depends_on = [
+    "seedwork",
+    "observability",
+    "database",
+    "security",
+    "secret_store",
+    "notification.domain",
+    "notification.ports",
+    "notification.models",
+]
+
+[[modules]]
+path = "notification.temporal.contracts"
+depends_on = ["seedwork", "notification.domain"]
+
+[[modules]]
+path = "notification.temporal.workflows"
+depends_on = [
+    "temporal.contracts",
+    "temporal.errors",
+    "temporal.registry",
+    "notification.domain",
+    "notification.temporal.contracts",
+]
+
+[[modules]]
+path = "notification.temporal.activities"
+depends_on = [
+    "seedwork",
+    "temporal",
+    "notification.domain",
+    "notification.application",
+    "notification.temporal.contracts",
+]
+
+[[modules]]
+path = "notification.temporal.trigger"
+depends_on = [
+    "seedwork",
+    "temporal",
+    "notification.domain",
+    "notification.temporal.contracts",
+]
+
+[[modules]]
+path = "notification.temporal"
+depends_on = [
+    "notification.temporal.contracts",
+    "notification.temporal.workflows",
+    "notification.temporal.activities",
+    "notification.temporal.trigger",
+]
+
+[[modules]]
+path = "notification"
+depends_on = [
+    "notification.domain",
+    "notification.ports",
+    "notification.application",
+    "notification.models",
+    "notification.adapters",
+    "notification.temporal",
+    "notification.temporal.contracts",
+    "notification.temporal.activities",
+    "notification.temporal.trigger",
 ]
 
 # Reusable Energy Solution layer: workflows MUST remain 100% deterministic (zero I/O imports).
@@ -229,6 +321,7 @@ depends_on = [
     "secret_store",
     "security",
     "temporal",
+    "notification",
     "energy.contracts",
     "energy.activities.ingestors",
 ]
@@ -244,6 +337,7 @@ depends_on = [
     "connectors",
     "pubsub",
     "temporal",
+    "notification",
     "energy.contracts",
     "energy.activities",
     "energy.workers",
@@ -261,6 +355,8 @@ depends_on = [
     "security",
     "connectors",
     "temporal",
+    "notification",
+    "notification.temporal.workflows",
     "energy.contracts",
     "energy.workflows",
     "energy.activities",
@@ -366,10 +462,6 @@ path = "connectors.transports.http_circuit_breaker"
 depends_on = []
 
 [[modules]]
-path = "connectors.transports.http_ssrf"
-depends_on = ["seedwork", "security"]
-
-[[modules]]
 path = "connectors.transports.response_parsing"
 depends_on = [
     "seedwork",
@@ -386,7 +478,6 @@ depends_on = [
     "security",
     "connectors.transports.http_error_classifier",
     "connectors.transports.http_retry",
-    "connectors.transports.http_ssrf",
     "connectors.transports.http_tls",
     "connectors.transports.response_parsing",
 ]
@@ -401,7 +492,6 @@ depends_on = [
     "connectors.transports.http_error_classifier",
     "connectors.transports.http_oauth2",
     "connectors.transports.http_retry",
-    "connectors.transports.http_ssrf",
     "connectors.transports.http_tls",
 ]
 
@@ -417,7 +507,6 @@ depends_on = [
     "connectors.transports.http_retry",
     "connectors.transports.http_error_classifier",
     "connectors.transports.http_circuit_breaker",
-    "connectors.transports.http_ssrf",
     "connectors.transports.response_parsing",
     "connectors.transports.http_oauth2",
     "connectors.transports.http_rest",
@@ -492,6 +581,7 @@ depends_on = [
     "temporal",
     "strace",
     "replay",
+    "notification",
     "canonical",
     "energy_store",
     "ami",
@@ -526,7 +616,13 @@ depends_on = ["seedwork", "canonical", "ami", "connectors.ports", "simulators.co
 
 [[modules]]
 path = "simulators.replay_gate"
-depends_on = ["seedwork", "temporal", "energy.workflows"]
+depends_on = [
+    "seedwork",
+    "temporal",
+    "energy.workflows",
+    "notification",
+    "notification.temporal.workflows",
+]
 
 [[modules]]
 path = "simulators.storm_chaos_bench"

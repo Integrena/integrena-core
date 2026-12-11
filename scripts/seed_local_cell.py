@@ -1,4 +1,4 @@
-"""Idempotent local Utility Cell seeder for Postgres, MinIO Bronze/Quarantine/Silver, and dev mTLS certs."""
+"""Idempotent local Utility Cell seeder for Postgres, RustFS Bronze/Quarantine/Silver, and dev mTLS certs."""
 
 from __future__ import annotations
 
@@ -64,6 +64,13 @@ from energy_store.models import (
     MeterAssetRecord,
     OutageRecordOrm,
     SyncRunRecord,
+)
+from notification.domain import AlertCategory, NotificationChannel, NotificationSeverity
+from notification.domain import DeliveryStatus as NotificationDeliveryStatus
+from notification.models import (
+    NotificationDeliveryRecord,
+    NotificationRecordOrm,
+    NotificationRouteRecord,
 )
 from strace.models import TraceEventRecord
 
@@ -754,9 +761,246 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
     ]
     await session.execute(pg_insert(SyncRunRecord).values(sync_run_rows).on_conflict_do_nothing())
 
+    notification_route_rows: list[dict[str, object]] = [
+        {
+            "id": "nrt_local_outage_inapp",
+            "name": "Storm Outage Escalations (In-App)",
+            "event_type": "energy.outage.escalated",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.HIGH.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 300,
+            "non_suppressible": True,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_outage_sink",
+            "name": "Storm Outage Escalations (Local Dev Sink)",
+            "event_type": "energy.outage.escalated",
+            "channel": NotificationChannel.LOCAL_SINK.value,
+            "min_severity": NotificationSeverity.CRITICAL.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 300,
+            "non_suppressible": True,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_quarantine_inapp",
+            "name": "Pre-VEE Quarantine Threshold Breach (In-App)",
+            "event_type": "energy.quarantine.threshold_breached",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.WARNING.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 900,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_sync_failed_inapp",
+            "name": "Connection Sync Failures (In-App)",
+            "event_type": "energy.sync.failed",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.HIGH.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 600,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_replay_inapp",
+            "name": "Replay Completions (In-App)",
+            "event_type": "energy.replay.completed",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.INFO.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 60,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+    ]
+    await session.execute(
+        pg_insert(NotificationRouteRecord).values(notification_route_rows).on_conflict_do_nothing()
+    )
+
+    notification_record_rows = [
+        {
+            "id": "ntf_local_storm_001",
+            "event_type": "energy.outage.escalated",
+            "category": AlertCategory.OUTAGE.value,
+            "severity": NotificationSeverity.CRITICAL.value,
+            "title": "[CRITICAL] Feeder FDR-NORTH-12 Outage Escalated to OMS",
+            "body": "Transformer TX-401 / Feeder FDR-NORTH-12 exceeded storm outage threshold. Escalated via storm-esc:FDR-NORTH-12.",
+            "dedup_key": "outage:FDR-NORTH-12",
+            "idempotency_key": "seed-ntf-storm-001",
+            "source_service": "energy.OutageEscalationSweepWorkflow",
+            "correlation_id": "storm-esc:FDR-NORTH-12",
+            "deep_link_path": "/outages?feederId=FDR-NORTH-12",
+            "payload_json": {"feeder_id": "FDR-NORTH-12", "transformer_id": "TX-401"},
+            "target_audiences": ["*"],
+            "recipient_subject": None,
+            "suppressed_count": 42,
+            "non_suppressible": True,
+            "created_at": now - timedelta(minutes=24),
+        },
+        {
+            "id": "ntf_local_quar_001",
+            "event_type": "energy.quarantine.threshold_breached",
+            "category": AlertCategory.DATA_QUALITY.value,
+            "severity": NotificationSeverity.HIGH.value,
+            "title": "[HIGH] Batch ig_bat_local_001 Quarantined 3 Intervals",
+            "body": "Landis+Gyr AMI batch ig_bat_local_001 flagged 3 intervals for negative consumption / clock drift during Pre-VEE validation.",
+            "dedup_key": "quarantine:ig_bat_local_001",
+            "idempotency_key": "seed-ntf-quar-001",
+            "source_service": "energy.MdmHesExtractWorkflow",
+            "correlation_id": "corr-mdm-local-001",
+            "deep_link_path": "/quarantine?batchId=ig_bat_local_001",
+            "payload_json": {"batch_id": "ig_bat_local_001", "quarantined_rows": 3},
+            "target_audiences": ["*"],
+            "recipient_subject": None,
+            "suppressed_count": 0,
+            "non_suppressible": False,
+            "created_at": now - timedelta(minutes=53),
+        },
+        {
+            "id": "ntf_local_replay_001",
+            "event_type": "energy.replay.completed",
+            "category": AlertCategory.REPLAY.value,
+            "severity": NotificationSeverity.INFO.value,
+            "title": "[INFO] Batch ig_bat_local_002 MDM Delivery Confirmed",
+            "body": "Itron OpenWay batch ig_bat_local_002 (80 intervals) confirmed delivered to Itron EE (ITRON-EE-ACK-4821).",
+            "dedup_key": "replay:ig_bat_local_002",
+            "idempotency_key": "seed-ntf-replay-001",
+            "source_service": "energy.ReplayWorkflow",
+            "correlation_id": "corr-mdm-local-002",
+            "deep_link_path": "/deliveries?correlationId=corr-mdm-local-002",
+            "payload_json": {"batch_id": "ig_bat_local_002", "ack_id": "ITRON-EE-ACK-4821"},
+            "target_audiences": ["*"],
+            "recipient_subject": None,
+            "suppressed_count": 0,
+            "non_suppressible": False,
+            "created_at": now - timedelta(hours=2, minutes=40),
+        },
+    ]
+    await session.execute(
+        pg_insert(NotificationRecordOrm).values(notification_record_rows).on_conflict_do_nothing()
+    )
+
+    notification_delivery_rows = [
+        {
+            "id": "ndl_local_storm_inapp",
+            "notification_id": "ntf_local_storm_001",
+            "route_id": "nrt_local_outage_inapp",
+            "route_name": "Storm Outage Escalations (Cockpit Inbox)",
+            "channel": NotificationChannel.IN_APP.value,
+            "status": NotificationDeliveryStatus.DELIVERED.value,
+            "attempt_count": 1,
+            "http_status": None,
+            "error_code": None,
+            "error_message": None,
+            "external_message_id": None,
+            "last_attempt_at": now - timedelta(minutes=24),
+            "delivered_at": now - timedelta(minutes=24),
+            "created_at": now - timedelta(minutes=24),
+        },
+        {
+            "id": "ndl_local_quar_inapp",
+            "notification_id": "ntf_local_quar_001",
+            "route_id": "nrt_local_quarantine_inapp",
+            "route_name": "AMI Quarantine Threshold Breached (Cockpit Inbox)",
+            "channel": NotificationChannel.IN_APP.value,
+            "status": NotificationDeliveryStatus.DELIVERED.value,
+            "attempt_count": 1,
+            "http_status": None,
+            "error_code": None,
+            "error_message": None,
+            "external_message_id": None,
+            "last_attempt_at": now - timedelta(minutes=53),
+            "delivered_at": now - timedelta(minutes=53),
+            "created_at": now - timedelta(minutes=53),
+        },
+        {
+            "id": "ndl_local_replay_inapp",
+            "notification_id": "ntf_local_replay_001",
+            "route_id": "nrt_local_replay_inapp",
+            "route_name": "Pipeline Replay Completed (Cockpit Inbox)",
+            "channel": NotificationChannel.IN_APP.value,
+            "status": NotificationDeliveryStatus.DELIVERED.value,
+            "attempt_count": 1,
+            "http_status": None,
+            "error_code": None,
+            "error_message": None,
+            "external_message_id": None,
+            "last_attempt_at": now - timedelta(hours=2, minutes=40),
+            "delivered_at": now - timedelta(hours=2, minutes=40),
+            "created_at": now - timedelta(hours=2, minutes=40),
+        },
+        {
+            "id": "ndl_local_storm_001",
+            "notification_id": "ntf_local_storm_001",
+            "route_id": "nrt_local_outage_sink",
+            "route_name": "Storm Outage Escalations (Local Dev Sink)",
+            "channel": NotificationChannel.LOCAL_SINK.value,
+            "status": NotificationDeliveryStatus.DELIVERED.value,
+            "attempt_count": 1,
+            "http_status": 200,
+            "error_code": None,
+            "error_message": None,
+            "external_message_id": "local-sink:ndl_local_storm_001",
+            "last_attempt_at": now - timedelta(minutes=24),
+            "delivered_at": now - timedelta(minutes=24),
+            "created_at": now - timedelta(minutes=24),
+        },
+        {
+            "id": "ndl_local_storm_wh_fail",
+            "notification_id": "ntf_local_storm_001",
+            "route_id": None,
+            "route_name": "PagerDuty On-Call Dispatch",
+            "channel": NotificationChannel.PAGERDUTY.value,
+            "status": NotificationDeliveryStatus.FAILED.value,
+            "attempt_count": 3,
+            "http_status": 503,
+            "error_code": "PAGERDUTY_HTTP_503",
+            "error_message": "PagerDuty endpoint returned retryable HTTP 503 during peak storm window.",
+            "external_message_id": None,
+            "last_attempt_at": now - timedelta(minutes=22),
+            "delivered_at": None,
+            "created_at": now - timedelta(minutes=24),
+        },
+    ]
+    await session.execute(
+        pg_insert(NotificationDeliveryRecord)
+        .values(notification_delivery_rows)
+        .on_conflict_do_nothing()
+    )
+
 
 async def seed_local_cell(settings: CellSettings) -> Path:
-    """Seed mTLS certs, MinIO Bronze/Quarantine/Silver objects, and PostgreSQL tables idempotently."""
+    """Seed mTLS certs, RustFS Bronze/Quarantine/Silver objects, and PostgreSQL tables idempotently."""
     mtls_dir = settings.mtls_dir or (settings.secrets_dir / "mtls")
     cert_path = await asyncio.to_thread(
         build_dev_mtls_bundle, mtls_dir, utility_id=settings.utility_id

@@ -1,6 +1,6 @@
 """Unified local ASGI simulator server hosting HES, MDM, SAP IS-U, and OMS endpoints.
 
-Run locally via ``pnpm run sims:dev`` (default ``http://127.0.0.1:9100``).
+Run locally via ``pnpm dev`` (or ``pnpm --filter @integrena/sims dev``, default ``http://127.0.0.1:9100``).
 Strictly non-production tooling; never imported by production runtime modules.
 """
 
