@@ -24,6 +24,7 @@ COPY platform/pubsub/pyproject.toml ./platform/pubsub/pyproject.toml
 COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
 COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
 COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
+COPY platform/notification/pyproject.toml ./platform/notification/pyproject.toml
 COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
 COPY packages/energy_store/pyproject.toml ./packages/energy_store/pyproject.toml
 COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
@@ -46,6 +47,7 @@ COPY platform/database/ ./platform/database/
 COPY platform/temporal/ ./platform/temporal/
 COPY platform/strace/ ./platform/strace/
 COPY platform/replay/ ./platform/replay/
+COPY platform/notification/ ./platform/notification/
 COPY packages/canonical/ ./packages/canonical/
 COPY packages/energy_store/ ./packages/energy_store/
 COPY packages/ami/ ./packages/ami/
@@ -53,6 +55,7 @@ COPY packages/connectors/ ./packages/connectors/
 COPY apps/api/ ./apps/api/
 
 RUN uv sync --frozen --package api --no-dev --no-cache \
+    && rm -f /app/apps/api/package.json \
     && chmod -R a-w /app/.venv /app/platform /app/packages /app/apps/api
 
 
@@ -78,7 +81,7 @@ COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
 # Enforce strict API/Worker & test/prod isolation at image build time.
-RUN python -c "import importlib.util, sys; forbidden = ('simulators', 'energy', 'pubsub', 'alembic'); required = ('energy_store', 'database', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad else 0)"
+RUN python -c "import importlib.util, sys; forbidden = ('simulators', 'energy', 'pubsub', 'alembic'); required = ('energy_store', 'database', 'notification', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad else 0)"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

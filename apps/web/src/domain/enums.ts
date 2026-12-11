@@ -159,6 +159,16 @@ export const OperatorAuditAction = {
   CONNECTION_ENTITY_UPDATE: 'CONNECTION_ENTITY_UPDATE',
   CONNECTION_SYNC_TRIGGER: 'CONNECTION_SYNC_TRIGGER',
   CONNECTION_CHECKPOINT_RESET: 'CONNECTION_CHECKPOINT_RESET',
+  WORKFLOW_CANCEL: 'WORKFLOW_CANCEL',
+  WORKFLOW_TERMINATE: 'WORKFLOW_TERMINATE',
+  SCHEDULE_PAUSE: 'SCHEDULE_PAUSE',
+  SCHEDULE_UNPAUSE: 'SCHEDULE_UNPAUSE',
+  SCHEDULE_TRIGGER: 'SCHEDULE_TRIGGER',
+  NOTIFICATION_DELIVERY_RETRY: 'NOTIFICATION_DELIVERY_RETRY',
+  NOTIFICATION_ROUTE_UPSERT: 'NOTIFICATION_ROUTE_UPSERT',
+  NOTIFICATION_ROUTE_DELETE: 'NOTIFICATION_ROUTE_DELETE',
+  NOTIFICATION_TEST_SEND: 'NOTIFICATION_TEST_SEND',
+  NOTIFICATION_PREFERENCE_UPDATE: 'NOTIFICATION_PREFERENCE_UPDATE',
 } as const;
 
 export type OperatorAuditActionValue =
@@ -279,3 +289,60 @@ export const SyncRunStatus = {
 } as const;
 
 export type SyncRunStatusValue = (typeof SyncRunStatus)[keyof typeof SyncRunStatus];
+
+export const WorkflowExecutionStatus = {
+  RUNNING: 'RUNNING',
+  COMPLETED: 'COMPLETED',
+  FAILED: 'FAILED',
+  CANCELED: 'CANCELED',
+  TERMINATED: 'TERMINATED',
+  CONTINUED_AS_NEW: 'CONTINUED_AS_NEW',
+  TIMED_OUT: 'TIMED_OUT',
+  UNKNOWN: 'UNKNOWN',
+} as const;
+
+export type WorkflowExecutionStatusValue =
+  (typeof WorkflowExecutionStatus)[keyof typeof WorkflowExecutionStatus];
+
+export const NotificationChannel = {
+  IN_APP: 'IN_APP',
+  EMAIL: 'EMAIL',
+  WEBHOOK: 'WEBHOOK',
+  SLACK: 'SLACK',
+  TEAMS: 'TEAMS',
+  PAGERDUTY: 'PAGERDUTY',
+  LOCAL_SINK: 'LOCAL_SINK',
+} as const;
+
+export type NotificationChannelValue =
+  (typeof NotificationChannel)[keyof typeof NotificationChannel];
+
+export const NotificationSeverity = {
+  INFO: 'INFO',
+  WARNING: 'WARNING',
+  HIGH: 'HIGH',
+  CRITICAL: 'CRITICAL',
+} as const;
+
+export type NotificationSeverityValue =
+  (typeof NotificationSeverity)[keyof typeof NotificationSeverity];
+
+export const NotificationDeliveryStatus = {
+  PENDING: 'PENDING',
+  DELIVERED: 'DELIVERED',
+  FAILED: 'FAILED',
+} as const;
+
+export type NotificationDeliveryStatusValue =
+  (typeof NotificationDeliveryStatus)[keyof typeof NotificationDeliveryStatus];
+
+export const AlertCategory = {
+  OUTAGE: 'OUTAGE',
+  DATA_QUALITY: 'DATA_QUALITY',
+  SYNC: 'SYNC',
+  REPLAY: 'REPLAY',
+  SECURITY: 'SECURITY',
+  SYSTEM: 'SYSTEM',
+} as const;
+
+export type AlertCategoryValue = (typeof AlertCategory)[keyof typeof AlertCategory];

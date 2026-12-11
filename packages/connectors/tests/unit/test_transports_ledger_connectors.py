@@ -92,12 +92,12 @@ from connectors.transports import (
     validate_endpoint_url_format,
     validate_reserved_headers,
 )
-from connectors.transports.http_ssrf import (
+from security import REDACTED_VALUE, IpAddress, SsrfPolicy
+from security.http_ssrf import (
     SocketOption,
     SsrfPinnedConnectionError,
     map_httpcore_exceptions,
 )
-from security import REDACTED_VALUE, IpAddress, SsrfPolicy
 from seedwork import (
     ConflictError,
     DomainError,

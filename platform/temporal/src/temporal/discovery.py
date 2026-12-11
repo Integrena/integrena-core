@@ -19,7 +19,7 @@ from temporal.contracts import TemporalActivityFn, WorkflowTaskQueue
 from temporal.registry import (
     ActivityQueueTarget,
     WorkflowCatalog,
-    get_activity_tier,
+    get_activity_tiers,
     get_workflow_tier,
     normalize_activity_queue_target,
     resolve_activity_name,
@@ -70,33 +70,36 @@ def _iter_public_modules(package: ModuleType) -> Iterator[ModuleType]:
             yield mod
 
 
-def discover_workflow_catalog(package: ModuleType) -> WorkflowCatalog:
-    """Recursively scan all public modules of ``package`` and build an immutable ``WorkflowCatalog``.
+def discover_workflow_catalog(*packages: ModuleType) -> WorkflowCatalog:
+    """Recursively scan all public modules of ``packages`` and build an immutable ``WorkflowCatalog``.
 
-    Fails fast with ``ValueError`` if any ``@workflow.defn`` class inside ``package`` is missing
+    Fails fast with ``ValueError`` if any ``@workflow.defn`` class inside ``packages`` is missing
     ``@workflow_tier(...)``, if any ``@workflow_tier(...)`` class is missing ``@workflow.defn``,
     or if two workflow classes declare the same Temporal workflow type name.
     """
-    spec = package.__spec__
-    if spec is None or spec.submodule_search_locations is None:
-        raise ValueError(
-            f"Module '{package.__name__}' is not a package with discoverable submodules."
-        )
+    if not packages:
+        raise ValueError("discover_workflow_catalog requires at least one package.")
 
     discovered: list[type[object]] = []
     seen_classes: set[type[object]] = set()
-    for mod in _iter_public_modules(package):
-        for _, member in inspect.getmembers(mod, inspect.isclass):
-            if member.__module__ != mod.__name__:
-                continue
-            if member in seen_classes:
-                continue
-            if (
-                resolve_workflow_type_name(member) is not None
-                or get_workflow_tier(member) is not None
-            ):
-                seen_classes.add(member)
-                discovered.append(member)
+    for package in packages:
+        spec = package.__spec__
+        if spec is None or spec.submodule_search_locations is None:
+            raise ValueError(
+                f"Module '{package.__name__}' is not a package with discoverable submodules."
+            )
+        for mod in _iter_public_modules(package):
+            for _, member in inspect.getmembers(mod, inspect.isclass):
+                if member.__module__ != mod.__name__:
+                    continue
+                if member in seen_classes:
+                    continue
+                if (
+                    resolve_workflow_type_name(member) is not None
+                    or get_workflow_tier(member) is not None
+                ):
+                    seen_classes.add(member)
+                    discovered.append(member)
 
     return WorkflowCatalog.from_workflows(discovered)
 
@@ -118,7 +121,7 @@ def _iter_handler_method_candidates(handler: object) -> Iterator[tuple[str, obje
             if isinstance(descriptor, (FunctionType, staticmethod, classmethod)):
                 bound = descriptor.__get__(handler, owner_cls)
                 if attr_name == "__call__" and (
-                    resolve_activity_name(bound) is None and get_activity_tier(bound) is None
+                    resolve_activity_name(bound) is None and not get_activity_tiers(bound)
                 ):
                     continue
                 yield attr_name, bound
@@ -153,7 +156,7 @@ def collect_activities_for_tier(
             candidates.append((fn_label, handler))
         else:
             if callable(handler) and (
-                resolve_activity_name(handler) is not None or get_activity_tier(handler) is not None
+                resolve_activity_name(handler) is not None or bool(get_activity_tiers(handler))
             ):
                 fn_label = (
                     handler.__name__ if isinstance(handler, _NamedProtocol) else repr(handler)
@@ -164,20 +167,21 @@ def collect_activities_for_tier(
         owner_label = type(handler).__qualname__
         for attr_name, candidate in candidates:
             act_name = resolve_activity_name(candidate)
-            declared_target = get_activity_tier(candidate)
-            if act_name is None and declared_target is None:
+            declared_targets = get_activity_tiers(candidate)
+            if act_name is None and not declared_targets:
                 continue
-            if act_name is None and declared_target is not None:
+            if act_name is None and declared_targets:
+                targets_repr = ", ".join(t.value for t in declared_targets)
                 raise ValueError(
                     f"Callable '{attr_name}' on '{owner_label}' is tagged with "
-                    f"@activity_tier({declared_target.value!r}) but is missing @activity.defn."
+                    f"@activity_tier(({targets_repr!r})) but is missing @activity.defn."
                 )
-            if act_name is not None and declared_target is None:
+            if act_name is not None and not declared_targets:
                 raise ValueError(
                     f"Activity '{act_name}' on '{owner_label}' is missing "
                     "@activity_tier(WorkflowTaskQueue.<TIER> | ActivityQueueTarget.<TARGET>)."
                 )
-            if declared_target is not resolved_target or act_name is None:
+            if resolved_target not in declared_targets or act_name is None:
                 continue
             if act_name in seen_names:
                 raise ValueError(

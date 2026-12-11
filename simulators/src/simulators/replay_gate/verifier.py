@@ -10,6 +10,8 @@ from pathlib import Path
 
 from energy import workflows as energy_workflows
 from energy.workflows import ENERGY_PASSTHROUGH_MODULES
+from notification import NOTIFICATION_PASSTHROUGH_MODULES
+from notification.temporal import workflows as notification_workflows
 from seedwork import (
     ConflictError,
     DomainError,
@@ -28,8 +30,12 @@ from temporal import (
     resolve_workflow_type_name as _resolve_wf_name,
 )
 
-_ENERGY_WORKFLOW_CATALOG = discover_workflow_catalog(energy_workflows)
+_ENERGY_WORKFLOW_CATALOG = discover_workflow_catalog(energy_workflows, notification_workflows)
 ALL_ENERGY_WORKFLOWS: tuple[type[object], ...] = _ENERGY_WORKFLOW_CATALOG.all_workflows()
+ALL_REPLAY_PASSTHROUGH_MODULES: tuple[str, ...] = (
+    *ENERGY_PASSTHROUGH_MODULES,
+    *NOTIFICATION_PASSTHROUGH_MODULES,
+)
 
 
 def resolve_workflow_type_name(workflow_cls: type[object]) -> str:
@@ -137,7 +143,7 @@ async def verify_energy_workflow_histories(
     cases: Sequence[ReplayGateCase],
     *,
     workflows: Sequence[type[object]] = ALL_ENERGY_WORKFLOWS,
-    passthrough_modules: Sequence[str] = ENERGY_PASSTHROUGH_MODULES,
+    passthrough_modules: Sequence[str] = ALL_REPLAY_PASSTHROUGH_MODULES,
     require_all_workflows: bool = False,
 ) -> Result[ReplayGateReport, DomainError]:
     """Replay every archived Energy workflow JSON history to guarantee zero determinism breaks."""
@@ -228,7 +234,7 @@ async def verify_history_directory(
     directory: Path,
     *,
     workflows: Sequence[type[object]] = ALL_ENERGY_WORKFLOWS,
-    passthrough_modules: Sequence[str] = ENERGY_PASSTHROUGH_MODULES,
+    passthrough_modules: Sequence[str] = ALL_REPLAY_PASSTHROUGH_MODULES,
     require_all_workflows: bool = False,
 ) -> Result[ReplayGateReport, DomainError]:
     """Load and replay every ``*.json`` Temporal workflow history in ``directory``."""

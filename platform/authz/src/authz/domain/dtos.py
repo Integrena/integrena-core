@@ -219,6 +219,7 @@ class AuthzDecision:
     evaluated_in_us: int = 0
     matched_rule_id: str | None = None
     obligations: tuple[AuthzObligation, ...] = ()
+    effective_role_ids: tuple[str, ...] = ()
 
     @property
     def is_allowed(self) -> bool:

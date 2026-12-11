@@ -15,14 +15,20 @@ from api.ports import (
     LiveExtractionProgressDto,
     ReplayWorkflowDispatcherPort,
     TemporalOpsPort,
+    WorkflowOperationsPort,
 )
 from canonical import IdPrefix, SyncTriggerType
 from replay import REPLAY_ID_PREFIX
 from security import scrub_string_value
-from seedwork import DomainError, JsonDict, Result, TransientError, generate_id
+from seedwork import DomainError, ErrorCategory, JsonDict, Result, TransientError, generate_id
 from temporal import (
     TemporalConnectionConfig,
     TemporalScheduleManager,
+    TemporalWorkflowInspector,
+    WorkflowExecutionDetail,
+    WorkflowExecutionPage,
+    WorkflowExecutionStatus,
+    WorkflowSchedulePage,
     WorkflowTaskQueue,
     connect_temporal_client,
 )
@@ -78,9 +84,12 @@ type TemporalClientConnector = Callable[[TemporalConnectionConfig], Awaitable[Cl
 
 
 class TemporalOpsAdapter(
-    TemporalOpsPort, ReplayWorkflowDispatcherPort, ConnectionSyncOrchestratorPort
+    TemporalOpsPort,
+    ReplayWorkflowDispatcherPort,
+    ConnectionSyncOrchestratorPort,
+    WorkflowOperationsPort,
 ):
-    """Lazy-connecting, fail-closed Temporal client adapter for live progress, replays, and syncs."""
+    """Lazy-connecting, fail-closed Temporal client adapter for live progress, replays, syncs, and workflows."""
 
     def __init__(
         self,
@@ -92,6 +101,7 @@ class TemporalOpsAdapter(
         progress_query_name: str = DEFAULT_PROGRESS_QUERY_NAME,
         client_connector: TemporalClientConnector | None = None,
         schedule_manager: TemporalScheduleManager | None = None,
+        workflow_inspector: TemporalWorkflowInspector | None = None,
     ) -> None:
         self._config = connection_config
         self._task_queue = task_queue
@@ -100,8 +110,13 @@ class TemporalOpsAdapter(
         self._progress_query_name = progress_query_name
         self._connect: TemporalClientConnector = client_connector or connect_temporal_client
         self._schedules = schedule_manager or TemporalScheduleManager()
+        self._inspector = workflow_inspector or TemporalWorkflowInspector()
         self._client: Client | None = None
         self._connect_lock = asyncio.Lock()
+
+    async def resolve_client(self) -> Result[Client, DomainError]:
+        """Expose lazy, fail-closed Temporal Client resolution for platform triggers."""
+        return await self._ensure_client()
 
     async def _ensure_client(self) -> Result[Client, DomainError]:
         if self._client is not None:
@@ -130,10 +145,13 @@ class TemporalOpsAdapter(
             self._client = client
             return Result.ok(client)
 
-    async def aclose(self) -> None:
-        """Reset cached Temporal client reference during API shutdown."""
+    async def _reset_client(self) -> None:
         async with self._connect_lock:
             self._client = None
+
+    async def aclose(self) -> None:
+        """Reset cached Temporal client reference during API shutdown."""
+        await self._reset_client()
 
     async def query_extraction_progress(
         self, workflow_id: str
@@ -154,7 +172,7 @@ class TemporalOpsAdapter(
         except RPCError as exc:
             if exc.status is RPCStatusCode.NOT_FOUND:
                 return Result.ok(None)
-            self._client = None
+            await self._reset_client()
             logger.exception(
                 "temporal_progress_query_failed",
                 workflow_id=cleaned_wf_id,
@@ -169,7 +187,7 @@ class TemporalOpsAdapter(
                 )
             )
         except (TimeoutError, OSError, RuntimeError) as exc:
-            self._client = None
+            await self._reset_client()
             logger.exception(
                 "temporal_progress_query_error",
                 workflow_id=cleaned_wf_id,
@@ -221,7 +239,7 @@ class TemporalOpsAdapter(
                 task_queue=self._task_queue,
             )
         except (RPCError, TimeoutError, OSError, RuntimeError) as exc:
-            self._client = None
+            await self._reset_client()
             logger.exception(
                 "temporal_replay_workflow_start_failed",
                 replay_kind=replay_kind,
@@ -379,7 +397,7 @@ class TemporalOpsAdapter(
                 task_queue=self._task_queue,
             )
         except (RPCError, TimeoutError, OSError, RuntimeError) as exc:
-            self._client = None
+            await self._reset_client()
             logger.exception(
                 "temporal_connection_entity_sync_start_failed",
                 connection_id=connection_id,
@@ -404,3 +422,135 @@ class TemporalOpsAdapter(
             trigger_type=trigger_type,
         )
         return Result.ok(wf_id)
+
+    async def _invalidate_client_if_transient[T](
+        self, result: Result[T, DomainError]
+    ) -> Result[T, DomainError]:
+        if result.is_err and result.unwrap_err().category is ErrorCategory.TRANSIENT:
+            async with self._connect_lock:
+                self._client = None
+        return result
+
+    async def list_workflows(
+        self,
+        *,
+        status: WorkflowExecutionStatus | None = None,
+        workflow_type: str | None = None,
+        task_queue: str | None = None,
+        workflow_id_prefix: str | None = None,
+        page_size: int = 25,
+        next_page_token: str | None = None,
+    ) -> Result[WorkflowExecutionPage, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.list_workflows(
+            client_res.unwrap(),
+            status=status,
+            workflow_type=workflow_type,
+            task_queue=task_queue,
+            workflow_id_prefix=workflow_id_prefix,
+            page_size=page_size,
+            next_page_token=next_page_token,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def get_workflow_detail(
+        self,
+        *,
+        workflow_id: str,
+        run_id: str | None = None,
+    ) -> Result[WorkflowExecutionDetail, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.get_workflow_detail(
+            client_res.unwrap(),
+            workflow_id=workflow_id,
+            run_id=run_id,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def cancel_workflow(
+        self,
+        *,
+        workflow_id: str,
+        reason: str = "",
+        run_id: str | None = None,
+    ) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.cancel_workflow(
+            client_res.unwrap(),
+            workflow_id=workflow_id,
+            reason=reason,
+            run_id=run_id,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def terminate_workflow(
+        self,
+        *,
+        workflow_id: str,
+        reason: str,
+        run_id: str | None = None,
+    ) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.terminate_workflow(
+            client_res.unwrap(),
+            workflow_id=workflow_id,
+            reason=reason,
+            run_id=run_id,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def list_schedules(
+        self,
+        *,
+        page_size: int = 25,
+        next_page_token: str | None = None,
+    ) -> Result[WorkflowSchedulePage, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.list_schedules(
+            client_res.unwrap(),
+            page_size=page_size,
+            next_page_token=next_page_token,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def pause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.pause_schedule(
+            client_res.unwrap(),
+            schedule_id=schedule_id,
+            note=note,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def unpause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.unpause_schedule(
+            client_res.unwrap(),
+            schedule_id=schedule_id,
+            note=note,
+        )
+        return await self._invalidate_client_if_transient(res)
+
+    async def trigger_schedule(self, *, schedule_id: str) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.trigger_schedule(
+            client_res.unwrap(),
+            schedule_id=schedule_id,
+        )
+        return await self._invalidate_client_if_transient(res)

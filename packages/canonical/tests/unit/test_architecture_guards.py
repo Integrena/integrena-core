@@ -152,7 +152,7 @@ def test_platform_database_defines_zero_orm_tables() -> None:
 
 @pytest.mark.unit
 def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
-    for pkg in ("strace", "replay", "authz", "pubsub"):
+    for pkg in ("strace", "replay", "authz", "pubsub", "notification"):
         pkg_root = _REPO_ROOT / "platform" / pkg / "src" / pkg
         domain_dir = pkg_root / "domain"
         domain_file = pkg_root / "domain.py"
@@ -235,3 +235,59 @@ def test_no_stdlib_logging_imported_in_core_src() -> None:
         imported = _extract_top_level_imports(py_file)
         violations = sorted(imported & _FORBIDDEN_OBSERVABILITY_IMPORTS)
         assert not violations, f"{py_file} imports forbidden stdlib logging: {violations}"
+
+
+@pytest.mark.unit
+def test_local_cell_config_uses_rustfs_without_legacy_minio() -> None:
+    compose_text = (_REPO_ROOT / "docker" / "docker-compose.local.yml").read_text(encoding="utf-8")
+    env_example_text = (_REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    settings_text = (
+        _REPO_ROOT / "platform" / "config" / "src" / "config" / "settings.py"
+    ).read_text(encoding="utf-8")
+    assert "minio" not in compose_text.lower()
+    assert "minio" not in env_example_text.lower()
+    assert "minio" not in settings_text.lower()
+    assert "rustfs:" in compose_text
+
+
+@pytest.mark.unit
+def test_local_compose_gates_temporal_ui_under_debug_profile() -> None:
+    compose_text = (_REPO_ROOT / "docker" / "docker-compose.local.yml").read_text(encoding="utf-8")
+    assert 'profiles: ["debug", "full"]' in compose_text
+
+
+@pytest.mark.unit
+def test_notification_passthrough_modules_exclude_host_io() -> None:
+    contracts_file = (
+        _REPO_ROOT
+        / "platform"
+        / "notification"
+        / "src"
+        / "notification"
+        / "temporal"
+        / "contracts.py"
+    )
+    tree = ast.parse(contracts_file.read_text(encoding="utf-8"), filename=str(contracts_file))
+    passthrough_values: list[str] | None = None
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "NOTIFICATION_PASSTHROUGH_MODULES"
+            and isinstance(node.value, ast.Tuple)
+        ):
+            passthrough_values = [
+                elt.value
+                for elt in node.value.elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+    assert passthrough_values is not None
+    assert "notification.domain" in passthrough_values
+    assert "notification.temporal.contracts" in passthrough_values
+    for forbidden in (
+        "notification.adapters",
+        "notification.models",
+        "notification.temporal.activities",
+        "notification.temporal.trigger",
+    ):
+        assert forbidden not in passthrough_values

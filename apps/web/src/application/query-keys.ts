@@ -4,9 +4,13 @@ import type {
   ListBatchesParams,
   ListDeliveriesParams,
   ListExtractionsParams,
+  ListNotificationDeliveriesParams,
+  ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
   ListRecordsParams,
+  ListSchedulesParams,
+  ListWorkflowsParams,
 } from '../ports';
 
 export const opsQueryKeys = {
@@ -63,4 +67,28 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'records', 'list', params] as const,
   recordDetail: (orgUnitId: string, subject: string, entityType: string, recordId: string) =>
     ['integrena-ops', orgUnitId, subject, 'records', 'detail', entityType, recordId] as const,
+  workflowsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'workflows'] as const,
+  workflows: (orgUnitId: string, subject: string, params?: ListWorkflowsParams) =>
+    ['integrena-ops', orgUnitId, subject, 'workflows', 'list', params ?? {}] as const,
+  workflowDetail: (orgUnitId: string, subject: string, workflowId: string, runId?: string) =>
+    ['integrena-ops', orgUnitId, subject, 'workflows', 'detail', workflowId, runId ?? ''] as const,
+  workflowSchedules: (orgUnitId: string, subject: string, params?: ListSchedulesParams) =>
+    ['integrena-ops', orgUnitId, subject, 'workflows', 'schedules', params ?? {}] as const,
+  notificationsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications'] as const,
+  notificationInbox: (orgUnitId: string, subject: string, params?: ListNotificationInboxParams) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications', 'inbox', params ?? {}] as const,
+  notificationUnreadCount: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications', 'unread-count'] as const,
+  notificationDeliveries: (
+    orgUnitId: string,
+    subject: string,
+    params?: ListNotificationDeliveriesParams,
+  ) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications', 'deliveries', params ?? {}] as const,
+  notificationRoutes: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications', 'routes'] as const,
+  notificationPreferences: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'notifications', 'preferences'] as const,
 };

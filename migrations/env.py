@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 # Register all platform + domain ORM tables onto database.Base.metadata before migration inspection.
 import energy_store.models  # noqa: F401  # Registers 15 Energy Utility Cell tables on Base.metadata
+import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
 import replay.models  # noqa: F401  # Registers replay_ledger on Base.metadata
 import strace.models  # noqa: F401  # Registers trace_events on Base.metadata
 from database.base import Base

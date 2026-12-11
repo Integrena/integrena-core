@@ -27,14 +27,6 @@ from connectors.transports.http_retry import (
     parse_rate_limit_headers,
     parse_retry_after_seconds,
 )
-from connectors.transports.http_ssrf import (
-    DEFAULT_MAX_RESPONSE_BYTES,
-    ResponseTooLargeError,
-    SsrfPinnedAsyncTransport,
-    SsrfPinnedConnectionError,
-    find_ssl_error,
-    read_bounded_response_bytes,
-)
 from connectors.transports.http_tls import (
     MtlsConfig,
     build_default_tls_context,
@@ -47,6 +39,14 @@ from security import (
     sanitize_url_for_logging,
     scrub_string_value,
     validate_target_url_async,
+)
+from security.http_ssrf import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    ResponseTooLargeError,
+    SsrfPinnedAsyncTransport,
+    SsrfPinnedConnectionError,
+    find_ssl_error,
+    read_bounded_response_bytes,
 )
 from seedwork import (
     DomainError,

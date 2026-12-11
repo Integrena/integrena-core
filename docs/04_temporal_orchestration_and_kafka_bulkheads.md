@@ -20,7 +20,7 @@ Application workflows and storm workers depend **strictly** on broker-agnostic p
 | **2. `default` tier (`python -m energy.workers --tier default`)** | General-purpose workflows (entity syncs, replays, service/work orders, meter assets, orchestration roots) | `default` | Medium CPU/RAM (2 vCPU / 4 GB RAM) | Low-latency interactive workflows |
 | **3. `batch` tier (`python -m energy.workers --tier batch`)** | High-RAM throughput deliveries (Silver Parquet to MDM, bulk backfills) | `batch` | High CPU/RAM (4 vCPU / 8–16 GB RAM) | Minute-scale throughput (1B rows/day) |
 | **4. Dedicated Egress (`python -m energy.workers --egress <slug> --max-rps <rps>`)** | Rate-limited outbound fan-out per external API/connection | `egress.<connection_slug>` | Lightweight pods with server-side `max_task_queue_activities_per_second` | Strict per-endpoint rate-limit isolation |
-| **Local Dev (`pnpm worker:dev`)** | Single combined local process (`--tier all`) | `critical`, `default`, `batch`, + manifest `egress.*` | Single developer terminal | Zero multi-terminal worker juggling |
+| **Local Dev (`pnpm dev` / `pnpm --filter @integrena/worker dev`)** | Single combined local process (`--tier all`) | `critical`, `default`, `batch`, + manifest `egress.*` | Single developer terminal | Zero multi-terminal worker juggling |
 
 > **Config-Driven Per-Connection Rate Limiting:** Rather than hardcoding vendor enums or speed limits in code, any high-fanout external system gets a dynamic `egress.<connection_slug>` queue whose `max_task_queue_activities_per_second` is configured in `connectors-manifest.json` (`max_rps`) or `--max-rps`. Throttling a 10 req/s endpoint has **zero impact** on 100 req/s endpoints or `default` workflows.
 

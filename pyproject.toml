@@ -11,6 +11,7 @@ members = [
     "platform/temporal",
     "platform/strace",
     "platform/replay",
+    "platform/notification",
     "packages/canonical",
     "packages/energy_store",
     "packages/ami",
@@ -85,6 +86,7 @@ known-first-party = [
     "temporal",
     "strace",
     "replay",
+    "notification",
     "canonical",
     "energy_store",
     "ami",
@@ -92,6 +94,7 @@ known-first-party = [
     "energy",
     "api",
     "simulators",
+    "scripts",
 ]
 
 [tool.mypy]
@@ -117,6 +120,7 @@ mypy_path = [
     "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
+    "platform/notification/src",
     "packages/canonical/src",
     "packages/energy_store/src",
     "packages/ami/src",
@@ -137,7 +141,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "unit: Pure domain and helper unit tests (zero mocks, zero external I/O)",
-    "narrow_integration: Narrow integration tests against local Postgres SAVEPOINT, MinIO, Redpanda, or Temporal time-skipping",
+    "narrow_integration: Narrow integration tests against local Postgres SAVEPOINT, RustFS, Redpanda, or Temporal time-skipping",
     "integration: Multi-service Utility Cell workflow integration tests",
     "e2e: End-to-end simulator, multi-stage replay, and storm chaos tests",
 ]
@@ -153,6 +157,7 @@ testpaths = [
     "platform/temporal/tests",
     "platform/strace/tests",
     "platform/replay/tests",
+    "platform/notification/tests",
     "packages/canonical/tests",
     "packages/energy_store/tests",
     "packages/ami/tests",
@@ -160,6 +165,7 @@ testpaths = [
     "solutions/energy/tests",
     "apps/api/tests",
     "simulators/tests",
+    "scripts/tests",
 ]
 
 [tool.coverage.run]
@@ -176,6 +182,7 @@ source = [
     "platform/temporal/src",
     "platform/strace/src",
     "platform/replay/src",
+    "platform/notification/src",
     "packages/canonical/src",
     "packages/energy_store/src",
     "packages/ami/src",

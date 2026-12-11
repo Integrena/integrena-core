@@ -1,3 +1,6 @@
 packages:
   - "packages/ui"
   - "apps/web"
+  - "apps/api"
+  - "solutions/energy"
+  - "simulators"

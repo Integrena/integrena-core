@@ -21,13 +21,6 @@ from connectors.transports.http_error_classifier import (
     classify_http_status,
     to_domain_error,
 )
-from connectors.transports.http_ssrf import (
-    ResponseTooLargeError,
-    SsrfPinnedAsyncTransport,
-    SsrfPinnedConnectionError,
-    find_ssl_error,
-    read_bounded_response_bytes,
-)
 from connectors.transports.http_tls import build_default_tls_context
 from connectors.transports.response_parsing import validate_endpoint_url_format
 from security import (
@@ -37,6 +30,13 @@ from security import (
     sanitize_url_for_logging,
     scrub_string_value,
     validate_target_url_async,
+)
+from security.http_ssrf import (
+    ResponseTooLargeError,
+    SsrfPinnedAsyncTransport,
+    SsrfPinnedConnectionError,
+    find_ssl_error,
+    read_bounded_response_bytes,
 )
 from seedwork import (
     AuthenticationError,

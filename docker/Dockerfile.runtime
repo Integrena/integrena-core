@@ -24,6 +24,7 @@ COPY platform/pubsub/pyproject.toml ./platform/pubsub/pyproject.toml
 COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
 COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
 COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
+COPY platform/notification/pyproject.toml ./platform/notification/pyproject.toml
 COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
 COPY packages/energy_store/pyproject.toml ./packages/energy_store/pyproject.toml
 COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
@@ -45,6 +46,7 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package temporal \
     --package strace \
     --package replay \
+    --package notification \
     --package canonical \
     --package energy-store \
     --package ami \
@@ -73,12 +75,14 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package temporal \
     --package strace \
     --package replay \
+    --package notification \
     --package canonical \
     --package energy-store \
     --package ami \
     --package connectors \
     --package energy \
     --package api \
+    && rm -f /app/apps/api/package.json /app/solutions/energy/package.json \
     && chmod -R a-w /app/.venv /app/platform /app/packages /app/solutions /app/apps/api /app/migrations
 
 
@@ -106,5 +110,5 @@ COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
 # Enforce strict test/prod separation and runtime/migrator completeness at image build time.
-RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'database', 'energy_store', 'energy', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'database', 'energy_store', 'notification', 'energy', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

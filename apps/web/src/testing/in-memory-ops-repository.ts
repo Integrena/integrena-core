@@ -26,6 +26,14 @@ import {
   type ExtractionJobDetail,
   type HealthOverview,
   type LineageSearchResult,
+  type NotificationChannelValue,
+  type NotificationDeliveriesPage,
+  type NotificationDeliveryItem,
+  type NotificationInboxItem,
+  type NotificationInboxPage,
+  type NotificationPreferenceItem,
+  type NotificationRouteItem,
+  type NotificationSeverityValue,
   OperatorAuditAction,
   type OpsPage,
   type OutageItem,
@@ -42,12 +50,21 @@ import {
   ReplayStatus,
   ReplayTargetType,
   type ReprocessQuarantineResult,
+  type RetryNotificationDeliveryResult,
   type SaveConnectionEntityInput,
+  type SendTestNotificationResult,
   type SliceReplayResult,
   SyncMode,
   type SyncRun,
   SyncRunStatus,
   SyncTriggerType,
+  type UpsertNotificationRouteCommand,
+  type WorkflowActionResult,
+  type WorkflowExecutionDetail,
+  type WorkflowExecutionPage,
+  type WorkflowExecutionSummary,
+  type WorkflowSchedulePage,
+  type WorkflowScheduleSummary,
   type UpdateConnectionCommand,
 } from '../domain';
 import type {
@@ -56,9 +73,12 @@ import type {
   ListBatchesParams,
   ListDeliveriesParams,
   ListExtractionsParams,
+  ListNotificationDeliveriesParams,
+  ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
   ListRecordsParams,
+  ListWorkflowsParams,
   OpsCockpitRepositoryPort,
 } from '../ports';
 import {
@@ -957,5 +977,411 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       this.managedEntities.filter((e) => e.connectionId === connectionId).map((e) => e.id),
     );
     return ok(this.managedRuns.filter((r) => entityIds.has(r.connectionEntityId)));
+  }
+
+  private workflowsData: WorkflowExecutionSummary[] = [
+    {
+      workflowId: 'sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed',
+      runId: 'run-wf-001',
+      workflowType: 'energy.ConnectionEntitySyncWorkflow',
+      status: 'COMPLETED',
+      taskQueue: 'default',
+      startTimeUtc: '2026-12-11T06:00:00Z',
+      closeTimeUtc: '2026-12-11T06:00:04Z',
+      executionDurationMs: 4120,
+      historyLength: 14,
+    },
+    {
+      workflowId: 'storm-esc:FDR-NORTH-12',
+      runId: 'run-wf-002',
+      workflowType: 'energy.OutageEscalationSweepWorkflow',
+      status: 'RUNNING',
+      taskQueue: 'critical',
+      startTimeUtc: '2026-12-11T06:30:00Z',
+      closeTimeUtc: null,
+      executionDurationMs: null,
+      historyLength: 18,
+    },
+  ];
+
+  private schedulesData: WorkflowScheduleSummary[] = [
+    {
+      scheduleId: 'sched:sap-isu:meter-assets',
+      workflowType: 'energy.ConnectionEntitySyncWorkflow',
+      paused: false,
+      notes: null,
+      cadenceLabel: 'Every 15m',
+      nextActionUtc: '2026-12-11T07:45:00Z',
+      recentActionCount: 12,
+    },
+  ];
+
+  private inboxData: NotificationInboxItem[] = [
+    {
+      id: 'ntf_local_storm_001',
+      eventType: 'energy.outage.escalated',
+      category: 'OUTAGE',
+      severity: 'CRITICAL',
+      title: '[CRITICAL] Feeder FDR-NORTH-12 Outage Escalated to OMS',
+      body: 'Transformer TX-401 exceeded storm outage threshold.',
+      dedupKey: 'outage:FDR-NORTH-12',
+      sourceService: 'energy.OutageEscalationSweepWorkflow',
+      correlationId: 'storm-esc:FDR-NORTH-12',
+      deepLinkPath: '/outages?feederId=FDR-NORTH-12',
+      suppressedCount: 42,
+      createdAt: '2026-12-11T06:36:00Z',
+      isRead: false,
+      readAt: null,
+      acknowledgedAt: null,
+    },
+  ];
+
+  private notificationDeliveriesData: NotificationDeliveryItem[] = [
+    {
+      id: 'ndl_local_storm_wh_fail',
+      notificationId: 'ntf_local_storm_001',
+      routeId: null,
+      routeName: 'PagerDuty On-Call Dispatch',
+      channel: 'PAGERDUTY',
+      status: 'FAILED',
+      attemptCount: 3,
+      httpStatus: 503,
+      errorCode: 'PAGERDUTY_HTTP_503',
+      errorMessage: 'PagerDuty endpoint returned HTTP 503.',
+      externalMessageId: null,
+      lastAttemptAt: '2026-12-11T06:38:00Z',
+      deliveredAt: null,
+      createdAt: '2026-12-11T06:36:00Z',
+    },
+  ];
+
+  private notificationRoutesData: NotificationRouteItem[] = [
+    {
+      id: 'nrt_local_outage_inapp',
+      name: 'Storm Outage Escalations (In-App)',
+      eventType: 'energy.outage.escalated',
+      channel: 'IN_APP',
+      minSeverity: 'HIGH',
+      targetAudiences: ['*'],
+      endpointUrl: null,
+      secretRef: null,
+      hasSecretRef: false,
+      channelConfig: {},
+      cooldownSeconds: 300,
+      nonSuppressible: true,
+      enabled: true,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+
+  private notificationPrefsData: NotificationPreferenceItem[] = [
+    {
+      eventType: 'energy.replay.completed',
+      channel: 'IN_APP',
+      enabled: true,
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+
+  async listWorkflows(
+    params?: ListWorkflowsParams,
+  ): Promise<Result<WorkflowExecutionPage, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowExecutionPage>();
+    if (forced) return forced;
+    let items = [...this.workflowsData];
+    if (params?.status) {
+      items = items.filter((w) => w.status === params.status);
+    }
+    if (params?.taskQueue) {
+      items = items.filter((w) => w.taskQueue === params.taskQueue);
+    }
+    if (params?.workflowType) {
+      items = items.filter((w) => w.workflowType === params.workflowType);
+    }
+    if (params?.workflowIdPrefix) {
+      const prefix = params.workflowIdPrefix;
+      items = items.filter((w) => w.workflowId.startsWith(prefix));
+    }
+    return ok({ items, nextPageToken: null });
+  }
+
+  async getWorkflowDetail(workflowId: string): Promise<Result<WorkflowExecutionDetail, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowExecutionDetail>();
+    if (forced) return forced;
+    const found = this.workflowsData.find((w) => w.workflowId === workflowId);
+    if (!found) {
+      return err({ code: 'NOT_FOUND', status: 404, message: `Workflow '${workflowId}' not found` });
+    }
+    return ok({
+      summary: found,
+      steps: [
+        {
+          eventId: 1,
+          stepKind: 'WORKFLOW',
+          name: found.workflowType,
+          status: 'STARTED',
+          attempt: 1,
+          timestampUtc: found.startTimeUtc,
+          durationMs: null,
+          errorMessage: null,
+        },
+        {
+          eventId: 5,
+          stepKind: 'ACTIVITY',
+          name: 'energy.execute_connection_entity_sync',
+          status: 'COMPLETED',
+          attempt: 1,
+          timestampUtc: found.closeTimeUtc ?? found.startTimeUtc,
+          durationMs: 320,
+          errorMessage: null,
+        },
+      ],
+      historyTruncated: false,
+      totalHistoryLength: found.historyLength,
+    });
+  }
+
+  async cancelWorkflow(workflowId: string): Promise<Result<WorkflowActionResult, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowActionResult>();
+    if (forced) return forced;
+    this.workflowsData = this.workflowsData.map((w) =>
+      w.workflowId === workflowId ? { ...w, status: 'CANCELED' } : w,
+    );
+    return ok({ status: 'CANCELED', resourceId: workflowId, auditLogId: 'ig_aud_cancel' });
+  }
+
+  async terminateWorkflow(workflowId: string): Promise<Result<WorkflowActionResult, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowActionResult>();
+    if (forced) return forced;
+    this.workflowsData = this.workflowsData.map((w) =>
+      w.workflowId === workflowId ? { ...w, status: 'TERMINATED' } : w,
+    );
+    return ok({ status: 'TERMINATED', resourceId: workflowId, auditLogId: 'ig_aud_term' });
+  }
+
+  async listWorkflowSchedules(): Promise<Result<WorkflowSchedulePage, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowSchedulePage>();
+    if (forced) return forced;
+    return ok({ items: [...this.schedulesData], nextPageToken: null });
+  }
+
+  async pauseSchedule(scheduleId: string): Promise<Result<WorkflowActionResult, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowActionResult>();
+    if (forced) return forced;
+    this.schedulesData = this.schedulesData.map((s) =>
+      s.scheduleId === scheduleId ? { ...s, paused: true } : s,
+    );
+    return ok({ status: 'PAUSED', resourceId: scheduleId, auditLogId: 'ig_aud_pause' });
+  }
+
+  async unpauseSchedule(scheduleId: string): Promise<Result<WorkflowActionResult, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowActionResult>();
+    if (forced) return forced;
+    this.schedulesData = this.schedulesData.map((s) =>
+      s.scheduleId === scheduleId ? { ...s, paused: false } : s,
+    );
+    return ok({ status: 'ACTIVE', resourceId: scheduleId, auditLogId: 'ig_aud_unpause' });
+  }
+
+  async triggerSchedule(scheduleId: string): Promise<Result<WorkflowActionResult, ApiProblem>> {
+    const forced = this.consumeForcedError<WorkflowActionResult>();
+    if (forced) return forced;
+    return ok({ status: 'TRIGGERED', resourceId: scheduleId, auditLogId: 'ig_aud_trigger' });
+  }
+
+  async listNotificationInbox(
+    params?: ListNotificationInboxParams,
+  ): Promise<Result<NotificationInboxPage, ApiProblem>> {
+    const forced = this.consumeForcedError<NotificationInboxPage>();
+    if (forced) return forced;
+    const unread = this.inboxData.filter((n) => !n.isRead).length;
+    let items = [...this.inboxData];
+    if (params?.severity) {
+      items = items.filter((n) => n.severity === params.severity);
+    }
+    if (params?.category) {
+      items = items.filter((n) => n.category === params.category);
+    }
+    if (params?.unreadOnly) {
+      items = items.filter((n) => !n.isRead);
+    }
+    if (params?.search?.trim()) {
+      const q = params.search.trim().toLowerCase();
+      items = items.filter(
+        (n) =>
+          n.title.toLowerCase().includes(q) ||
+          n.body.toLowerCase().includes(q) ||
+          n.eventType.toLowerCase().includes(q),
+      );
+    }
+    const total = items.length;
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 50;
+    return ok({ items: items.slice(offset, offset + limit), total, unreadCount: unread });
+  }
+
+  async getNotificationUnreadCount(): Promise<Result<number, ApiProblem>> {
+    const forced = this.consumeForcedError<number>();
+    if (forced) return forced;
+    return ok(this.inboxData.filter((n) => !n.isRead).length);
+  }
+
+  async markNotificationRead(notificationId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.inboxData = this.inboxData.map((n) =>
+      n.id === notificationId ? { ...n, isRead: true, readAt: '2026-12-11T07:00:00Z' } : n,
+    );
+    return ok(undefined);
+  }
+
+  async markAllNotificationsRead(): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.inboxData = this.inboxData.map((n) => ({
+      ...n,
+      isRead: true,
+      readAt: n.readAt ?? '2026-12-11T07:00:00Z',
+    }));
+    return ok(undefined);
+  }
+
+  async acknowledgeNotification(notificationId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.inboxData = this.inboxData.map((n) =>
+      n.id === notificationId
+        ? {
+            ...n,
+            isRead: true,
+            readAt: n.readAt ?? '2026-12-11T07:00:00Z',
+            acknowledgedAt: '2026-12-11T07:00:00Z',
+          }
+        : n,
+    );
+    return ok(undefined);
+  }
+
+  async listNotificationDeliveries(
+    params?: ListNotificationDeliveriesParams,
+  ): Promise<Result<NotificationDeliveriesPage, ApiProblem>> {
+    const forced = this.consumeForcedError<NotificationDeliveriesPage>();
+    if (forced) return forced;
+    let items = [...this.notificationDeliveriesData];
+    if (params?.status) {
+      items = items.filter((d) => d.status === params.status);
+    }
+    if (params?.channel) {
+      items = items.filter((d) => d.channel === params.channel);
+    }
+    if (params?.notificationId) {
+      items = items.filter((d) => d.notificationId === params.notificationId);
+    }
+    const total = items.length;
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 50;
+    return ok({ items: items.slice(offset, offset + limit), total });
+  }
+
+  async retryNotificationDelivery(
+    deliveryId: string,
+  ): Promise<Result<RetryNotificationDeliveryResult, ApiProblem>> {
+    const forced = this.consumeForcedError<RetryNotificationDeliveryResult>();
+    if (forced) return forced;
+    return ok({
+      deliveryId,
+      workflowId: `ntf-retry-${deliveryId}`,
+      auditLogId: 'ig_aud_ntf_retry',
+    });
+  }
+
+  async listNotificationRoutes(): Promise<Result<readonly NotificationRouteItem[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly NotificationRouteItem[]>();
+    if (forced) return forced;
+    return ok([...this.notificationRoutesData]);
+  }
+
+  async upsertNotificationRoute(
+    command: UpsertNotificationRouteCommand,
+  ): Promise<Result<NotificationRouteItem, ApiProblem>> {
+    const forced = this.consumeForcedError<NotificationRouteItem>();
+    if (forced) return forced;
+    const existing = command.routeId
+      ? this.notificationRoutesData.find((r) => r.id === command.routeId)
+      : undefined;
+    const item: NotificationRouteItem = {
+      id: command.routeId ?? `nrt_test_${this.notificationRoutesData.length + 1}`,
+      name: command.name,
+      eventType: command.eventType,
+      channel: command.channel,
+      minSeverity: command.minSeverity,
+      targetAudiences: command.targetAudiences ?? ['*'],
+      endpointUrl: command.endpointUrl ?? null,
+      secretRef: command.secretRef ?? null,
+      hasSecretRef: Boolean(command.secretRef),
+      channelConfig: command.channelConfig ?? {},
+      cooldownSeconds: command.cooldownSeconds ?? 900,
+      nonSuppressible: command.nonSuppressible ?? false,
+      enabled: command.enabled ?? true,
+      createdAt: existing?.createdAt ?? '2026-12-11T07:00:00Z',
+      updatedAt: '2026-12-11T07:00:00Z',
+    };
+    this.notificationRoutesData = [
+      ...this.notificationRoutesData.filter((r) => r.id !== item.id),
+      item,
+    ];
+    return ok(item);
+  }
+
+  async deleteNotificationRoute(routeId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.notificationRoutesData = this.notificationRoutesData.filter((r) => r.id !== routeId);
+    return ok(undefined);
+  }
+
+  async sendTestNotification(input: {
+    readonly eventType: string;
+    readonly severity: NotificationSeverityValue;
+    readonly title: string;
+    readonly summary: string;
+  }): Promise<Result<SendTestNotificationResult, ApiProblem>> {
+    const forced = this.consumeForcedError<SendTestNotificationResult>();
+    if (forced) return forced;
+    return ok({
+      workflowId: `ntf-test-${input.eventType}`,
+      auditLogId: 'ig_aud_ntf_test',
+    });
+  }
+
+  async listNotificationPreferences(): Promise<
+    Result<readonly NotificationPreferenceItem[], ApiProblem>
+  > {
+    const forced = this.consumeForcedError<readonly NotificationPreferenceItem[]>();
+    if (forced) return forced;
+    return ok([...this.notificationPrefsData]);
+  }
+
+  async updateNotificationPreference(input: {
+    readonly eventType: string;
+    readonly channel: NotificationChannelValue;
+    readonly enabled: boolean;
+  }): Promise<Result<NotificationPreferenceItem, ApiProblem>> {
+    const forced = this.consumeForcedError<NotificationPreferenceItem>();
+    if (forced) return forced;
+    const pref: NotificationPreferenceItem = {
+      eventType: input.eventType,
+      channel: input.channel,
+      enabled: input.enabled,
+      updatedAt: '2026-12-11T07:00:00Z',
+    };
+    this.notificationPrefsData = [
+      ...this.notificationPrefsData.filter(
+        (p) => !(p.eventType === input.eventType && p.channel === input.channel),
+      ),
+      pref,
+    ];
+    return ok(pref);
   }
 }

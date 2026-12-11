@@ -310,12 +310,14 @@ class HybridLocalAuthorizationEngine:
         request: AuthzRequest,
         capability: CapabilityDescriptor | None,
         all_chain_org_ids: frozenset[str],
+        inheritable_chain: tuple[OrgUnitNodeDTO, ...],
         now_utc: datetime,
     ) -> AuthzDecision:
         m2m_decision = evaluate_m2m_guard(request=request, capability=capability)
         if not m2m_decision.is_allowed:
             return m2m_decision
 
+        effective_role_ids: frozenset[str] = frozenset()
         principal = request.principal
         if principal.actor_type is ActorType.SERVICE_ACCOUNT:
             snapshot = await self._load_principal_snapshot(principal.user_id)
@@ -334,26 +336,62 @@ class HybridLocalAuthorizationEngine:
                     effect=AuthzEffect.DENY,
                     reason_code=AuthzReasonCode.DENIED_TOKEN_REVOKED,
                 )
+            effective_org_units = resolve_effective_org_unit_scopes(
+                target_org_unit_id=request.target_org_unit_id,
+                inheritable_chain=inheritable_chain,
+                memberships=snapshot.memberships,
+                now_utc=now_utc,
+            )
+            effective_role_ids = resolve_effective_role_ids(
+                effective_org_units=effective_org_units,
+                role_assignments=snapshot.role_assignments,
+                now_utc=now_utc,
+            )
+            role_defs = await self._load_role_definitions(effective_role_ids)
+            rbac_decision = self._evaluate_role_capabilities(role_defs, request.action)
+            if rbac_decision is not None and not rbac_decision.is_allowed:
+                return AuthzDecision(
+                    effect=rbac_decision.effect,
+                    reason_code=rbac_decision.reason_code,
+                    matched_rule_id=rbac_decision.matched_rule_id,
+                    effective_role_ids=tuple(sorted(effective_role_ids)),
+                )
 
         # Explicit DENY > Explicit ALLOW invariant applies to M2M / Service Accounts too.
         abac_deny = self._evaluate_abac_explicit_denies(
             request=request,
             all_chain_org_ids=all_chain_org_ids,
-            effective_role_ids=frozenset(),
+            effective_role_ids=effective_role_ids,
         )
         if abac_deny is not None:
-            return abac_deny
+            return AuthzDecision(
+                effect=abac_deny.effect,
+                reason_code=abac_deny.reason_code,
+                matched_rule_id=abac_deny.matched_rule_id,
+                effective_role_ids=tuple(sorted(effective_role_ids)),
+            )
 
         rebac_deny = await self._evaluate_rebac_explicit_denies(
             request=request,
             all_chain_org_ids=all_chain_org_ids,
-            effective_role_ids=frozenset(),
+            effective_role_ids=effective_role_ids,
             now_utc=now_utc,
         )
         if rebac_deny is not None:
-            return rebac_deny
+            return AuthzDecision(
+                effect=rebac_deny.effect,
+                reason_code=rebac_deny.reason_code,
+                matched_rule_id=rebac_deny.matched_rule_id,
+                effective_role_ids=tuple(sorted(effective_role_ids)),
+            )
 
-        return m2m_decision
+        return AuthzDecision(
+            effect=m2m_decision.effect,
+            reason_code=m2m_decision.reason_code,
+            matched_rule_id=m2m_decision.matched_rule_id,
+            obligations=m2m_decision.obligations,
+            effective_role_ids=tuple(sorted(effective_role_ids)),
+        )
 
     async def _evaluate_pipeline(self, request: AuthzRequest) -> AuthzDecision:
         now_utc = to_aware_utc(self._clock())
@@ -404,6 +442,7 @@ class HybridLocalAuthorizationEngine:
                 request=request,
                 capability=capability,
                 all_chain_org_ids=all_chain_org_ids,
+                inheritable_chain=inheritable_chain,
                 now_utc=now_utc,
             )
 
@@ -476,9 +515,17 @@ class HybridLocalAuthorizationEngine:
         for layer_decision in (rbac_decision, abac_decision, rebac_decision):
             if layer_decision is not None and layer_decision.effect is AuthzEffect.DENY:
                 return layer_decision
+        sorted_roles = tuple(sorted(effective_role_ids))
         for layer_decision in (rbac_decision, abac_decision, ownership_decision, rebac_decision):
             if layer_decision is not None and layer_decision.effect is AuthzEffect.ALLOW:
-                return layer_decision
+                return AuthzDecision(
+                    effect=layer_decision.effect,
+                    reason_code=layer_decision.reason_code,
+                    evaluated_in_us=layer_decision.evaluated_in_us,
+                    matched_rule_id=layer_decision.matched_rule_id,
+                    obligations=layer_decision.obligations,
+                    effective_role_ids=sorted_roles,
+                )
 
         return AuthzDecision(
             effect=AuthzEffect.DENY,
@@ -515,6 +562,7 @@ class HybridLocalAuthorizationEngine:
             evaluated_in_us=elapsed_us,
             matched_rule_id=raw_decision.matched_rule_id,
             obligations=raw_decision.obligations,
+            effective_role_ids=raw_decision.effective_role_ids,
         )
         if not decision.is_allowed:
             logger.error(

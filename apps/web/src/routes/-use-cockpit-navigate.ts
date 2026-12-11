@@ -75,6 +75,18 @@ export function useCockpitNavigate(): CockpitNavigateFn {
             params: { connectionId: target.connectionId },
           });
           return;
+        case '/workflows':
+          void navigate({ to: '/workflows' });
+          return;
+        case '/workflows/$workflowId':
+          void navigate({
+            to: '/workflows/$workflowId',
+            params: { workflowId: target.workflowId },
+          });
+          return;
+        case '/notifications':
+          void navigate({ to: '/notifications' });
+          return;
         case '/audit-log':
           void navigate({ to: '/audit-log' });
           return;

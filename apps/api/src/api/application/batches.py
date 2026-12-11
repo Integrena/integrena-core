@@ -73,7 +73,7 @@ class ListBatchesUseCase:
 
 @dataclass(frozen=True)
 class GetRawSnippetQuery:
-    """Co-located query DTO for Bronze S3/MinIO Byte-Range GET inspection."""
+    """Co-located query DTO for Bronze S3 / RustFS Byte-Range GET inspection."""
 
     batch_id: str
     offset: int = 0
@@ -216,7 +216,7 @@ class GetRawSnippetUseCase:
                 TransientError(
                     code="OBJECT_STORAGE_UNAVAILABLE",
                     message="Object storage adapter is not configured on ApiRuntime.",
-                    remediation_hint="Wire S3/MinIO/Local ObjectStoragePort on ApiRuntime.",
+                    remediation_hint="Wire S3 / RustFS / Local ObjectStoragePort on ApiRuntime.",
                 )
             )
         batch = await self._ops_store.get_batch_by_id(query.batch_id)

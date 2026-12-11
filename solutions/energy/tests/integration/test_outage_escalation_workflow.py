@@ -12,7 +12,7 @@ from energy.activities import StormEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
 from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_critical_worker
 from energy.workflows import OutageEscalationSweepWorkflow
-from temporal import WorkflowTaskQueue, replay_workflow_history_json
+from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
 
 from .._fakes import FakeOmsPublisher, InMemoryOutageRepo
 
@@ -58,7 +58,11 @@ async def test_outage_escalation_sweep_workflow_processes_multiple_chunks() -> N
     )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        worker = build_critical_worker(client=env.client, activity_handlers=(storm_acts,))
+        worker = build_critical_worker(
+            client=env.client,
+            activity_handlers=(storm_acts,),
+            workflow_catalog=WorkflowCatalog.from_workflows((OutageEscalationSweepWorkflow,)),
+        )
         async with worker:
             handle = await env.client.start_workflow(
                 OutageEscalationSweepWorkflow.run,

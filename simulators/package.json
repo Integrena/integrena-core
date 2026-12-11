@@ -1,0 +1,9 @@
+{
+  "name": "@integrena/sims",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turborepo dev task manifest for local utility HES/MDM/SAP/OMS simulators",
+  "scripts": {
+    "dev": "cd .. && uv run --no-sync --env-file .env uvicorn simulators.dev_server:create_local_simulators_app --factory --reload --reload-dir simulators/src --host 127.0.0.1 --port 9100"
+  }
+}

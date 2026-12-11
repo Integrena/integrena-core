@@ -15,6 +15,7 @@ import { Route as CockpitAuditLogRouteImport } from './routes/_cockpit/audit-log
 import { Route as CockpitBatchesRouteImport } from './routes/_cockpit/batches'
 import { Route as CockpitDeliveriesRouteImport } from './routes/_cockpit/deliveries'
 import { Route as CockpitLineageRouteImport } from './routes/_cockpit/lineage'
+import { Route as CockpitNotificationsRouteImport } from './routes/_cockpit/notifications'
 import { Route as CockpitOutagesRouteImport } from './routes/_cockpit/outages'
 import { Route as CockpitQuarantineRouteImport } from './routes/_cockpit/quarantine'
 import { Route as CockpitConnectionsIndexRouteImport } from './routes/_cockpit/connections.index'
@@ -23,6 +24,9 @@ import { Route as CockpitConnectionsNewRouteImport } from './routes/_cockpit/con
 import { Route as CockpitExplorerIndexRouteImport } from './routes/_cockpit/explorer.index'
 import { Route as CockpitExtractionsIndexRouteImport } from './routes/_cockpit/extractions/index'
 import { Route as CockpitExtractionsJobIdRouteImport } from './routes/_cockpit/extractions/$jobId'
+import { Route as CockpitWorkflowsIndexRouteImport } from './routes/_cockpit/workflows.index'
+import { Route as CockpitWorkflowsSplatRouteImport } from './routes/_cockpit/workflows.$'
+import { Route as CockpitWorkflowsWorkflowIdRouteImport } from './routes/_cockpit/workflows.$workflowId'
 import { Route as CockpitExplorerEntityTypeRecordIdRouteImport } from './routes/_cockpit/explorer.$entityType.$recordId'
 
 const CockpitRoute = CockpitRouteImport.update({
@@ -52,6 +56,11 @@ const CockpitDeliveriesRoute = CockpitDeliveriesRouteImport.update({
 const CockpitLineageRoute = CockpitLineageRouteImport.update({
   id: '/lineage',
   path: '/lineage',
+  getParentRoute: () => CockpitRoute,
+} as any)
+const CockpitNotificationsRoute = CockpitNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => CockpitRoute,
 } as any)
 const CockpitOutagesRoute = CockpitOutagesRouteImport.update({
@@ -95,6 +104,22 @@ const CockpitExtractionsJobIdRoute = CockpitExtractionsJobIdRouteImport.update({
   path: '/extractions/$jobId',
   getParentRoute: () => CockpitRoute,
 } as any)
+const CockpitWorkflowsIndexRoute = CockpitWorkflowsIndexRouteImport.update({
+  id: '/workflows/',
+  path: '/workflows/',
+  getParentRoute: () => CockpitRoute,
+} as any)
+const CockpitWorkflowsSplatRoute = CockpitWorkflowsSplatRouteImport.update({
+  id: '/workflows/$',
+  path: '/workflows/$',
+  getParentRoute: () => CockpitRoute,
+} as any)
+const CockpitWorkflowsWorkflowIdRoute =
+  CockpitWorkflowsWorkflowIdRouteImport.update({
+    id: '/workflows/$workflowId',
+    path: '/workflows/$workflowId',
+    getParentRoute: () => CockpitRoute,
+  } as any)
 const CockpitExplorerEntityTypeRecordIdRoute =
   CockpitExplorerEntityTypeRecordIdRouteImport.update({
     id: '/explorer/$entityType/$recordId',
@@ -108,14 +133,18 @@ export interface FileRoutesByFullPath {
   '/batches': typeof CockpitBatchesRoute
   '/deliveries': typeof CockpitDeliveriesRoute
   '/lineage': typeof CockpitLineageRoute
+  '/notifications': typeof CockpitNotificationsRoute
   '/outages': typeof CockpitOutagesRoute
   '/quarantine': typeof CockpitQuarantineRoute
   '/connections/$connectionId': typeof CockpitConnectionsConnectionIdRoute
   '/connections/new': typeof CockpitConnectionsNewRoute
   '/extractions/$jobId': typeof CockpitExtractionsJobIdRoute
+  '/workflows/$': typeof CockpitWorkflowsSplatRoute
+  '/workflows/$workflowId': typeof CockpitWorkflowsWorkflowIdRoute
   '/connections/': typeof CockpitConnectionsIndexRoute
   '/explorer/': typeof CockpitExplorerIndexRoute
   '/extractions/': typeof CockpitExtractionsIndexRoute
+  '/workflows/': typeof CockpitWorkflowsIndexRoute
   '/explorer/$entityType/$recordId': typeof CockpitExplorerEntityTypeRecordIdRoute
 }
 export interface FileRoutesByTo {
@@ -123,15 +152,19 @@ export interface FileRoutesByTo {
   '/batches': typeof CockpitBatchesRoute
   '/deliveries': typeof CockpitDeliveriesRoute
   '/lineage': typeof CockpitLineageRoute
+  '/notifications': typeof CockpitNotificationsRoute
   '/outages': typeof CockpitOutagesRoute
   '/quarantine': typeof CockpitQuarantineRoute
   '/': typeof CockpitIndexRoute
   '/connections/$connectionId': typeof CockpitConnectionsConnectionIdRoute
   '/connections/new': typeof CockpitConnectionsNewRoute
   '/extractions/$jobId': typeof CockpitExtractionsJobIdRoute
+  '/workflows/$': typeof CockpitWorkflowsSplatRoute
+  '/workflows/$workflowId': typeof CockpitWorkflowsWorkflowIdRoute
   '/connections': typeof CockpitConnectionsIndexRoute
   '/explorer': typeof CockpitExplorerIndexRoute
   '/extractions': typeof CockpitExtractionsIndexRoute
+  '/workflows': typeof CockpitWorkflowsIndexRoute
   '/explorer/$entityType/$recordId': typeof CockpitExplorerEntityTypeRecordIdRoute
 }
 export interface FileRoutesById {
@@ -141,15 +174,19 @@ export interface FileRoutesById {
   '/_cockpit/batches': typeof CockpitBatchesRoute
   '/_cockpit/deliveries': typeof CockpitDeliveriesRoute
   '/_cockpit/lineage': typeof CockpitLineageRoute
+  '/_cockpit/notifications': typeof CockpitNotificationsRoute
   '/_cockpit/outages': typeof CockpitOutagesRoute
   '/_cockpit/quarantine': typeof CockpitQuarantineRoute
   '/_cockpit/': typeof CockpitIndexRoute
   '/_cockpit/connections/$connectionId': typeof CockpitConnectionsConnectionIdRoute
   '/_cockpit/connections/new': typeof CockpitConnectionsNewRoute
   '/_cockpit/extractions/$jobId': typeof CockpitExtractionsJobIdRoute
+  '/_cockpit/workflows/$': typeof CockpitWorkflowsSplatRoute
+  '/_cockpit/workflows/$workflowId': typeof CockpitWorkflowsWorkflowIdRoute
   '/_cockpit/connections/': typeof CockpitConnectionsIndexRoute
   '/_cockpit/explorer/': typeof CockpitExplorerIndexRoute
   '/_cockpit/extractions/': typeof CockpitExtractionsIndexRoute
+  '/_cockpit/workflows/': typeof CockpitWorkflowsIndexRoute
   '/_cockpit/explorer/$entityType/$recordId': typeof CockpitExplorerEntityTypeRecordIdRoute
 }
 export interface FileRouteTypes {
@@ -160,14 +197,18 @@ export interface FileRouteTypes {
     | '/batches'
     | '/deliveries'
     | '/lineage'
+    | '/notifications'
     | '/outages'
     | '/quarantine'
     | '/connections/$connectionId'
     | '/connections/new'
     | '/extractions/$jobId'
+    | '/workflows/$'
+    | '/workflows/$workflowId'
     | '/connections/'
     | '/explorer/'
     | '/extractions/'
+    | '/workflows/'
     | '/explorer/$entityType/$recordId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -175,15 +216,19 @@ export interface FileRouteTypes {
     | '/batches'
     | '/deliveries'
     | '/lineage'
+    | '/notifications'
     | '/outages'
     | '/quarantine'
     | '/'
     | '/connections/$connectionId'
     | '/connections/new'
     | '/extractions/$jobId'
+    | '/workflows/$'
+    | '/workflows/$workflowId'
     | '/connections'
     | '/explorer'
     | '/extractions'
+    | '/workflows'
     | '/explorer/$entityType/$recordId'
   id:
     | '__root__'
@@ -192,15 +237,19 @@ export interface FileRouteTypes {
     | '/_cockpit/batches'
     | '/_cockpit/deliveries'
     | '/_cockpit/lineage'
+    | '/_cockpit/notifications'
     | '/_cockpit/outages'
     | '/_cockpit/quarantine'
     | '/_cockpit/'
     | '/_cockpit/connections/$connectionId'
     | '/_cockpit/connections/new'
     | '/_cockpit/extractions/$jobId'
+    | '/_cockpit/workflows/$'
+    | '/_cockpit/workflows/$workflowId'
     | '/_cockpit/connections/'
     | '/_cockpit/explorer/'
     | '/_cockpit/extractions/'
+    | '/_cockpit/workflows/'
     | '/_cockpit/explorer/$entityType/$recordId'
   fileRoutesById: FileRoutesById
 }
@@ -250,6 +299,13 @@ declare module '@tanstack/react-router' {
       path: '/lineage'
       fullPath: '/lineage'
       preLoaderRoute: typeof CockpitLineageRouteImport
+      parentRoute: typeof CockpitRoute
+    }
+    '/_cockpit/notifications': {
+      id: '/_cockpit/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof CockpitNotificationsRouteImport
       parentRoute: typeof CockpitRoute
     }
     '/_cockpit/outages': {
@@ -308,6 +364,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CockpitExtractionsJobIdRouteImport
       parentRoute: typeof CockpitRoute
     }
+    '/_cockpit/workflows/': {
+      id: '/_cockpit/workflows/'
+      path: '/workflows'
+      fullPath: '/workflows/'
+      preLoaderRoute: typeof CockpitWorkflowsIndexRouteImport
+      parentRoute: typeof CockpitRoute
+    }
+    '/_cockpit/workflows/$': {
+      id: '/_cockpit/workflows/$'
+      path: '/workflows/$'
+      fullPath: '/workflows/$'
+      preLoaderRoute: typeof CockpitWorkflowsSplatRouteImport
+      parentRoute: typeof CockpitRoute
+    }
+    '/_cockpit/workflows/$workflowId': {
+      id: '/_cockpit/workflows/$workflowId'
+      path: '/workflows/$workflowId'
+      fullPath: '/workflows/$workflowId'
+      preLoaderRoute: typeof CockpitWorkflowsWorkflowIdRouteImport
+      parentRoute: typeof CockpitRoute
+    }
     '/_cockpit/explorer/$entityType/$recordId': {
       id: '/_cockpit/explorer/$entityType/$recordId'
       path: '/explorer/$entityType/$recordId'
@@ -323,15 +400,19 @@ interface CockpitRouteChildren {
   CockpitBatchesRoute: typeof CockpitBatchesRoute
   CockpitDeliveriesRoute: typeof CockpitDeliveriesRoute
   CockpitLineageRoute: typeof CockpitLineageRoute
+  CockpitNotificationsRoute: typeof CockpitNotificationsRoute
   CockpitOutagesRoute: typeof CockpitOutagesRoute
   CockpitQuarantineRoute: typeof CockpitQuarantineRoute
   CockpitIndexRoute: typeof CockpitIndexRoute
   CockpitConnectionsConnectionIdRoute: typeof CockpitConnectionsConnectionIdRoute
   CockpitConnectionsNewRoute: typeof CockpitConnectionsNewRoute
   CockpitExtractionsJobIdRoute: typeof CockpitExtractionsJobIdRoute
+  CockpitWorkflowsSplatRoute: typeof CockpitWorkflowsSplatRoute
+  CockpitWorkflowsWorkflowIdRoute: typeof CockpitWorkflowsWorkflowIdRoute
   CockpitConnectionsIndexRoute: typeof CockpitConnectionsIndexRoute
   CockpitExplorerIndexRoute: typeof CockpitExplorerIndexRoute
   CockpitExtractionsIndexRoute: typeof CockpitExtractionsIndexRoute
+  CockpitWorkflowsIndexRoute: typeof CockpitWorkflowsIndexRoute
   CockpitExplorerEntityTypeRecordIdRoute: typeof CockpitExplorerEntityTypeRecordIdRoute
 }
 
@@ -340,15 +421,19 @@ const CockpitRouteChildren: CockpitRouteChildren = {
   CockpitBatchesRoute: CockpitBatchesRoute,
   CockpitDeliveriesRoute: CockpitDeliveriesRoute,
   CockpitLineageRoute: CockpitLineageRoute,
+  CockpitNotificationsRoute: CockpitNotificationsRoute,
   CockpitOutagesRoute: CockpitOutagesRoute,
   CockpitQuarantineRoute: CockpitQuarantineRoute,
   CockpitIndexRoute: CockpitIndexRoute,
   CockpitConnectionsConnectionIdRoute: CockpitConnectionsConnectionIdRoute,
   CockpitConnectionsNewRoute: CockpitConnectionsNewRoute,
   CockpitExtractionsJobIdRoute: CockpitExtractionsJobIdRoute,
+  CockpitWorkflowsSplatRoute: CockpitWorkflowsSplatRoute,
+  CockpitWorkflowsWorkflowIdRoute: CockpitWorkflowsWorkflowIdRoute,
   CockpitConnectionsIndexRoute: CockpitConnectionsIndexRoute,
   CockpitExplorerIndexRoute: CockpitExplorerIndexRoute,
   CockpitExtractionsIndexRoute: CockpitExtractionsIndexRoute,
+  CockpitWorkflowsIndexRoute: CockpitWorkflowsIndexRoute,
   CockpitExplorerEntityTypeRecordIdRoute:
     CockpitExplorerEntityTypeRecordIdRoute,
 }

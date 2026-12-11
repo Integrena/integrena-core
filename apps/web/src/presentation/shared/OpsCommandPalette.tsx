@@ -10,12 +10,16 @@ import {
 import {
   Activity,
   AlertTriangle,
+  Bell,
   Cable,
+  Database,
   FileSearch,
   Layers,
+  Package,
   Search,
   Send,
   ShieldCheck,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
@@ -86,6 +90,17 @@ export function OpsCommandPalette({
                   Trace end-to-end lineage for <strong className="font-mono">{trimmed}</strong>
                 </span>
               </CommandItem>
+              <CommandItem
+                value={`workflow-jump-${trimmed}`}
+                onSelect={() =>
+                  closeAndNavigate({ to: '/workflows/$workflowId', workflowId: trimmed })
+                }
+              >
+                <Workflow aria-hidden="true" className="h-4 w-4 text-primary" />
+                <span>
+                  Open Workflow <strong className="font-mono">{trimmed}</strong>
+                </span>
+              </CommandItem>
               {trimmed.startsWith('ig_job_') ? (
                 <CommandItem
                   value={`extraction-job-${trimmed}`}
@@ -106,11 +121,39 @@ export function OpsCommandPalette({
 
         <CommandGroup heading="Energy Operations Cockpit">
           <CommandItem
-            value="grid health overview pipelines"
+            value="grid health overview dashboard pipelines"
             onSelect={() => closeAndNavigate({ to: '/' })}
           >
             <Activity aria-hidden="true" className="h-4 w-4" />
-            <span>Grid Integration Health &amp; Pipelines</span>
+            <span>Dashboard &amp; Grid Pipelines</span>
+          </CommandItem>
+          <CommandItem
+            value="workflows schedules temporal runs executions"
+            onSelect={() => closeAndNavigate({ to: '/workflows' })}
+          >
+            <Workflow aria-hidden="true" className="h-4 w-4" />
+            <span>Workflows &amp; Schedules</span>
+          </CommandItem>
+          <CommandItem
+            value="notifications alerts inbox rules channels"
+            onSelect={() => closeAndNavigate({ to: '/notifications' })}
+          >
+            <Bell aria-hidden="true" className="h-4 w-4" />
+            <span>Notifications &amp; Alert Rules</span>
+          </CommandItem>
+          <CommandItem
+            value="data records explorer meters service orders work orders"
+            onSelect={() => closeAndNavigate({ to: '/explorer' })}
+          >
+            <Database aria-hidden="true" className="h-4 w-4" />
+            <span>Data Records Explorer</span>
+          </CommandItem>
+          <CommandItem
+            value="ami batches bronze silver ingest manifests"
+            onSelect={() => closeAndNavigate({ to: '/batches' })}
+          >
+            <Package aria-hidden="true" className="h-4 w-4" />
+            <span>AMI Ingestion Batches</span>
           </CommandItem>
           <CommandItem
             value="lineage search trace meter diagnosis"

@@ -16,7 +16,7 @@ from connectors.storage.obstore_adapter import extract_aws_s3_region
         ("https://s3.us-east-1.amazonaws.com", "us-east-1"),
         ("https://s3-fips.us-gov-west-1.amazonaws.com", "us-gov-west-1"),
         ("https://s3.dualstack.eu-central-1.amazonaws.com", "eu-central-1"),
-        ("https://minio.integrena-platform.svc.cluster.local:9000", None),
+        ("https://rustfs.integrena-platform.svc.cluster.local:9000", None),
     ],
 )
 def test_extract_aws_s3_region_parses_regional_endpoints(

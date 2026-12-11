@@ -20,7 +20,7 @@ from temporal import (
     activity_tier,
     collect_activities_for_tier,
     discover_workflow_catalog,
-    get_activity_tier,
+    get_activity_tiers,
     get_workflow_required_activities,
     get_workflow_tier,
     resolve_activity_name,
@@ -262,12 +262,12 @@ def test_workflow_catalog_rejects_invalid_types() -> None:
 @pytest.mark.unit
 def test_collect_activities_for_tier_isolates_queues_without_evaluating_properties() -> None:
     handler = _SampleActivityHandler()
-    assert get_activity_tier(handler.plan_slices) is ActivityQueueTarget.DEFAULT
-    assert get_activity_tier(handler.deliver_batch) is ActivityQueueTarget.BATCH
-    assert get_activity_tier(handler.dispatch_slice) is ActivityQueueTarget.EGRESS
-    assert get_activity_tier(handler.critical_alert) is ActivityQueueTarget.CRITICAL
-    assert get_activity_tier(handler.classmethod_act) is ActivityQueueTarget.DEFAULT
-    assert get_activity_tier(handler.helper_not_activity) is None
+    assert get_activity_tiers(handler.plan_slices) == (ActivityQueueTarget.DEFAULT,)
+    assert get_activity_tiers(handler.deliver_batch) == (ActivityQueueTarget.BATCH,)
+    assert get_activity_tiers(handler.dispatch_slice) == (ActivityQueueTarget.EGRESS,)
+    assert get_activity_tiers(handler.critical_alert) == (ActivityQueueTarget.CRITICAL,)
+    assert get_activity_tiers(handler.classmethod_act) == (ActivityQueueTarget.DEFAULT,)
+    assert get_activity_tiers(handler.helper_not_activity) == ()
     assert resolve_activity_name(handler.helper_not_activity) is None
 
     default_acts = collect_activities_for_tier(
@@ -481,3 +481,30 @@ def test_activity_tier_rejects_slotted_callable_with_type_error() -> None:
 
     with pytest.raises(TypeError, match="__slots__"):
         activity_tier(WorkflowTaskQueue.DEFAULT)(_SlottedCallable())
+
+
+@pytest.mark.unit
+def test_activity_tier_supports_multi_tier_collection() -> None:
+    class _SharedPlatformHandler:
+        @activity_tier((WorkflowTaskQueue.CRITICAL, WorkflowTaskQueue.DEFAULT))
+        @activity.defn(name="platform.shared_dispatch")
+        async def shared_dispatch(self) -> str:
+            return "ok"
+
+    handler = _SharedPlatformHandler()
+    assert get_activity_tiers(handler.shared_dispatch) == (
+        ActivityQueueTarget.CRITICAL,
+        ActivityQueueTarget.DEFAULT,
+    )
+    crit = collect_activities_for_tier((handler,), WorkflowTaskQueue.CRITICAL)
+    default = collect_activities_for_tier((handler,), WorkflowTaskQueue.DEFAULT)
+    batch = collect_activities_for_tier((handler,), WorkflowTaskQueue.BATCH)
+    assert [resolve_activity_name(fn) for fn in crit] == ["platform.shared_dispatch"]
+    assert [resolve_activity_name(fn) for fn in default] == ["platform.shared_dispatch"]
+    assert batch == ()
+
+
+@pytest.mark.unit
+def test_activity_tier_rejects_empty_target_sequence() -> None:
+    with pytest.raises(ValueError, match="at least one queue target"):
+        activity_tier(())

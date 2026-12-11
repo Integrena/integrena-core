@@ -305,7 +305,7 @@ class BronzeReplayProcessor(_BaseStageReplayProcessor):
             batch.bronze_uri,
             missing_code="BRONZE_ARTIFACT_MISSING",
             missing_message=f"Batch '{batch.id}' has no Bronze raw payload URI.",
-            hint="Verify MinIO / S3 Bronze WORM object availability.",
+            hint="Verify S3 / RustFS Bronze WORM object availability.",
         )
         if uri_res.is_err:
             return Result.fail(uri_res.unwrap_err())

@@ -61,7 +61,7 @@ from simulators.storm_chaos_bench import (
     InMemoryOutageStore,
 )
 from simulators.zonos_sim import ZonosBillingProfileSpec, generate_zonos_profile_bytes
-from temporal import WorkflowTaskQueue
+from temporal import WorkflowCatalog, WorkflowTaskQueue
 
 
 def _read_parquet_rows(uri: str) -> list[dict[str, object]]:
@@ -680,7 +680,11 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
             clock=lambda: t_sweep,
         )
         async with await WorkflowEnvironment.start_time_skipping() as env:
-            worker = build_critical_worker(client=env.client, activity_handlers=(esc_acts,))
+            worker = build_critical_worker(
+                client=env.client,
+                activity_handlers=(esc_acts,),
+                workflow_catalog=WorkflowCatalog.from_workflows((OutageEscalationSweepWorkflow,)),
+            )
             async with worker:
                 summary = await env.client.execute_workflow(
                     OutageEscalationSweepWorkflow.run,

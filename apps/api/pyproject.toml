@@ -18,6 +18,7 @@ dependencies = [
     "temporal",
     "strace",
     "replay",
+    "notification",
     "cryptography>=44.0.0,<47.0.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
@@ -38,6 +39,7 @@ authz = { workspace = true }
 temporal = { workspace = true }
 strace = { workspace = true }
 replay = { workspace = true }
+notification = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
