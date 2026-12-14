@@ -8,7 +8,7 @@ dependencies = [
     "config",
     "secret-store",
     "security",
-    "database",
+    "database[migrations]",
     "observability",
     "pubsub",
     "temporal",
