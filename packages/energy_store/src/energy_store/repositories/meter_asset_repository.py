@@ -284,7 +284,7 @@ class SqlAlchemyMeterAssetRepository(MeterAssetRepositoryPort):
     async def get_current_topology_by_serials(
         self, meter_serials: Sequence[str]
     ) -> Mapping[str, MeterTopologySnapshot]:
-        """Single-round-trip (per chunk) current topology lookup for storm outage enrichment."""
+        """Single-round-trip (per chunk) current topology lookup for outage telemetry enrichment."""
         unique_serials = _clean_serials(meter_serials)
         found: dict[str, MeterTopologySnapshot] = {}
         for idx in range(0, len(unique_serials), _SERIAL_CHUNK_SIZE):

@@ -345,7 +345,7 @@ class DeliveryLedgerRecord(Base):
 
 
 class OutageRecordOrm(Base):
-    """Storm outage state table supporting two-phase lease feeder-grouped escalation sweeps."""
+    """Outage state table supporting two-phase lease feeder-grouped escalation sweeps."""
 
     __tablename__ = "outages"
     __table_args__ = (

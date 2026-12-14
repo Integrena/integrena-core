@@ -1,4 +1,4 @@
-"""Zero-external-dependency utility HES/MDM/SAP/OMS simulators & storm chaos harness."""
+"""Zero-external-dependency utility HES/MDM/SAP/OMS simulators & outage burst load harness."""
 
 from simulators.common import (
     AsgiHttpClientAdapter,
@@ -23,6 +23,12 @@ from simulators.landis_sim import (
     iter_cmep_csv_chunks,
 )
 from simulators.mdm_sap_sim import EnterpriseTargetState, create_mdm_sap_oms_simulator_app
+from simulators.outage_burst_bench import (
+    OutageBurstBenchmarkRunner,
+    OutageBurstConfig,
+    OutageBurstPreset,
+    OutageBurstReport,
+)
 from simulators.replay_gate import (
     ALL_ENERGY_WORKFLOWS,
     ReplayGateCase,
@@ -34,12 +40,6 @@ from simulators.siemens_sim import (
     create_siemens_simulator_app,
     generate_energyip_ndjson_bytes,
     iter_energyip_ndjson_chunks,
-)
-from simulators.storm_chaos_bench import (
-    StormBenchmarkReport,
-    StormChaosBenchmarkRunner,
-    StormChaosConfig,
-    StormChaosPreset,
 )
 from simulators.zonos_sim import (
     ZonosBillingProfileSpec,
@@ -60,12 +60,12 @@ __all__ = [
     "IdempotencyTracker",
     "IntervalGenerationSpec",
     "MeterFleetSpec",
+    "OutageBurstBenchmarkRunner",
+    "OutageBurstConfig",
+    "OutageBurstPreset",
+    "OutageBurstReport",
     "ReplayGateCase",
     "ReplayGateReport",
-    "StormBenchmarkReport",
-    "StormChaosBenchmarkRunner",
-    "StormChaosConfig",
-    "StormChaosPreset",
     "ZonosBillingProfileSpec",
     "build_meter_fleet",
     "create_itron_simulator_app",

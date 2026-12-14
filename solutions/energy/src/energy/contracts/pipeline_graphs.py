@@ -27,20 +27,20 @@ def build_mdm_extract_pipeline_graph() -> PipelineGraphSpec:
     )
 
 
-def build_storm_outage_pipeline_graph() -> PipelineGraphSpec:
+def build_outage_telemetry_pipeline_graph() -> PipelineGraphSpec:
     return PipelineGraphSpec(
-        pipeline_id="energy.storm_outages",
-        name="Hurricane-Safe AMI Storm Outages",
+        pipeline_id="energy.outage_telemetry",
+        name="Burst-Safe AMI Outage Telemetry",
         stages=(
             PipelineStageNode("outage_bus", "EventBus (energy.outages.realtime)", "INGRESS"),
-            PipelineStageNode("storm_batch", "Micro-Batch Upsert & Topology Enrich", "TRANSFORM"),
+            PipelineStageNode("outage_batch", "Micro-Batch Upsert & Topology Enrich", "TRANSFORM"),
             PipelineStageNode("oms_alert", "OMS Immediate Alert Publisher", "EGRESS"),
             PipelineStageNode("feeder_sweep", "Temporal Feeder Escalation Sweep", "ORCHESTRATOR"),
         ),
         edges=(
-            PipelineEdge("outage_bus", "storm_batch"),
-            PipelineEdge("storm_batch", "oms_alert"),
-            PipelineEdge("storm_batch", "feeder_sweep"),
+            PipelineEdge("outage_bus", "outage_batch"),
+            PipelineEdge("outage_batch", "oms_alert"),
+            PipelineEdge("outage_batch", "feeder_sweep"),
         ),
     )
 

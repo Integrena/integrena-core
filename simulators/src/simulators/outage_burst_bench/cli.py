@@ -1,4 +1,4 @@
-"""CLI entrypoint for running Integrena Storm Chaos & AMI Scale certifications."""
+"""CLI entrypoint for running Integrena Outage Burst & AMI Scale certifications."""
 
 from __future__ import annotations
 
@@ -9,26 +9,26 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from simulators.storm_chaos_bench.models import StormChaosConfig, StormChaosPreset
-from simulators.storm_chaos_bench.runner import StormChaosBenchmarkRunner
+from simulators.outage_burst_bench.models import OutageBurstConfig, OutageBurstPreset
+from simulators.outage_burst_bench.runner import OutageBurstBenchmarkRunner
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="integrena-storm-bench",
-        description="Run Integrena concurrent Storm Outage + AMI Backfill chaos certification.",
+        prog="integrena-outage-bench",
+        description="Run Integrena concurrent Outage Burst + AMI Backfill scale certification.",
     )
     parser.add_argument(
         "--preset",
-        choices=[p.value for p in StormChaosPreset],
-        default=StormChaosPreset.CI_FAST.value,
+        choices=[p.value for p in OutageBurstPreset],
+        default=OutageBurstPreset.CI_FAST.value,
         help="Benchmark scale preset (default: ci).",
     )
     parser.add_argument(
-        "--storm-events",
+        "--outage-events",
         type=int,
         default=None,
-        help="Override number of synthetic Last-Gasp storm events.",
+        help="Override number of synthetic Last-Gasp outage events.",
     )
     parser.add_argument(
         "--ami-meters",
@@ -58,16 +58,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    preset = StormChaosPreset(args.preset)
-    base = StormChaosConfig.for_preset(preset)
-    storm_events = args.storm_events if args.storm_events is not None else base.storm_event_count
+    preset = OutageBurstPreset(args.preset)
+    base = OutageBurstConfig.for_preset(preset)
+    outage_events = (
+        args.outage_events if args.outage_events is not None else base.outage_event_count
+    )
     try:
-        cfg = StormChaosConfig(
-            storm_event_count=storm_events,
-            storm_feeder_count=base.storm_feeder_count,
-            storm_batch_size=base.storm_batch_size,
-            storm_poison_pill_count=min(base.storm_poison_pill_count, max(0, storm_events)),
-            storm_duplicate_count=min(base.storm_duplicate_count, max(0, storm_events)),
+        cfg = OutageBurstConfig(
+            outage_event_count=outage_events,
+            outage_feeder_count=base.outage_feeder_count,
+            outage_batch_size=base.outage_batch_size,
+            outage_poison_pill_count=min(base.outage_poison_pill_count, max(0, outage_events)),
+            outage_duplicate_count=min(base.outage_duplicate_count, max(0, outage_events)),
             ami_meter_count=args.ami_meters
             if args.ami_meters is not None
             else base.ami_meter_count,
@@ -81,14 +83,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             ami_unknown_meter_rows=base.ami_unknown_meter_rows,
             ami_negative_non_solar_rows=base.ami_negative_non_solar_rows,
             ami_chunk_size=base.ami_chunk_size,
-            storm_sla_p99_ms=base.storm_sla_p99_ms,
+            outage_sla_p99_ms=base.outage_sla_p99_ms,
             max_peak_ram_mb=base.max_peak_ram_mb,
             verify_crash_recovery=base.verify_crash_recovery,
         )
     except ValueError as exc:
         parser.error(str(exc))
 
-    report = asyncio.run(StormChaosBenchmarkRunner(cfg).run())
+    report = asyncio.run(OutageBurstBenchmarkRunner(cfg).run())
     payload = json.dumps(report.to_json_dict(), indent=2)
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)

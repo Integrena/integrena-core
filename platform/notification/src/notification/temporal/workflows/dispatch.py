@@ -124,7 +124,7 @@ class NotificationDispatchWorkflow:
 )
 @workflow.defn(name=CRITICAL_NOTIFICATION_DISPATCH_WORKFLOW_NAME)
 class CriticalNotificationDispatchWorkflow:
-    """Isolated CRITICAL-tier notification workflow ensuring storm alerts bypass DEFAULT traffic."""
+    """Isolated CRITICAL-tier notification workflow ensuring critical outage alerts bypass DEFAULT traffic."""
 
     @workflow.run
     async def run(

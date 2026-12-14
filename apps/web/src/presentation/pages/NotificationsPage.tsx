@@ -851,7 +851,7 @@ export function NotificationsPage({ onNavigate }: NotificationsPageProps): React
       >
         {deleteTarget?.nonSuppressible ? (
           <p className="rounded-md border border-status-critical-border bg-status-critical-bg px-3 py-2 text-xs text-status-critical-fg">
-            Warning: This rule is marked <strong>Non-Suppressible</strong> (safety-critical storm /
+            Warning: This rule is marked <strong>Non-Suppressible</strong> (safety-critical outage /
             operational policy).
           </p>
         ) : null}

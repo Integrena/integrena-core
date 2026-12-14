@@ -457,11 +457,11 @@ def test_jinja2_renderer_scrubs_secrets_with_silent_undefined() -> None:
 
 
 @pytest.mark.unit
-async def test_compile_use_case_coalesces_storm_duplicates_atomically() -> None:
+async def test_compile_use_case_coalesces_burst_duplicates_atomically() -> None:
     store = _FakeNotificationStore()
     store.routes["nrt_inapp"] = NotificationRoute(
         id="nrt_inapp",
-        name="Storm In-App",
+        name="Outage In-App",
         event_type="energy.outage.escalated",
         channel=NotificationChannel.IN_APP,
         min_severity=NotificationSeverity.HIGH,
@@ -471,7 +471,7 @@ async def test_compile_use_case_coalesces_storm_duplicates_atomically() -> None:
     )
     store.routes["nrt_sink"] = NotificationRoute(
         id="nrt_sink",
-        name="Storm Sink",
+        name="Outage Sink",
         event_type="energy.outage.escalated",
         channel=NotificationChannel.LOCAL_SINK,
         min_severity=NotificationSeverity.HIGH,
@@ -495,7 +495,7 @@ async def test_compile_use_case_coalesces_storm_duplicates_atomically() -> None:
             summary="1200 meters offline",
             dedup_key="outage:FDR-04",
             idempotency_key="idem-1",
-            source_service="storm-sweep",
+            source_service="outage-sweep",
         )
     )
     assert first.is_ok
@@ -504,7 +504,7 @@ async def test_compile_use_case_coalesces_storm_duplicates_atomically() -> None:
     assert out1.in_app_delivered is True
     assert len(out1.pending_delivery_ids) == 1
 
-    # Duplicate storm wave within same 300s cooldown bucket must coalesce cleanly
+    # Duplicate outage burst wave within same 300s cooldown bucket must coalesce cleanly
     second = await uc.execute(
         CompileNotificationCommand(
             event_type="energy.outage.escalated",
@@ -514,7 +514,7 @@ async def test_compile_use_case_coalesces_storm_duplicates_atomically() -> None:
             summary="1205 meters offline",
             dedup_key="outage:FDR-04",
             idempotency_key="idem-2",
-            source_service="storm-sweep",
+            source_service="outage-sweep",
         )
     )
     assert second.is_ok

@@ -1,4 +1,4 @@
-"""Storm-safe spatial feeder outage clustering with adjacent-window straggler suppression."""
+"""Burst-safe spatial feeder outage clustering with adjacent-window straggler suppression."""
 
 from __future__ import annotations
 
@@ -7,27 +7,27 @@ from datetime import UTC, datetime, timedelta
 import polars as pl
 import pyarrow as pa
 
-from ami.vee.policy import FeederOutageCluster, StormOutagePolicy
+from ami.vee.policy import FeederOutageCluster, OutageClusteringPolicy
 from canonical import IdPrefix, OutageSeverity, QualityFlag
 from seedwork import generate_id
 
 _DEFAULT_FEEDER = "FDR-UNASSIGNED"
 
 
-class StormSafeOutageClusterer:
+class FeederOutageClusterer:
     """Groups 0V and power-fail AMI readings into Feeder or Single-Meter outage clusters.
 
-    - Collapses ``>= storm_threshold_meters`` simultaneous outages on the same feeder within a
+    - Collapses ``>= feeder_cluster_threshold_meters`` simultaneous outages on the same feeder within a
       time bucket into a single ``OutageSeverity.FEEDER`` incident.
     - Suppresses adjacent-bucket (``+/- 1`` window) ``SINGLE_METER`` straggler alerts for meters
-      already covered by a ``FEEDER`` storm cluster.
+      already covered by a ``FEEDER`` outage cluster.
     - Preserves each meter's own ``transformer_id`` on ``SINGLE_METER`` clusters, and emits
       ``transformer_id`` on a ``FEEDER`` cluster only when all affected meters share one unique
       transformer (otherwise ``None``).
     """
 
-    def __init__(self, policy: StormOutagePolicy | None = None) -> None:
-        self._policy = policy or StormOutagePolicy()
+    def __init__(self, policy: OutageClusteringPolicy | None = None) -> None:
+        self._policy = policy or OutageClusteringPolicy()
 
     def detect_clusters(
         self,
@@ -35,10 +35,10 @@ class StormSafeOutageClusterer:
         *,
         batch_id: str,
         correlation_id: str | None = None,
-        policy: StormOutagePolicy | None = None,
+        policy: OutageClusteringPolicy | None = None,
         now_utc: datetime | None = None,
     ) -> tuple[FeederOutageCluster, ...]:
-        """Run vectorized Polars outage detection and feeder-level storm clustering."""
+        """Run vectorized Polars outage detection and spatial feeder-level clustering."""
         if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
             raise ValueError("now_utc must be timezone-aware UTC")
 
@@ -98,7 +98,7 @@ class StormSafeOutageClusterer:
         )
 
         feeder_clusters: list[FeederOutageCluster] = []
-        # Track (feeder_id, meter_serial, bucket) covered by feeder-level storm clusters
+        # Track (feeder_id, meter_serial, bucket) covered by feeder-level outage clusters
         feeder_covered: dict[tuple[str, str], list[datetime]] = {}
         pending_singles: list[tuple[str, datetime, str | None, str, datetime]] = []
 
@@ -114,7 +114,7 @@ class StormSafeOutageClusterer:
             ]
             cluster_start: datetime = row["_cluster_start"]
 
-            if len(meters_raw) >= effective_policy.storm_threshold_meters:
+            if len(meters_raw) >= effective_policy.feeder_cluster_threshold_meters:
                 feeder_clusters.append(
                     FeederOutageCluster(
                         cluster_id=generate_id(IdPrefix.OUTAGE),

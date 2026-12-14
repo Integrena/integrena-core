@@ -1369,7 +1369,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       historyLength: 14,
     },
     {
-      workflowId: 'storm-esc:FDR-NORTH-12',
+      workflowId: 'outage-esc:FDR-NORTH-12',
       runId: 'run-wf-002',
       workflowType: 'energy.OutageEscalationSweepWorkflow',
       status: 'RUNNING',
@@ -1395,15 +1395,15 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
 
   private inboxData: NotificationInboxItem[] = [
     {
-      id: 'ntf_local_storm_001',
+      id: 'ntf_local_outage_001',
       eventType: 'energy.outage.escalated',
       category: 'OUTAGE',
       severity: 'CRITICAL',
       title: '[CRITICAL] Feeder FDR-NORTH-12 Outage Escalated to OMS',
-      body: 'Transformer TX-401 exceeded storm outage threshold.',
+      body: 'Transformer TX-401 exceeded feeder outage threshold.',
       dedupKey: 'outage:FDR-NORTH-12',
       sourceService: 'energy.OutageEscalationSweepWorkflow',
-      correlationId: 'storm-esc:FDR-NORTH-12',
+      correlationId: 'outage-esc:FDR-NORTH-12',
       deepLinkPath: '/outages?feederId=FDR-NORTH-12',
       suppressedCount: 42,
       createdAt: '2026-12-11T06:36:00Z',
@@ -1415,8 +1415,8 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
 
   private notificationDeliveriesData: NotificationDeliveryItem[] = [
     {
-      id: 'ndl_local_storm_wh_fail',
-      notificationId: 'ntf_local_storm_001',
+      id: 'ndl_local_outage_wh_fail',
+      notificationId: 'ntf_local_outage_001',
       routeId: null,
       routeName: 'PagerDuty On-Call Dispatch',
       channel: 'PAGERDUTY',
@@ -1435,7 +1435,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
   private notificationRoutesData: NotificationRouteItem[] = [
     {
       id: 'nrt_local_outage_inapp',
-      name: 'Storm Outage Escalations (In-App)',
+      name: 'Outage Escalations (In-App)',
       eventType: 'energy.outage.escalated',
       channel: 'IN_APP',
       minSeverity: 'HIGH',

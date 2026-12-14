@@ -41,7 +41,7 @@ from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecut
 from connectors.parsers import default_vendor_parser_registry
 from connectors.sinks.parquet_sink import ParquetSilverSink
 from connectors.storage.filesystem import FileSystemObjectStorage
-from energy.activities import StormEscalationActivities
+from energy.activities import OutageEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
 from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageEscalationSweepWorkflow
 from simulators.common import (
@@ -54,7 +54,7 @@ from simulators.common import (
 )
 from simulators.itron_sim import generate_multispeak_xml_bytes
 from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
-from simulators.storm_chaos_bench import (
+from simulators.outage_burst_bench import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
@@ -684,7 +684,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
             http_client=oms_http,
             delivery_executor=TwoPhaseDeliveryExecutor(ledger_repo=InMemoryDeliveryLedgerStore()),
         )
-        esc_acts = StormEscalationActivities(
+        esc_acts = OutageEscalationActivities(
             outage_repo=outage_store,
             oms_publisher=oms_pub,
             clock=lambda: t_sweep,

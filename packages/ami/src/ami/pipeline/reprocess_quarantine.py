@@ -36,8 +36,8 @@ from ami.schemas.arrow_schemas import (
 from ami.vee.engine import PolarsPreVeeEngine
 from ami.vee.policy import (
     BatchAccountingCounts,
+    OutageClusteringPolicy,
     PreVeeResult,
-    StormOutagePolicy,
     VeePolicy,
 )
 from canonical import (
@@ -115,7 +115,7 @@ class ReprocessQuarantineCommand:
     meter_serials: frozenset[str] | None = None
     reason_codes: frozenset[QuarantineReasonCode] | None = None
     vee_policy: VeePolicy | None = None
-    storm_policy: StormOutagePolicy | None = None
+    outage_clustering_policy: OutageClusteringPolicy | None = None
     reprocess_batch_id: str | None = None
 
 
@@ -499,7 +499,7 @@ class ReprocessQuarantineCoordinator:
                 bronze_uri=command.quarantine_uri,
                 meter_assets=assets_res.unwrap(),
                 vee_policy=command.vee_policy,
-                storm_policy=command.storm_policy,
+                outage_clustering_policy=command.outage_clustering_policy,
                 now_utc=ts_now,
                 row_bronze_uris=row_bronze_uris,
                 row_original_batch_ids=row_orig_ids,

@@ -23,7 +23,7 @@ from seedwork import DomainError, JsonDict, Result
 
 
 def compute_cooldown_bucket_epoch(occurred_at: datetime, cooldown_seconds: int) -> int:
-    """Compute the deterministic integer time-bucket index for atomic storm deduplication."""
+    """Compute the deterministic integer time-bucket index for atomic burst deduplication."""
     if cooldown_seconds <= 0:
         return 0
     return int(occurred_at.timestamp()) // cooldown_seconds

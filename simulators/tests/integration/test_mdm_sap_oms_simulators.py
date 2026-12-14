@@ -28,7 +28,7 @@ from connectors.transports.claim_check import ClaimCheckRouter
 from seedwork import JsonDict
 from simulators.common import AsgiHttpClientAdapter, ChaosPolicy, FaultMode
 from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
-from simulators.storm_chaos_bench import (
+from simulators.outage_burst_bench import (
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
 )

@@ -38,11 +38,22 @@ from energy.contracts.meter_asset_sync import (
     MeterAssetSyncInput,
     SyncMeterAssetActivityRequestDto,
 )
+from energy.contracts.outage_events import (
+    ACTIVITY_PROCESS_OUTAGE_BATCH,
+    DEFAULT_OUTAGE_CONSUMER_GROUP,
+    MAX_SWEEP_BATCH_LIMIT,
+    MAX_SWEEP_CHUNKS_PER_RUN,
+    OUTAGE_TELEMETRY_TRIGGER_NAME,
+    OutageEscalationChunkResult,
+    OutageEscalationSweepInput,
+    OutageEscalationSweepSummary,
+    OutageTelemetryBatchStats,
+)
 from energy.contracts.pipeline_graphs import (
     build_mdm_extract_pipeline_graph,
     build_meter_asset_sync_pipeline_graph,
+    build_outage_telemetry_pipeline_graph,
     build_service_order_sync_pipeline_graph,
-    build_storm_outage_pipeline_graph,
     build_work_order_sync_pipeline_graph,
 )
 from energy.contracts.queues import UtilityTopic
@@ -54,17 +65,6 @@ from energy.contracts.replay import (
 from energy.contracts.service_order_sync import (
     ServiceOrderSyncInput,
     SyncServiceOrderActivityRequestDto,
-)
-from energy.contracts.storm_outage import (
-    ACTIVITY_PROCESS_OUTAGE_BATCH,
-    DEFAULT_OUTAGE_CONSUMER_GROUP,
-    MAX_SWEEP_BATCH_LIMIT,
-    MAX_SWEEP_CHUNKS_PER_RUN,
-    OUTAGE_TELEMETRY_TRIGGER_NAME,
-    OutageEscalationChunkResult,
-    OutageEscalationSweepInput,
-    OutageEscalationSweepSummary,
-    OutageTelemetryBatchStats,
 )
 from energy.contracts.work_order_sync import (
     SyncWorkOrderActivityRequestDto,
@@ -120,8 +120,8 @@ __all__ = [
     "WorkOrderSyncInput",
     "build_mdm_extract_pipeline_graph",
     "build_meter_asset_sync_pipeline_graph",
+    "build_outage_telemetry_pipeline_graph",
     "build_service_order_sync_pipeline_graph",
-    "build_storm_outage_pipeline_graph",
     "build_work_order_sync_pipeline_graph",
     "resolve_extraction_job_status",
 ]

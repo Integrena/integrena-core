@@ -1,4 +1,4 @@
-"""PostgreSQL-parity in-memory repository adapters for simulator & storm chaos verification."""
+"""PostgreSQL-parity in-memory repository adapters for simulator & outage burst verification."""
 
 from __future__ import annotations
 

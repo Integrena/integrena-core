@@ -158,11 +158,11 @@ export function OutagesPage({
       <ApiProblemBanner
         problem={outagesQuery.problem}
         onRetry={() => void outagesQuery.refetch()}
-        titlePrefix="Storm Outages Query Failed"
+        titlePrefix="Outages Query Failed"
       />
 
       <DataTable
-        ariaLabel="Storm outages"
+        ariaLabel="Grid outages"
         data={outagesQuery.data?.items ?? []}
         columns={columns}
         getRowId={(row) => row.id}
@@ -197,7 +197,7 @@ export function OutagesPage({
           </Select>
         }
         emptyIcon={<Zap aria-hidden="true" className="h-6 w-6" />}
-        emptyTitle="No active or historical storm outages"
+        emptyTitle="No active or historical grid outages"
       />
     </div>
   );

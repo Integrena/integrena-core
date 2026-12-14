@@ -18,9 +18,9 @@ from energy.activities.outage_batch_activities import (
     OutageBatchActivities,
     parse_outage_event_bytes,
 )
+from energy.activities.outage_escalation_activities import OutageEscalationActivities
 from energy.activities.replay_activities import ReplayActivities
 from energy.activities.service_order_sync_activities import ServiceOrderSyncActivities
-from energy.activities.storm_escalation_activities import StormEscalationActivities
 from energy.activities.work_order_sync_activities import WorkOrderSyncActivities
 
 __all__ = [
@@ -33,10 +33,10 @@ __all__ = [
     "MeterAssetRecordIngestor",
     "MeterAssetSyncActivities",
     "OutageBatchActivities",
+    "OutageEscalationActivities",
     "ReplayActivities",
     "ServiceOrderRecordIngestor",
     "ServiceOrderSyncActivities",
-    "StormEscalationActivities",
     "WorkOrderRecordIngestor",
     "WorkOrderSyncActivities",
     "build_default_entity_ingestor_registry",

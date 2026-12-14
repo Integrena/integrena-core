@@ -264,7 +264,7 @@ class SqlAlchemyNotificationTemplateRepository:
 
 
 class SqlAlchemyNotificationCooldownRepository:
-    """Atomic PostgreSQL ON CONFLICT cooldown bucket repository (zero storm TOCTOU race)."""
+    """Atomic PostgreSQL ON CONFLICT cooldown bucket repository (zero burst TOCTOU race)."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

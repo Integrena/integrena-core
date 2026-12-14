@@ -1,4 +1,4 @@
-"""Pure SCD Type-2 MeterAsset domain model and AMI/Storm read-projection snapshots."""
+"""Pure SCD Type-2 MeterAsset domain model and AMI/Outage read-projection snapshots."""
 
 from __future__ import annotations
 
@@ -218,7 +218,7 @@ class MeterAssetVeeSnapshot:
 
 @dataclass(frozen=True)
 class MeterTopologySnapshot:
-    """Single-round-trip topology projection for hurricane-scale storm outage processing."""
+    """Single-round-trip topology projection for high-volume outage burst processing."""
 
     meter_serial: str
     service_point_code: str | None = None

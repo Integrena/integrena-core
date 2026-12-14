@@ -1,4 +1,4 @@
-"""Storm outage event, outage record, and feeder-grouped escalation domain models."""
+"""Grid outage event, outage record, and feeder-grouped escalation domain models."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ class OutageRecord:
 
 @dataclass(frozen=True)
 class FeederOutageGroup:
-    """Aggregated storm outage group escalated by feeder/transformer (1 workflow per group)."""
+    """Aggregated outage group escalated by feeder/transformer (1 workflow per group)."""
 
     feeder_id: str
     outage_ids: tuple[str, ...]

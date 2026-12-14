@@ -108,7 +108,7 @@ class NotificationTemplateRecord(Base):
 
 
 class NotificationCooldownBucketRecord(Base):
-    """Atomic PostgreSQL cooldown bucket preventing storm alert-fatigue race conditions."""
+    """Atomic PostgreSQL cooldown bucket preventing burst alert-fatigue race conditions."""
 
     __tablename__ = "notification_cooldown_buckets"
     __table_args__ = (

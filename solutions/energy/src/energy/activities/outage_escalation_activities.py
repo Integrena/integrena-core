@@ -51,7 +51,7 @@ def _escalation_idempotency_key(
     return f"oms:esc:{group_key[:64]}:{member_digest}:{full_digest}"
 
 
-class StormEscalationActivities:
+class OutageEscalationActivities:
     """Hexagonal activity adapter for Flow 2 two-phase lease SKIP LOCKED outage escalation sweeps."""
 
     def __init__(
@@ -134,7 +134,7 @@ class StormEscalationActivities:
                 )
                 if rel_res.is_err:
                     logger.error(
-                        "storm_escalation_release_failed",
+                        "outage_escalation_release_failed",
                         workflow_id=workflow_id,
                         error_code=rel_res.unwrap_err().code,
                         error=rel_res.unwrap_err().message,
@@ -157,7 +157,7 @@ class StormEscalationActivities:
                     )
                     if rel_res.is_err:
                         logger.error(
-                            "storm_escalation_release_after_confirm_failed",
+                            "outage_escalation_release_after_confirm_failed",
                             workflow_id=workflow_id,
                             error_code=rel_res.unwrap_err().code,
                             error=rel_res.unwrap_err().message,
@@ -202,7 +202,7 @@ class StormEscalationActivities:
                             dedup_key=dedup_key,
                             seed_token=workflow_id,
                         ),
-                        source_service="energy.storm_escalation",
+                        source_service="energy.outage_escalation",
                         correlation_id=workflow_id,
                         deep_link_path=deep_link,
                         payload={
@@ -213,7 +213,7 @@ class StormEscalationActivities:
                     )
                     if dispatch_res.is_err:
                         logger.error(
-                            "storm_escalation_notification_dispatch_failed",
+                            "outage_escalation_notification_dispatch_failed",
                             workflow_id=workflow_id,
                             group_key=group_key,
                             error_code=dispatch_res.unwrap_err().code,

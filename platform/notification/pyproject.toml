@@ -1,7 +1,7 @@
 [project]
 name = "notification"
 version = "0.1.0"
-description = "Domain-agnostic 3-stage storm-safe Notification Engine (Compiler, OCP Channels, Temporal Delivery)"
+description = "Domain-agnostic 3-stage burst-safe Notification Engine (Compiler, OCP Channels, Temporal Delivery)"
 requires-python = ">=3.13"
 dependencies = [
     "seedwork",

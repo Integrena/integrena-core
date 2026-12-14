@@ -103,7 +103,7 @@ const LAYER_LABELS: Readonly<Record<string, string>> = {
   QUARANTINE: 'Quarantine',
   DELIVERY: 'Outbound Delivery',
   TEMPORAL: 'Workflow Orchestration',
-  OUTAGE: 'Storm Outage',
+  OUTAGE: 'Grid Outage',
   L1_INGEST: 'Stage 1 Ingest',
   L3_NORMALIZE: 'Stage 2 Normalize',
   L4_STITCH: 'Stage 2 Workflow',

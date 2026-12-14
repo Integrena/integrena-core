@@ -623,7 +623,7 @@ depends_on = [
 ]
 
 [[modules]]
-path = "simulators.storm_chaos_bench"
+path = "simulators.outage_burst_bench"
 depends_on = [
     "seedwork",
     "canonical",
@@ -648,5 +648,5 @@ depends_on = [
     "simulators.siemens_sim",
     "simulators.mdm_sap_sim",
     "simulators.replay_gate",
-    "simulators.storm_chaos_bench",
+    "simulators.outage_burst_bench",
 ]

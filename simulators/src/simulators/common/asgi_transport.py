@@ -30,7 +30,7 @@ class AsgiHttpClientAdapter:
 
     Lazily initializes its ``httpx.ASGITransport`` + ``httpx.AsyncClient`` on first request
     (so unused instances never trigger ``ResourceWarning``), and reuses it across calls to avoid
-    per-call allocation overhead under 500K-event storm benchmarks. Call ``await adapter.aclose()``
+    per-call allocation overhead under 500K-event outage burst benchmarks. Call ``await adapter.aclose()``
     or use ``async with AsgiHttpClientAdapter(app) as client:`` for clean shutdown.
     """
 

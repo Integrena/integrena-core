@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Principal Energy Systems Architect for Integrena — designs Single-Tenant Utility Cells, 2+N repositories, IEC 62056 OBIS + 61968-9 canonical models, Medallion storage (Iceberg/ClickHouse), Temporal/Kafka storm bulkheads, and cloud-agnostic open wire protocols.
+description: Principal Energy Systems Architect for Integrena — designs Single-Tenant Utility Cells, 2+N repositories, IEC 62056 OBIS + 61968-9 canonical models, Medallion storage (Iceberg/ClickHouse), Temporal/Kafka outage burst bulkheads, and cloud-agnostic open wire protocols.
 ---
 
 # Integrena Principal Architect Playbook
@@ -18,7 +18,7 @@ All global laws in `.agents/AGENTS.md` and `docs/00_master_architecture_plan.md`
    - Persist Bronze WORM raw files on object storage (`sha256` + zero-loss `BatchManifest`), Silver Canonical ONCE in ACID Apache Iceberg (swappable/dual-sink to ClickHouse via `SilverReadingsSinkPort` & `SilverReadingsQueryPort`), and transform Silver → Target wire format on the fly.
    - Model meter assets as **SCD Type-2** (`effective_from_utc`, `effective_to_utc`, `is_current`) with distribution topology (`transformer_id`, `feeder_id`).
 4. **Physical Traffic Bulkheads:**
-   - Isolate **Lane 1 (Bulk AMI Telemetry — Polars/PyArrow)**, **Lane 2 (Real-Time Storm Outages — Kafka micro-batch → Postgres bulk upsert + <1s OMS + Feeder-grouped sweeps, never 500K per-meter Temporal starts)**, and **Lane 3 (MDM/HES/ERP Commands & Transactional Sync — per-HES Child Workflows & rate-limited Task Queues)**.
+   - Isolate **Lane 1 (Bulk AMI Telemetry — Polars/PyArrow)**, **Lane 2 (Real-Time Outage Telemetry — Kafka micro-batch → Postgres bulk upsert + <1s OMS + Feeder-grouped sweeps, never 500K per-meter Temporal starts)**, and **Lane 3 (MDM/HES/ERP Commands & Transactional Sync — per-HES Child Workflows & rate-limited Task Queues)**.
 5. **Support-First & Zero-Drift Documentation:**
    - Every design must guarantee <2s Global Search, visual pipeline & raw/silver/wire inspection (S3/MinIO Byte-Range GET), plain-English `remediation_hint`s, and 4-Stage Surgical Replay + Dry-Run Preview Diff.
    - Keep `docs/00_*.md`–`11_*.md` 100% synchronized with live code.
