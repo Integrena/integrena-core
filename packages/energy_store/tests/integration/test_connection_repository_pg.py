@@ -16,9 +16,8 @@ from canonical import (
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionTestStatus,
-    HesVendor,
     MeterAsset,
-    MeterStatus,
+    MeterLifecycleStatus,
     OAuth2TokenRecord,
     SyncMode,
     SyncRun,
@@ -171,23 +170,17 @@ async def test_ops_read_repository_escapes_ilike_wildcards_pg(
     literal_underscore = MeterAsset(
         id="ig_mtr_ilike_1",
         meter_serial="MTR_EXACT_1",
-        hes_vendor=HesVendor.LANDIS_GYR,
-        hes_endpoint_key="lg-west",
-        hes_device_id="dev-ilike-1",
-        service_point_id="SP_EXACT_1",
+        service_point_code="SP_EXACT_1",
         iana_timezone="UTC",
-        status=MeterStatus.ACTIVE,
+        lifecycle_status=MeterLifecycleStatus.ENERGIZED,
         effective_from_utc=now,
     )
     non_underscore = MeterAsset(
         id="ig_mtr_ilike_2",
         meter_serial="MTRXEXACTX1",
-        hes_vendor=HesVendor.LANDIS_GYR,
-        hes_endpoint_key="lg-west",
-        hes_device_id="dev-ilike-2",
-        service_point_id="SPXEXACTX1",
+        service_point_code="SPXEXACTX1",
         iana_timezone="UTC",
-        status=MeterStatus.ACTIVE,
+        lifecycle_status=MeterLifecycleStatus.ENERGIZED,
         effective_from_utc=now,
     )
     assert (await meter_repo.upsert_scd2(literal_underscore)).is_ok

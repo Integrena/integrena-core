@@ -123,6 +123,8 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)
 
+  apps/worker: {}
+
   packages/ui:
     dependencies:
       '@radix-ui/react-checkbox':
@@ -233,8 +235,6 @@ importers:
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)
 
   simulators: {}
-
-  solutions/energy: {}
 
 packages:
 

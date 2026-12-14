@@ -18,6 +18,7 @@ from canonical import (
     GlobalEntityMapEntry,
     GlobalEntityMapRepositoryPort,
     MeterAsset,
+    MeterHesBinding,
     ServiceOrder,
     TargetSystem,
     WorkOrder,
@@ -37,7 +38,7 @@ from connectors.transports.response_parsing import (
     try_parse_json_dict,
     validate_endpoint_url_format,
 )
-from seedwork import ConflictError, DomainError, JsonDict, Result
+from seedwork import ConflictError, DomainError, JsonDict, Result, ValidationError
 
 logger = structlog.get_logger(__name__)
 
@@ -393,26 +394,41 @@ class SapIsuErpConnector:
         idempotency_key: str,
         external_service_point_id: str | None = None,
         correlation_id: str | None = None,
+        hes_binding: MeterHesBinding | None = None,
     ) -> Result[ErpSyncResult, DomainError]:
+        if hes_binding is not None and hes_binding.meter_serial != asset.meter_serial:
+            return Result.fail(
+                ValidationError(
+                    code="HES_BINDING_SERIAL_MISMATCH",
+                    message=(
+                        f"MeterHesBinding serial '{hes_binding.meter_serial}' does not match "
+                        f"MeterAsset serial '{asset.meter_serial}'."
+                    ),
+                    remediation_hint="Resolve the MeterHesBinding for the exact asset.meter_serial.",
+                )
+            )
         installation_id = await self._resolve_installation_id(
-            canonical_service_point_id=asset.service_point_id,
+            canonical_service_point_id=asset.service_point_code,
             override=external_service_point_id,
         )
         payload: JsonDict = {
-            "CanonicalAssetId": asset.id,
             "MeterSerial": asset.meter_serial,
-            "HesVendor": asset.hes_vendor,
-            "HesDeviceId": asset.hes_device_id,
             "InstallationId": installation_id,
-            "SapEquipmentId": asset.sap_equipment_id,
+            "Manufacturer": asset.manufacturer,
+            "ModelCode": asset.model_code,
             "Multiplier": str(asset.multiplier),
             "RegisterDigits": asset.register_digits,
-            "Status": asset.status.value,
+            "LifecycleStatus": asset.lifecycle_status.value,
             "EffectiveFromUtc": asset.effective_from_utc.isoformat(),
         }
+        if hes_binding is not None:
+            payload["HesVendor"] = hes_binding.hes_vendor
+            payload["HesDeviceId"] = hes_binding.hes_device_id
+        # GEM METER_ASSET is keyed by the stable meter_serial (shared across SCD-2 versions);
+        # the SAP Equipment ID lives only in the GEM crosswalk, never on the canonical row.
         return await self._sync_entity(
             entity_type=GemEntityType.METER_ASSET,
-            canonical_id=asset.id,
+            canonical_id=asset.meter_serial,
             source_ref_type=DeliverySourceRefType.METER_ASSET,
             endpoint_path="/sap/opu/odata/sap/ISU_DEVICE_SRV/Devices",
             payload=payload,

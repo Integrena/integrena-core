@@ -134,9 +134,9 @@ def test_meter_fleet_builder_preserves_exact_solar_ratio() -> None:
         )
     )
     assert len(assets) == 10
-    assert {a.feeder_id for a in assets} == {"FDR-001", "FDR-002", "FDR-003", "FDR-004"}
+    assert len({a.service_point_code for a in assets if a.service_point_code}) == 10
     assert sum(1 for a in assets if a.is_solar_bidirectional) == 6
-    assert all(a.hes_vendor == "itron" for a in assets)
+    assert all(a.model_code == "ITRON-E650" for a in assets)
 
 
 @pytest.mark.unit

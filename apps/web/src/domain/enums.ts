@@ -3,6 +3,7 @@ export const UtilityCapability = {
   OPS_OPERATOR: 'ops:operator',
   OPS_REPLAY_ADMIN: 'ops:replay_admin',
   SECURITY_AUDITOR: 'security:auditor',
+  PII_VIEWER: 'pii:viewer',
 } as const;
 
 export type UtilityCapabilityValue = (typeof UtilityCapability)[keyof typeof UtilityCapability];
@@ -12,6 +13,7 @@ export const StandardUtilityRole = {
   OPS_OPERATOR: 'role_ops_operator',
   OPS_REPLAY_ADMIN: 'role_ops_replay_admin',
   SECURITY_AUDITOR: 'role_security_auditor',
+  PII_VIEWER: 'role_pii_viewer',
 } as const;
 
 export type StandardUtilityRoleValue =
@@ -157,7 +159,9 @@ export const OperatorAuditAction = {
   CONNECTION_UPDATE: 'CONNECTION_UPDATE',
   CONNECTION_DELETE: 'CONNECTION_DELETE',
   CONNECTION_ENTITY_UPDATE: 'CONNECTION_ENTITY_UPDATE',
+  CONNECTION_ENTITY_REMOVE: 'CONNECTION_ENTITY_REMOVE',
   CONNECTION_SYNC_TRIGGER: 'CONNECTION_SYNC_TRIGGER',
+  CONNECTION_SYNC_STOP: 'CONNECTION_SYNC_STOP',
   CONNECTION_CHECKPOINT_RESET: 'CONNECTION_CHECKPOINT_RESET',
   WORKFLOW_CANCEL: 'WORKFLOW_CANCEL',
   WORKFLOW_TERMINATE: 'WORKFLOW_TERMINATE',
@@ -169,6 +173,7 @@ export const OperatorAuditAction = {
   NOTIFICATION_ROUTE_DELETE: 'NOTIFICATION_ROUTE_DELETE',
   NOTIFICATION_TEST_SEND: 'NOTIFICATION_TEST_SEND',
   NOTIFICATION_PREFERENCE_UPDATE: 'NOTIFICATION_PREFERENCE_UPDATE',
+  PII_RECORD_VIEW: 'PII_RECORD_VIEW',
 } as const;
 
 export type OperatorAuditActionValue =
@@ -187,33 +192,49 @@ export const QuarantineReasonCode = {
 export type QuarantineReasonCodeValue =
   (typeof QuarantineReasonCode)[keyof typeof QuarantineReasonCode];
 
-export const ExplorerEntityType = {
-  METER_ASSET: 'meter_asset',
-  SERVICE_ORDER: 'service_order',
-  WORK_ORDER: 'work_order',
-  SILVER_INTERVAL: 'silver_interval',
+export const KnownDataEntityKey = {
+  CONSUMERS: 'consumers',
+  PREMISES: 'premises',
+  SERVICE_POINTS: 'service_points',
+  METER_ASSETS: 'meter_assets',
+  METER_HES_BINDINGS: 'meter_hes_bindings',
+  GRID_TOPOLOGY: 'grid_topology',
+  SERVICE_ORDERS: 'service_orders',
+  WORK_ORDERS: 'work_orders',
+  INTERVAL_READINGS: 'interval_readings',
 } as const;
 
-export type ExplorerEntityTypeValue =
-  (typeof ExplorerEntityType)[keyof typeof ExplorerEntityType];
+export type KnownDataEntityKeyValue =
+  (typeof KnownDataEntityKey)[keyof typeof KnownDataEntityKey];
 
-export const PipelineStageStatus = {
-  SUCCEEDED: 'SUCCEEDED',
-  FAILED: 'FAILED',
-  QUARANTINED: 'QUARANTINED',
-  IN_FLIGHT: 'IN_FLIGHT',
-  PENDING: 'PENDING',
-  SKIPPED: 'SKIPPED',
+export const DataEntityStorageTier = {
+  POSTGRES: 'POSTGRES',
+  LAKEHOUSE_PARQUET: 'LAKEHOUSE_PARQUET',
 } as const;
 
-export type PipelineStageStatusValue =
-  (typeof PipelineStageStatus)[keyof typeof PipelineStageStatus];
+export type DataEntityStorageTierValue =
+  (typeof DataEntityStorageTier)[keyof typeof DataEntityStorageTier];
+
+export const EntityColumnDataType = {
+  STRING: 'string',
+  NUMBER: 'number',
+  INTEGER: 'integer',
+  BOOLEAN: 'boolean',
+  ENUM: 'enum',
+  BADGE: 'badge',
+  TIMESTAMP: 'timestamp',
+} as const;
+
+export type EntityColumnDataTypeValue =
+  (typeof EntityColumnDataType)[keyof typeof EntityColumnDataType];
 
 export const ConnectionCategory = {
   HES: 'HES',
   MDM: 'MDM',
   ERP: 'ERP',
   OMS: 'OMS',
+  GIS: 'GIS',
+  EAM: 'EAM',
   GENERIC: 'GENERIC',
 } as const;
 
@@ -256,7 +277,12 @@ export type ConnectionTestStatusValue =
   (typeof ConnectionTestStatus)[keyof typeof ConnectionTestStatus];
 
 export const CanonicalSyncEntityType = {
+  CONSUMER: 'CONSUMER',
+  PREMISE: 'PREMISE',
+  SERVICE_POINT: 'SERVICE_POINT',
   METER_ASSET: 'METER_ASSET',
+  METER_HES_BINDING: 'METER_HES_BINDING',
+  GRID_TOPOLOGY: 'GRID_TOPOLOGY',
   SERVICE_ORDER: 'SERVICE_ORDER',
   WORK_ORDER: 'WORK_ORDER',
   INTERVAL_READINGS: 'INTERVAL_READINGS',
@@ -265,6 +291,22 @@ export const CanonicalSyncEntityType = {
 export type CanonicalSyncEntityTypeValue =
   (typeof CanonicalSyncEntityType)[keyof typeof CanonicalSyncEntityType];
 
+const CANONICAL_TYPE_TO_DATA_KEY: Readonly<Record<string, string>> = {
+  [CanonicalSyncEntityType.CONSUMER]: KnownDataEntityKey.CONSUMERS,
+  [CanonicalSyncEntityType.PREMISE]: KnownDataEntityKey.PREMISES,
+  [CanonicalSyncEntityType.SERVICE_POINT]: KnownDataEntityKey.SERVICE_POINTS,
+  [CanonicalSyncEntityType.METER_ASSET]: KnownDataEntityKey.METER_ASSETS,
+  [CanonicalSyncEntityType.METER_HES_BINDING]: KnownDataEntityKey.METER_HES_BINDINGS,
+  [CanonicalSyncEntityType.GRID_TOPOLOGY]: KnownDataEntityKey.GRID_TOPOLOGY,
+  [CanonicalSyncEntityType.SERVICE_ORDER]: KnownDataEntityKey.SERVICE_ORDERS,
+  [CanonicalSyncEntityType.WORK_ORDER]: KnownDataEntityKey.WORK_ORDERS,
+  [CanonicalSyncEntityType.INTERVAL_READINGS]: KnownDataEntityKey.INTERVAL_READINGS,
+};
+
+export function canonicalEntityTypeToDataKey(canonicalType: string): string | null {
+  return CANONICAL_TYPE_TO_DATA_KEY[canonicalType.trim().toUpperCase()] ?? null;
+}
+
 export const SyncMode = {
   MANUAL: 'MANUAL',
   SCHEDULED: 'SCHEDULED',
@@ -272,6 +314,23 @@ export const SyncMode = {
 } as const;
 
 export type SyncModeValue = (typeof SyncMode)[keyof typeof SyncMode];
+
+export const SyncStrategy = {
+  INCREMENTAL: 'INCREMENTAL',
+  FULL_REFRESH: 'FULL_REFRESH',
+} as const;
+
+export type SyncStrategyValue = (typeof SyncStrategy)[keyof typeof SyncStrategy];
+
+export const SyncFromWindow = {
+  ALL: 'ALL',
+  LAST_30D: 'LAST_30D',
+  LAST_7D: 'LAST_7D',
+  LAST_24H: 'LAST_24H',
+  CUSTOM: 'CUSTOM',
+} as const;
+
+export type SyncFromWindowValue = (typeof SyncFromWindow)[keyof typeof SyncFromWindow];
 
 export const SyncTriggerType = {
   MANUAL: 'MANUAL',
@@ -285,7 +344,9 @@ export const SyncRunStatus = {
   QUEUED: 'QUEUED',
   RUNNING: 'RUNNING',
   COMPLETED: 'COMPLETED',
+  PARTIAL: 'PARTIAL',
   FAILED: 'FAILED',
+  CANCELED: 'CANCELED',
 } as const;
 
 export type SyncRunStatusValue = (typeof SyncRunStatus)[keyof typeof SyncRunStatus];

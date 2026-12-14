@@ -7,19 +7,26 @@ from datetime import UTC, datetime
 
 from ami import CompressionCodec, ObjectNotFoundError, StorageLayer
 from canonical import (
+    Consumer,
     DeliveryTransport,
     ExtractionJob,
     ExtractionSlice,
     ExtractionSliceStatus,
     GemEntityType,
     GlobalEntityMapEntry,
+    GridTopology,
     HesVendor,
     IdPrefix,
     MeterAsset,
-    MeterStatus,
+    MeterAssetVeeSnapshot,
+    MeterHesBinding,
+    MeterLifecycleStatus,
+    MeterTopologySnapshot,
     OutageRecord,
     OutageStatus,
+    Premise,
     ServiceOrder,
+    ServicePoint,
     WorkOrder,
 )
 from connectors.ports import (
@@ -44,31 +51,37 @@ from seedwork import (
 
 def make_meter_asset(
     serial: str,
-    vendor: HesVendor,
-    endpoint: str,
+    vendor: HesVendor = HesVendor.LANDIS_GYR,
+    endpoint: str = "lg-default",
     *,
     feeder_id: str | None = "FDR-10",
     transformer_id: str | None = "TX-10",
     service_point_id: str | None = "SP-10",
 ) -> MeterAsset:
+    _ = (vendor, endpoint, feeder_id, transformer_id)
     return MeterAsset(
         id=generate_id(IdPrefix.METER_ASSET),
         meter_serial=serial,
-        hes_vendor=vendor,
-        hes_endpoint_key=endpoint,
-        hes_device_id=f"dev-{serial}",
-        service_point_id=service_point_id,
-        transformer_id=transformer_id,
-        feeder_id=feeder_id,
+        service_point_code=service_point_id,
+        manufacturer="Landis+Gyr",
+        model_code="E650",
         iana_timezone="America/New_York",
-        status=MeterStatus.ACTIVE,
+        lifecycle_status=MeterLifecycleStatus.ENERGIZED,
         effective_from_utc=datetime(2025, 1, 1, 0, 0, tzinfo=UTC),
     )
 
 
 class InMemoryMeterAssetRepo:
-    def __init__(self, assets: Sequence[MeterAsset] = ()) -> None:
+    def __init__(
+        self,
+        assets: Sequence[MeterAsset] = (),
+        *,
+        bindings: Sequence[MeterHesBinding] = (),
+        topologies: Sequence[GridTopology] = (),
+    ) -> None:
         self._assets: dict[str, MeterAsset] = {a.meter_serial: a for a in assets}
+        self._bindings: dict[str, MeterHesBinding] = {b.meter_serial: b for b in bindings}
+        self._topologies: dict[str, GridTopology] = {t.service_point_code: t for t in topologies}
         self.batch_lookup_calls: int = 0
 
     async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None:
@@ -83,24 +96,154 @@ class InMemoryMeterAssetRepo:
         return self._assets.get(meter_serial)
 
     async def upsert_scd2(self, asset: MeterAsset) -> Result[MeterAsset, DomainError]:
+        existing = self._assets.get(asset.meter_serial)
+        if existing is not None and existing.has_same_business_state(asset):
+            return Result.ok(existing)
         self._assets[asset.meter_serial] = asset
         return Result.ok(asset)
 
-    async def list_current_by_hes(
+    async def list_vee_snapshots_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Sequence[MeterAssetVeeSnapshot]:
+        out: list[MeterAssetVeeSnapshot] = []
+        for serial in meter_serials:
+            asset = self._assets.get(serial)
+            if asset is None:
+                continue
+            topo = (
+                self._topologies.get(asset.service_point_code) if asset.service_point_code else None
+            )
+            out.append(
+                MeterAssetVeeSnapshot(
+                    meter_serial=asset.meter_serial,
+                    effective_from_utc=asset.effective_from_utc,
+                    effective_to_utc=asset.effective_to_utc,
+                    iana_timezone=asset.iana_timezone,
+                    multiplier=asset.multiplier,
+                    register_digits=asset.register_digits,
+                    is_solar_bidirectional=asset.is_solar_bidirectional,
+                    service_point_code=asset.service_point_code,
+                    feeder_id=topo.feeder_id if topo else None,
+                    transformer_id=topo.transformer_id if topo else None,
+                )
+            )
+        return tuple(out)
+
+    async def get_current_topology_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> dict[str, MeterTopologySnapshot]:
+        self.batch_lookup_calls += 1
+        found: dict[str, MeterTopologySnapshot] = {}
+        for serial in meter_serials:
+            asset = self._assets.get(serial)
+            if asset is None:
+                continue
+            topo = (
+                self._topologies.get(asset.service_point_code) if asset.service_point_code else None
+            )
+            found[serial] = MeterTopologySnapshot(
+                meter_serial=serial,
+                service_point_code=asset.service_point_code,
+                feeder_id=topo.feeder_id if topo else None,
+                transformer_id=topo.transformer_id if topo else None,
+            )
+        return found
+
+
+class InMemoryMeterHesBindingRepo:
+    def __init__(self, bindings: Sequence[MeterHesBinding] = ()) -> None:
+        self._by_serial: dict[str, MeterHesBinding] = {b.meter_serial: b for b in bindings}
+        self.batch_lookup_calls: int = 0
+
+    async def get_by_serial(self, meter_serial: str) -> MeterHesBinding | None:
+        return self._by_serial.get(meter_serial.strip())
+
+    async def get_by_serials(self, meter_serials: Sequence[str]) -> dict[str, MeterHesBinding]:
+        self.batch_lookup_calls += 1
+        return {s: self._by_serial[s] for s in meter_serials if s in self._by_serial}
+
+    async def list_by_hes(
         self,
         hes_vendor: str,
         hes_endpoint_key: str | None = None,
         *,
         limit: int = 5000,
         after_id: str | None = None,
-    ) -> Sequence[MeterAsset]:
+    ) -> Sequence[MeterHesBinding]:
         _ = (limit, after_id)
         return [
-            a
-            for a in self._assets.values()
-            if str(a.hes_vendor) == hes_vendor
-            and (hes_endpoint_key is None or a.hes_endpoint_key == hes_endpoint_key)
+            b
+            for b in self._by_serial.values()
+            if b.hes_vendor == hes_vendor
+            and (hes_endpoint_key is None or b.hes_endpoint_key == hes_endpoint_key)
         ]
+
+    async def upsert(self, binding: MeterHesBinding) -> Result[MeterHesBinding, DomainError]:
+        self._by_serial[binding.meter_serial] = binding
+        return Result.ok(binding)
+
+
+class InMemoryConsumerRepo:
+    def __init__(self, consumers: Sequence[Consumer] = ()) -> None:
+        self._by_id: dict[str, Consumer] = {c.id: c for c in consumers}
+        self._by_account: dict[str, Consumer] = {c.account_number: c for c in consumers}
+
+    async def get_by_id(self, consumer_id: str) -> Consumer | None:
+        return self._by_id.get(consumer_id)
+
+    async def get_by_account_number(self, account_number: str) -> Consumer | None:
+        return self._by_account.get(account_number.strip())
+
+    async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]:
+        self._by_id[consumer.id] = consumer
+        self._by_account[consumer.account_number] = consumer
+        return Result.ok(consumer)
+
+
+class InMemoryPremiseRepo:
+    def __init__(self, premises: Sequence[Premise] = ()) -> None:
+        self._by_id: dict[str, Premise] = {p.id: p for p in premises}
+        self._by_code: dict[str, Premise] = {p.premise_code: p for p in premises}
+
+    async def get_by_id(self, premise_id: str) -> Premise | None:
+        return self._by_id.get(premise_id)
+
+    async def get_by_code(self, premise_code: str) -> Premise | None:
+        return self._by_code.get(premise_code.strip())
+
+    async def upsert(self, premise: Premise) -> Result[Premise, DomainError]:
+        self._by_id[premise.id] = premise
+        self._by_code[premise.premise_code] = premise
+        return Result.ok(premise)
+
+
+class InMemoryServicePointRepo:
+    def __init__(self, service_points: Sequence[ServicePoint] = ()) -> None:
+        self._by_id: dict[str, ServicePoint] = {s.id: s for s in service_points}
+        self._by_code: dict[str, ServicePoint] = {s.service_point_code: s for s in service_points}
+
+    async def get_by_id(self, service_point_id: str) -> ServicePoint | None:
+        return self._by_id.get(service_point_id)
+
+    async def get_by_code(self, service_point_code: str) -> ServicePoint | None:
+        return self._by_code.get(service_point_code.strip())
+
+    async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]:
+        self._by_id[service_point.id] = service_point
+        self._by_code[service_point.service_point_code] = service_point
+        return Result.ok(service_point)
+
+
+class InMemoryGridTopologyRepo:
+    def __init__(self, topologies: Sequence[GridTopology] = ()) -> None:
+        self._by_sp: dict[str, GridTopology] = {t.service_point_code: t for t in topologies}
+
+    async def get_by_service_point_code(self, service_point_code: str) -> GridTopology | None:
+        return self._by_sp.get(service_point_code.strip())
+
+    async def upsert(self, topology: GridTopology) -> Result[GridTopology, DomainError]:
+        self._by_sp[topology.service_point_code] = topology
+        return Result.ok(topology)
 
 
 class InMemoryExtractionJobRepo:
@@ -734,7 +877,8 @@ class FakeErpConnector:
         idempotency_key: str,
         external_service_point_id: str | None = None,
         correlation_id: str | None = None,
+        hes_binding: MeterHesBinding | None = None,
     ) -> Result[ErpSyncResult, DomainError]:
-        _ = correlation_id
+        _ = (correlation_id, hes_binding)
         self.synced_calls.append(("METER_ASSET", asset.meter_serial, external_service_point_id))
         return self._ok(idempotency_key, f"SAP-MTR-{asset.meter_serial}")

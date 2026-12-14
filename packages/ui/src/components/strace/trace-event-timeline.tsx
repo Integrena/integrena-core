@@ -70,12 +70,12 @@ export function TraceEventTimeline({
                 {event.label ? (
                   <span className="font-medium text-foreground">{event.label}</span>
                 ) : null}
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   {event.actor}
                 </span>
               </div>
               <span
-                className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                className="font-mono text-xs text-muted-foreground tabular-nums"
                 title={event.timestampTitle ?? event.timestamp}
               >
                 {event.timestamp}
@@ -88,7 +88,7 @@ export function TraceEventTimeline({
                   <span
                     key={entry.key}
                     title={`${entry.key}: ${entry.value}`}
-                    className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                    className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                   >
                     <span className="font-semibold text-foreground/80">{entry.key}:</span>
                     <span className="max-w-[320px] truncate">{entry.value}</span>

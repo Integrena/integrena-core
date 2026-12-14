@@ -22,9 +22,9 @@ import {
 } from '../../application';
 import {
   canExecuteReplay,
-  ExtractionJobStatus,
   type ExtractionSlice,
   ExtractionSliceStatus,
+  UtilityCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -69,7 +69,7 @@ export function ExtractionDetailPage({
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="font-mono text-xs font-medium">{row.original.hesVendor}</div>
-            <div className="font-mono text-[11px] text-muted-foreground">
+            <div className="font-mono text-xs text-muted-foreground">
               {row.original.hesEndpointKey}
             </div>
           </div>
@@ -106,11 +106,11 @@ export function ExtractionDetailPage({
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={`Inspect Bronze snippet for ${batchId}`}
+                aria-label={`Inspect raw payload for ${batchId}`}
                 onClick={() =>
                   setSnippetTarget({
                     batchId,
-                    label: `Bronze payload for slice ${row.original.id}`,
+                    label: `Raw payload for slice ${row.original.id}`,
                   })
                 }
                 className="h-7 w-7"
@@ -133,7 +133,7 @@ export function ExtractionDetailPage({
               {row.original.lastErrorDetail ? (
                 <p
                   title={row.original.lastErrorDetail}
-                  className="truncate text-[11px] text-muted-foreground"
+                  className="truncate text-xs text-muted-foreground"
                 >
                   {row.original.lastErrorDetail}
                 </p>
@@ -160,7 +160,7 @@ export function ExtractionDetailPage({
               disabled={!canReplay || isImmutable}
               title={
                 !canReplay
-                  ? 'Requires ops:replay_admin capability'
+                  ? `Requires ${UtilityCapability.OPS_REPLAY_ADMIN} capability`
                   : isImmutable
                     ? 'Delivered or in-flight slices cannot be replayed'
                     : 'Re-pull this HES slice with audit reason'
@@ -182,7 +182,6 @@ export function ExtractionDetailPage({
   );
 
   const detail = detailQuery.data;
-  const isRunning = detail?.job.status === ExtractionJobStatus.RUNNING;
   const replayProblem =
     replaySliceMutation.data && !replaySliceMutation.data.ok
       ? replaySliceMutation.data.error
@@ -191,13 +190,8 @@ export function ExtractionDetailPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={`Extraction Job ${jobId}`}
-        description={
-          isRunning
-            ? 'Live Temporal workflow slice progress (auto-refreshing every 5s) and audited Stage 0 HES slice replay.'
-            : 'Temporal workflow slice ledger and audited Stage 0 HES slice replay.'
-        }
-        backButton={{ label: 'Back to Extraction Jobs', onClick: onBack }}
+        title={`Extraction ${jobId}`}
+        backButton={{ label: 'Back to Extractions', onClick: onBack }}
         actions={
           <Button
             type="button"
@@ -254,7 +248,7 @@ export function ExtractionDetailPage({
                   },
                   {
                     key: 'workflowId',
-                    label: 'Temporal Workflow ID',
+                    label: 'Workflow ID',
                     value: (
                       <CopyableIdPill value={detail.job.temporalWorkflowId} truncateLength={24} />
                     ),
@@ -277,10 +271,8 @@ export function ExtractionDetailPage({
           {detail.liveProgress ? (
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-semibold">
-                  Live Temporal Workflow Progress
-                </CardTitle>
-                <StatusBadge label="LIVE @workflow.query" tone={StatusTone.REPLAY} />
+                <CardTitle className="text-sm font-semibold">Live Slice Progress</CardTitle>
+                <StatusBadge label="LIVE" tone={StatusTone.REPLAY} />
               </CardHeader>
               <CardContent className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
                 <div className="rounded-md border border-border bg-muted/30 p-2.5">
@@ -332,7 +324,7 @@ export function ExtractionDetailPage({
         open={replayTarget !== null}
         onOpenChange={(open) => (!open ? setReplayTarget(null) : undefined)}
         title="Replay HES Extraction Slice (Stage 0)"
-        description="Triggers a durable Temporal child workflow to re-pull interval reads from the HES endpoint for this slice."
+        description="Starts an audited workflow run to re-pull interval reads from the source endpoint for this slice."
         targetLabel="Extraction Slice"
         targetId={replayTarget?.id ?? ''}
         confirmLabel="Queue Audited Slice Replay"

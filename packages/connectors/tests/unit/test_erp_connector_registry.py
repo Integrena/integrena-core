@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from canonical import MeterAsset, ServiceOrder, TargetSystem, WorkOrder
+from canonical import MeterAsset, MeterHesBinding, ServiceOrder, TargetSystem, WorkOrder
 from connectors.enterprise import ErpConnectorRegistry
 from connectors.ports import ErpSyncResult
 from seedwork import DomainError, Result
@@ -45,8 +45,9 @@ class _StubErpConnector:
         idempotency_key: str,
         external_service_point_id: str | None = None,
         correlation_id: str | None = None,
+        hes_binding: MeterHesBinding | None = None,
     ) -> Result[ErpSyncResult, DomainError]:
-        _ = (asset, idempotency_key, external_service_point_id, correlation_id)
+        _ = (asset, idempotency_key, external_service_point_id, correlation_id, hes_binding)
         return Result.ok(ErpSyncResult(external_entity_id="ok"))
 
 

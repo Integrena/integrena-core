@@ -81,7 +81,7 @@ export function DataTableFacetedFilter({
               {selectedOptions.length > 2 ? (
                 <Badge
                   variant="secondary"
-                  className="rounded-sm px-1.5 py-0 font-mono text-[11px] font-normal tabular-nums"
+                  className="rounded-sm px-1.5 py-0 font-mono text-xs font-normal tabular-nums"
                 >
                   {selectedOptions.length} selected
                 </Badge>
@@ -91,7 +91,7 @@ export function DataTableFacetedFilter({
                     <Badge
                       key={opt.value}
                       variant="secondary"
-                      className="max-w-28 truncate rounded-sm px-1.5 py-0 text-[11px] font-normal"
+                      className="max-w-28 truncate rounded-sm px-1.5 py-0 text-xs font-normal"
                     >
                       {opt.label}
                     </Badge>
@@ -134,13 +134,13 @@ export function DataTableFacetedFilter({
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-foreground">{opt.label}</div>
                       {opt.sublabel ? (
-                        <div className="truncate font-mono text-[10px] text-muted-foreground">
+                        <div className="truncate font-mono text-xs text-muted-foreground">
                           {opt.sublabel}
                         </div>
                       ) : null}
                     </div>
                     {opt.count !== undefined ? (
-                      <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
+                      <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
                         {opt.count}
                       </span>
                     ) : null}

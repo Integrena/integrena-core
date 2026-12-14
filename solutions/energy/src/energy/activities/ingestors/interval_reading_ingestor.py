@@ -22,17 +22,19 @@ class IntervalReadingRecordIngestor(EntityRecordIngestorPort):
         record: JsonDict,
         correlation_id: str,
         now_utc: datetime,
+        source_connection_id: str | None = None,
+        source_event_id: str | None = None,
     ) -> Result[None, DomainError]:
-        _ = (record, correlation_id, now_utc)
+        _ = (record, correlation_id, now_utc, source_connection_id, source_event_id)
         return Result.fail(
             ValidationError(
                 code="INTERVAL_STREAM_USE_BRONZE_PIPELINE",
                 message=(
-                    "AMI interval readings must be ingested through the Bronze/Pre-VEE AMI "
+                    "Interval readings must be ingested through the batch interval "
                     "pipeline, not row-wise connection entity sync."
                 ),
                 remediation_hint=(
-                    "Configure an HES AMI extraction or Bronze drop flow for interval readings "
+                    "Configure an interval extraction or batch drop flow for interval readings "
                     "instead of row-wise entity sync."
                 ),
             )

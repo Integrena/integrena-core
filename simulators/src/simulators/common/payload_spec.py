@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from canonical import HesVendor, MeterAsset, MeterStatus
+from canonical import HesVendor, MeterAsset, MeterLifecycleStatus
 
 
 def _require_non_bool_int(name: str, value: int, *, min_value: int) -> None:
@@ -201,8 +201,6 @@ def build_meter_fleet(spec: MeterFleetSpec) -> tuple[MeterAsset, ...]:
     target_solar = round(spec.meter_count * spec.solar_ratio)
     assets: list[MeterAsset] = []
     for idx in range(spec.meter_count):
-        feeder_idx = idx % spec.feeder_count
-        xfmr_idx = (idx // spec.feeder_count) % spec.transformers_per_feeder
         serial = f"{spec.serial_prefix}-{spec.hes_vendor.value.upper()[:3]}-{idx + 1:07d}"
         # Bresenham-exact uniform distribution matching target_solar / meter_count
         is_solar = ((idx + 1) * target_solar) // spec.meter_count > (
@@ -210,20 +208,15 @@ def build_meter_fleet(spec: MeterFleetSpec) -> tuple[MeterAsset, ...]:
         ) // spec.meter_count
         res = MeterAsset.create(
             meter_serial=serial,
-            hes_vendor=spec.hes_vendor.value,
-            hes_endpoint_key=spec.hes_endpoint_key,
-            hes_device_id=f"DEV-{idx + 1:07d}",
             iana_timezone=spec.iana_timezone,
             effective_from_utc=spec.effective_from_utc,
-            service_point_id=f"SP-{idx + 1:07d}",
-            premise_id=f"PREM-{idx + 1:07d}",
-            sap_equipment_id=f"EQ-{idx + 1:07d}",
-            transformer_id=f"XFMR-{feeder_idx + 1:03d}-{xfmr_idx + 1:03d}",
-            feeder_id=f"FDR-{feeder_idx + 1:03d}",
+            service_point_code=f"SP-{idx + 1:07d}",
+            manufacturer="Landis+Gyr" if spec.hes_vendor is HesVendor.LANDIS_GYR else "Itron",
+            model_code=f"{spec.hes_vendor.value.upper()}-E650",
             multiplier=Decimal("1"),
             register_digits=5,
             is_solar_bidirectional=is_solar,
-            status=MeterStatus.ACTIVE,
+            lifecycle_status=MeterLifecycleStatus.ENERGIZED,
         )
         assets.append(res.unwrap())
     return tuple(assets)

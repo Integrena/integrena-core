@@ -3,6 +3,10 @@ import {
   BatchStatus,
   CertExpiryStatus,
   CircuitBreakerState,
+  ConnectionStatus,
+  type ConnectionStatusValue,
+  ConnectionTestStatus,
+  type ConnectionTestStatusValue,
   DeliveryStatus,
   DiagnosisSeverity,
   ExtractionJobStatus,
@@ -12,6 +16,7 @@ import {
   ReplayStage,
   type ReplayStageValue,
   ReplayStatus,
+  UtilityCapability,
 } from '../../domain';
 
 const STATUS_TONE_MAP: Readonly<Record<string, StatusToneValue>> = {
@@ -44,8 +49,20 @@ const STATUS_TONE_MAP: Readonly<Record<string, StatusToneValue>> = {
   [OutageSeverity.TRANSFORMER]: StatusTone.WARNING,
   [OutageSeverity.FEEDER]: StatusTone.CRITICAL,
 
+  // Canonical lifecycle states
+  ENERGIZED: StatusTone.HEALTHY,
+  IN_STOCK: StatusTone.NEUTRAL,
+  INSTALLED: StatusTone.REPLAY,
+  PROVISIONED: StatusTone.REPLAY,
+  PARTIAL: StatusTone.WARNING,
+  DISCONNECTED: StatusTone.WARNING,
+  DE_ENERGIZED: StatusTone.WARNING,
+  MOVE_OUT: StatusTone.WARNING,
+  SUSPENDED: StatusTone.WARNING,
+  REMOVED: StatusTone.NEUTRAL,
+  RETIRED: StatusTone.NEUTRAL,
+  CLOSED: StatusTone.HEALTHY,
   // Circuit breaker & cert expiry
-  [CircuitBreakerState.CLOSED]: StatusTone.HEALTHY,
   [CircuitBreakerState.HALF_OPEN]: StatusTone.WARNING,
 
   [CertExpiryStatus.HEALTHY]: StatusTone.HEALTHY,
@@ -55,35 +72,49 @@ const STATUS_TONE_MAP: Readonly<Record<string, StatusToneValue>> = {
   [CertExpiryStatus.ERROR]: StatusTone.CRITICAL,
   [CertExpiryStatus.NOT_CONFIGURED]: StatusTone.NEUTRAL,
 
-  // Diagnosis & traces
+  // Diagnosis, notifications, workflows & traces
   [DiagnosisSeverity.INFO]: StatusTone.REPLAY,
+  LOW: StatusTone.NEUTRAL,
+  MEDIUM: StatusTone.REPLAY,
+  HIGH: StatusTone.WARNING,
   ACTIVE: StatusTone.HEALTHY,
   SUCCEEDED: StatusTone.HEALTHY,
   PROCESSED: StatusTone.HEALTHY,
+  SENT: StatusTone.HEALTHY,
+  QUEUED: StatusTone.REPLAY,
   REPLAYED: StatusTone.REPLAY,
+  CONTINUED_AS_NEW: StatusTone.REPLAY,
+  PAUSED: StatusTone.WARNING,
+  CANCELED: StatusTone.WARNING,
+  CANCELLED: StatusTone.WARNING,
+  SKIPPED: StatusTone.NEUTRAL,
+  SUPPRESSED: StatusTone.NEUTRAL,
   DEAD_LETTERED: StatusTone.CRITICAL,
   REJECTED: StatusTone.CRITICAL,
+  TERMINATED: StatusTone.CRITICAL,
+  TIMED_OUT: StatusTone.CRITICAL,
+  DEGRADED: StatusTone.WARNING,
+  UNHEALTHY: StatusTone.CRITICAL,
 };
 
 const LAYER_LABELS: Readonly<Record<string, string>> = {
-  BRONZE: 'Bronze Raw',
-  SILVER: 'Silver Normalized',
-  QUARANTINE: 'Pre-VEE Quarantine',
+  BRONZE: 'Raw Ingest',
+  SILVER: 'Normalized',
+  QUARANTINE: 'Quarantine',
   DELIVERY: 'Outbound Delivery',
-  TEMPORAL: 'Temporal Orchestration',
+  TEMPORAL: 'Workflow Orchestration',
   OUTAGE: 'Storm Outage',
-  L1_INGEST: 'Stage 1 Bronze',
-  L2_REPLICA: 'Stage 1 Replica',
-  L3_NORMALIZE: 'Stage 2 Silver',
+  L1_INGEST: 'Stage 1 Ingest',
+  L3_NORMALIZE: 'Stage 2 Normalize',
   L4_STITCH: 'Stage 2 Workflow',
-  L5_DELIVER: 'Stage 3 Egress',
+  L5_DELIVER: 'Stage 3 Delivery',
 };
 
 const REPLAY_STAGE_LABELS: Readonly<Record<ReplayStageValue, string>> = {
-  [ReplayStage.STAGE_0_SOURCE_REFETCH]: 'Stage 0 — Re-fetch from Source HES',
-  [ReplayStage.STAGE_1_BRONZE_RAW]: 'Stage 1 — Re-parse Bronze Raw',
+  [ReplayStage.STAGE_0_SOURCE_REFETCH]: 'Stage 0 — Re-fetch from Source',
+  [ReplayStage.STAGE_1_BRONZE_RAW]: 'Stage 1 — Re-parse Raw Payload',
   [ReplayStage.STAGE_2_QUARANTINE]: 'Stage 2 — Reprocess Quarantine',
-  [ReplayStage.STAGE_3_SILVER_EGRESS]: 'Stage 3 — Replay Silver Egress',
+  [ReplayStage.STAGE_3_SILVER_EGRESS]: 'Stage 3 — Replay Delivery',
 };
 
 export function mapOpsStatusTone(status: string): StatusToneValue {
@@ -138,4 +169,63 @@ export function clampRawSnippetLength(length: number | null | undefined): number
     return fallback;
   }
   return Math.min(65_536, Math.max(1, Math.trunc(length)));
+}
+
+const SEVERITY_TITLE_PREFIX_RE = /^\s*\[(?:CRITICAL|HIGH|WARNING|MEDIUM|LOW|INFO)\]\s*/i;
+
+/**
+ * Strips redundant `[CRITICAL]`, `[HIGH]`, `[WARNING]`, or `[INFO]` prefixes from notification
+ * titles when a dedicated severity badge is already rendered alongside the headline.
+ */
+export function stripSeverityPrefix(title: string): string {
+  const stripped = title.replace(SEVERITY_TITLE_PREFIX_RE, '').trim();
+  return stripped.length > 0 ? stripped : title;
+}
+
+export function deriveOperatorRoleLabel(capabilities: ReadonlySet<string>): string {
+  if (capabilities.size === 0) {
+    return 'Restricted Session';
+  }
+  if (
+    capabilities.has(UtilityCapability.OPS_REPLAY_ADMIN) &&
+    capabilities.has(UtilityCapability.SECURITY_AUDITOR)
+  ) {
+    return 'Administrator';
+  }
+  if (capabilities.has(UtilityCapability.OPS_REPLAY_ADMIN)) {
+    return 'Operations Admin';
+  }
+  if (capabilities.has(UtilityCapability.SECURITY_AUDITOR)) {
+    return 'Security Auditor';
+  }
+  if (capabilities.has(UtilityCapability.OPS_OPERATOR)) {
+    return 'Grid Operator';
+  }
+  return 'Read-Only Viewer';
+}
+
+/**
+ * Resolves live connection status badge label & tone, prioritizing failed reachability probes
+ * (`UNREACHABLE` / `CERT_ERROR`) over active lifecycle state so unreachable systems never look green.
+ */
+export function resolveConnectionStatusBadge(
+  status: ConnectionStatusValue,
+  lastTestStatus: ConnectionTestStatusValue | null | undefined,
+): { readonly label: string; readonly tone: StatusToneValue } {
+  if (status === ConnectionStatus.DISABLED) {
+    return { label: ConnectionStatus.DISABLED, tone: StatusTone.NEUTRAL };
+  }
+  if (
+    lastTestStatus === ConnectionTestStatus.UNREACHABLE ||
+    lastTestStatus === ConnectionTestStatus.CERT_ERROR
+  ) {
+    return { label: lastTestStatus, tone: StatusTone.CRITICAL };
+  }
+  if (status === ConnectionStatus.ERROR) {
+    return { label: ConnectionStatus.ERROR, tone: StatusTone.CRITICAL };
+  }
+  if (lastTestStatus === ConnectionTestStatus.HEALTHY || status === ConnectionStatus.ACTIVE) {
+    return { label: lastTestStatus ?? status, tone: StatusTone.HEALTHY };
+  }
+  return { label: lastTestStatus ?? status, tone: StatusTone.NEUTRAL };
 }

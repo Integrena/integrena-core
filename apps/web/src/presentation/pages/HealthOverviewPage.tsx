@@ -4,7 +4,9 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  formatUtcTimestamp,
+  CopyableIdPill,
+  DataTable,
+  formatRelativeTime,
   Input,
   PageHeader,
   Skeleton,
@@ -12,24 +14,28 @@ import {
   StatusBadge,
   StatusTone,
 } from '@integrena/ui';
+import type { ColumnDef } from '@tanstack/react-table';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
+  ChevronRight,
   Layers,
   RefreshCw,
   Search,
   Send,
   Zap,
 } from 'lucide-react';
-import React, { useState } from 'react';
-import { useHealthOverview, usePipelines } from '../../application';
+import React, { useMemo, useState } from 'react';
+import { useHealthOverview, useWorkflows } from '../../application';
+import type { WorkflowExecutionSummary } from '../../domain';
 import {
   ApiProblemBanner,
   type CockpitNavigateFn,
   formatInteger,
   formatPercentage,
-  VisualPipelineCard,
+  mapOpsStatusTone,
 } from '../shared';
 
 export interface HealthOverviewPageProps {
@@ -38,7 +44,7 @@ export interface HealthOverviewPageProps {
 
 export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): React.JSX.Element {
   const healthQuery = useHealthOverview();
-  const pipelinesQuery = usePipelines();
+  const workflowsQuery = useWorkflows({ pageSize: 8 });
   const [quickSearch, setQuickSearch] = useState('');
 
   const handleQuickSearch = (event: React.FormEvent<HTMLFormElement>) => {
@@ -54,40 +60,130 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
     ? overview.validRows24h + overview.quarantinedRows24h + overview.duplicateRows24h
     : 0;
   const isZeroLossBalanced = overview ? overview.rawRows24h === accountedRows : true;
-  const isRefreshing = healthQuery.isFetching || pipelinesQuery.isFetching;
+  const isRefreshing = healthQuery.isFetching || workflowsQuery.isFetching;
+
+  const totalBarBase = overview ? Math.max(overview.rawRows24h, accountedRows, 1) : 1;
+  const validPct = overview ? Math.min(100, (overview.validRows24h / totalBarBase) * 100) : 0;
+  const quarPct = overview
+    ? Math.min(100 - validPct, (overview.quarantinedRows24h / totalBarBase) * 100)
+    : 0;
+  const dupPct = overview
+    ? Math.min(100 - validPct - quarPct, (overview.duplicateRows24h / totalBarBase) * 100)
+    : 0;
+
+  const recentWorkflows = workflowsQuery.data?.items ?? [];
+
+  const activityColumns = useMemo<ColumnDef<WorkflowExecutionSummary>[]>(
+    () => [
+      {
+        accessorKey: 'workflowType',
+        header: 'Workflow',
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-foreground">
+              {row.original.workflowType}
+            </div>
+            <CopyableIdPill value={row.original.workflowId} truncateLength={28} />
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        size: 140,
+        cell: ({ row }) => (
+          <StatusBadge
+            label={row.original.status}
+            tone={mapOpsStatusTone(row.original.status)}
+          />
+        ),
+      },
+      {
+        accessorKey: 'taskQueue',
+        header: 'Queue',
+        size: 160,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-muted-foreground">{row.original.taskQueue}</span>
+        ),
+      },
+      {
+        accessorKey: 'startTimeUtc',
+        header: 'Started',
+        size: 140,
+        cell: ({ row }) => (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {row.original.startTimeUtc ? formatRelativeTime(row.original.startTimeUtc) : '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'open',
+        header: () => <span className="sr-only">Inspect</span>,
+        size: 48,
+        meta: { stopRowClick: true },
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground"
+              aria-label={`Inspect workflow ${row.original.workflowId}`}
+              onClick={() =>
+                onNavigate({
+                  to: '/workflows/$workflowId',
+                  workflowId: row.original.workflowId,
+                })
+              }
+            >
+              <ChevronRight aria-hidden="true" className="h-4 w-4" />
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [onNavigate],
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Grid Integration Health"
-        description={
-          overview
-            ? `Utility Cell: ${overview.utilityId} (${overview.env}) · Auto-refresh 15s · Computed ${formatUtcTimestamp(overview.computedAtUtc)}`
-            : 'Real-time 24-hour AMI interval completeness, extraction SLAs, storm outages, and outbound delivery health.'
-        }
+        title="Dashboard"
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isRefreshing}
-            onClick={() => {
-              void healthQuery.refetch();
-              void pipelinesQuery.refetch();
-            }}
-            className="gap-1.5"
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-            />
-            <span>Refresh</span>
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={() => {
+                void healthQuery.refetch();
+                void workflowsQuery.refetch();
+              }}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onNavigate({ to: '/explorer' })}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <span>Data Explorer</span>
+              <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+            </Button>
+          </>
         }
       />
 
+      {/* Quick Lineage Search */}
       <Card>
-        <CardContent className="p-4">
+        <CardContent className="p-3.5">
           <form
             onSubmit={handleQuickSearch}
             className="flex flex-col gap-2 sm:flex-row sm:items-center"
@@ -99,13 +195,19 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
               />
               <Input
                 aria-label="Global lineage search"
-                className="pl-9 font-mono text-sm"
-                placeholder="Instant <2s Support Lookup: Meter Serial (M-100), Batch ID (ig_bat_...), Correlation ID, or External ACK..."
+                className="pl-9 font-mono text-xs"
+                placeholder="Search by Meter Serial, Batch ID, Correlation ID, or External ACK..."
                 value={quickSearch}
                 onChange={(event) => setQuickSearch(event.target.value)}
               />
             </div>
-            <Button type="submit" disabled={!quickSearch.trim()}>
+            <Button
+              type="submit"
+              variant="secondary"
+              size="sm"
+              disabled={!quickSearch.trim()}
+              className="h-9 shrink-0 px-4"
+            >
               Trace Lineage
             </Button>
           </form>
@@ -119,128 +221,207 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
       />
 
       {healthQuery.isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {Array.from({ length: 5 }, (_, idx) => (
-            <Skeleton key={idx} className="h-24 rounded-xl" />
-          ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <Skeleton key={idx} className="h-24 rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-36 rounded-xl" />
         </div>
       ) : overview ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <StatCard
-              title="Interval Completeness (24h)"
-              value={formatPercentage(overview.intervalCompletenessPct)}
-              subtitle={`${formatInteger(overview.validRows24h)} valid / ${formatInteger(overview.rawRows24h)} raw`}
-              icon={<Activity aria-hidden="true" />}
-              onClick={() => onNavigate({ to: '/quarantine' })}
-            />
-            <StatCard
-              title="Active Extractions"
-              value={formatInteger(overview.activeExtractionJobs)}
-              subtitle="Live Temporal orchestrations"
-              icon={<Layers aria-hidden="true" />}
-              onClick={() => onNavigate({ to: '/extractions' })}
-            />
-            <StatCard
-              title="Quarantined Rows (24h)"
-              value={formatInteger(overview.quarantinedRows24h)}
-              subtitle={`${formatInteger(overview.duplicateRows24h)} duplicates filtered`}
-              icon={<AlertTriangle aria-hidden="true" />}
-              onClick={() => onNavigate({ to: '/quarantine' })}
-            />
-            <StatCard
-              title="Open / Escalated Outages"
-              value={`${formatInteger(overview.openOutages)} / ${formatInteger(overview.escalatedOutages)}`}
-              subtitle="Storm & feeder escalations"
-              icon={<Zap aria-hidden="true" />}
-              onClick={() => onNavigate({ to: '/outages' })}
-            />
+          <section aria-label="Summary" className="space-y-3">
+            <h2 className="text-base font-semibold tracking-tight text-foreground">Summary</h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                title="Interval Completeness (24h)"
+                value={formatPercentage(overview.intervalCompletenessPct)}
+                subtitle={`${formatInteger(overview.validRows24h)} validated / ${formatInteger(overview.rawRows24h)} received`}
+                tone={
+                  overview.intervalCompletenessPct !== null &&
+                  overview.intervalCompletenessPct >= 99
+                    ? 'healthy'
+                    : overview.intervalCompletenessPct !== null &&
+                        overview.intervalCompletenessPct < 95
+                      ? 'warning'
+                      : 'default'
+                }
+                icon={<Activity aria-hidden="true" />}
+                onClick={() => onNavigate({ to: '/quarantine' })}
+              />
+              <StatCard
+                title="Active Extractions"
+                value={formatInteger(overview.activeExtractionJobs)}
+                subtitle="Running data pulls"
+                icon={<Layers aria-hidden="true" />}
+                onClick={() => onNavigate({ to: '/extractions' })}
+              />
+              <StatCard
+                title="Quarantined Records (24h)"
+                value={formatInteger(overview.quarantinedRows24h)}
+                subtitle={`${formatInteger(overview.duplicateRows24h)} duplicates filtered`}
+                tone={overview.quarantinedRows24h > 0 ? 'warning' : 'healthy'}
+                icon={<AlertTriangle aria-hidden="true" />}
+                onClick={() => onNavigate({ to: '/quarantine' })}
+              />
+              <StatCard
+                title="Open / Escalated Outages"
+                value={`${formatInteger(overview.openOutages)} / ${formatInteger(overview.escalatedOutages)}`}
+                subtitle="Feeder & transformer alerts"
+                tone={
+                  overview.escalatedOutages > 0
+                    ? 'critical'
+                    : overview.openOutages > 0
+                      ? 'warning'
+                      : 'healthy'
+                }
+                icon={<Zap aria-hidden="true" />}
+                onClick={() => onNavigate({ to: '/outages' })}
+              />
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Card className="lg:col-span-2">
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                  {isZeroLossBalanced ? (
+                    <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-status-healthy-fg" />
+                  ) : (
+                    <AlertTriangle aria-hidden="true" className="h-4 w-4 text-status-critical-fg" />
+                  )}
+                  <span>24-Hour Row Reconciliation</span>
+                </CardTitle>
+                <StatusBadge
+                  label={isZeroLossBalanced ? 'ZERO-LOSS BALANCED' : 'DISCREPANCY DETECTED'}
+                  tone={isZeroLossBalanced ? StatusTone.HEALTHY : StatusTone.CRITICAL}
+                />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div
+                  role="img"
+                  aria-label="Row reconciliation distribution bar"
+                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  {validPct > 0 ? (
+                    <div
+                      style={{ width: `${validPct}%` }}
+                      className="bg-success transition-all"
+                      title={`Validated: ${formatInteger(overview.validRows24h)}`}
+                    />
+                  ) : null}
+                  {quarPct > 0 ? (
+                    <div
+                      style={{ width: `${quarPct}%` }}
+                      className="bg-warning transition-all"
+                      title={`Quarantined: ${formatInteger(overview.quarantinedRows24h)}`}
+                    />
+                  ) : null}
+                  {dupPct > 0 ? (
+                    <div
+                      style={{ width: `${dupPct}%` }}
+                      className="bg-muted-foreground/40 transition-all"
+                      title={`Duplicates: ${formatInteger(overview.duplicateRows24h)}`}
+                    />
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                  <div className="space-y-0.5">
+                    <div className="text-muted-foreground">Received</div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                      {formatInteger(overview.rawRows24h)}
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <span className="h-2 w-2 rounded-full bg-success" />
+                      <span>Validated</span>
+                    </div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                      {formatInteger(overview.validRows24h)}
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <span className="h-2 w-2 rounded-full bg-warning" />
+                      <span>Quarantined</span>
+                    </div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                      {formatInteger(overview.quarantinedRows24h)}
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
+                      <span>Duplicates</span>
+                    </div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                      {formatInteger(overview.duplicateRows24h)}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
             <StatCard
               title="Failed Deliveries (24h)"
               value={formatInteger(overview.failedDeliveries24h)}
-              subtitle="MDM / OMS / CIS egress"
+              subtitle={
+                overview.failedDeliveries24h > 0
+                  ? 'Click to inspect & replay failed deliveries'
+                  : 'All outbound deliveries healthy'
+              }
+              tone={overview.failedDeliveries24h > 0 ? 'critical' : 'healthy'}
               icon={<Send aria-hidden="true" />}
               onClick={() => onNavigate({ to: '/deliveries' })}
+              className="flex flex-col justify-center"
             />
           </div>
-
-          <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                {isZeroLossBalanced ? (
-                  <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-status-healthy-fg" />
-                ) : (
-                  <AlertTriangle aria-hidden="true" className="h-4 w-4 text-status-critical-fg" />
-                )}
-                <span>24-Hour Zero-Loss Row Reconciliation</span>
-              </CardTitle>
-              <StatusBadge
-                label={isZeroLossBalanced ? 'ZERO-LOSS BALANCED' : 'DISCREPANCY DETECTED'}
-                tone={isZeroLossBalanced ? StatusTone.HEALTHY : StatusTone.CRITICAL}
-              />
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-6 text-xs">
-              <div>
-                <span className="text-muted-foreground">Bronze Raw:</span>{' '}
-                <strong className="font-mono tabular-nums">
-                  {formatInteger(overview.rawRows24h)}
-                </strong>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Silver Valid:</span>{' '}
-                <strong className="font-mono tabular-nums">
-                  {formatInteger(overview.validRows24h)}
-                </strong>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Pre-VEE Quarantined:</span>{' '}
-                <strong className="font-mono tabular-nums">
-                  {formatInteger(overview.quarantinedRows24h)}
-                </strong>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Idempotent Duplicates:</span>{' '}
-                <strong className="font-mono tabular-nums">
-                  {formatInteger(overview.duplicateRows24h)}
-                </strong>
-              </div>
-            </CardContent>
-          </Card>
         </>
       ) : null}
 
-      <section aria-label="Live Integration Pipelines" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-foreground">
-            Live Integration Pipeline Topology
+      {/* Recent Workflow Activity */}
+      <section aria-label="Recent Activity" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold tracking-tight text-foreground">
+            Recent Activity
           </h2>
-          <span className="text-xs text-muted-foreground">
-            Read-only GitOps-defined DAG · click any stage to drill in
-          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1 text-xs"
+            onClick={() => onNavigate({ to: '/workflows' })}
+          >
+            <span>View all</span>
+            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+          </Button>
         </div>
 
         <ApiProblemBanner
-          problem={pipelinesQuery.problem}
-          onRetry={() => void pipelinesQuery.refetch()}
-          titlePrefix="Pipeline Topology Failed"
+          problem={workflowsQuery.problem}
+          onRetry={() => void workflowsQuery.refetch()}
+          titlePrefix="Recent Workflow Activity Failed"
         />
 
-        {pipelinesQuery.isLoading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-32 rounded-xl" />
-            <Skeleton className="h-32 rounded-xl" />
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {(pipelinesQuery.data ?? []).map((pipeline) => (
-              <VisualPipelineCard
-                key={pipeline.pipelineId}
-                pipeline={pipeline}
-                onNavigate={onNavigate}
-              />
-            ))}
-          </div>
-        )}
+        <DataTable
+          variant="grid"
+          maxHeight="none"
+          columns={activityColumns}
+          data={recentWorkflows}
+          getRowId={(wf) => `${wf.workflowId}:${wf.runId}`}
+          isLoading={workflowsQuery.isLoading}
+          ariaLabel="Recent workflow activity"
+          onRowClick={(wf) =>
+            onNavigate({
+              to: '/workflows/$workflowId',
+              workflowId: wf.workflowId,
+            })
+          }
+          emptyTitle="No recent workflow runs"
+        />
       </section>
     </div>
   );

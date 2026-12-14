@@ -25,7 +25,7 @@ import {
   canExecuteReplay,
   type DeliveryLedgerItem,
   DeliveryStatus,
-  type DeliveryStatusValue,
+  UtilityCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -60,7 +60,10 @@ export function DeliveriesPage({
   const debouncedCorrelation = useDebouncedValue(correlationFilter.trim(), 300);
 
   const deliveriesQuery = useDeliveries({
-    status: statusFilter === ALL_STATUS ? undefined : (statusFilter as DeliveryStatusValue),
+    status:
+      statusFilter === ALL_STATUS
+        ? undefined
+        : Object.values(DeliveryStatus).find((s) => s === statusFilter),
     targetSystem: debouncedTarget || undefined,
     correlationId: debouncedCorrelation || undefined,
     limit: pagination.pageSize,
@@ -83,7 +86,7 @@ export function DeliveriesPage({
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="font-mono text-xs font-medium">{row.original.targetSystem}</div>
-            <div className="font-mono text-[11px] text-muted-foreground">
+            <div className="font-mono text-xs text-muted-foreground">
               {row.original.transport}
             </div>
           </div>
@@ -130,7 +133,7 @@ export function DeliveriesPage({
                 {row.original.errorDetail ? (
                   <p
                     title={row.original.errorDetail}
-                    className="truncate text-[11px] text-muted-foreground"
+                    className="truncate text-xs text-muted-foreground"
                   >
                     {row.original.errorDetail}
                   </p>
@@ -166,7 +169,7 @@ export function DeliveriesPage({
               disabled={!canReplay || isImmutable}
               title={
                 !canReplay
-                  ? 'Requires ops:replay_admin capability'
+                  ? `Requires ${UtilityCapability.OPS_REPLAY_ADMIN} capability`
                   : isImmutable
                     ? 'Delivered or in-flight egress records cannot be replayed'
                     : 'Replay failed delivery with mandatory audit reason'
@@ -195,8 +198,7 @@ export function DeliveriesPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Outbound Delivery Ledger"
-        description="Idempotent MDM, OMS, and CIS delivery ledger with external ACK tracking and audited Stage 3 replay."
+        title="Deliveries"
         actions={
           <Button
             type="button"
@@ -272,14 +274,13 @@ export function DeliveriesPage({
         }
         emptyIcon={<Send aria-hidden="true" className="h-6 w-6" />}
         emptyTitle="No outbound deliveries recorded"
-        emptyDescription="Outbound MDM, OMS, and CIS delivery attempts will appear here with idempotency proofs."
       />
 
       <AuditedActionDialog
         open={replayTarget !== null}
         onOpenChange={(open) => (!open ? setReplayTarget(null) : undefined)}
         title="Replay Outbound Delivery (Stage 3)"
-        description="Re-dispatches the canonical Silver payload to the downstream system using an idempotent trace envelope."
+        description="Re-dispatches the normalized payload to the downstream system."
         targetLabel="Delivery Record"
         targetId={replayTarget?.id ?? ''}
         confirmLabel="Trigger Audited Replay"

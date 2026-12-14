@@ -13,10 +13,13 @@ from canonical import (
     DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
+    GridTopology,
     MeterAsset,
+    MeterHesBinding,
     OutageRecord,
     ServiceOrder,
     ServiceOrderStatus,
+    ServicePoint,
     WorkOrder,
     WorkOrderStatus,
 )
@@ -56,6 +59,9 @@ class LineageSearchResultDto:
     query: str
     diagnosis: DiagnosisCardDto
     meter_asset: MeterAsset | None = None
+    service_point: ServicePoint | None = None
+    hes_binding: MeterHesBinding | None = None
+    grid_topology: GridTopology | None = None
     batches: tuple[BatchManifest, ...] = ()
     extraction_job: ExtractionJob | None = None
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
@@ -213,6 +219,9 @@ class GlobalLineageSearchUseCase:
                 query=clean,
                 diagnosis=diagnosis,
                 meter_asset=snapshot.meter_asset,
+                service_point=snapshot.service_point,
+                hes_binding=snapshot.hes_binding,
+                grid_topology=snapshot.grid_topology,
                 batches=snapshot.batches,
                 extraction_job=snapshot.extraction_job,
                 deliveries=snapshot.deliveries,

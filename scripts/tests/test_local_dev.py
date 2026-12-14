@@ -2,36 +2,50 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from scripts.local_dev import (
+    CORE_COMPOSE_SERVICES,
     CORE_INFRA_PROBES,
     DEV_APP_PROBES,
+    REQUIRED_SCHEMA_TABLES,
+    CommandResult,
+    DockerContainerRecord,
     EnvEnsureStatus,
     LocalDevCommand,
     LocalServiceProbe,
     ProbeKind,
+    ProbeTier,
+    SchemaReadinessStatus,
     build_local_probes,
+    derive_required_host_ports,
+    detect_port_conflicts,
     ensure_env_file,
     format_ready_summary,
     format_status_table,
+    is_stack_already_healthy,
     load_env_file,
     main,
     parse_cli_args,
+    parse_published_host_ports,
+    run_infra_restart,
+    run_infra_up,
     run_preflight,
+    verify_db_schema_ready,
     wait_for_probes,
 )
 
 
-def _sample_probe(name: str, *, required: bool = True) -> LocalServiceProbe:
+def _sample_probe(name: str, *, tier: ProbeTier = ProbeTier.CORE) -> LocalServiceProbe:
     return LocalServiceProbe(
         name=name,
         kind=ProbeKind.TCP,
         host="127.0.0.1",
         port=5432,
-        required_for_dev=required,
+        tier=tier,
         display_url="localhost:5432",
     )
 
@@ -43,6 +57,542 @@ def _create_fake_venv_and_secrets(tmp_path: Path) -> tuple[Path, Path]:
     secrets_dir = tmp_path / "secrets"
     secrets_dir.mkdir()
     return venv_python, secrets_dir
+
+
+def _healthy_core_containers(compose_file: Path) -> tuple[DockerContainerRecord, ...]:
+    resolved = str(compose_file.resolve())
+    return tuple(
+        DockerContainerRecord(
+            name=f"docker-{service}-1",
+            compose_project="docker",
+            compose_service=service,
+            compose_config_files=resolved,
+            status="Up 10 minutes (healthy)",
+            host_ports=(),
+        )
+        for service in sorted(CORE_COMPOSE_SERVICES)
+    )
+
+
+def _docker_ps_tsv(containers: Sequence[DockerContainerRecord]) -> str:
+    lines: list[str] = []
+    for c in containers:
+        ports_str = ", ".join(f"0.0.0.0:{p}->{p}/tcp" for p in c.host_ports)
+        lines.append(
+            f"{c.name}\t{c.compose_project}\t{c.compose_service}\t"
+            f"{c.compose_config_files}\t{c.status}\t{ports_str}"
+        )
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+@pytest.mark.unit
+def test_parse_published_host_ports_handles_ranges() -> None:
+    ports = parse_published_host_ports(
+        "6933/tcp, 0.0.0.0:9000-9001->9000-9001/tcp, 127.0.0.1:5432->5432/tcp, [::]:8088->8080/tcp"
+    )
+
+    assert ports == (5432, 8088, 9000, 9001)
+
+
+@pytest.mark.unit
+def test_derive_required_host_ports_tracks_profile_tiers() -> None:
+    infra, _ = build_local_probes(
+        {"INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5444/db"}
+    )
+    core_ports = derive_required_host_ports(infra, full=False)
+    full_ports = derive_required_host_ports(infra, full=True)
+
+    assert 5444 in core_ports
+    assert 5080 not in core_ports
+    assert 4317 not in core_ports
+    assert 5080 in full_ports
+    assert 4317 in full_ports
+    assert 13133 in full_ports
+
+
+@pytest.mark.unit
+def test_detect_port_conflicts_flags_foreign_containers_only(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    own = DockerContainerRecord(
+        name="docker-rustfs-1",
+        compose_project="docker",
+        compose_service="rustfs",
+        compose_config_files=str(compose.resolve()),
+        status="Up 1 hour (healthy)",
+        host_ports=(9000, 9001),
+    )
+    foreign = DockerContainerRecord(
+        name="other-postgres-1",
+        compose_project="other",
+        compose_service="postgres",
+        compose_config_files="/other/docker-compose.yml",
+        status="Up 2 hours",
+        host_ports=(5432,),
+    )
+
+    conflicts = detect_port_conflicts(
+        (own, foreign),
+        compose_file=compose,
+        required_ports=(5432, 9000),
+        port_in_use_fn=lambda _port: False,
+    )
+
+    assert len(conflicts) == 1
+    assert "Port 5432" in conflicts[0]
+    assert "other-postgres-1" in conflicts[0]
+
+
+@pytest.mark.unit
+def test_detect_port_conflicts_flags_native_host_process(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+
+    conflicts = detect_port_conflicts(
+        (),
+        compose_file=compose,
+        required_ports=(5432, 9000),
+        port_in_use_fn=lambda port: port == 5432,
+    )
+
+    assert len(conflicts) == 1
+    assert "Port 5432" in conflicts[0]
+    assert "local host process" in conflicts[0]
+
+
+@pytest.mark.unit
+def test_verify_db_schema_ready_reports_ready_status(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    containers = _healthy_core_containers(compose)
+
+    status = verify_db_schema_ready(
+        containers,
+        compose_file=compose,
+        runner=lambda _argv, _cap: CommandResult(
+            returncode=0, stdout=f"{len(REQUIRED_SCHEMA_TABLES)}\n", stderr=""
+        ),
+    )
+
+    assert status is SchemaReadinessStatus.READY
+
+
+@pytest.mark.unit
+def test_verify_db_schema_ready_reports_stale_schema(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    containers = _healthy_core_containers(compose)
+
+    status = verify_db_schema_ready(
+        containers,
+        compose_file=compose,
+        runner=lambda _argv, _cap: CommandResult(returncode=0, stdout="3\n", stderr=""),
+    )
+
+    assert status is SchemaReadinessStatus.STALE_SCHEMA
+
+
+@pytest.mark.unit
+def test_verify_db_schema_ready_reports_unreachable_without_postgres(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+
+    status = verify_db_schema_ready((), compose_file=compose)
+
+    assert status is SchemaReadinessStatus.UNREACHABLE
+
+
+@pytest.mark.unit
+def test_verify_db_schema_ready_skips_local_exec_for_remote_database(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+
+    status = verify_db_schema_ready(
+        (),
+        compose_file=compose,
+        env_vars={"INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@10.0.0.5:5432/integrena"},
+    )
+
+    assert status is SchemaReadinessStatus.READY
+
+
+@pytest.mark.unit
+def test_is_stack_already_healthy_allows_optional_observability_containers(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    _, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+    openobserve = DockerContainerRecord(
+        name="docker-openobserve-1",
+        compose_project="docker",
+        compose_service="openobserve",
+        compose_config_files=str(compose.resolve()),
+        status="Up 5 minutes (healthy)",
+        host_ports=(5080, 5081),
+    )
+
+    healthy = is_stack_already_healthy(
+        (*_healthy_core_containers(compose), openobserve),
+        compose_file=compose,
+        full=False,
+        probes=CORE_INFRA_PROBES,
+        secrets_dir=secrets_dir,
+        evaluator=lambda _p, _t: True,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    assert healthy is True
+
+
+@pytest.mark.unit
+def test_is_stack_already_healthy_rejects_orphaned_container(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    _, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+    orphan = DockerContainerRecord(
+        name="docker-minio-1",
+        compose_project="docker",
+        compose_service="minio",
+        compose_config_files=str(compose.resolve()),
+        status="Up 10 hours (healthy)",
+        host_ports=(9000, 9001),
+    )
+    containers = (*_healthy_core_containers(compose), orphan)
+
+    healthy = is_stack_already_healthy(
+        containers,
+        compose_file=compose,
+        full=False,
+        probes=CORE_INFRA_PROBES,
+        secrets_dir=secrets_dir,
+        evaluator=lambda _p, _t: True,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    assert healthy is False
+
+
+@pytest.mark.unit
+def test_is_stack_already_healthy_rejects_stale_schema(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    _, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+
+    healthy = is_stack_already_healthy(
+        _healthy_core_containers(compose),
+        compose_file=compose,
+        full=False,
+        probes=CORE_INFRA_PROBES,
+        secrets_dir=secrets_dir,
+        evaluator=lambda _p, _t: True,
+        schema_checker=lambda _cs: SchemaReadinessStatus.STALE_SCHEMA,
+    )
+
+    assert healthy is False
+
+
+@pytest.mark.unit
+def test_is_stack_already_healthy_returns_true_when_all_core_ready(tmp_path: Path) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    _, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+
+    healthy = is_stack_already_healthy(
+        _healthy_core_containers(compose),
+        compose_file=compose,
+        full=False,
+        probes=CORE_INFRA_PROBES,
+        secrets_dir=secrets_dir,
+        evaluator=lambda _p, _t: True,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    assert healthy is True
+
+
+@pytest.mark.unit
+def test_run_infra_up_fails_fast_when_venv_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = run_infra_up(
+        full=False,
+        timeout_seconds=5.0,
+        compose_file=tmp_path / "docker-compose.local.yml",
+        env_path=tmp_path / ".env",
+        example_path=tmp_path / ".env.example",
+        venv_python_path=tmp_path / "missing-venv" / "python",
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "pnpm setup" in captured.err
+
+
+@pytest.mark.unit
+def test_run_infra_up_exits_early_when_stack_already_healthy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text(f"INTEGRENA_SECRETS_DIR={secrets_dir}\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(
+            returncode=0,
+            stdout=_docker_ps_tsv(_healthy_core_containers(compose)),
+            stderr="",
+        )
+
+    code = run_infra_up(
+        full=False,
+        timeout_seconds=10.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "already running and healthy" in captured.out
+    assert len(invoked) == 1
+    assert invoked[0][:2] == ("docker", "ps")
+
+
+@pytest.mark.unit
+def test_run_infra_up_aborts_on_foreign_port_conflict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, _ = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    foreign = DockerContainerRecord(
+        name="other-app-postgres-1",
+        compose_project="other_app",
+        compose_service="postgres_global",
+        compose_config_files="/srv/other-app/docker-compose.yml",
+        status="Up 1 hour",
+        host_ports=(5432,),
+    )
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout=_docker_ps_tsv((foreign,)), stderr="")
+
+    code = run_infra_up(
+        full=False,
+        timeout_seconds=10.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.UNREACHABLE,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Port 5432" in captured.err
+    assert "other-app-postgres-1" in captured.err
+    assert len(invoked) == 1
+
+
+@pytest.mark.unit
+def test_run_infra_up_guides_bootstrap_on_stale_schema(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, _ = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    code = run_infra_up(
+        full=False,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.STALE_SCHEMA,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "pnpm bootstrap" in captured.err
+    assert not any("seed_local_cell.py" in cmd for cmd in invoked)
+
+
+@pytest.mark.unit
+def test_run_infra_up_cold_start_passes_remove_orphans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, _ = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    code = run_infra_up(
+        full=False,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "Integrena Local Utility Cell Ready" in captured.out
+    assert "--remove-orphans" in invoked[1]
+    assert "alembic" in invoked[2]
+    assert "scripts/seed_local_cell.py" in invoked[4]
+
+
+@pytest.mark.unit
+def test_run_infra_restart_stops_then_starts_with_remove_orphans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    code = run_infra_restart(
+        full=True,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "restarted and healthy" in captured.out
+    assert invoked[0][:2] == ("docker", "ps")
+    assert "down" in invoked[1] and "--remove-orphans" in invoked[1]
+    assert invoked[2][:2] == ("docker", "ps")
+    assert "up" in invoked[3] and "--profile" in invoked[3] and "--remove-orphans" in invoked[3]
+
+
+@pytest.mark.unit
+def test_run_infra_restart_reports_unreachable_docker_before_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon")
+
+    code = run_infra_restart(
+        full=False,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        runner=fake_runner,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Unable to reach Docker daemon" in captured.err
+    assert len(invoked) == 1
+
+
+@pytest.mark.unit
+def test_cli_infra_up_dispatches_idempotent_fast_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, secrets_dir = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text(f"INTEGRENA_SECRETS_DIR={secrets_dir}\n", encoding="utf-8")
+
+    code = main(
+        ["infra-up"],
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=lambda _argv, _cap: CommandResult(
+            returncode=0, stdout=_docker_ps_tsv(_healthy_core_containers(compose)), stderr=""
+        ),
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "already running and healthy" in captured.out
+
+
+@pytest.mark.unit
+def test_cli_infra_restart_dispatches_restart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+
+    code = main(
+        ["infra-restart"],
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        evaluator=lambda _p, _t: True,
+        runner=lambda _argv, _cap: CommandResult(returncode=0, stdout="", stderr=""),
+        port_in_use_fn=lambda _port: False,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "restarted and healthy" in captured.out
 
 
 @pytest.mark.unit
@@ -67,6 +617,7 @@ def test_build_local_probes_honors_env_overrides() -> None:
             "INTEGRENA_TEMPORAL_ADDRESS": "localhost:7299",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "http://localhost:9055",
             "INTEGRENA_OIDC_ISSUER_URL": "http://localhost:8099/realms/custom",
+            "OPENOBSERVE_UI_URL": "http://localhost:5088",
             "VITE_API_PROXY_TARGET": "http://127.0.0.1:8010",
             "VITE_OIDC_REDIRECT_URI": "http://localhost:5199/",
         }
@@ -84,6 +635,10 @@ def test_build_local_probes_honors_env_overrides() -> None:
         == "/realms/custom/.well-known/openid-configuration"
     )
     assert "SFTPGo (Local)" in infra_by_name
+    assert infra_by_name["OpenObserve"].tier is ProbeTier.FULL
+    assert infra_by_name["OpenObserve"].port == 5088
+    assert infra_by_name["OTel Collector"].tier is ProbeTier.FULL
+    assert infra_by_name["OTel Collector"].port == 13133
     assert apps_by_name["Operations API"].port == 8010
     assert apps_by_name["Utility Simulators"].kind is ProbeKind.HTTP_OK
     assert apps_by_name["Utility Simulators"].http_path == "/health"
@@ -136,9 +691,10 @@ def test_build_local_probes_displays_non_loopback_host() -> None:
 
 @pytest.mark.unit
 def test_parse_cli_args_returns_typed_dto() -> None:
-    parsed = parse_cli_args(["wait-infra", "--timeout", "45"])
+    parsed = parse_cli_args(["infra-up", "--full", "--timeout", "45"])
 
-    assert parsed.command is LocalDevCommand.WAIT_INFRA
+    assert parsed.command is LocalDevCommand.INFRA_UP
+    assert parsed.full is True
     assert parsed.timeout_seconds == 45.0
 
 
@@ -268,8 +824,9 @@ def test_run_preflight_ignores_optional_services(tmp_path: Path) -> None:
     env = tmp_path / ".env"
     env.write_text(f"INTEGRENA_SECRETS_DIR={secrets_dir}\n", encoding="utf-8")
     probes = (
-        _sample_probe("PostgreSQL 16", required=True),
-        _sample_probe("Redpanda (Kafka)", required=False),
+        _sample_probe("PostgreSQL 16", tier=ProbeTier.CORE),
+        _sample_probe("Redpanda (Kafka)", tier=ProbeTier.OPTIONAL),
+        _sample_probe("OpenObserve", tier=ProbeTier.FULL),
     )
 
     ok, issues = run_preflight(
@@ -301,7 +858,8 @@ def test_format_ready_summary_includes_primary_commands() -> None:
     summary = format_ready_summary()
 
     assert "pnpm dev" in summary
-    assert "pnpm status" in summary
+    assert "pnpm infra:restart" in summary
+    assert "OpenObserve" in summary
     assert "admin@utility.local" in summary
 
 
@@ -413,7 +971,8 @@ def test_cli_status_renders_all_sections(
     assert code == 0
     assert "[Infrastructure]" in captured.out
     assert "[Dev Services]" in captured.out
-    assert "SFTPGo (Local)" in captured.out
+    assert "OpenObserve" in captured.out
+    assert "OTel Collector" in captured.out
 
 
 @pytest.mark.unit

@@ -56,12 +56,15 @@ from energy.contracts.service_order_sync import (
     SyncServiceOrderActivityRequestDto,
 )
 from energy.contracts.storm_outage import (
+    ACTIVITY_PROCESS_OUTAGE_BATCH,
+    DEFAULT_OUTAGE_CONSUMER_GROUP,
     MAX_SWEEP_BATCH_LIMIT,
     MAX_SWEEP_CHUNKS_PER_RUN,
+    OUTAGE_TELEMETRY_TRIGGER_NAME,
     OutageEscalationChunkResult,
     OutageEscalationSweepInput,
     OutageEscalationSweepSummary,
-    StormMicroBatchStats,
+    OutageTelemetryBatchStats,
 )
 from energy.contracts.work_order_sync import (
     SyncWorkOrderActivityRequestDto,
@@ -69,9 +72,12 @@ from energy.contracts.work_order_sync import (
 )
 
 __all__ = [
+    "ACTIVITY_PROCESS_OUTAGE_BATCH",
+    "DEFAULT_OUTAGE_CONSUMER_GROUP",
     "MAX_INLINE_METER_SERIALS",
     "MAX_SWEEP_BATCH_LIMIT",
     "MAX_SWEEP_CHUNKS_PER_RUN",
+    "OUTAGE_TELEMETRY_TRIGGER_NAME",
     "BatchCorrelationResolution",
     "ConnectionEntitySyncInput",
     "ConnectionEntitySyncOutcomeDto",
@@ -92,6 +98,7 @@ __all__ = [
     "OutageEscalationChunkResult",
     "OutageEscalationSweepInput",
     "OutageEscalationSweepSummary",
+    "OutageTelemetryBatchStats",
     "ParentLinkCheckRequestDto",
     "ParentLinkCheckResultDto",
     "ParentLinkedSignal",
@@ -105,7 +112,6 @@ __all__ = [
     "SliceDeliverRequestDto",
     "SliceDeliverResultDto",
     "SliceFailedSignal",
-    "StormMicroBatchStats",
     "SyncMeterAssetActivityRequestDto",
     "SyncServiceOrderActivityRequestDto",
     "SyncWorkOrderActivityRequestDto",

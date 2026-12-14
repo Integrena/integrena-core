@@ -30,6 +30,7 @@ import {
   canOperateCockpit,
   QuarantineReasonCode,
   type QuarantineRow,
+  UtilityCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -235,13 +236,13 @@ export function QuarantineWorkbenchPage({
               setSnippetTarget({
                 batchId: row.original.id,
                 totalBytes: row.original.bronzeBytes,
-                label: `Bronze file snippet for ${row.original.id}`,
+                label: `Raw payload snippet for ${row.original.id}`,
               })
             }
             className="h-7 gap-1 text-xs"
           >
             <FileCode2 aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>Bronze</span>
+            <span>Raw</span>
           </Button>
         ),
       },
@@ -292,7 +293,7 @@ export function QuarantineWorkbenchPage({
       },
       {
         id: 'rawSnippet',
-        header: 'Bronze Slice',
+        header: 'Raw Payload',
         meta: { stopRowClick: true, cellClassName: 'text-right' },
         cell: ({ row }) => (
           <Button
@@ -328,8 +329,7 @@ export function QuarantineWorkbenchPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Quarantine & Pre-VEE Workbench"
-        description="Inspect Bronze AMI batches, pinpoint exact byte offsets for quarantined intervals, export CSV reports, and trigger audited Stage 2 reprocessing."
+        title="Quarantine"
         actions={
           <Button
             type="button"
@@ -386,7 +386,7 @@ export function QuarantineWorkbenchPage({
               </CardTitle>
               {selectedBatch ? (
                 <p className="text-xs text-muted-foreground">
-                  {formatInteger(selectedBatch.quarantinedRowCount)} quarantined rows · Bronze
+                  {formatInteger(selectedBatch.quarantinedRowCount)} quarantined rows · Payload
                   SHA-256{' '}
                   <span className="font-mono">{selectedBatch.bronzeSha256.slice(0, 16)}…</span>
                 </p>
@@ -415,7 +415,7 @@ export function QuarantineWorkbenchPage({
                 }
                 title={
                   !canOperate
-                    ? 'Requires ops:operator capability'
+                    ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
                     : selectedBatch !== null && !selectedBatch.quarantineUri
                       ? 'Batch has no quarantine artifact'
                       : 'Reprocess quarantined rows after fixing reference data'
@@ -470,7 +470,6 @@ export function QuarantineWorkbenchPage({
               }
               emptyIcon={<AlertTriangle aria-hidden="true" className="h-6 w-6" />}
               emptyTitle="Zero quarantined rows in this batch"
-              emptyDescription="Every interval read in this batch passed Pre-VEE validation cleanly."
             />
           </CardContent>
         </Card>
@@ -479,8 +478,8 @@ export function QuarantineWorkbenchPage({
       <AuditedActionDialog
         open={reprocessOpen && selectedBatchId.length > 0}
         onOpenChange={setReprocessOpen}
-        title="Reprocess Pre-VEE Quarantine (Stage 2)"
-        description="Starts an audited Temporal workflow to re-validate quarantined rows against updated MeterAsset and DST reference data."
+        title="Reprocess Quarantined Records (Stage 2)"
+        description="Starts an audited workflow to re-validate quarantined rows against updated meter and calendar reference data."
         targetLabel="AMI Batch"
         targetId={selectedBatchId}
         confirmLabel="Start Audited Reprocess"

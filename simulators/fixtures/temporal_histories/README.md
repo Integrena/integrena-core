@@ -5,6 +5,7 @@ built-in Energy workflow in `solutions/energy`:
 
 - `mdm_hes_extract_v1.json` (`MdmHesExtractWorkflow`)
 - `hes_vendor_extract_child_v1.json` (`HesVendorExtractChildWorkflow`)
+- `outage_batch_v1.json` (`OutageBatchWorkflow`)
 - `outage_escalation_sweep_v1.json` (`OutageEscalationSweepWorkflow`)
 - `service_order_sync_v1.json` (`ServiceOrderSyncWorkflow`)
 - `work_order_sync_v1.json` (`WorkOrderSyncWorkflow`)

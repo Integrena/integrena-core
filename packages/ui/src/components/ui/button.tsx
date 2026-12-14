@@ -7,7 +7,7 @@ import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 const buttonVariants = cva(
-  'group/button inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors outline-none select-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-1 aria-invalid:ring-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+  'group/button inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors outline-none select-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-1 aria-invalid:ring-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
   {
     variants: {
       variant: {
@@ -23,8 +23,8 @@ const buttonVariants = cva(
       },
       size: {
         default: 'h-9 px-3.5 py-2',
-        xs: 'h-7 rounded-md px-2 text-xs [&_svg:not([class*="size-"])]:size-3.5',
-        sm: 'h-8 rounded-md px-2.5 text-xs',
+        xs: 'h-7 rounded-md px-2.5 text-xs [&_svg:not([class*="size-"])]:size-3.5',
+        sm: 'h-8 rounded-md px-3 text-xs',
         lg: 'h-10 rounded-md px-5',
         xl: 'h-10 rounded-md px-6',
         cta: 'h-9 rounded-md px-4 font-semibold',

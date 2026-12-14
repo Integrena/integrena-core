@@ -1,62 +1,59 @@
-"""SCD Type-2 authoritative MeterAsset domain model with grid topology and cross-system IDs."""
+"""Pure SCD Type-2 MeterAsset domain model and AMI/Storm read-projection snapshots."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from canonical.enums import MeterStatus
+from canonical.enums import MeterLifecycleStatus
 from canonical.ids import IdPrefix
 from seedwork import DomainError, Result, ValidationError, generate_id
 
 
 @dataclass(frozen=True)
 class MeterAsset:
-    """SCD Type-2 Authoritative Meter-to-HES Asset Directory, Grid Topology & Crosswalk."""
+    """Pure SCD Type-2 authoritative meter hardware & metering specification.
+
+    HES routing lives in ``MeterHesBinding``, GIS feeder/transformer topology lives in
+    ``GridTopology``, and cross-system external IDs live exclusively in ``GlobalEntityMapEntry``.
+    """
 
     id: str
     meter_serial: str
-    hes_vendor: str
-    hes_endpoint_key: str
-    hes_device_id: str
     iana_timezone: str
     effective_from_utc: datetime
     effective_to_utc: datetime | None = None
     is_current: bool = True
-    service_point_id: str | None = None
-    premise_id: str | None = None
-    sap_equipment_id: str | None = None
-    transformer_id: str | None = None
-    feeder_id: str | None = None
+    service_point_code: str | None = None
+    manufacturer: str | None = None
+    model_code: str | None = None
     multiplier: Decimal = Decimal("1")
     register_digits: int = 5
     is_solar_bidirectional: bool = False
-    status: MeterStatus = MeterStatus.ACTIVE
-    external_ids: Mapping[str, str] = field(default_factory=dict)
+    lifecycle_status: MeterLifecycleStatus = MeterLifecycleStatus.ENERGIZED
+    source_connection_id: str | None = None
+    source_event_id: str | None = None
+    updated_at_utc: datetime | None = None
 
     @classmethod
     def create(
         cls,
         *,
         meter_serial: str,
-        hes_vendor: str,
-        hes_endpoint_key: str,
-        hes_device_id: str,
         iana_timezone: str,
         effective_from_utc: datetime,
-        service_point_id: str | None = None,
-        premise_id: str | None = None,
-        sap_equipment_id: str | None = None,
-        transformer_id: str | None = None,
-        feeder_id: str | None = None,
+        service_point_code: str | None = None,
+        manufacturer: str | None = None,
+        model_code: str | None = None,
         multiplier: Decimal = Decimal("1"),
         register_digits: int = 5,
         is_solar_bidirectional: bool = False,
-        status: MeterStatus = MeterStatus.ACTIVE,
-        external_ids: Mapping[str, str] | None = None,
+        lifecycle_status: MeterLifecycleStatus = MeterLifecycleStatus.ENERGIZED,
+        source_connection_id: str | None = None,
+        source_event_id: str | None = None,
+        updated_at_utc: datetime | None = None,
         asset_id: str | None = None,
     ) -> Result[MeterAsset, DomainError]:
         clean_serial = meter_serial.strip()
@@ -65,7 +62,7 @@ class MeterAsset:
                 ValidationError(
                     code="INVALID_METER_SERIAL",
                     message="meter_serial must be non-empty.",
-                    remediation_hint="Provide a non-empty meter serial number from CIS/HES.",
+                    remediation_hint="Provide a non-empty meter serial number from CIS/ERP.",
                 )
             )
         if effective_from_utc.tzinfo is None or effective_from_utc.utcoffset() is None:
@@ -76,17 +73,26 @@ class MeterAsset:
                     remediation_hint="Attach explicit UTC timezone info before creating MeterAsset.",
                 )
             )
+        clean_tz = iana_timezone.strip()
+        if not clean_tz:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_TIMEZONE",
+                    message="iana_timezone must be non-empty.",
+                    remediation_hint="Use a valid IANA timezone such as 'America/New_York' or 'America/Chicago'.",
+                )
+            )
         try:
-            ZoneInfo(iana_timezone)
-        except ZoneInfoNotFoundError:
+            ZoneInfo(clean_tz)
+        except (ZoneInfoNotFoundError, ValueError):
             return Result.fail(
                 ValidationError(
                     code="INVALID_TIMEZONE",
                     message=f"Unknown IANA timezone '{iana_timezone}'.",
-                    remediation_hint="Use a valid IANA timezone such as 'Asia/Kolkata' or 'America/Chicago'.",
+                    remediation_hint="Use a valid IANA timezone such as 'America/New_York' or 'America/Chicago'.",
                 )
             )
-        if multiplier <= Decimal("0"):
+        if not multiplier.is_finite() or multiplier <= Decimal("0"):
             return Result.fail(
                 ValidationError(
                     code="INVALID_MULTIPLIER",
@@ -102,28 +108,63 @@ class MeterAsset:
                     remediation_hint="Configure 5 or 6 register digits matching the physical meter dial.",
                 )
             )
+        clean_id = asset_id.strip() if asset_id and asset_id.strip() else None
+        utc_updated: datetime | None = None
+        if updated_at_utc is not None:
+            if updated_at_utc.tzinfo is None or updated_at_utc.utcoffset() is None:
+                return Result.fail(
+                    ValidationError(
+                        code="NAIVE_TIMESTAMP",
+                        message="updated_at_utc must be timezone-aware UTC.",
+                        remediation_hint="Attach explicit UTC timezone info on canonical timestamps.",
+                    )
+                )
+            utc_updated = updated_at_utc.astimezone(UTC)
         return Result.ok(
             cls(
-                id=asset_id or generate_id(IdPrefix.METER_ASSET),
+                id=clean_id or generate_id(IdPrefix.METER_ASSET),
                 meter_serial=clean_serial,
-                hes_vendor=hes_vendor.strip(),
-                hes_endpoint_key=hes_endpoint_key.strip(),
-                hes_device_id=hes_device_id.strip(),
-                iana_timezone=iana_timezone,
-                effective_from_utc=effective_from_utc,
+                iana_timezone=clean_tz,
+                effective_from_utc=effective_from_utc.astimezone(UTC),
                 effective_to_utc=None,
                 is_current=True,
-                service_point_id=service_point_id,
-                premise_id=premise_id,
-                sap_equipment_id=sap_equipment_id,
-                transformer_id=transformer_id,
-                feeder_id=feeder_id,
+                service_point_code=(
+                    service_point_code.strip()
+                    if service_point_code and service_point_code.strip()
+                    else None
+                ),
+                manufacturer=(
+                    manufacturer.strip() if manufacturer and manufacturer.strip() else None
+                ),
+                model_code=model_code.strip() if model_code and model_code.strip() else None,
                 multiplier=multiplier,
                 register_digits=register_digits,
                 is_solar_bidirectional=is_solar_bidirectional,
-                status=status,
-                external_ids=dict(external_ids) if external_ids else {},
+                lifecycle_status=lifecycle_status,
+                source_connection_id=(
+                    source_connection_id.strip()
+                    if source_connection_id and source_connection_id.strip()
+                    else None
+                ),
+                source_event_id=(
+                    source_event_id.strip() if source_event_id and source_event_id.strip() else None
+                ),
+                updated_at_utc=utc_updated,
             )
+        )
+
+    def has_same_business_state(self, other: MeterAsset) -> bool:
+        """Return True when meter_serial and all mutable business attributes match."""
+        return (
+            self.meter_serial == other.meter_serial
+            and self.service_point_code == other.service_point_code
+            and self.manufacturer == other.manufacturer
+            and self.model_code == other.model_code
+            and self.iana_timezone == other.iana_timezone
+            and self.multiplier == other.multiplier
+            and self.register_digits == other.register_digits
+            and self.is_solar_bidirectional == other.is_solar_bidirectional
+            and self.lifecycle_status is other.lifecycle_status
         )
 
     def is_effective_at(self, timestamp_utc: datetime) -> bool:
@@ -142,7 +183,8 @@ class MeterAsset:
                     remediation_hint="Attach explicit UTC timezone info when closing a MeterAsset.",
                 )
             )
-        if effective_to_utc <= self.effective_from_utc:
+        utc_to = effective_to_utc.astimezone(UTC)
+        if utc_to <= self.effective_from_utc:
             return Result.fail(
                 ValidationError(
                     code="INVALID_EFFECTIVE_WINDOW",
@@ -150,4 +192,35 @@ class MeterAsset:
                     remediation_hint="Verify meter swap timestamp ordering against existing SCD-2 window.",
                 )
             )
-        return Result.ok(replace(self, effective_to_utc=effective_to_utc, is_current=False))
+        return Result.ok(replace(self, effective_to_utc=utc_to, is_current=False))
+
+
+@dataclass(frozen=True)
+class MeterAssetVeeSnapshot:
+    """Pure SCD-2 read projection for AMI Pre-VEE & Silver Parquet enrichment.
+
+    Projects business codes (``service_point_code``, ``premise_code``) and GIS topology
+    (``feeder_id``, ``transformer_id``) without coupling ``packages/ami`` to ORM tables.
+    """
+
+    meter_serial: str
+    iana_timezone: str
+    effective_from_utc: datetime
+    effective_to_utc: datetime | None = None
+    service_point_code: str | None = None
+    premise_code: str | None = None
+    feeder_id: str | None = None
+    transformer_id: str | None = None
+    multiplier: Decimal = Decimal("1")
+    register_digits: int = 5
+    is_solar_bidirectional: bool = False
+
+
+@dataclass(frozen=True)
+class MeterTopologySnapshot:
+    """Single-round-trip topology projection for hurricane-scale storm outage processing."""
+
+    meter_serial: str
+    service_point_code: str | None = None
+    feeder_id: str | None = None
+    transformer_id: str | None = None

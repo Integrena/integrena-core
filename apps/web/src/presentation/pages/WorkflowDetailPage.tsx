@@ -4,19 +4,24 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
+  CopyableIdPill,
+  formatRelativeTime,
+  formatUtcTimestamp,
+  FormSection,
   PageHeader,
   Skeleton,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '@integrena/ui';
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   Clock,
   OctagonX,
+  RefreshCw,
   StopCircle,
   XCircle,
 } from 'lucide-react';
@@ -36,32 +41,40 @@ import {
   ApiProblemBanner,
   AuditedActionDialog,
   type CockpitNavigateFn,
+  mapOpsStatusTone,
+  ReadOnlyFieldGrid,
 } from '../shared';
-import { workflowStatusBadgeVariant } from './WorkflowsPage';
 
 export interface WorkflowDetailPageProps {
   readonly workflowId: string;
   readonly onNavigate: CockpitNavigateFn;
 }
 
-function stepIcon(status: string): React.JSX.Element {
-  if (status === 'COMPLETED' || status === 'STARTED') {
-    return <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-500" />;
+function stepMarker(status: string): React.JSX.Element {
+  if (status === WorkflowExecutionStatus.COMPLETED || status === 'STARTED') {
+    return (
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-healthy-border bg-status-healthy-bg text-status-healthy-fg">
+        <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+      </span>
+    );
   }
   if (
-    status === 'FAILED' ||
-    status === 'TIMED_OUT' ||
-    status === 'CANCELED' ||
-    status === 'TERMINATED'
+    status === WorkflowExecutionStatus.FAILED ||
+    status === WorkflowExecutionStatus.TIMED_OUT ||
+    status === WorkflowExecutionStatus.CANCELED ||
+    status === WorkflowExecutionStatus.TERMINATED
   ) {
-    return <XCircle aria-hidden="true" className="h-4 w-4 text-destructive" />;
+    return (
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-critical-border bg-status-critical-bg text-status-critical-fg">
+        <XCircle aria-hidden="true" className="h-3.5 w-3.5" />
+      </span>
+    );
   }
-  return <Clock aria-hidden="true" className="h-4 w-4 text-amber-500" />;
-}
-
-function formatStepTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+  return (
+    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-warning-border bg-status-warning-bg text-status-warning-fg">
+      <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+    </span>
+  );
 }
 
 export function WorkflowDetailPage({
@@ -73,11 +86,12 @@ export function WorkflowDetailPage({
   const canAdmin = canExecuteReplay(capabilities);
   const trimmedWorkflowId = workflowId.trim();
 
+  const [activeTab, setActiveTab] = useState<'timeline' | 'details'>('timeline');
+  const [actionMode, setActionMode] = useState<'cancel' | 'terminate' | null>(null);
+
   const detailQuery = useWorkflowDetail(trimmedWorkflowId);
   const cancelWorkflow = useCancelWorkflow();
   const terminateWorkflow = useTerminateWorkflow();
-
-  const [actionMode, setActionMode] = useState<'cancel' | 'terminate' | null>(null);
 
   const detail = detailQuery.data;
   const isRunning = detail?.summary.status === WorkflowExecutionStatus.RUNNING;
@@ -109,62 +123,77 @@ export function WorkflowDetailPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="gap-1.5"
-          onClick={() => onNavigate({ to: '/workflows' })}
-        >
-          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-          Back to Workflows
-        </Button>
-      </div>
-
       <PageHeader
-        title={detail ? detail.summary.workflowType : 'Workflow Execution'}
-        description={workflowId}
+        title={
+          <span className="flex flex-wrap items-center gap-2.5">
+            <span>{detail ? detail.summary.workflowType : 'Workflow Execution'}</span>
+            {detail ? (
+              <StatusBadge
+                label={detail.summary.status}
+                tone={mapOpsStatusTone(detail.summary.status)}
+              />
+            ) : null}
+          </span>
+        }
+        backButton={{
+          label: 'Back to Workflows',
+          onClick: () => onNavigate({ to: '/workflows' }),
+        }}
         actions={
-          isRunning ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                disabled={!canOperate}
-                onClick={() => {
-                  cancelWorkflow.reset();
-                  setActionMode('cancel');
-                }}
-              >
-                <StopCircle aria-hidden="true" className="h-3.5 w-3.5" />
-                Cancel Run
-              </Button>
-              {canAdmin ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={detailQuery.isFetching || !trimmedWorkflowId}
+              onClick={() => void detailQuery.refetch()}
+              className="gap-1.5"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 ${detailQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </Button>
+            {isRunning ? (
+              <>
                 <Button
                   type="button"
-                  variant="destructive"
+                  variant="outline"
                   size="sm"
                   className="gap-1.5"
+                  disabled={!canOperate}
                   onClick={() => {
-                    terminateWorkflow.reset();
-                    setActionMode('terminate');
+                    cancelWorkflow.reset();
+                    setActionMode('cancel');
                   }}
                 >
-                  <OctagonX aria-hidden="true" className="h-3.5 w-3.5" />
-                  Force Terminate
+                  <StopCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Cancel Run</span>
                 </Button>
-              ) : null}
-            </div>
-          ) : undefined
+                {canAdmin ? (
+                  <Button
+                    type="button"
+                    variant="destructiveGhost"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      terminateWorkflow.reset();
+                      setActionMode('terminate');
+                    }}
+                  >
+                    <OctagonX aria-hidden="true" className="h-3.5 w-3.5" />
+                    <span>Force Terminate</span>
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
+          </>
         }
       />
 
       <ApiProblemBanner
         problem={detailQuery.problem}
-        titlePrefix="Unable to Load Workflow Execution"
         onRetry={() => void detailQuery.refetch()}
       />
 
@@ -172,135 +201,159 @@ export function WorkflowDetailPage({
         <Alert variant="destructive">
           <AlertTriangle aria-hidden="true" className="h-4 w-4" />
           <AlertTitle>Invalid Workflow Identifier</AlertTitle>
-          <AlertDescription>
-            No workflow ID was supplied in this URL. Return to the Workflows list to select a valid
-            execution.
-          </AlertDescription>
+          <AlertDescription>Return to Workflows to select a valid execution.</AlertDescription>
         </Alert>
       ) : detailQuery.isLoading ? (
-        <div className="space-y-3">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-48 w-full" />
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-64 rounded-lg" />
+          <Skeleton className="h-64 w-full rounded-lg" />
         </div>
       ) : detail ? (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Status</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Badge variant={workflowStatusBadgeVariant(detail.summary.status)}>
-                  {detail.summary.status}
-                </Badge>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
-                  Workload Queue
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="font-mono text-sm">{detail.summary.taskQueue}</CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Run ID</CardTitle>
-              </CardHeader>
-              <CardContent
-                className="truncate font-mono text-xs"
-                title={detail.summary.runId}
-              >
-                {detail.summary.runId}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
-                  History Events
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="font-mono text-sm">
-                {detail.totalHistoryLength}
-              </CardContent>
-            </Card>
-          </div>
+        <Tabs
+          value={activeTab}
+          onValueChange={(val) => setActiveTab(val === 'details' ? 'details' : 'timeline')}
+          className="space-y-5"
+        >
+          <TabsList variant="underline">
+            <TabsTrigger value="timeline" variant="underline">
+              Timeline
+            </TabsTrigger>
+            <TabsTrigger value="details" variant="underline">
+              Details
+            </TabsTrigger>
+          </TabsList>
 
-          {detail.historyTruncated ? (
-            <Alert>
-              <AlertTriangle aria-hidden="true" className="h-4 w-4" />
-              <AlertTitle>Bounded History Window</AlertTitle>
-              <AlertDescription>
-                Showing {detail.steps.length} summarized steps from bounded history of{' '}
-                {detail.totalHistoryLength} total events to protect API memory.
-              </AlertDescription>
-            </Alert>
-          ) : null}
+          <TabsContent value="timeline" className="mt-4 space-y-4">
+            {detail.historyTruncated ? (
+              <Alert>
+                <AlertTriangle aria-hidden="true" className="h-4 w-4" />
+                <AlertTitle>Bounded History Window</AlertTitle>
+                <AlertDescription>
+                  Showing {detail.steps.length} steps from {detail.totalHistoryLength} events.
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Execution Timeline</CardTitle>
-            </CardHeader>
-            <CardContent>
+            <FormSection title="Execution Timeline">
               {detail.steps.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No timeline steps available for this execution.
-                </p>
+                <p className="text-sm text-muted-foreground">No timeline steps available.</p>
               ) : (
-                <ol className="space-y-3">
-                  {detail.steps.map((step) => (
-                    <li
-                      key={`${step.eventId}-${step.name}-${step.status}`}
-                      className="flex items-start gap-3 rounded-lg border border-border p-3"
-                    >
-                      <div className="mt-0.5 shrink-0">{stepIcon(step.status)}</div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold">{step.name}</span>
-                          <Badge variant="outline" className="text-[10px]">
-                            {step.stepKind}
-                          </Badge>
-                          <Badge
-                            variant={
-                              step.status === 'FAILED' ||
-                              step.status === 'TIMED_OUT' ||
-                              step.status === 'TERMINATED'
-                                ? 'destructive'
-                                : 'secondary'
-                            }
-                            className="text-[10px]"
-                          >
-                            {step.status}
-                          </Badge>
-                          {step.attempt > 1 ? (
-                            <span className="text-[11px] text-amber-600">
-                              Attempt #{step.attempt}
-                            </span>
+                <ol className="relative space-y-0">
+                  {detail.steps.map((step, index) => {
+                    const isLast = index === detail.steps.length - 1;
+                    return (
+                      <li
+                        key={`${step.eventId}-${step.name}-${step.status}`}
+                        className="relative flex gap-3 pb-4 last:pb-0"
+                      >
+                        {!isLast ? (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 left-3 top-6 w-px bg-border"
+                          />
+                        ) : null}
+                        <div className="relative z-10 mt-0.5">{stepMarker(step.status)}</div>
+                        <div className="min-w-0 flex-1 rounded-lg border border-border/80 bg-card p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-semibold text-foreground">
+                                {step.name}
+                              </span>
+                              <Badge variant="outline" className="text-xs">
+                                {step.stepKind}
+                              </Badge>
+                              <StatusBadge
+                                label={step.status}
+                                tone={mapOpsStatusTone(step.status)}
+                              />
+                              {step.attempt > 1 ? (
+                                <Badge variant="outline" className="text-xs">
+                                  Attempt #{step.attempt}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {step.durationMs !== null ? (
+                              <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                                {step.durationMs}ms
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {step.timestampUtc ? (
+                            <p
+                              title={formatUtcTimestamp(step.timestampUtc)}
+                              className="mt-1 font-mono text-xs text-muted-foreground"
+                            >
+                              {formatRelativeTime(step.timestampUtc)} · Event #{step.eventId}
+                            </p>
                           ) : null}
-                          {step.durationMs !== null ? (
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              {step.durationMs}ms
-                            </span>
+
+                          {step.errorMessage ? (
+                            <p className="mt-2 rounded-md border border-status-critical-border bg-status-critical-bg px-2.5 py-1.5 font-mono text-xs text-status-critical-fg">
+                              {step.errorMessage}
+                            </p>
                           ) : null}
                         </div>
-                        {step.timestampUtc ? (
-                          <p className="text-[11px] text-muted-foreground">
-                            {formatStepTimestamp(step.timestampUtc)} · Event #{step.eventId}
-                          </p>
-                        ) : null}
-                        {step.errorMessage ? (
-                          <p className="rounded bg-destructive/10 px-2 py-1 font-mono text-xs text-destructive">
-                            {step.errorMessage}
-                          </p>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
-            </CardContent>
-          </Card>
-        </>
+            </FormSection>
+          </TabsContent>
+
+          <TabsContent value="details" className="mt-4">
+            <FormSection title="Workflow Details">
+              <ReadOnlyFieldGrid
+                items={[
+                  {
+                    key: 'workflowId',
+                    label: 'Workflow ID',
+                    value: <CopyableIdPill value={detail.summary.workflowId} truncateLength={36} />,
+                  },
+                  {
+                    key: 'runId',
+                    label: 'Run ID',
+                    value: <CopyableIdPill value={detail.summary.runId} truncateLength={36} />,
+                  },
+                  {
+                    key: 'status',
+                    label: 'Status',
+                    value: (
+                      <StatusBadge
+                        label={detail.summary.status}
+                        tone={mapOpsStatusTone(detail.summary.status)}
+                      />
+                    ),
+                  },
+                  {
+                    key: 'taskQueue',
+                    label: 'Queue',
+                    value: <span className="font-mono text-xs">{detail.summary.taskQueue}</span>,
+                  },
+                  {
+                    key: 'started',
+                    label: 'Started',
+                    value: (
+                      <span className="font-mono text-xs">
+                        {formatUtcTimestamp(detail.summary.startTimeUtc)}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'history',
+                    label: 'Events',
+                    value: (
+                      <span className="font-mono text-xs tabular-nums">
+                        {detail.totalHistoryLength.toLocaleString()}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            </FormSection>
+          </TabsContent>
+        </Tabs>
       ) : null}
 
       <AuditedActionDialog
@@ -311,12 +364,13 @@ export function WorkflowDetailPage({
         title={actionMode === 'cancel' ? 'Cancel Workflow Execution' : 'Force Terminate Workflow'}
         description={
           actionMode === 'cancel'
-            ? 'Requests graceful cancellation. Recorded in the immutable NERC CIP operator audit log.'
-            : 'Immediately kills the workflow execution without cleanup. Requires Replay Admin capability and audit justification.'
+            ? 'Requests graceful cancellation.'
+            : 'Immediately terminates this workflow execution.'
         }
         targetLabel="Workflow ID"
         targetId={detail?.summary.workflowId ?? workflowId}
         confirmLabel={actionMode === 'cancel' ? 'Confirm Cancel' : 'Confirm Force Terminate'}
+        confirmVariant={actionMode === 'terminate' ? 'destructive' : 'default'}
         isPending={activeMutation.isPending}
         problem={activeProblem}
         onConfirm={handleConfirmAction}

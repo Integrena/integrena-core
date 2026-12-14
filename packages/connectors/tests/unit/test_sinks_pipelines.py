@@ -39,7 +39,7 @@ from canonical import (
     BatchManifest,
     BatchStatus,
     HesVendor,
-    MeterAsset,
+    MeterAssetVeeSnapshot,
     ProfileType,
     QuarantineReasonCode,
 )
@@ -128,7 +128,7 @@ class _CrashingParser:
 
 
 class _TrackingAssetSnapshot:
-    def __init__(self, assets: list[MeterAsset]) -> None:
+    def __init__(self, assets: list[MeterAssetVeeSnapshot]) -> None:
         self._inner = InMemoryMeterAssetSnapshot(assets)
         self.requested_serial_sets: list[frozenset[str] | None] = []
 
@@ -140,18 +140,18 @@ class _TrackingAssetSnapshot:
         return await self._inner.load_assets_table(meter_serials=meter_serials)
 
 
-def _asset(serial: str, *, multiplier: Decimal = Decimal("1")) -> MeterAsset:
-    return MeterAsset.create(
+def _asset(serial: str, *, multiplier: Decimal = Decimal("1")) -> MeterAssetVeeSnapshot:
+    return MeterAssetVeeSnapshot(
         meter_serial=serial,
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_main",
-        hes_device_id=f"dev_{serial}",
-        iana_timezone="Asia/Kolkata",
         effective_from_utc=datetime(2026, 1, 1, tzinfo=UTC),
-        service_point_id=f"SP-{serial}",
-        feeder_id="FDR-01",
+        effective_to_utc=None,
+        iana_timezone="Asia/Kolkata",
         multiplier=multiplier,
-    ).unwrap()
+        register_digits=5,
+        is_solar_bidirectional=False,
+        service_point_code=f"SP-{serial}",
+        feeder_id="FDR-01",
+    )
 
 
 def _zonos_sample_bytes() -> bytes:

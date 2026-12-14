@@ -19,6 +19,8 @@ export interface SearchableSelectOption {
 }
 
 export interface SearchableSelectProps {
+  id?: string;
+  ariaLabel?: string;
   options: readonly SearchableSelectOption[];
   value: string;
   onChange: (value: string) => void;
@@ -35,6 +37,8 @@ export interface SearchableSelectProps {
 }
 
 export function SearchableSelect({
+  id,
+  ariaLabel,
   options,
   value,
   onChange,
@@ -49,6 +53,7 @@ export function SearchableSelect({
   portaled = true,
   onOpenChange,
 }: SearchableSelectProps) {
+  const listboxId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [inputValue, setInputValue] = React.useState('');
 
@@ -66,11 +71,14 @@ export function SearchableSelect({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
+          id={id}
           type="button"
           variant="outline"
           role="combobox"
+          aria-label={ariaLabel}
           aria-expanded={open}
-          className="w-full justify-between font-normal text-left px-3 h-10 rounded-xl shadow-sm border-input hover:bg-accent hover:text-accent-foreground bg-background"
+          aria-controls={open ? listboxId : undefined}
+          className="w-full justify-between font-normal text-left px-3 h-9 rounded-md shadow-xs border-input hover:bg-accent hover:text-accent-foreground bg-background"
           disabled={disabled}
         >
           <span className="truncate flex-1 text-left">
@@ -82,7 +90,7 @@ export function SearchableSelect({
               <span className="text-muted-foreground">{placeholder}</span>
             )}
           </span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
+          <ChevronsUpDown aria-hidden="true" className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -97,7 +105,7 @@ export function SearchableSelect({
             value={inputValue}
             onValueChange={setInputValue}
           />
-          <CommandList>
+          <CommandList id={listboxId}>
             <CommandEmpty>
               {loading && options.length === 0 ? (
                 loadingText
@@ -131,6 +139,7 @@ export function SearchableSelect({
                   }}
                 >
                   <Check
+                    aria-hidden="true"
                     className={cn(
                       'mr-2 h-4 w-4',
                       value === option.value ? 'opacity-100' : 'opacity-0',

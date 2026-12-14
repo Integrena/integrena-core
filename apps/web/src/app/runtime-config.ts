@@ -137,6 +137,11 @@ export async function loadRuntimeConfig(
   env: Partial<ImportMetaEnv> = import.meta.env,
   origin: string = window.location.origin,
 ): Promise<CellRuntimeConfig> {
+  // In local Vite dev mode, avoid an avoidable 404 console error for the production-only ConfigMap mount.
+  if (env.DEV && fetchFn === fetch) {
+    return resolveRuntimeConfig(null, env, origin);
+  }
+
   let response: Response;
   try {
     response = await fetchFn('/config.json', {

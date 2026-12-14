@@ -31,7 +31,7 @@ To serve every utility from **one single codebase** without forks or rewrites, I
 | **Secrets & mTLS Certs** | **K8s External Secrets Operator (ESO)** → mounted files / env | AWS Secrets Manager + KMS | Azure Key Vault | **HashiCorp Vault** or **OpenBao** (OSS) |
 | **Identity & SSO** | **Standard OIDC / SAML 2.0 (JWKS)** | Microsoft Entra ID / Okta | Microsoft Entra ID | **Keycloak** (self-hosted OIDC) / ADFS / Entra ID |
 | **Hot Time-Series Serving (Optional)** | **ClickHouse HTTP / `ArrowStream`** | ClickHouse Cloud / K8s Operator | ClickHouse Cloud / K8s Operator | **Altinity ClickHouse Operator** on K8s |
-| **Observability** | **OpenTelemetry (OTLP gRPC/HTTP)** | Grafana LGTM / Datadog | Grafana LGTM / Azure Monitor | **Grafana LGTM** / Splunk / Elastic SIEM |
+| **Observability** | **OpenTelemetry (OTLP gRPC/HTTP)** | OpenObserve / Datadog | OpenObserve / Azure Monitor | **OpenObserve** / Splunk / Elastic SIEM |
 
 ---
 

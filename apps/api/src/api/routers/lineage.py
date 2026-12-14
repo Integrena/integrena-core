@@ -13,7 +13,6 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import HesVendor
 from strace import TraceStatus
 
 router = APIRouter(prefix="/api/v1/lineage", tags=["lineage"])
@@ -28,8 +27,8 @@ class DiagnosisCardResponse(BaseModel):
 class MeterAssetSummaryResponse(BaseModel):
     id: str
     meter_serial: str
-    hes_vendor: str
-    hes_endpoint_key: str
+    hes_vendor: str | None = None
+    hes_endpoint_key: str | None = None
     service_point_id: str | None = None
     transformer_id: str | None = None
     feeder_id: str | None = None
@@ -101,6 +100,8 @@ async def search_lineage(
         raise_http_for_domain_error(res.unwrap_err())
     dto = res.unwrap()
     meter = dto.meter_asset
+    binding = dto.hes_binding
+    topo = dto.grid_topology
     return LineageSearchResponse(
         query=dto.query,
         diagnosis=DiagnosisCardResponse(
@@ -112,16 +113,12 @@ async def search_lineage(
             MeterAssetSummaryResponse(
                 id=meter.id,
                 meter_serial=meter.meter_serial,
-                hes_vendor=(
-                    meter.hes_vendor.value
-                    if isinstance(meter.hes_vendor, HesVendor)
-                    else str(meter.hes_vendor)
-                ),
-                hes_endpoint_key=meter.hes_endpoint_key,
-                service_point_id=meter.service_point_id,
-                transformer_id=meter.transformer_id,
-                feeder_id=meter.feeder_id,
-                status=meter.status.value,
+                hes_vendor=(binding.hes_vendor if binding is not None else None),
+                hes_endpoint_key=(binding.hes_endpoint_key if binding is not None else None),
+                service_point_id=meter.service_point_code,
+                transformer_id=(topo.transformer_id if topo is not None else None),
+                feeder_id=(topo.feeder_id if topo is not None else None),
+                status=meter.lifecycle_status.value,
             )
             if meter is not None
             else None

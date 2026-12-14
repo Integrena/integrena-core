@@ -3,6 +3,7 @@ import {
   type ActiveConnectionCard,
   type AuditLogItem,
   type BatchManifest,
+  canonicalEntityTypeToDataKey,
   CanonicalSyncEntityType,
   ConnectionAuthType,
   ConnectionCategory,
@@ -16,15 +17,18 @@ import {
   ConnectionTestStatus,
   type ConnectorCatalogItem,
   type CreateConnectionCommand,
+  type DataEntityCatalogItem,
+  type DataEntityRecordDetail,
+  type DataEntityRecordsPage,
+  DataEntityStorageTier,
   type DeliveryLedgerItem,
   type DeliveryReplayResult,
   type DiscoveredEntity,
-  ExplorerEntityType,
-  type ExplorerEntityTypeValue,
-  type ExplorerRecordsPage,
+  EntityColumnDataType,
   type ExtractionJob,
   type ExtractionJobDetail,
   type HealthOverview,
+  KnownDataEntityKey,
   type LineageSearchResult,
   type NotificationChannelValue,
   type NotificationDeliveriesPage,
@@ -36,27 +40,28 @@ import {
   type NotificationSeverityValue,
   OperatorAuditAction,
   type OpsPage,
+  type OrphanQualityReport,
   type OutageItem,
-  PipelineStageStatus,
   type PipelineSummary,
   type QuarantinePage,
   type RawSnippet,
-  type RecordDetail,
   type ReplayExecuteCommand,
   type ReplayExecuteResult,
   type ReplayPreviewRequest,
   type ReplayPreviewResult,
-  ReplayStage,
   ReplayStatus,
-  ReplayTargetType,
   type ReprocessQuarantineResult,
   type RetryNotificationDeliveryResult,
   type SaveConnectionEntityInput,
   type SendTestNotificationResult,
   type SliceReplayResult,
+  type StopEntitySyncResult,
+  SyncFromWindow,
   SyncMode,
   type SyncRun,
   SyncRunStatus,
+  SyncStrategy,
+  type SyncStrategyValue,
   SyncTriggerType,
   type UpsertNotificationRouteCommand,
   type WorkflowActionResult,
@@ -71,13 +76,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
+  ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
-  ListRecordsParams,
   ListWorkflowsParams,
   OpsCockpitRepositoryPort,
 } from '../ports';
@@ -377,207 +383,404 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     });
   }
 
-  async listRecords(
-    params: ListRecordsParams,
-  ): Promise<Result<ExplorerRecordsPage, ApiProblem>> {
-    const forced = this.consumeForcedError<ExplorerRecordsPage>();
+  private readonly dataCatalog: readonly DataEntityCatalogItem[] = [
+    {
+      entityKey: KnownDataEntityKey.METER_ASSETS,
+      label: 'Meter Assets',
+      canonicalEntityType: CanonicalSyncEntityType.METER_ASSET,
+      primaryKey: 'meter_serial',
+      storageTier: DataEntityStorageTier.POSTGRES,
+      piiProtected: false,
+      totalCount: 2,
+      columns: [
+        {
+          key: 'meter_serial',
+          label: 'Meter Serial',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'service_point_code',
+          label: 'Service Point',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'model_code',
+          label: 'Model',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'iana_timezone',
+          label: 'Timezone',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'lifecycle_status',
+          label: 'Lifecycle Status',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+    {
+      entityKey: KnownDataEntityKey.CONSUMERS,
+      label: 'Consumers',
+      canonicalEntityType: CanonicalSyncEntityType.CONSUMER,
+      primaryKey: 'account_number',
+      storageTier: DataEntityStorageTier.POSTGRES,
+      piiProtected: true,
+      totalCount: 1,
+      columns: [
+        {
+          key: 'account_number',
+          label: 'Account Number',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'full_name',
+          label: 'Customer Name',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: true,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'lifecycle_status',
+          label: 'Lifecycle Status',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+    {
+      entityKey: KnownDataEntityKey.SERVICE_ORDERS,
+      label: 'Service Orders',
+      canonicalEntityType: CanonicalSyncEntityType.SERVICE_ORDER,
+      primaryKey: 'external_order_id',
+      storageTier: DataEntityStorageTier.POSTGRES,
+      piiProtected: false,
+      totalCount: 1,
+      columns: [
+        {
+          key: 'external_order_id',
+          label: 'External Order ID',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'order_type',
+          label: 'Order Type',
+          dataType: EntityColumnDataType.ENUM,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'service_point_id',
+          label: 'Service Point',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'status',
+          label: 'Status',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+    {
+      entityKey: KnownDataEntityKey.INTERVAL_READINGS,
+      label: 'Interval Readings',
+      canonicalEntityType: CanonicalSyncEntityType.INTERVAL_READINGS,
+      primaryKey: 'meter_serial',
+      storageTier: DataEntityStorageTier.LAKEHOUSE_PARQUET,
+      piiProtected: false,
+      totalCount: 1,
+      columns: [
+        {
+          key: 'meter_serial',
+          label: 'Meter Serial',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'obis_code',
+          label: 'OBIS Code',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'value',
+          label: 'Value',
+          dataType: EntityColumnDataType.NUMBER,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+  ];
+
+  async listDataEntities(): Promise<Result<readonly DataEntityCatalogItem[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly DataEntityCatalogItem[]>();
     if (forced) return forced;
-    const sampleItems = {
-      [ExplorerEntityType.METER_ASSET]: [
+    return ok(this.dataCatalog);
+  }
+
+  async listDataEntityRecords(
+    params: ListEntityRecordsParams,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>> {
+    const forced = this.consumeForcedError<DataEntityRecordsPage>();
+    if (forced) return forced;
+    const spec =
+      this.dataCatalog.find((item) => item.entityKey === params.entityKey) ?? this.dataCatalog[0]!;
+    const rowsByKey: Record<string, readonly Readonly<Record<string, unknown>>[]> = {
+      [KnownDataEntityKey.METER_ASSETS]: [
         {
-          entityType: ExplorerEntityType.METER_ASSET,
-          recordId: 'ig_mtr_01J9MTR0001',
-          primaryKey: 'M-100',
-          secondaryKey: 'SP-100',
-          status: 'ACTIVE',
-          sourceSystem: 'landis_gyr',
-          correlationId: null,
-          updatedAtUtc: '2026-12-08T11:00:00Z',
-          summary: 'landis_gyr (lg-west-01) · America/Chicago',
-          attributes: { meter_serial: 'M-100', service_point_id: 'SP-100' },
+          id: 'ig_mtr_01J9MTR0001',
+          meter_serial: 'M-100',
+          service_point_code: 'SP-100',
+          model_code: 'E650',
+          iana_timezone: 'America/Chicago',
+          lifecycle_status: 'ENERGIZED',
+          source_connection_id: 'ig_con_local_sap_isu',
+        },
+        {
+          id: 'ig_mtr_01J9MTR0002',
+          meter_serial: 'M-200',
+          service_point_code: 'SP-200',
+          model_code: 'OW-200',
+          iana_timezone: 'America/New_York',
+          lifecycle_status: 'ENERGIZED',
+          source_connection_id: 'conn_oracle_mdm',
         },
       ],
-      [ExplorerEntityType.SERVICE_ORDER]: [
+      [KnownDataEntityKey.CONSUMERS]: [
         {
-          entityType: ExplorerEntityType.SERVICE_ORDER,
-          recordId: 'ig_ord_01J9SO0001',
-          primaryKey: 'CIS-SO-9001',
-          secondaryKey: 'M-100',
+          id: 'ig_cns_01J9CNS0001',
+          account_number: 'ACC-1001',
+          full_name: 'A*** S***',
+          lifecycle_status: 'ACTIVE',
+          source_connection_id: 'ig_con_local_sap_isu',
+        },
+      ],
+      [KnownDataEntityKey.SERVICE_ORDERS]: [
+        {
+          id: 'ig_ord_01J9SO0001',
+          external_order_id: 'CIS-SO-9001',
+          order_type: 'REMOTE_CONNECT',
+          service_point_id: 'SP-100',
           status: 'DISPATCHED',
-          sourceSystem: 'cis',
-          correlationId: 'corr-so-9001',
-          updatedAtUtc: '2026-12-08T11:30:00Z',
-          summary: 'REMOTE_CONNECT · Service Point SP-100',
-          attributes: { external_order_id: 'CIS-SO-9001', order_type: 'REMOTE_CONNECT' },
+          source_connection_id: 'ig_con_local_sap_isu',
         },
       ],
-      [ExplorerEntityType.WORK_ORDER]: [
+      [KnownDataEntityKey.INTERVAL_READINGS]: [
         {
-          entityType: ExplorerEntityType.WORK_ORDER,
-          recordId: 'ig_wrk_01J9WO0001',
-          primaryKey: 'SAP-WO-8001',
-          secondaryKey: 'M-100',
-          status: 'OPEN',
-          sourceSystem: 'erp',
-          correlationId: 'corr-wo-8001',
-          updatedAtUtc: '2026-12-08T11:45:00Z',
-          summary: 'METER_INSPECTION · Priority 2',
-          attributes: { external_work_order_id: 'SAP-WO-8001' },
-        },
-      ],
-      [ExplorerEntityType.SILVER_INTERVAL]: [
-        {
-          entityType: ExplorerEntityType.SILVER_INTERVAL,
-          recordId: 'ig_bat_01J9AMI0001:M-100:0',
-          primaryKey: 'M-100',
-          secondaryKey: '1-0:1.8.0',
-          status: 'VALIDATED',
-          sourceSystem: 'landis_gyr',
-          correlationId: 'ig_bat_01J9AMI0001',
-          updatedAtUtc: '2026-12-08T11:15:00Z',
-          summary: '12.500000 kWh (1-0:1.8.0) · Batch ig_bat_01J9AMI0001',
-          attributes: { meter_serial: 'M-100', obis_code: '1-0:1.8.0', value: '12.5' },
+          id: 'ig_bat_01J9AMI0001:M-100:0',
+          meter_serial: 'M-100',
+          obis_code: '1-0:1.8.0',
+          value: 12.5,
+          source_batch_id: 'ig_bat_01J9AMI0001',
         },
       ],
     };
-    const all = sampleItems[params.entityType] ?? [];
+
+    let filtered = rowsByKey[spec.entityKey] ?? [];
+    if (params.connectionId) {
+      filtered = filtered.filter((row) => row['source_connection_id'] === params.connectionId);
+    }
+    if (params.status) {
+      const targetStatus = params.status.trim().toUpperCase();
+      filtered = filtered.filter(
+        (row) =>
+          String(row['lifecycle_status'] ?? row['status'] ?? '').toUpperCase() === targetStatus ||
+          String(row['hes_vendor'] ?? '').toLowerCase() === params.status?.trim().toLowerCase(),
+      );
+    }
+    if (params.batchId) {
+      filtered = filtered.filter((row) => row['source_batch_id'] === params.batchId);
+    }
+    if (params.obisCode) {
+      filtered = filtered.filter((row) => row['obis_code'] === params.obisCode);
+    }
     const q = params.query?.trim().toLowerCase();
-    const filtered = q
-      ? all.filter(
-          (item) =>
-            item.primaryKey.toLowerCase().includes(q) ||
-            item.recordId.toLowerCase().includes(q) ||
-            item.summary.toLowerCase().includes(q),
-        )
-      : all;
+    if (q) {
+      filtered = filtered.filter((row) =>
+        Object.values(row).some((val) => String(val ?? '').toLowerCase().includes(q)),
+      );
+    }
+    const offset = params.offset ?? 0;
+    const limit = params.limit ?? 50;
     return ok({
-      entityType: params.entityType,
-      items: filtered,
+      entityKey: spec.entityKey,
+      label: spec.label,
       totalCount: filtered.length,
+      limit,
+      offset,
+      piiMasked: spec.piiProtected,
+      columns: spec.columns,
+      rows: filtered.slice(offset, offset + limit),
     });
   }
 
-  async getRecordDetail(
-    entityType: ExplorerEntityTypeValue,
+  async getDataEntityRecordDetail(
+    entityKey: string,
     recordId: string,
-  ): Promise<Result<RecordDetail, ApiProblem>> {
-    const forced = this.consumeForcedError<RecordDetail>();
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>> {
+    const forced = this.consumeForcedError<DataEntityRecordDetail>();
     if (forced) return forced;
-    return ok({
-      entityType,
+    return ok(this.buildRecordDetailFixture(entityKey, recordId));
+  }
+
+  private buildRecordDetailFixture(
+    entityKey: string,
+    recordId: string,
+  ): DataEntityRecordDetail {
+    const spec =
+      this.dataCatalog.find((item) => item.entityKey === entityKey) ?? this.dataCatalog[0]!;
+    return {
+      entityKey: spec.entityKey,
       recordId,
-      displayTitle:
-        entityType === ExplorerEntityType.SERVICE_ORDER
-          ? `Service Order ${recordId}`
-          : `Meter ${recordId}`,
-      status: 'ACTIVE',
-      correlationId: 'corr-ami-20261208-01',
-      updatedAtUtc: '2026-12-08T12:00:00Z',
-      normalizedFields: {
+      piiMasked: spec.piiProtected,
+      columns: spec.columns,
+      data: {
         id: recordId,
         meter_serial: 'M-100',
-        service_point_id: 'SP-100',
-        hes_vendor: 'landis_gyr',
+        service_point_code: 'SP-100',
+        model_code: 'E650',
+        iana_timezone: 'America/Chicago',
+        lifecycle_status: 'ENERGIZED',
       },
-      rawPayload: {
-        meterSerial: 'M-100',
-        servicePointId: 'SP-100',
-      },
-      stages: [
-        {
-          stageId: 'stage_0_source',
-          stageNumber: 0,
-          label: 'Source / HES Asset',
-          status: PipelineStageStatus.SUCCEEDED,
-          summary: 'Registered under landis_gyr (lg-west-01).',
-          timestampUtc: '2026-12-08T11:00:00Z',
-          replayStage: ReplayStage.STAGE_0_SOURCE_REFETCH,
-          replayTargetType: ReplayTargetType.BATCH,
-          replayTargetId: 'ig_bat_01J9AMI0001',
-          replayable: true,
-          detail: {},
-        },
-        {
-          stageId: 'stage_1_bronze',
-          stageNumber: 1,
-          label: 'Bronze Raw & Parse',
-          status: PipelineStageStatus.SUCCEEDED,
-          summary: 'Latest batch ig_bat_01J9AMI0001 (500 raw rows).',
-          timestampUtc: '2026-12-08T11:05:00Z',
-          replayStage: ReplayStage.STAGE_1_BRONZE_RAW,
-          replayTargetType: ReplayTargetType.BATCH,
-          replayTargetId: 'ig_bat_01J9AMI0001',
-          replayable: true,
-          detail: {},
-        },
-        {
-          stageId: 'stage_2_validation',
-          stageNumber: 2,
-          label: 'Pre-VEE & Quarantine',
-          status: PipelineStageStatus.QUARANTINED,
-          summary: '3 rows quarantined in ig_bat_01J9AMI0001.',
-          timestampUtc: '2026-12-08T11:06:00Z',
-          replayStage: ReplayStage.STAGE_2_QUARANTINE,
-          replayTargetType: ReplayTargetType.BATCH,
-          replayTargetId: 'ig_bat_01J9AMI0001',
-          replayable: true,
-          detail: {},
-        },
-        {
-          stageId: 'stage_3_egress',
-          stageNumber: 3,
-          label: 'Downstream Egress',
-          status: PipelineStageStatus.FAILED,
-          summary: 'Delivery to oracle_mdm failed (HTTP 503).',
-          timestampUtc: '2026-12-08T11:10:00Z',
-          replayStage: ReplayStage.STAGE_3_SILVER_EGRESS,
-          replayTargetType: ReplayTargetType.RECORD,
-          replayTargetId: 'ig_dlv_01J9DLV0001',
-          replayable: true,
-          detail: {},
-        },
-      ],
-      gemCrosswalk: [
-        {
-          id: 'ig_gem_1',
-          entityType: 'METER_ASSET',
-          canonicalId: recordId,
-          externalSystem: 'sap_isu',
-          externalId: 'EQ-99881',
-          lastSyncedAtUtc: '2026-12-08T11:00:00Z',
-        },
-      ],
-      deliveries: [
-        {
-          id: 'ig_dlv_01J9DLV0001',
-          targetSystem: 'oracle_mdm',
-          transport: 'REST',
-          status: 'FAILED',
-          attemptCount: 2,
-          httpStatusCode: 503,
-          externalAckId: null,
-          errorCode: 'HTTP_503',
-          errorDetail: 'Oracle MDM maintenance',
-          createdAtUtc: '2026-12-08T11:08:00Z',
-          deliveredAtUtc: null,
-        },
-      ],
-      batches: [
-        {
-          id: 'ig_bat_01J9AMI0001',
-          hesVendor: 'landis_gyr',
+      lineage: {
+        servicePointCode: 'SP-100',
+        accountNumber: 'ACC-1001',
+        premiseCode: 'PRM-100',
+        hesVendor: 'landis_gyr',
+        hesEndpointKey: 'lg-west-01',
+        hesDeviceId: 'DEV-LG-100',
+        substationId: 'SUB-01',
+        feederId: 'FDR-7',
+        transformerId: 'TX-42',
+        rawEvent: {
+          id: 'ig_rev_01J9REV0001',
+          sourceSystem: 'sap_isu',
+          eventType: 'sync.meter_assets',
           status: 'NORMALIZED',
-          rawRowCount: 500,
-          validRowCount: 497,
-          quarantinedRowCount: 3,
-          duplicateRowCount: 0,
-          bronzeUri: 'bronze/landis_gyr/ig_bat_01J9AMI0001.xml',
-          silverUri: 'silver/landis_gyr/ig_bat_01J9AMI0001.parquet',
-          quarantineUri: 'quarantine/landis_gyr/ig_bat_01J9AMI0001.parquet',
-          receivedAtUtc: '2026-12-08T11:05:00Z',
+          payloadSha256: 'a'.repeat(64),
+          payloadBytes: 512,
+          bronzeUri: null,
+          receivedAtUtc: '2026-12-08T11:00:00Z',
+        },
+        batches: [
+          {
+            id: 'ig_bat_01J9AMI0001',
+            hesVendor: 'landis_gyr',
+            bronzeUri: 'bronze/landis_gyr/ig_bat_01J9AMI0001.xml',
+            bronzeSha256: 'e'.repeat(64),
+            silverUri: 'silver/landis_gyr/ig_bat_01J9AMI0001.parquet',
+            status: 'NORMALIZED',
+            rawRowCount: 500,
+            validRowCount: 497,
+            quarantinedRowCount: 3,
+          },
+        ],
+        deliveries: [
+          {
+            id: 'ig_dlv_01J9DLV0001',
+            targetSystem: 'oracle_mdm',
+            transport: 'REST',
+            status: 'FAILED',
+            externalAckId: null,
+            httpStatusCode: 503,
+            errorCode: 'HTTP_503',
+          },
+        ],
+        gemEntries: [
+          {
+            externalSystem: 'sap_isu',
+            externalId: 'EQ-99881',
+            entityType: 'METER_ASSET',
+          },
+        ],
+        traces: [],
+      },
+    };
+  }
+
+  async getOrphanQualityReport(): Promise<Result<OrphanQualityReport, ApiProblem>> {
+    const forced = this.consumeForcedError<OrphanQualityReport>();
+    if (forced) return forced;
+    return ok({
+      totalOrphanCount: 1,
+      checks: [
+        {
+          checkKey: 'meter_assets_missing_hes_binding',
+          label: 'Active Meter Assets without a Head-End System routing binding',
+          sourceEntityKey: KnownDataEntityKey.METER_ASSETS,
+          targetEntityKey: KnownDataEntityKey.METER_HES_BINDINGS,
+          orphanCount: 1,
+          sampleKeys: ['M-200'],
         },
       ],
-      traces: [],
     });
   }
 
@@ -646,11 +849,22 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       canonicalEntityType: CanonicalSyncEntityType.METER_ASSET,
       isEnabled: true,
       syncMode: SyncMode.SCHEDULED,
+      syncStrategy: SyncStrategy.INCREMENTAL,
+      syncFrom: SyncFromWindow.ALL,
+      syncFromAtUtc: null,
       scheduleInterval: '15m',
       temporalScheduleId: 'sync-sched-ig_con_local_sap_isu-ig_ent_local_meter_assets',
       webhookSecretRef: null,
       webhookUrl: '/api/v1/webhooks/connections/ig_con_local_sap_isu/ig_ent_local_meter_assets',
-      entitySchema: { primary_key: 'meter_serial' },
+      entitySchema: {
+        primary_key: 'meter_serial',
+        cursor_field: 'updated_at_utc',
+        fields: [
+          { name: 'meter_serial', field_type: 'string', nullable: false },
+          { name: 'service_point_id', field_type: 'string', nullable: true },
+          { name: 'status', field_type: 'string', nullable: false },
+        ],
+      },
       checkpointCursor: '2026-12-08T11:00:00Z',
       totalRecordsSynced: 3,
       lastSyncedAtUtc: '2026-12-08T11:00:00Z',
@@ -663,6 +877,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       id: 'ig_run_local_001',
       connectionEntityId: 'ig_ent_local_meter_assets',
       triggerType: SyncTriggerType.MANUAL,
+      syncStrategy: SyncStrategy.INCREMENTAL,
       status: SyncRunStatus.COMPLETED,
       temporalWorkflowId: 'sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed',
       correlationId: 'sync:sap-isu-local:seed001',
@@ -866,6 +1081,14 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         fields: [{ name: 'external_work_order_id', fieldType: 'string', nullable: false }],
         alreadySelected: existing.has('workorders'),
       },
+      {
+        name: 'LegacyCustomRates',
+        canonicalEntityType: null,
+        primaryKey: 'rate_code',
+        description: 'Unmapped vendor rate schedule table.',
+        fields: [{ name: 'rate_code', fieldType: 'string', nullable: false }],
+        alreadySelected: false,
+      },
     ]);
   }
 
@@ -889,12 +1112,17 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
             canonicalEntityType: item.canonicalEntityType,
             isEnabled: item.isEnabled,
             syncMode: item.syncMode,
+            syncStrategy: item.syncStrategy ?? prev.syncStrategy,
+            syncFrom: item.syncFrom ?? prev.syncFrom,
+            syncFromAtUtc:
+              item.syncFromAtUtc !== undefined ? item.syncFromAtUtc : prev.syncFromAtUtc,
             scheduleInterval: item.scheduleInterval ?? null,
             temporalScheduleId:
               item.isEnabled && item.syncMode === SyncMode.SCHEDULED
                 ? `sync-sched-${connectionId}-${prev.id}`
                 : null,
             webhookSecretRef: item.webhookSecretRef ?? null,
+            entitySchema: item.entitySchema ?? prev.entitySchema,
           };
         }
       } else {
@@ -906,6 +1134,9 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
           canonicalEntityType: item.canonicalEntityType,
           isEnabled: item.isEnabled,
           syncMode: item.syncMode,
+          syncStrategy: item.syncStrategy ?? SyncStrategy.INCREMENTAL,
+          syncFrom: item.syncFrom ?? SyncFromWindow.ALL,
+          syncFromAtUtc: item.syncFromAtUtc ?? null,
           scheduleInterval: item.scheduleInterval ?? null,
           temporalScheduleId:
             item.isEnabled && item.syncMode === SyncMode.SCHEDULED
@@ -927,13 +1158,18 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
   async triggerEntitySync(
     connectionId: string,
     entityId: string,
+    syncStrategy?: SyncStrategyValue,
   ): Promise<Result<SyncRun, ApiProblem>> {
     const forced = this.consumeForcedError<SyncRun>();
     if (forced) return forced;
+    const entity = this.managedEntities.find(
+      (e) => e.connectionId === connectionId && e.id === entityId,
+    );
     const run: SyncRun = {
       id: `ig_run_test_${this.managedRuns.length + 1}`,
       connectionEntityId: entityId,
       triggerType: SyncTriggerType.MANUAL,
+      syncStrategy: syncStrategy ?? entity?.syncStrategy ?? SyncStrategy.INCREMENTAL,
       status: SyncRunStatus.QUEUED,
       temporalWorkflowId: `sync:${connectionId}:${entityId}:test`,
       correlationId: `sync:${connectionId}:run${this.managedRuns.length + 1}`,
@@ -946,6 +1182,147 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     };
     this.managedRuns.unshift(run);
     return ok(run);
+  }
+
+  async stopEntitySync(
+    connectionId: string,
+    entityId: string,
+    clearSchedule = true,
+  ): Promise<Result<StopEntitySyncResult, ApiProblem>> {
+    const forced = this.consumeForcedError<StopEntitySyncResult>();
+    if (forced) return forced;
+    const idx = this.managedEntities.findIndex(
+      (e) => e.connectionId === connectionId && e.id === entityId,
+    );
+    const existing = idx >= 0 ? this.managedEntities[idx] : undefined;
+    if (!existing) {
+      return err({ code: 'NOT_FOUND', status: 404, message: 'Entity not found' });
+    }
+    const canceledRunIds: string[] = [];
+    this.managedRuns = this.managedRuns.map((run) => {
+      if (
+        run.connectionEntityId === entityId &&
+        (run.status === SyncRunStatus.QUEUED || run.status === SyncRunStatus.RUNNING)
+      ) {
+        canceledRunIds.push(run.id);
+        return {
+          ...run,
+          status: SyncRunStatus.CANCELED,
+          completedAtUtc: '2026-12-08T12:16:00Z',
+        };
+      }
+      return run;
+    });
+    const scheduleCleared =
+      clearSchedule &&
+      (existing.syncMode === SyncMode.SCHEDULED || existing.temporalScheduleId !== null);
+    const updated: ConnectionEntityConfig = scheduleCleared
+      ? {
+          ...existing,
+          syncMode: SyncMode.MANUAL,
+          scheduleInterval: null,
+          temporalScheduleId: null,
+          updatedAtUtc: '2026-12-08T12:16:00Z',
+        }
+      : existing;
+    this.managedEntities[idx] = updated;
+    return ok({
+      entity: updated,
+      canceledRunIds,
+      scheduleCleared,
+    });
+  }
+
+  async removeConnectionEntity(
+    connectionId: string,
+    entityId: string,
+  ): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.managedEntities = this.managedEntities.filter(
+      (e) => !(e.connectionId === connectionId && e.id === entityId),
+    );
+    return ok(undefined);
+  }
+
+  async listEntityRuns(
+    _connectionId: string,
+    entityId: string,
+  ): Promise<Result<readonly SyncRun[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly SyncRun[]>();
+    if (forced) return forced;
+    return ok(this.managedRuns.filter((r) => r.connectionEntityId === entityId));
+  }
+
+  private resolveConnectionEntityKey(
+    connectionId: string,
+    entityId: string,
+  ): Result<string, ApiProblem> {
+    const conn = this.managedConnections.find((c) => c.id === connectionId);
+    if (!conn) {
+      return err({
+        code: 'NOT_FOUND',
+        status: 404,
+        message: `Connection '${connectionId}' not found`,
+      });
+    }
+    const entity = this.managedEntities.find(
+      (e) => e.connectionId === connectionId && e.id === entityId,
+    );
+    if (!entity) {
+      return err({
+        code: 'NOT_FOUND',
+        status: 404,
+        message: `Entity '${entityId}' not found on connection '${connectionId}'`,
+      });
+    }
+    const entityKey = canonicalEntityTypeToDataKey(entity.canonicalEntityType);
+    if (!entityKey) {
+      return err({
+        code: 'VALIDATION_ERROR',
+        status: 400,
+        message: `Unsupported canonical entity type '${entity.canonicalEntityType}'.`,
+      });
+    }
+    if (!entityKey) {
+      return err({
+        code: 'VALIDATION_ERROR',
+        status: 422,
+        message: `Entity type '${entity.canonicalEntityType}' is not supported`,
+      });
+    }
+    return ok(entityKey);
+  }
+
+  async listConnectionEntityRecords(
+    params: ListConnectionEntityRecordsParams,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>> {
+    const forced = this.consumeForcedError<DataEntityRecordsPage>();
+    if (forced) return forced;
+    const keyRes = this.resolveConnectionEntityKey(params.connectionId, params.entityId);
+    if (!keyRes.ok) return keyRes;
+    return this.listDataEntityRecords({
+      entityKey: keyRes.value,
+      connectionId: params.connectionId,
+      query: params.query,
+      status: params.status,
+      batchId: params.batchId,
+      obisCode: params.obisCode,
+      limit: params.limit,
+      offset: params.offset,
+    });
+  }
+
+  async getConnectionEntityRecordDetail(
+    connectionId: string,
+    entityId: string,
+    recordId: string,
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>> {
+    const forced = this.consumeForcedError<DataEntityRecordDetail>();
+    if (forced) return forced;
+    const keyRes = this.resolveConnectionEntityKey(connectionId, entityId);
+    if (!keyRes.ok) return keyRes;
+    return ok(this.buildRecordDetailFixture(keyRes.value, recordId));
   }
 
   async resetEntityCheckpoint(

@@ -17,10 +17,12 @@ from canonical import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
+    SyncFromWindow,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
     SyncRunStatus,
+    SyncStrategy,
     SyncTriggerType,
 )
 from database.exceptions import DuplicateEntityError, ForeignKeyViolationError
@@ -83,6 +85,9 @@ def connection_entity_to_domain(record: ConnectionEntityRecord) -> ConnectionEnt
         canonical_entity_type=CanonicalSyncEntityType(record.canonical_entity_type),
         is_enabled=record.is_enabled,
         sync_mode=SyncMode(record.sync_mode),
+        sync_strategy=SyncStrategy(record.sync_strategy),
+        sync_from=SyncFromWindow(record.sync_from),
+        sync_from_at_utc=record.sync_from_at_utc,
         schedule_interval=record.schedule_interval,
         temporal_schedule_id=record.temporal_schedule_id,
         webhook_secret_ref=record.webhook_secret_ref,
@@ -102,6 +107,9 @@ def connection_entity_to_record(entity: ConnectionEntityConfig) -> ConnectionEnt
         canonical_entity_type=entity.canonical_entity_type.value,
         is_enabled=entity.is_enabled,
         sync_mode=entity.sync_mode.value,
+        sync_strategy=entity.sync_strategy.value,
+        sync_from=entity.sync_from.value,
+        sync_from_at_utc=entity.sync_from_at_utc,
         schedule_interval=entity.schedule_interval,
         temporal_schedule_id=entity.temporal_schedule_id,
         webhook_secret_ref=entity.webhook_secret_ref,
@@ -118,6 +126,7 @@ def sync_run_to_domain(record: SyncRunRecord) -> SyncRun:
         id=record.id,
         connection_entity_id=record.connection_entity_id,
         trigger_type=SyncTriggerType(record.trigger_type),
+        sync_strategy=SyncStrategy(record.sync_strategy),
         temporal_workflow_id=record.temporal_workflow_id,
         correlation_id=record.correlation_id,
         status=SyncRunStatus(record.status),
@@ -135,6 +144,7 @@ def sync_run_to_record(run: SyncRun) -> SyncRunRecord:
         id=run.id,
         connection_entity_id=run.connection_entity_id,
         trigger_type=run.trigger_type.value,
+        sync_strategy=run.sync_strategy.value,
         temporal_workflow_id=run.temporal_workflow_id,
         correlation_id=run.correlation_id,
         status=run.status.value,
@@ -253,6 +263,9 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
                 existing.canonical_entity_type = entity.canonical_entity_type.value
                 existing.is_enabled = entity.is_enabled
                 existing.sync_mode = entity.sync_mode.value
+                existing.sync_strategy = entity.sync_strategy.value
+                existing.sync_from = entity.sync_from.value
+                existing.sync_from_at_utc = entity.sync_from_at_utc
                 existing.schedule_interval = entity.schedule_interval
                 existing.temporal_schedule_id = entity.temporal_schedule_id
                 existing.webhook_secret_ref = entity.webhook_secret_ref
@@ -343,6 +356,7 @@ class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
                     await self._session.flush()
                     return Result.ok(sync_run_to_domain(record))
                 existing.temporal_workflow_id = run.temporal_workflow_id
+                existing.sync_strategy = run.sync_strategy.value
                 existing.status = run.status.value
                 existing.records_fetched = run.records_fetched
                 existing.records_synced = run.records_synced
@@ -380,6 +394,25 @@ class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
                 SyncRunRecord.connection_entity_id == ConnectionEntityRecord.id,
             )
             .where(ConnectionEntityRecord.connection_id == connection_id.strip())
+            .order_by(desc(SyncRunRecord.started_at_utc), desc(SyncRunRecord.id))
+            .offset(safe_offset)
+            .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(sync_run_to_domain(r) for r in rows)
+
+    async def list_runs_by_entity(
+        self,
+        connection_entity_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SyncRun, ...]:
+        safe_limit = max(1, min(limit, 200))
+        safe_offset = max(0, offset)
+        stmt = (
+            select(SyncRunRecord)
+            .where(SyncRunRecord.connection_entity_id == connection_entity_id.strip())
             .order_by(desc(SyncRunRecord.started_at_utc), desc(SyncRunRecord.id))
             .offset(safe_offset)
             .limit(safe_limit)

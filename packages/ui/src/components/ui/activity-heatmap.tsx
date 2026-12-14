@@ -88,7 +88,7 @@ export function ActivityHeatmap({
         })}
       </div>
       {legendType === 'threshold' ? (
-        <div className="flex items-center justify-end gap-3 text-[10px] text-muted-foreground">
+        <div className="flex items-center justify-end gap-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-[2px] bg-destructive" />
             <span>{thresholdLabels?.critical ?? '<95% (Critical)'}</span>
@@ -103,7 +103,7 @@ export function ActivityHeatmap({
           </div>
         </div>
       ) : (
-        <div className="flex items-center justify-end gap-1.5 text-[10px] text-muted-foreground">
+        <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
           <span>{lessLabel}</span>
           {LEVEL_CLASSES.map((cls) => (
             <span key={cls} className={cn('h-2.5 w-2.5 rounded-[2px]', cls)} />

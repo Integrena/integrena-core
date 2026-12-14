@@ -12,12 +12,13 @@ import type {
   ConnectionTestResult,
   ConnectorCatalogItem,
   CreateConnectionCommand,
+  DataEntityCatalogItem,
+  DataEntityRecordDetail,
+  DataEntityRecordsPage,
   DeliveryLedgerItem,
   DeliveryReplayResult,
   DeliveryStatusValue,
   DiscoveredEntity,
-  ExplorerEntityTypeValue,
-  ExplorerRecordsPage,
   ExtractionJob,
   ExtractionJobDetail,
   ExtractionJobStatusValue,
@@ -31,12 +32,12 @@ import type {
   NotificationRouteItem,
   NotificationSeverityValue,
   OpsPage,
+  OrphanQualityReport,
   OutageItem,
   OutageStatusValue,
   PipelineSummary,
   QuarantinePage,
   RawSnippet,
-  RecordDetail,
   ReplayExecuteCommand,
   ReplayExecuteResult,
   ReplayPreviewRequest,
@@ -46,7 +47,9 @@ import type {
   SaveConnectionEntityInput,
   SendTestNotificationResult,
   SliceReplayResult,
+  StopEntitySyncResult,
   SyncRun,
+  SyncStrategyValue,
   UpdateConnectionCommand,
   UpsertNotificationRouteCommand,
   WorkflowActionResult,
@@ -122,11 +125,22 @@ export interface ListAuditLogParams {
   readonly offset?: number;
 }
 
-export interface ListRecordsParams {
-  readonly entityType: ExplorerEntityTypeValue;
+export interface ListEntityRecordsParams {
+  readonly entityKey: string;
+  readonly connectionId?: string;
   readonly query?: string;
   readonly status?: string;
-  readonly hesVendor?: string;
+  readonly batchId?: string;
+  readonly obisCode?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+export interface ListConnectionEntityRecordsParams {
+  readonly connectionId: string;
+  readonly entityId: string;
+  readonly query?: string;
+  readonly status?: string;
   readonly batchId?: string;
   readonly obisCode?: string;
   readonly limit?: number;
@@ -191,15 +205,19 @@ export interface OpsCockpitRepositoryPort {
   ): Promise<Result<OpsPage<AuditLogItem>, ApiProblem>>;
   previewReplay(request: ReplayPreviewRequest): Promise<Result<ReplayPreviewResult, ApiProblem>>;
   executeReplay(command: ReplayExecuteCommand): Promise<Result<ReplayExecuteResult, ApiProblem>>;
-  listRecords(
-    params: ListRecordsParams,
+  listDataEntities(
     signal?: AbortSignal,
-  ): Promise<Result<ExplorerRecordsPage, ApiProblem>>;
-  getRecordDetail(
-    entityType: ExplorerEntityTypeValue,
+  ): Promise<Result<readonly DataEntityCatalogItem[], ApiProblem>>;
+  listDataEntityRecords(
+    params: ListEntityRecordsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>>;
+  getDataEntityRecordDetail(
+    entityKey: string,
     recordId: string,
     signal?: AbortSignal,
-  ): Promise<Result<RecordDetail, ApiProblem>>;
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>>;
+  getOrphanQualityReport(signal?: AbortSignal): Promise<Result<OrphanQualityReport, ApiProblem>>;
   listConnectorCatalog(
     signal?: AbortSignal,
   ): Promise<Result<readonly ConnectorCatalogItem[], ApiProblem>>;
@@ -228,7 +246,17 @@ export interface OpsCockpitRepositoryPort {
   triggerEntitySync(
     connectionId: string,
     entityId: string,
+    syncStrategy?: SyncStrategyValue,
   ): Promise<Result<SyncRun, ApiProblem>>;
+  stopEntitySync(
+    connectionId: string,
+    entityId: string,
+    clearSchedule?: boolean,
+  ): Promise<Result<StopEntitySyncResult, ApiProblem>>;
+  removeConnectionEntity(
+    connectionId: string,
+    entityId: string,
+  ): Promise<Result<void, ApiProblem>>;
   resetEntityCheckpoint(
     connectionId: string,
     entityId: string,
@@ -238,6 +266,21 @@ export interface OpsCockpitRepositoryPort {
     connectionId: string,
     signal?: AbortSignal,
   ): Promise<Result<readonly SyncRun[], ApiProblem>>;
+  listEntityRuns(
+    connectionId: string,
+    entityId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly SyncRun[], ApiProblem>>;
+  listConnectionEntityRecords(
+    params: ListConnectionEntityRecordsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>>;
+  getConnectionEntityRecordDetail(
+    connectionId: string,
+    entityId: string,
+    recordId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>>;
 
   listWorkflows(
     params?: ListWorkflowsParams,

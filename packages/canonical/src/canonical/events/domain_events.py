@@ -12,7 +12,6 @@ class MeterAssetRegistered(DomainEvent):
     """Emitted when a new authoritative MeterAsset version becomes active."""
 
     meter_serial: str = ""
-    hes_vendor: str = ""
 
 
 @dataclass(frozen=True)

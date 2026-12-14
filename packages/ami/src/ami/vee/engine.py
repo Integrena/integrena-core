@@ -29,7 +29,7 @@ from ami.vee.rollover import MAX_REGISTER_DIGITS, MIN_REGISTER_DIGITS
 from ami.vee.timezone_dst import resolve_timestamps_polars
 from canonical import (
     HesVendor,
-    MeterAsset,
+    MeterAssetVeeSnapshot,
     ObisMappingRegistry,
     ProfileType,
     QualityFlag,
@@ -335,7 +335,7 @@ class PolarsPreVeeEngine:
         *,
         context: BatchIngestContext,
         bronze_uri: str,
-        meter_assets: Sequence[MeterAsset] | pa.Table,
+        meter_assets: Sequence[MeterAssetVeeSnapshot] | pa.Table,
         vee_policy: VeePolicy | None = None,
         storm_policy: StormOutagePolicy | None = None,
         now_utc: datetime | None = None,

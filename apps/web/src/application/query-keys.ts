@@ -2,13 +2,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
+  ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
-  ListRecordsParams,
   ListSchedulesParams,
   ListWorkflowsParams,
 } from '../ports';
@@ -57,16 +58,58 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'connections', 'detail', connectionId] as const,
   connectionRuns: (orgUnitId: string, subject: string, connectionId: string) =>
     ['integrena-ops', orgUnitId, subject, 'connections', 'runs', connectionId] as const,
+  entityRuns: (orgUnitId: string, subject: string, connectionId: string, entityId: string) =>
+    ['integrena-ops', orgUnitId, subject, 'connections', 'entity-runs', connectionId, entityId] as const,
+  connectionEntityRecords: (
+    orgUnitId: string,
+    subject: string,
+    params: ListConnectionEntityRecordsParams,
+  ) =>
+    [
+      'integrena-ops',
+      orgUnitId,
+      subject,
+      'connections',
+      'entity-records',
+      params.connectionId,
+      params.entityId,
+      params,
+    ] as const,
+  connectionEntityRecordDetail: (
+    orgUnitId: string,
+    subject: string,
+    connectionId: string,
+    entityId: string,
+    recordId: string,
+  ) =>
+    [
+      'integrena-ops',
+      orgUnitId,
+      subject,
+      'connections',
+      'entity-record-detail',
+      connectionId,
+      entityId,
+      recordId,
+    ] as const,
   auditLogPrefix: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'audit-log'] as const,
   auditLog: (orgUnitId: string, subject: string, params?: ListAuditLogParams) =>
     ['integrena-ops', orgUnitId, subject, 'audit-log', 'list', params ?? {}] as const,
-  recordsPrefix: (orgUnitId: string, subject: string) =>
-    ['integrena-ops', orgUnitId, subject, 'records'] as const,
-  records: (orgUnitId: string, subject: string, params: ListRecordsParams) =>
-    ['integrena-ops', orgUnitId, subject, 'records', 'list', params] as const,
-  recordDetail: (orgUnitId: string, subject: string, entityType: string, recordId: string) =>
-    ['integrena-ops', orgUnitId, subject, 'records', 'detail', entityType, recordId] as const,
+  dataEntities: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'data', 'entities'] as const,
+  dataRecordsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'data', 'records'] as const,
+  dataEntityRecords: (orgUnitId: string, subject: string, params: ListEntityRecordsParams) =>
+    ['integrena-ops', orgUnitId, subject, 'data', 'records', params] as const,
+  dataEntityRecordDetail: (
+    orgUnitId: string,
+    subject: string,
+    entityKey: string,
+    recordId: string,
+  ) => ['integrena-ops', orgUnitId, subject, 'data', 'detail', entityKey, recordId] as const,
+  orphanQuality: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'data', 'quality', 'orphans'] as const,
   workflowsPrefix: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'workflows'] as const,
   workflows: (orgUnitId: string, subject: string, params?: ListWorkflowsParams) =>

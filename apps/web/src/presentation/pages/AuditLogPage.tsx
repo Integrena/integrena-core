@@ -67,14 +67,23 @@ export function AuditLogPage(): React.JSX.Element {
       {
         accessorKey: 'action',
         header: 'Action',
-        cell: ({ row }) => <StatusBadge label={row.original.action} tone={StatusTone.REPLAY} />,
+        cell: ({ row }) => {
+          const action = row.original.action;
+          const tone =
+            action.includes('DELETE') || action.includes('TERMINATE')
+              ? StatusTone.CRITICAL
+              : action.includes('CANCEL') || action.includes('RESET') || action.includes('PAUSE')
+                ? StatusTone.WARNING
+                : StatusTone.REPLAY;
+          return <StatusBadge label={action} tone={tone} />;
+        },
       },
       {
         id: 'resource',
         header: 'Target Resource',
         cell: ({ row }) => (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+            <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
               {row.original.resourceType}
             </span>
             <CopyableIdPill value={row.original.resourceId} truncateLength={18} />
@@ -94,7 +103,7 @@ export function AuditLogPage(): React.JSX.Element {
                   {metaEntries.slice(0, 4).map(([k, v]) => (
                     <span
                       key={k}
-                      className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                     >
                       {k}={v}
                     </span>
@@ -117,10 +126,7 @@ export function AuditLogPage(): React.JSX.Element {
   if (!canAudit) {
     return (
       <div className="space-y-6">
-        <PageHeader
-          title="Immutable Operator Audit Log"
-          description="NERC CIP tamper-evident record of every operator replay and quarantine reprocessing action."
-        />
+        <PageHeader title="Audit Log" />
         <AccessRestrictedCard requiredCapability={UtilityCapability.SECURITY_AUDITOR} />
       </div>
     );
@@ -129,8 +135,7 @@ export function AuditLogPage(): React.JSX.Element {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Immutable Operator Audit Log"
-        description="NERC CIP tamper-evident record of every audited operator replay and quarantine reprocess action."
+        title="Audit Log"
         actions={
           <Button
             type="button"
@@ -192,7 +197,6 @@ export function AuditLogPage(): React.JSX.Element {
         }
         emptyIcon={<ShieldCheck aria-hidden="true" className="h-6 w-6" />}
         emptyTitle="No operator audit records yet"
-        emptyDescription="Every slice replay, delivery replay, quarantine reprocess, stage replay, and connection management action is logged here."
       />
     </div>
   );

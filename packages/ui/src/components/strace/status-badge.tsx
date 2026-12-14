@@ -67,7 +67,7 @@ export function StatusBadge({
       variant="outline"
       title={title ?? label}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums',
         TONE_CLASS_MAP[tone],
         className,
       )}

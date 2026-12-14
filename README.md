@@ -44,6 +44,7 @@ pnpm dev         # preflight + starts API, Worker, Simulators & Cockpit UI via T
 Useful local commands:
 ```bash
 pnpm status          # live UP/DOWN status of all infra & dev app ports
+pnpm infra:restart   # cleanly restart Docker infra containers (keeps volumes)
 pnpm bootstrap       # clean-slate wipe of Docker volumes + fresh infra:up
 pnpm ui              # start Cockpit Web UI only
 pnpm debug:temporal  # optional local Temporal Web UI on http://localhost:8233

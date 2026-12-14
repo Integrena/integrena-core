@@ -17,7 +17,7 @@ on:
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
       - 'apps/api/package.json'
-      - 'solutions/energy/package.json'
+      - 'apps/worker/package.json'
       - 'simulators/package.json'
       - '.github/workflows/ci-web.yml'
   pull_request:
@@ -35,7 +35,7 @@ on:
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
       - 'apps/api/package.json'
-      - 'solutions/energy/package.json'
+      - 'apps/worker/package.json'
       - 'simulators/package.json'
       - '.github/workflows/ci-web.yml'
 

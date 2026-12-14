@@ -15,7 +15,7 @@ import type { ColumnDef, PaginationState } from '@tanstack/react-table';
 import { RefreshCw, Search, Zap } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue, useOperatorSession, useOutages } from '../../application';
-import { type OutageItem, OutageStatus, type OutageStatusValue } from '../../domain';
+import { type OutageItem, OutageStatus } from '../../domain';
 import { ApiProblemBanner, mapOpsStatusTone } from '../shared';
 
 export interface OutagesPageProps {
@@ -41,7 +41,10 @@ export function OutagesPage({
   const debouncedFeeder = useDebouncedValue(feederSearch.trim(), 300);
 
   const outagesQuery = useOutages({
-    status: statusFilter === ALL_STATUS ? undefined : (statusFilter as OutageStatusValue),
+    status:
+      statusFilter === ALL_STATUS
+        ? undefined
+        : Object.values(OutageStatus).find((s) => s === statusFilter),
     feederId: debouncedFeeder || undefined,
     limit: pagination.pageSize,
     offset: pagination.pageIndex * pagination.pageSize,
@@ -102,7 +105,7 @@ export function OutagesPage({
           <div className="space-y-0.5 font-mono text-xs tabular-nums text-muted-foreground">
             <div>{formatUtcTimestamp(row.original.detectedAtUtc)}</div>
             {row.original.restoredAtUtc ? (
-              <div className="text-[11px] text-status-healthy-fg">
+              <div className="text-xs text-status-healthy-fg">
                 Restored {formatUtcTimestamp(row.original.restoredAtUtc)}
               </div>
             ) : null}
@@ -133,8 +136,7 @@ export function OutagesPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Storm Outages & Feeder Escalations"
-        description="Real-time AMI last-gasp outage detections (auto-refreshing every 15s), transformer/feeder aggregation groups, and restoration status."
+        title="Outages"
         actions={
           <Button
             type="button"
@@ -196,7 +198,6 @@ export function OutagesPage({
         }
         emptyIcon={<Zap aria-hidden="true" className="h-6 w-6" />}
         emptyTitle="No active or historical storm outages"
-        emptyDescription="Grid last-gasp events and feeder escalations will surface here in real time."
       />
     </div>
   );

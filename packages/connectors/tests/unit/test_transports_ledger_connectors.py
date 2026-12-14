@@ -1768,9 +1768,6 @@ async def test_sap_isu_handles_patch_request_id_odata_header_missing_id_reconcil
         )
         asset = MeterAsset.create(
             meter_serial="MTR-SAP-1",
-            hes_vendor=HesVendor.ZONOS.value,
-            hes_endpoint_key="zonos_main",
-            hes_device_id="DEV-SAP-1",
             iana_timezone="UTC",
             effective_from_utc=_utc(1),
             multiplier=Decimal("1"),

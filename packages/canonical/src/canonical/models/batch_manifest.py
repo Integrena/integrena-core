@@ -33,6 +33,7 @@ class BatchManifest:
     silver_uri: str | None = None
     quarantine_uri: str | None = None
     normalized_at_utc: datetime | None = None
+    source_connection_id: str | None = None
 
     @classmethod
     def received(
@@ -46,6 +47,7 @@ class BatchManifest:
         raw_row_count: int,
         received_at_utc: datetime,
         correlation_id: str | None = None,
+        source_connection_id: str | None = None,
         batch_id: str | None = None,
     ) -> Result[BatchManifest, DomainError]:
         clean_vendor = hes_vendor.strip()
@@ -99,6 +101,11 @@ class BatchManifest:
                 status=BatchStatus.RECEIVED,
                 received_at_utc=received_at_utc,
                 correlation_id=correlation_id,
+                source_connection_id=(
+                    source_connection_id.strip()
+                    if source_connection_id and source_connection_id.strip()
+                    else None
+                ),
             )
         )
 

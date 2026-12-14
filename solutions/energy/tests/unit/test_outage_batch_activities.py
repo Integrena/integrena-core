@@ -1,0 +1,364 @@
+"""Unit tests for OutageBatchWorkflow, OutageBatchActivities, and outage event parsing."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+import pytest
+from temporalio.exceptions import ApplicationError as TemporalApplicationError
+
+from canonical import (
+    GridTopology,
+    HesVendor,
+    OutageEvent,
+    OutageRecord,
+    OutageSeverity,
+    OutageStatus,
+)
+from energy import workflows as energy_workflows
+from energy.activities import OutageBatchActivities, parse_outage_event_bytes
+from energy.contracts import (
+    DEFAULT_OUTAGE_CONSUMER_GROUP,
+    OUTAGE_TELEMETRY_TRIGGER_NAME,
+    UtilityTopic,
+)
+from energy.workflows import OutageBatchWorkflow
+from temporal import (
+    StreamBatchMessageDto,
+    StreamBatchWorkflowInput,
+    StreamBatchWorkflowOutcome,
+    WorkflowTaskQueue,
+    discover_workflow_catalog,
+)
+
+from .._fakes import FakeOmsPublisher, InMemoryMeterAssetRepo, InMemoryOutageRepo, make_meter_asset
+
+
+def _to_stream_messages(
+    payloads: Sequence[tuple[int, int, bytes, str]],
+) -> tuple[StreamBatchMessageDto, ...]:
+    return tuple(
+        StreamBatchMessageDto.from_raw(
+            topic=UtilityTopic.OUTAGES_REALTIME.value,
+            partition=partition,
+            offset=offset,
+            message_id=f"msg-{offset}",
+            payload_bytes=payload_bytes,
+            key=key,
+        )
+        for partition, offset, payload_bytes, key in payloads
+    )
+
+
+@pytest.mark.unit
+def test_outage_batch_workflow_declares_critical_stream_trigger() -> None:
+    catalog = discover_workflow_catalog(energy_workflows)
+    spec = catalog.stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    assert spec is not None
+    assert spec.workflow_cls is OutageBatchWorkflow
+    assert spec.workflow_type_name == "energy.OutageBatchWorkflow"
+    assert spec.task_queue is WorkflowTaskQueue.CRITICAL
+    assert spec.topic == UtilityTopic.OUTAGES_REALTIME.value
+    assert spec.consumer_group == DEFAULT_OUTAGE_CONSUMER_GROUP
+
+
+@pytest.mark.unit
+def test_parse_outage_event_bytes_rejects_invalid_inputs() -> None:
+    assert "JSON object" in parse_outage_event_bytes(b"[]").unwrap_err().message
+    assert "non-empty string" in parse_outage_event_bytes(b"{}").unwrap_err().message
+
+    naive = json.dumps(
+        {
+            "external_outage_id": "out-1",
+            "meter_serial": "M1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    assert "timezone-aware" in parse_outage_event_bytes(naive).unwrap_err().message
+
+    oversized_serial = json.dumps(
+        {
+            "external_outage_id": "out-1",
+            "meter_serial": "M" * 200,
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    assert "meter_serial" in parse_outage_event_bytes(oversized_serial).unwrap_err().message
+
+    nul_poison = json.dumps(
+        {
+            "external_outage_id": "out-\x00poison",
+            "meter_serial": "M1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    assert "control/NUL" in parse_outage_event_bytes(nul_poison).unwrap_err().message
+
+    bad_optional = json.dumps(
+        {
+            "external_outage_id": "out-opt-1",
+            "meter_serial": "M1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+            "feeder_id": 123,
+        }
+    ).encode("utf-8")
+    assert (
+        "feeder_id must be a string" in parse_outage_event_bytes(bad_optional).unwrap_err().message
+    )
+
+    ctrl_optional = json.dumps(
+        {
+            "external_outage_id": "out-opt-2",
+            "meter_serial": "M1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+            "feeder_id": "FDR\x00BAD",
+        }
+    ).encode("utf-8")
+    assert "control/NUL" in parse_outage_event_bytes(ctrl_optional).unwrap_err().message
+
+    oversized_optional = json.dumps(
+        {
+            "external_outage_id": "out-opt-3",
+            "meter_serial": "M1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+            "feeder_id": "F" * 200,
+        }
+    ).encode("utf-8")
+    assert (
+        "feeder_id exceeds max length"
+        in parse_outage_event_bytes(oversized_optional).unwrap_err().message
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_chunks_unmapped_singles_into_batched_oms_calls() -> None:
+    outage_repo = InMemoryOutageRepo()
+    oms = FakeOmsPublisher()
+    activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=outage_repo,
+        oms_publisher=oms,
+    )
+    messages = _to_stream_messages(
+        [
+            (
+                0,
+                i,
+                json.dumps(
+                    {
+                        "external_outage_id": f"out-u-{i}",
+                        "meter_serial": f"M-U-{i}",
+                        "hes_vendor": "itron",
+                        "detected_at_utc": "2026-06-01T10:00:00+00:00",
+                        "severity": "SINGLE_METER",
+                    }
+                ).encode("utf-8"),
+                f"M-U-{i}",
+            )
+            for i in range(150)
+        ]
+    )
+    outcome = await activities.process_outage_batch(
+        StreamBatchWorkflowInput(
+            batch_id="b-150",
+            source_topic=UtilityTopic.OUTAGES_REALTIME.value,
+            messages=messages,
+        )
+    )
+    assert outcome.received_count == 150
+    assert outcome.processed_count == 150
+    assert outcome.nack_batch is False
+    assert len(oms.published) == 2
+    assert sum(len(batch) for _, _, batch in oms.published) == 150
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_enriches_topology_and_rejects_corrupt() -> None:
+    asset_repo = InMemoryMeterAssetRepo(
+        [
+            make_meter_asset("M-100", HesVendor.LANDIS_GYR, "lg-1"),
+            make_meter_asset("M-101", HesVendor.LANDIS_GYR, "lg-1"),
+        ],
+        topologies=(
+            GridTopology.create(
+                service_point_code="SP-10",
+                feeder_id="FDR-ALPHA",
+                transformer_id="TX-10",
+            ).unwrap(),
+        ),
+    )
+    outage_repo = InMemoryOutageRepo()
+    oms = FakeOmsPublisher()
+    activities = OutageBatchActivities(
+        meter_asset_repo=asset_repo,
+        outage_repo=outage_repo,
+        oms_publisher=oms,
+    )
+    valid_1 = json.dumps(
+        {
+            "external_outage_id": "out-100",
+            "meter_serial": "M-100",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "FEEDER",
+        }
+    ).encode("utf-8")
+    valid_2 = json.dumps(
+        {
+            "external_outage_id": "out-101",
+            "meter_serial": "M-101",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:01+00:00",
+            "severity": "FEEDER",
+        }
+    ).encode("utf-8")
+    outcome = await activities.process_batch_messages(
+        _to_stream_messages(
+            [
+                (0, 10, valid_1, "M-100"),
+                (0, 11, valid_2, "M-101"),
+                (0, 12, b"{not-json", "M-BAD"),
+            ]
+        )
+    )
+    assert outcome.received_count == 3
+    assert outcome.processed_count == 2
+    assert len(outcome.rejected_coordinates) == 1
+    assert (outcome.rejected_coordinates[0].partition, outcome.rejected_coordinates[0].offset) == (
+        0,
+        12,
+    )
+    assert asset_repo.batch_lookup_calls == 1
+    assert len(oms.published) == 1
+    assert len(oms.published[0][2]) == 2
+    assert outage_repo.records["out-100"].feeder_id == "FDR-ALPHA"
+    assert oms.published[0][1] == "FDR-ALPHA"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_deduplicates_skips_restored_and_groups_xfmr() -> None:
+    outage_repo = InMemoryOutageRepo()
+    t0 = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    restored = OutageRecord.open_from_event(
+        OutageEvent("out-already-restored", "M-R", "landis_gyr", t0, OutageSeverity.SINGLE_METER)
+    )
+    await outage_repo.bulk_upsert([restored])
+    await outage_repo.mark_restored(
+        external_outage_id="out-already-restored",
+        restored_at_utc=datetime(2026, 6, 1, 9, 30, tzinfo=UTC),
+    )
+
+    oms = FakeOmsPublisher()
+    activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=outage_repo,
+        oms_publisher=oms,
+    )
+    assert (await activities.process_batch_messages(())).received_count == 0
+
+    all_bad = await activities.process_batch_messages(
+        _to_stream_messages([(1, 5, b"poison", "M-POISON")])
+    )
+    assert all_bad.processed_count == 0
+    assert len(all_bad.rejected_coordinates) == 1
+
+    dup_a = json.dumps(
+        {
+            "external_outage_id": "out-dup",
+            "meter_serial": "M-D",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+            "transformer_id": "TX-900",
+        }
+    ).encode("utf-8")
+    dup_b = json.dumps(
+        {
+            "external_outage_id": "out-dup",
+            "meter_serial": "M-D",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:01+00:00",
+            "severity": "FEEDER",
+        }
+    ).encode("utf-8")
+    stale_restored = json.dumps(
+        {
+            "external_outage_id": "out-already-restored",
+            "meter_serial": "M-R",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T09:00:00+00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    outcome = await activities.process_batch_messages(
+        _to_stream_messages(
+            [
+                (0, 1, dup_a, "M-D"),
+                (0, 2, dup_b, "M-D"),
+                (0, 3, stale_restored, "M-R"),
+            ]
+        )
+    )
+    assert isinstance(outcome, StreamBatchWorkflowOutcome)
+    assert len(oms.published) == 1
+    assert oms.published[0][1] == "TX-900"
+    assert len(oms.published[0][2]) == 1
+    assert oms.published[0][2][0].external_outage_id == "out-dup"
+    assert oms.published[0][2][0].severity is OutageSeverity.FEEDER
+    assert outage_repo.records["out-already-restored"].status is OutageStatus.RESTORED
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_nacks_and_raises_retryable_on_db_or_oms_failure() -> None:
+    payload = json.dumps(
+        {
+            "external_outage_id": "out-retry",
+            "meter_serial": "M-200",
+            "hes_vendor": "itron",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    messages = _to_stream_messages([(0, 0, payload, "M-200")])
+
+    failing_db = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(fail_upsert=True),
+        oms_publisher=FakeOmsPublisher(),
+    )
+    db_outcome = await failing_db.process_batch_messages(messages)
+    assert db_outcome.nack_batch is True
+    with pytest.raises(TemporalApplicationError):
+        await failing_db.process_outage_batch(
+            StreamBatchWorkflowInput(
+                batch_id="b-fail",
+                source_topic=UtilityTopic.OUTAGES_REALTIME.value,
+                messages=messages,
+            )
+        )
+
+    failing_oms = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(fail_publish=True),
+    )
+    oms_outcome = await failing_oms.process_batch_messages(messages)
+    assert oms_outcome.nack_batch is True

@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.ipc as pa_ipc
 import pyarrow.parquet as pq
 
-from canonical import MeterAsset
+from canonical import MeterAssetVeeSnapshot
 from seedwork import DomainError, PayloadTooLargeError, Result, ValidationError
 
 MAX_ARROW_IPC_BYTES = 200 * 1024 * 1024  # 200 MiB compressed wire guard
@@ -136,16 +136,20 @@ def empty_table(schema: pa.Schema) -> pa.Table:
     )
 
 
-def meter_assets_to_arrow_table(assets: Sequence[MeterAsset]) -> pa.Table:
-    """Convert a sequence of SCD-2 MeterAsset domain models into a compact Arrow snapshot table."""
+def meter_assets_to_arrow_table(assets: Sequence[MeterAssetVeeSnapshot]) -> pa.Table:
+    """Convert SCD-2 MeterAssetVeeSnapshot projections into a compact Arrow snapshot table.
+
+    ``service_point_id`` / ``premise_id`` Arrow columns carry upstream business codes
+    (``service_point_code`` / ``premise_code``) so Silver Parquet never stores surrogate IDs.
+    """
     if not assets:
         return empty_table(METER_ASSET_SNAPSHOT_SCHEMA)
     q6 = Decimal("0.000001")
     return pa.Table.from_arrays(
         [
             pa.array([a.meter_serial for a in assets], type=pa.string()),
-            pa.array([a.service_point_id for a in assets], type=pa.string()),
-            pa.array([a.premise_id for a in assets], type=pa.string()),
+            pa.array([a.service_point_code for a in assets], type=pa.string()),
+            pa.array([a.premise_code for a in assets], type=pa.string()),
             pa.array([a.feeder_id for a in assets], type=pa.string()),
             pa.array([a.transformer_id for a in assets], type=pa.string()),
             pa.array([a.iana_timezone for a in assets], type=pa.string()),

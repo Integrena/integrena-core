@@ -26,6 +26,7 @@ from canonical import (
     ExtractionSlice,
     ExtractionSliceStatus,
     HesVendor,
+    MeterHesBinding,
     QuarantineReasonCode,
     ServiceOrder,
     ServiceOrderStatus,
@@ -39,10 +40,9 @@ from energy.contracts import (
     ReplayKind,
     ReplayWorkflowInput,
 )
-from energy.workers import build_default_worker
-from energy.workflows import ReplayWorkflow
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES, ReplayWorkflow
 from seedwork import DomainError, Result
-from temporal import WorkflowCatalog, WorkflowTaskQueue
+from temporal import WorkflowCatalog, WorkflowTaskQueue, build_default_worker
 
 from .._fakes import (
     FakeErpConnector,
@@ -50,6 +50,7 @@ from .._fakes import (
     FakeMdmEgress,
     InMemoryExtractionJobRepo,
     InMemoryMeterAssetRepo,
+    InMemoryMeterHesBindingRepo,
     InMemoryObjectStorage,
     InMemoryServiceOrderRepo,
     make_meter_asset,
@@ -171,10 +172,17 @@ async def test_replay_stage0_dispatches_hes_connector_and_updates_slice() -> Non
     await extraction_repo.save_slices((slc,))
     hes_connector = FakeHesConnector("landis_gyr")
     meter = make_meter_asset("LG-100001", HesVendor.LANDIS_GYR, "lg-west-01")
+    binding = MeterHesBinding.create(
+        meter_serial="LG-100001",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        hes_endpoint_key="lg-west-01",
+        hes_device_id="dev-LG-100001",
+    ).unwrap()
     activities = ReplayActivities(
         extraction_job_repo=extraction_repo,
         object_storage=InMemoryObjectStorage(),
         meter_asset_repo=InMemoryMeterAssetRepo((meter,)),
+        hes_binding_repo=InMemoryMeterHesBindingRepo((binding,)),
         hes_registry=HesConnectorRegistry((hes_connector,)),
     )
 
@@ -458,10 +466,17 @@ async def test_replay_workflow_executes_durably_in_temporal() -> None:
     await extraction_repo.save_slices((slc,))
     hes_connector = FakeHesConnector("landis_gyr")
     meter = make_meter_asset("LG-100001", HesVendor.LANDIS_GYR, "lg-west-01")
+    binding = MeterHesBinding.create(
+        meter_serial="LG-100001",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        hes_endpoint_key="lg-west-01",
+        hes_device_id="dev-LG-100001",
+    ).unwrap()
     activities = ReplayActivities(
         extraction_job_repo=extraction_repo,
         object_storage=InMemoryObjectStorage(),
         meter_asset_repo=InMemoryMeterAssetRepo((meter,)),
+        hes_binding_repo=InMemoryMeterHesBindingRepo((binding,)),
         hes_registry=HesConnectorRegistry((hes_connector,)),
     )
 
@@ -470,6 +485,7 @@ async def test_replay_workflow_executes_durably_in_temporal() -> None:
             client=env.client,
             activity_handlers=(activities,),
             workflow_catalog=WorkflowCatalog.from_workflows((ReplayWorkflow,)),
+            passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
         )
         async with worker:
             outcome = await env.client.execute_workflow(

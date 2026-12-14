@@ -40,7 +40,7 @@ from canonical import (
     BatchManifestRepositoryPort,
     BatchStatus,
     HesVendor,
-    MeterAsset,
+    MeterAssetVeeSnapshot,
 )
 from seedwork import (
     ConflictError,
@@ -85,7 +85,7 @@ def _filter_assets_table(
 class InMemoryMeterAssetSnapshot:
     """Compact in-memory MeterAssetSnapshotPort backed by a pre-built SCD-2 Arrow Table."""
 
-    def __init__(self, assets: Sequence[MeterAsset] | pa.Table) -> None:
+    def __init__(self, assets: Sequence[MeterAssetVeeSnapshot] | pa.Table) -> None:
         self._table = (
             assets if isinstance(assets, pa.Table) else meter_assets_to_arrow_table(assets)
         )
@@ -106,7 +106,7 @@ class ProcessBronzeBatchCommand:
 
     bronze_uri: str
     context: BatchIngestContext
-    meter_assets: MeterAssetSnapshotPort | Sequence[MeterAsset] | pa.Table
+    meter_assets: MeterAssetSnapshotPort | Sequence[MeterAssetVeeSnapshot] | pa.Table
     chunk_size: int = 50_000
     vee_policy: VeePolicy | None = None
     storm_policy: StormOutagePolicy | None = None
@@ -160,7 +160,7 @@ class ProcessBronzeBatchCoordinator:
 
     async def _resolve_assets_table(
         self,
-        source: MeterAssetSnapshotPort | Sequence[MeterAsset] | pa.Table,
+        source: MeterAssetSnapshotPort | Sequence[MeterAssetVeeSnapshot] | pa.Table,
         *,
         meter_serials: frozenset[str] | None,
     ) -> Result[pa.Table, DomainError]:

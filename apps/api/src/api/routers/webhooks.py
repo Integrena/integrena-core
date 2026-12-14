@@ -60,6 +60,7 @@ async def receive_connection_webhook(
         sync_run_repo=runtime.sync_run_repo,
         sync_orchestrator=runtime.sync_orchestrator,
         raw_event_repo=runtime.raw_event_repo,
+        object_storage=runtime.object_storage,
         secret_provider=runtime.secret_provider,
     ).execute(
         ReceiveConnectionWebhookCommand(

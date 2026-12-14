@@ -10,7 +10,7 @@ from canonical import (
     BatchManifestRepositoryPort,
     BatchStatus,
 )
-from database.exceptions import DuplicateEntityError
+from database.exceptions import DuplicateEntityError, ForeignKeyViolationError
 from database.interceptors import intercept_db_errors
 from energy_store.models import BatchManifestRecord
 from seedwork import ConflictError, DomainError, Result, ValidationError
@@ -35,6 +35,7 @@ def batch_manifest_to_domain(record: BatchManifestRecord) -> BatchManifest:
         status=BatchStatus(record.status),
         received_at_utc=record.received_at_utc,
         normalized_at_utc=record.normalized_at_utc,
+        source_connection_id=record.source_connection_id,
     )
 
 
@@ -57,6 +58,7 @@ def batch_manifest_to_record(manifest: BatchManifest) -> BatchManifestRecord:
         status=manifest.status.value,
         received_at_utc=manifest.received_at_utc,
         normalized_at_utc=manifest.normalized_at_utc,
+        source_connection_id=manifest.source_connection_id,
     )
 
 
@@ -125,6 +127,17 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
                         remediation_hint="Inspect the existing BatchManifest by bronze_sha256 instead of re-ingesting.",
                     )
                 )
+            except ForeignKeyViolationError:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_SOURCE_CONNECTION_REFERENCE",
+                        message=(
+                            f"BatchManifest '{manifest.id}' references non-existent "
+                            f"source_connection_id '{manifest.source_connection_id}'."
+                        ),
+                        remediation_hint="Ensure the referenced connection exists before persisting BatchManifest.",
+                    )
+                )
             return Result.ok(batch_manifest_to_domain(record))
 
         if existing.bronze_sha256 != manifest.bronze_sha256:
@@ -172,6 +185,20 @@ class SqlAlchemyBatchManifestRepository(BatchManifestRepositoryPort):
             existing.duplicate_row_count = manifest.duplicate_row_count
             existing.status = manifest.status.value
             existing.normalized_at_utc = manifest.normalized_at_utc
-        async with intercept_db_errors():
-            await self._session.flush()
+        if manifest.source_connection_id is not None:
+            existing.source_connection_id = manifest.source_connection_id
+        try:
+            async with self._session.begin_nested(), intercept_db_errors():
+                await self._session.flush()
+        except ForeignKeyViolationError:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SOURCE_CONNECTION_REFERENCE",
+                    message=(
+                        f"BatchManifest '{manifest.id}' references non-existent "
+                        f"source_connection_id '{manifest.source_connection_id}'."
+                    ),
+                    remediation_hint="Ensure the referenced connection exists before updating BatchManifest.",
+                )
+            )
         return Result.ok(batch_manifest_to_domain(existing))

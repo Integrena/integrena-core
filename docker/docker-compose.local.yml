@@ -1,6 +1,7 @@
 # Integrena Local Single-Tenant Utility Cell (100% Cloud-Agnostic Open Wire Protocols)
 # Core stack:       pnpm infra:up
 # Full stack:       pnpm infra:up:full
+# Restart stack:    pnpm infra:restart
 # Fresh bootstrap:  pnpm bootstrap
 # Clean stop:       pnpm infra:down
 
@@ -35,7 +36,7 @@ services:
     ports:
       - "7233:7233"
     healthcheck:
-      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      test: ["CMD-SHELL", "temporal operator cluster health --address \"$$(hostname -i | awk '{print $$1}'):7233\""]
       start_period: 15s
       interval: 5s
       timeout: 5s
@@ -122,6 +123,7 @@ services:
       KC_HEALTH_ENABLED: "true"
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
+      - ./keycloak/themes:/opt/keycloak/themes:ro
     ports:
       - "8088:8080"
     healthcheck:
@@ -147,15 +149,47 @@ services:
       - "8123:8123"
       - "9009:9000"
 
-  otel-lgtm:
-    image: grafana/otel-lgtm:0.8.1
+  openobserve:
+    image: openobserve/openobserve:v0.14.6
     profiles: ["observability", "full"]
+    environment:
+      ZO_ROOT_USER_EMAIL: root@integrena.local
+      ZO_ROOT_USER_PASSWORD: integrena_local
+      ZO_DATA_DIR: /data
+      ZO_HTTP_PORT: "5080"
+      ZO_GRPC_PORT: "5081"
+    volumes:
+      - openobserve_data:/data
     ports:
-      - "3001:3000"
+      - "5080:5080"
+      - "5081:5081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5080/healthz || exit 1"]
+      start_period: 10s
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.119.0
+    profiles: ["observability", "full"]
+    restart: on-failure
+    depends_on:
+      openobserve:
+        condition: service_healthy
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+    environment:
+      OPENOBSERVE_OTLP_ENDPOINT: http://openobserve:5080/api/default
+      OPENOBSERVE_BASIC_AUTH: cm9vdEBpbnRlZ3JlbmEubG9jYWw6aW50ZWdyZW5hX2xvY2Fs
+    ports:
       - "4317:4317"
       - "4318:4318"
+      - "13133:13133"
 
 volumes:
   pg_data:
   rustfs_data:
   redpanda_data:
+  openobserve_data:

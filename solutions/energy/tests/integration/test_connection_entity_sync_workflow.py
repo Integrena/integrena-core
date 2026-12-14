@@ -34,6 +34,7 @@ from connectors.transports import DistributedOAuth2TokenManager, HttpAuthExpired
 from energy.activities import (
     ConnectionEntitySyncActivities,
     EntityRecordIngestorRegistry,
+    MeterAssetRecordIngestor,
     build_default_entity_ingestor_registry,
 )
 from energy.activities.ingestors.base import parse_decimal
@@ -50,8 +51,14 @@ from seedwork import (
 )
 
 from .._fakes import (
+    InMemoryConsumerRepo,
+    InMemoryGridTopologyRepo,
     InMemoryMeterAssetRepo,
+    InMemoryMeterHesBindingRepo,
+    InMemoryObjectStorage,
+    InMemoryPremiseRepo,
     InMemoryServiceOrderRepo,
+    InMemoryServicePointRepo,
     InMemoryWorkOrderRepo,
 )
 
@@ -191,6 +198,12 @@ class _InMemorySyncRunRepo:
         _ = connection_id
         return tuple(list(self.runs.values())[offset : offset + limit])
 
+    async def list_runs_by_entity(
+        self, connection_entity_id: str, *, limit: int = 50, offset: int = 0
+    ) -> tuple[SyncRun, ...]:
+        matched = [r for r in self.runs.values() if r.connection_entity_id == connection_entity_id]
+        return tuple(matched[offset : offset + limit])
+
     async def count_runs_by_connection(self, connection_id: str) -> int:
         _ = connection_id
         return len(self.runs)
@@ -277,6 +290,11 @@ async def test_connection_entity_sync_syncs_meter_assets() -> None:
         sync_run_repo=run_repo,
         discovery_connector=discovery,
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=meter_repo,
             service_order_repo=so_repo,
             work_order_repo=wo_repo,
@@ -347,6 +365,11 @@ async def test_connection_entity_sync_ingests_claim_check_webhook_orders() -> No
         sync_run_repo=run_repo,
         discovery_connector=_StubDiscoveryConnector(EntityBatchPage("unused", ())),
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=meter_repo,
             service_order_repo=so_repo,
             work_order_repo=wo_repo,
@@ -469,6 +492,11 @@ async def test_connection_entity_sync_handles_invalid_records() -> None:
     wo_repo = InMemoryWorkOrderRepo()
 
     default_registry = build_default_entity_ingestor_registry(
+        consumer_repo=InMemoryConsumerRepo(),
+        premise_repo=InMemoryPremiseRepo(),
+        service_point_repo=InMemoryServicePointRepo(),
+        hes_binding_repo=InMemoryMeterHesBindingRepo(),
+        grid_topology_repo=InMemoryGridTopologyRepo(),
         meter_asset_repo=meter_repo,
         service_order_repo=so_repo,
         work_order_repo=wo_repo,
@@ -672,6 +700,11 @@ async def test_connection_entity_sync_parses_vendor_aliases() -> None:
         sync_run_repo=run_repo,
         discovery_connector=_StubDiscoveryConnector(EntityBatchPage("unused", ())),
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=meter_repo,
             service_order_repo=so_repo,
             work_order_repo=wo_repo,
@@ -703,7 +736,10 @@ async def test_connection_entity_sync_parses_vendor_aliases() -> None:
         )
     )
     assert m_out.sync_run_id == queued_run.id
-    assert m_out.records_synced == 2
+    assert m_out.status == SyncRunStatus.PARTIAL.value
+    assert m_out.records_synced == 1
+    assert m_out.records_failed == 1
+    assert m_out.error_detail is not None and "INVALID_DECIMAL_VALUE" in m_out.error_detail
 
     so_out = await activities.execute_connection_entity_sync(
         ConnectionEntitySyncInput(
@@ -719,7 +755,7 @@ async def test_connection_entity_sync_parses_vendor_aliases() -> None:
                         "order_type": "METER_EXCHANGE",
                         "status": "SCHEDULED",
                         "requested_at_utc": "2026-12-09T10:00:00Z",
-                        "updated_at_utc": "2026-12-09T10:05:00",
+                        "updated_at_utc": "2026-12-09T10:05:00Z",
                     },
                     {
                         "external_order_id": "SO-A-2",
@@ -732,7 +768,8 @@ async def test_connection_entity_sync_parses_vendor_aliases() -> None:
             ),
         )
     )
-    assert so_out.records_synced == 2
+    assert so_out.records_synced == 1
+    assert so_out.records_failed == 1
 
     wo_out = await activities.execute_connection_entity_sync(
         ConnectionEntitySyncInput(
@@ -768,7 +805,8 @@ async def test_connection_entity_sync_parses_vendor_aliases() -> None:
             ),
         )
     )
-    assert wo_out.records_synced == 3
+    assert wo_out.records_synced == 1
+    assert wo_out.records_failed == 2
 
 
 @pytest.mark.unit
@@ -862,7 +900,12 @@ async def test_connection_entity_sync_marks_queued_run_failed_when_connection_mi
 @pytest.mark.unit
 def test_default_entity_ingestor_registry_covers_every_canonical_sync_entity_type() -> None:
     registry = build_default_entity_ingestor_registry(
+        consumer_repo=InMemoryConsumerRepo(),
+        premise_repo=InMemoryPremiseRepo(),
+        service_point_repo=InMemoryServicePointRepo(),
         meter_asset_repo=InMemoryMeterAssetRepo(),
+        hes_binding_repo=InMemoryMeterHesBindingRepo(),
+        grid_topology_repo=InMemoryGridTopologyRepo(),
         service_order_repo=InMemoryServiceOrderRepo(),
         work_order_repo=InMemoryWorkOrderRepo(),
     )
@@ -909,6 +952,11 @@ async def test_connection_entity_sync_preserves_cursor_on_failed_page() -> None:
         sync_run_repo=run_repo,
         discovery_connector=discovery,
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=InMemoryMeterAssetRepo(),
             service_order_repo=InMemoryServiceOrderRepo(),
             work_order_repo=InMemoryWorkOrderRepo(),
@@ -980,6 +1028,11 @@ async def test_connection_entity_sync_raises_retryable_when_final_save_run_fails
         sync_run_repo=run_repo,
         discovery_connector=discovery,
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=InMemoryMeterAssetRepo(),
             service_order_repo=InMemoryServiceOrderRepo(),
             work_order_repo=InMemoryWorkOrderRepo(),
@@ -1071,6 +1124,11 @@ async def test_connection_entity_sync_propagates_429_retry_after_to_temporal() -
         sync_run_repo=run_repo,
         discovery_connector=_RateLimitedDiscovery(),
         ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=InMemoryConsumerRepo(),
+            premise_repo=InMemoryPremiseRepo(),
+            service_point_repo=InMemoryServicePointRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
+            grid_topology_repo=InMemoryGridTopologyRepo(),
             meter_asset_repo=InMemoryMeterAssetRepo(),
             service_order_repo=InMemoryServiceOrderRepo(),
             work_order_repo=InMemoryWorkOrderRepo(),
@@ -1244,6 +1302,11 @@ async def test_connection_entity_sync_replays_once_after_oauth2_401_rotation() -
             sync_run_repo=run_repo,
             discovery_connector=discovery,
             ingestor_registry=build_default_entity_ingestor_registry(
+                consumer_repo=InMemoryConsumerRepo(),
+                premise_repo=InMemoryPremiseRepo(),
+                service_point_repo=InMemoryServicePointRepo(),
+                hes_binding_repo=InMemoryMeterHesBindingRepo(),
+                grid_topology_repo=InMemoryGridTopologyRepo(),
                 meter_asset_repo=meter_repo,
                 service_order_repo=InMemoryServiceOrderRepo(),
                 work_order_repo=InMemoryWorkOrderRepo(),
@@ -1264,3 +1327,210 @@ async def test_connection_entity_sync_replays_once_after_oauth2_401_rotation() -
         assert outcome.records_synced == 1
         assert discovery.seen_auth_headers == ["Bearer stale-tok", "Bearer fresh-rotated-tok"]
         assert await meter_repo.get_current_by_serial("LG-OAUTH-1") is not None
+
+
+@pytest.mark.unit
+async def test_connection_entity_sync_claim_check_spill_for_cim_entities() -> None:
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    conn_repo = _InMemoryConnectionRepo()
+    run_repo = _InMemorySyncRunRepo()
+    raw_repo = _InMemoryRawEventRepo()
+    storage = InMemoryObjectStorage()
+    consumer_repo = InMemoryConsumerRepo()
+    premise_repo = InMemoryPremiseRepo()
+    sp_repo = InMemoryServicePointRepo()
+    meter_repo = InMemoryMeterAssetRepo()
+    binding_repo = InMemoryMeterHesBindingRepo()
+    topo_repo = InMemoryGridTopologyRepo()
+
+    conn = ConnectionSpec.create(
+        slug="cim-erp-sync",
+        name="CIM ERP",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/enterprise",
+    ).unwrap()
+    await conn_repo.save_connection(conn)
+
+    consumer_entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="Consumers",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        sync_mode=SyncMode.MANUAL,
+    ).unwrap()
+    premise_entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="Premises",
+        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
+        sync_mode=SyncMode.MANUAL,
+    ).unwrap()
+    sp_entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="ServicePoints",
+        canonical_entity_type=CanonicalSyncEntityType.SERVICE_POINT,
+        sync_mode=SyncMode.MANUAL,
+    ).unwrap()
+    binding_entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="MeterHesBindings",
+        canonical_entity_type=CanonicalSyncEntityType.METER_HES_BINDING,
+        sync_mode=SyncMode.MANUAL,
+    ).unwrap()
+    topo_entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="GridTopology",
+        canonical_entity_type=CanonicalSyncEntityType.GRID_TOPOLOGY,
+        sync_mode=SyncMode.MANUAL,
+    ).unwrap()
+    for ent in (consumer_entity, premise_entity, sp_entity, binding_entity, topo_entity):
+        await conn_repo.save_entity(ent)
+
+    # Large Consumer page (> 100 KiB) triggers L1 claim-check spill to ObjectStoragePort
+    large_bio = "x" * 110_000
+    large_consumer_rec: JsonDict = {
+        "account_number": "ACC-SPILL-1",
+        "full_name": "Grace Hopper",
+        "consumer_type": "COMMERCIAL",
+        "email": "grace@utility.example",
+        "notes_padding": large_bio,
+    }
+    page_by_entity: dict[str, EntityBatchPage] = {
+        "Consumers": EntityBatchPage(entity_name="Consumers", records=(large_consumer_rec,)),
+        "Premises": EntityBatchPage(
+            entity_name="Premises",
+            records=(
+                {
+                    "premise_code": "PRM-SPILL-1",
+                    "street_address": "1 Hopper Blvd",
+                    "city": "Arlington",
+                    "postal_code": "22201",
+                    "premise_type": "COMMERCIAL",
+                },
+            ),
+        ),
+        "ServicePoints": EntityBatchPage(
+            entity_name="ServicePoints",
+            records=(
+                {
+                    "service_point_code": "SP-SPILL-1",
+                    "premise_code": "PRM-SPILL-1",
+                    "account_number": "ACC-SPILL-1",
+                    "service_class": "COM-A",
+                },
+            ),
+        ),
+        "MeterHesBindings": EntityBatchPage(
+            entity_name="MeterHesBindings",
+            records=(
+                {
+                    "meter_serial": "MTR-SPILL-1",
+                    "hes_vendor": "landis_gyr",
+                    "hes_endpoint_key": "lg-main",
+                    "hes_device_id": "DEV-SPILL-1",
+                },
+            ),
+        ),
+        "GridTopology": EntityBatchPage(
+            entity_name="GridTopology",
+            records=(
+                {
+                    "service_point_code": "SP-SPILL-1",
+                    "substation_id": "SUB-01",
+                    "feeder_id": "FDR-01",
+                    "transformer_id": "TX-01",
+                    "phase_configuration": "ABC",
+                },
+            ),
+        ),
+    }
+
+    class _RoutedDiscovery:
+        async def test_connection(
+            self, endpoint_url: str, *, headers: Mapping[str, str] | None = None
+        ) -> Result[str, DomainError]:
+            _ = (endpoint_url, headers)
+            return Result.ok("ok")
+
+        async def discover_entities(
+            self, endpoint_url: str, *, vendor: str, headers: Mapping[str, str] | None = None
+        ) -> Result[tuple[DiscoveredEntitySchema, ...], DomainError]:
+            _ = (endpoint_url, vendor, headers)
+            return Result.ok(())
+
+        async def fetch_entity_batch(
+            self,
+            endpoint_url: str,
+            *,
+            entity_name: str,
+            cursor: str | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> Result[EntityBatchPage, DomainError]:
+            _ = (endpoint_url, cursor, headers)
+            return Result.ok(page_by_entity[entity_name])
+
+    activities = ConnectionEntitySyncActivities(
+        connection_repo=conn_repo,
+        sync_run_repo=run_repo,
+        discovery_connector=_RoutedDiscovery(),
+        ingestor_registry=build_default_entity_ingestor_registry(
+            consumer_repo=consumer_repo,
+            premise_repo=premise_repo,
+            service_point_repo=sp_repo,
+            meter_asset_repo=meter_repo,
+            hes_binding_repo=binding_repo,
+            grid_topology_repo=topo_repo,
+            service_order_repo=InMemoryServiceOrderRepo(),
+            work_order_repo=InMemoryWorkOrderRepo(),
+        ),
+        raw_event_repo=raw_repo,
+        object_storage=storage,
+        clock=lambda: now,
+    )
+
+    for ent in (consumer_entity, premise_entity, sp_entity, binding_entity, topo_entity):
+        outcome = await activities.execute_connection_entity_sync(
+            ConnectionEntitySyncInput(
+                connection_id=conn.id,
+                connection_entity_id=ent.id,
+                trigger_type=SyncTriggerType.MANUAL.value,
+                correlation_id=f"corr-{ent.source_entity_name}",
+            )
+        )
+        assert outcome.status == SyncRunStatus.COMPLETED.value
+        assert outcome.records_synced == 1
+
+    # Verify L1 Claim-Check spill occurred for Consumers (>100 KiB)
+    assert len(storage.blobs) == 1
+    spilled_uri = next(iter(storage.blobs.keys()))
+    assert spilled_uri.startswith("claim-check/")
+    assert raw_repo._events  # L1 RawEventAudit written for all 5 entities
+    consumer = await consumer_repo.get_by_account_number("ACC-SPILL-1")
+    assert consumer is not None and consumer.source_event_id is not None
+    assert await premise_repo.get_by_code("PRM-SPILL-1") is not None
+    assert await sp_repo.get_by_code("SP-SPILL-1") is not None
+    assert await binding_repo.get_by_serial("MTR-SPILL-1") is not None
+    topo = await topo_repo.get_by_service_point_code("SP-SPILL-1")
+    assert topo is not None and topo.feeder_id == "FDR-01"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_meter_asset_ingestor_rejects_zero_multiplier_and_invalid_status() -> None:
+    ingestor = MeterAssetRecordIngestor(InMemoryMeterAssetRepo())
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    zero_res = await ingestor.ingest_record(
+        record={"meter_serial": "MTR-ZERO-1", "multiplier": 0},
+        correlation_id="corr-zero",
+        now_utc=now,
+    )
+    assert zero_res.is_err
+    assert zero_res.unwrap_err().code == "INVALID_METER_MULTIPLIER"
+
+    bad_status_res = await ingestor.ingest_record(
+        record={"meter_serial": "MTR-BAD-1", "lifecycle_status": "BOGUS_STATE"},
+        correlation_id="corr-bad-status",
+        now_utc=now,
+    )
+    assert bad_status_res.is_err
+    assert bad_status_res.unwrap_err().code == "INVALID_ENUM_VALUE"

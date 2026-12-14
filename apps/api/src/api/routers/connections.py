@@ -13,37 +13,57 @@ from api.application import (
     CreateConnectionUseCase,
     DeleteConnectionUseCase,
     DiscoverConnectionEntitiesUseCase,
+    EntityStopScope,
     GetConnectionDetailUseCase,
+    GetConnectionEntityRecordDetailQuery,
+    GetConnectionEntityRecordDetailUseCase,
     GetConnectionsHealthUseCase,
+    ListConnectionEntityRecordsQuery,
+    ListConnectionEntityRecordsUseCase,
     ListConnectionRunsQuery,
     ListConnectionRunsUseCase,
     ListConnectionsUseCase,
     ListConnectorCatalogUseCase,
+    ListEntityRunsQuery,
+    ListEntityRunsUseCase,
+    RemoveConnectionEntityCommand,
+    RemoveConnectionEntityUseCase,
     ResetEntityCheckpointCommand,
     ResetEntityCheckpointUseCase,
     SaveConnectionEntitiesCommand,
     SaveConnectionEntitiesUseCase,
+    StopEntitySyncCommand,
+    StopEntitySyncUseCase,
     TestConnectionUseCase,
     TriggerEntitySyncCommand,
     TriggerEntitySyncUseCase,
     UpdateConnectionCommand,
     UpdateConnectionUseCase,
     UpsertConnectionEntityInput,
+    resolve_connection_entity_target,
 )
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, ConnectionHealthDto
-from api.routers.errors import raise_http_for_domain_error
+from api.routers._data_projection import (
+    EntityRecordDetailResponse,
+    EntityRecordsResponse,
+    build_entity_record_detail_response,
+    build_entity_records_response,
+    resolve_pii_visibility_mode,
+)
+from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
 from canonical import (
-    CanonicalSyncEntityType,
     ConnectionAuthType,
     ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionStatus,
+    SyncFromWindow,
     SyncMode,
     SyncRun,
+    SyncStrategy,
 )
 from seedwork import JsonDict
 
@@ -124,6 +144,9 @@ class ConnectionEntityResponse(BaseModel):
     canonical_entity_type: str
     is_enabled: bool
     sync_mode: str
+    sync_strategy: str
+    sync_from: str
+    sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     temporal_schedule_id: str | None = None
     webhook_secret_ref: str | None = None
@@ -139,6 +162,7 @@ class SyncRunResponse(BaseModel):
     id: str
     connection_entity_id: str
     trigger_type: str
+    sync_strategy: str
     status: str
     temporal_workflow_id: str | None = None
     correlation_id: str
@@ -195,7 +219,7 @@ class DiscoveredFieldResponse(BaseModel):
 
 class DiscoveredEntityResponse(BaseModel):
     name: str
-    canonical_entity_type: str
+    canonical_entity_type: str | None = None
     primary_key: str
     description: str
     fields: list[DiscoveredFieldResponse]
@@ -209,9 +233,12 @@ class DiscoverEntitiesResponse(BaseModel):
 
 class EntityConfigInputRequest(BaseModel):
     source_entity_name: str
-    canonical_entity_type: CanonicalSyncEntityType
+    canonical_entity_type: str | None = None
     is_enabled: bool = True
     sync_mode: SyncMode = SyncMode.MANUAL
+    sync_strategy: SyncStrategy | None = None
+    sync_from: SyncFromWindow | None = None
+    sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     webhook_secret_ref: str | None = None
     entity_schema: JsonDict | None = None
@@ -223,6 +250,20 @@ class SaveConnectionEntitiesRequest(BaseModel):
 
 class ConnectionEntitiesResponse(BaseModel):
     items: list[ConnectionEntityResponse]
+
+
+class TriggerSyncRequest(BaseModel):
+    sync_strategy: SyncStrategy | None = None
+
+
+class StopEntitySyncRequest(BaseModel):
+    clear_schedule: bool = True
+
+
+class StopEntitySyncResponse(BaseModel):
+    entity: ConnectionEntityResponse
+    canceled_run_ids: list[str]
+    schedule_cleared: bool
 
 
 class ResetCheckpointRequest(BaseModel):
@@ -279,6 +320,9 @@ def _entity_to_response(entity: ConnectionEntityConfig) -> ConnectionEntityRespo
         canonical_entity_type=entity.canonical_entity_type.value,
         is_enabled=entity.is_enabled,
         sync_mode=entity.sync_mode.value,
+        sync_strategy=entity.sync_strategy.value,
+        sync_from=entity.sync_from.value,
+        sync_from_at_utc=entity.sync_from_at_utc,
         schedule_interval=entity.schedule_interval,
         temporal_schedule_id=entity.temporal_schedule_id,
         webhook_secret_ref=entity.webhook_secret_ref,
@@ -296,6 +340,7 @@ def _run_to_response(run: SyncRun) -> SyncRunResponse:
         id=run.id,
         connection_entity_id=run.connection_entity_id,
         trigger_type=run.trigger_type.value,
+        sync_strategy=run.sync_strategy.value,
         status=run.status.value,
         temporal_workflow_id=run.temporal_workflow_id,
         correlation_id=run.correlation_id,
@@ -420,7 +465,13 @@ async def get_connection_detail(
     connection_id: str,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> ConnectionDetailResponse:
     runtime = get_api_runtime(request)
@@ -447,7 +498,13 @@ async def update_connection(
     body: UpdateConnectionRequest,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> ConnectionSpecResponse:
     runtime = get_api_runtime(request)
@@ -481,7 +538,13 @@ async def delete_connection(
     connection_id: str,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_REPLAY_ADMIN, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_REPLAY_ADMIN,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> Response:
     runtime = get_api_runtime(request)
@@ -501,7 +564,13 @@ async def test_connection(
     connection_id: str,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> ConnectionTestResponse:
     runtime = get_api_runtime(request)
@@ -528,7 +597,13 @@ async def discover_connection_entities(
     connection_id: str,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> DiscoverEntitiesResponse:
     runtime = get_api_runtime(request)
@@ -545,7 +620,11 @@ async def discover_connection_entities(
         items=[
             DiscoveredEntityResponse(
                 name=item.schema.name,
-                canonical_entity_type=item.schema.canonical_entity_type.value,
+                canonical_entity_type=(
+                    item.schema.canonical_entity_type.value
+                    if item.schema.canonical_entity_type is not None
+                    else None
+                ),
                 primary_key=item.schema.primary_key,
                 description=item.schema.description,
                 fields=[
@@ -570,7 +649,13 @@ async def save_connection_entities(
     body: SaveConnectionEntitiesRequest,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> ConnectionEntitiesResponse:
     runtime = get_api_runtime(request)
@@ -587,6 +672,9 @@ async def save_connection_entities(
                     canonical_entity_type=e.canonical_entity_type,
                     is_enabled=e.is_enabled,
                     sync_mode=e.sync_mode,
+                    sync_strategy=e.sync_strategy,
+                    sync_from=e.sync_from,
+                    sync_from_at_utc=e.sync_from_at_utc,
                     schedule_interval=e.schedule_interval,
                     webhook_secret_ref=e.webhook_secret_ref,
                     schema_json=e.entity_schema,
@@ -612,8 +700,15 @@ async def trigger_entity_sync(
     entity_id: str,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
+    body: TriggerSyncRequest | None = None,
 ) -> SyncRunResponse:
     runtime = get_api_runtime(request)
     res = await TriggerEntitySyncUseCase(
@@ -622,12 +717,138 @@ async def trigger_entity_sync(
         sync_orchestrator=runtime.sync_orchestrator,
         ops_store=runtime.ops_store,
     ).execute(
-        TriggerEntitySyncCommand(connection_id=connection_id, entity_id=entity_id),
+        TriggerEntitySyncCommand(
+            connection_id=connection_id,
+            entity_id=entity_id,
+            sync_strategy=body.sync_strategy if body is not None else None,
+        ),
         operator=operator,
     )
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     return _run_to_response(res.unwrap())
+
+
+@router.post(
+    "/{connection_id}/entities/{entity_id}/stop",
+    response_model=StopEntitySyncResponse,
+)
+async def stop_entity_sync(
+    request: Request,
+    connection_id: str,
+    entity_id: str,
+    operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
+    ],
+    body: StopEntitySyncRequest | None = None,
+) -> StopEntitySyncResponse:
+    runtime = get_api_runtime(request)
+    res = await StopEntitySyncUseCase(
+        connection_repo=runtime.connection_repo,
+        sync_run_repo=runtime.sync_run_repo,
+        sync_orchestrator=runtime.sync_orchestrator,
+        ops_store=runtime.ops_store,
+    ).execute(
+        StopEntitySyncCommand(
+            connection_id=connection_id,
+            entity_id=entity_id,
+            scope=(
+                EntityStopScope.RUNS_AND_SCHEDULE
+                if (body is None or body.clear_schedule)
+                else EntityStopScope.RUNS_ONLY
+            ),
+        ),
+        operator=operator,
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    dto = res.unwrap()
+    return StopEntitySyncResponse(
+        entity=_entity_to_response(dto.entity),
+        canceled_run_ids=list(dto.canceled_run_ids),
+        schedule_cleared=dto.schedule_cleared,
+    )
+
+
+@router.delete(
+    "/{connection_id}/entities/{entity_id}",
+    status_code=204,
+)
+async def remove_connection_entity(
+    request: Request,
+    connection_id: str,
+    entity_id: str,
+    operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_OPERATOR,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
+    ],
+) -> Response:
+    runtime = get_api_runtime(request)
+    res = await RemoveConnectionEntityUseCase(
+        connection_repo=runtime.connection_repo,
+        sync_orchestrator=runtime.sync_orchestrator,
+        ops_store=runtime.ops_store,
+    ).execute(
+        RemoveConnectionEntityCommand(
+            connection_id=connection_id,
+            entity_id=entity_id,
+        ),
+        operator=operator,
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    return Response(status_code=204)
+
+
+@router.get(
+    "/{connection_id}/entities/{entity_id}/runs",
+    response_model=SyncRunsListResponse,
+)
+async def list_entity_runs(
+    request: Request,
+    connection_id: str,
+    entity_id: str,
+    _operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
+    ],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> SyncRunsListResponse:
+    runtime = get_api_runtime(request)
+    res = await ListEntityRunsUseCase(
+        connection_repo=runtime.connection_repo,
+        sync_run_repo=runtime.sync_run_repo,
+    ).execute(
+        ListEntityRunsQuery(
+            connection_id=connection_id,
+            entity_id=entity_id,
+            limit=limit,
+            offset=offset,
+        )
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    return SyncRunsListResponse(items=[_run_to_response(r) for r in res.unwrap()])
 
 
 @router.post(
@@ -641,7 +862,13 @@ async def reset_entity_checkpoint(
     body: ResetCheckpointRequest,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_REPLAY_ADMIN, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_REPLAY_ADMIN,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
 ) -> ConnectionEntityResponse:
     runtime = get_api_runtime(request)
@@ -667,7 +894,13 @@ async def list_connection_runs(
     connection_id: str,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="connection")),
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
     ],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -680,3 +913,125 @@ async def list_connection_runs(
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     return SyncRunsListResponse(items=[_run_to_response(r) for r in res.unwrap()])
+
+
+@router.get(
+    "/{connection_id}/entities/{entity_id}/records",
+    response_model=EntityRecordsResponse,
+)
+async def list_connection_entity_records(
+    request: Request,
+    connection_id: str,
+    entity_id: str,
+    operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
+    ],
+    q: Annotated[str | None, Query(max_length=256)] = None,
+    status: Annotated[str | None, Query(max_length=64)] = None,
+    hes_vendor: Annotated[str | None, Query(max_length=64)] = None,
+    batch_id: Annotated[str | None, Query(max_length=64)] = None,
+    obis_code: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> EntityRecordsResponse:
+    runtime = get_api_runtime(request)
+    ops_store = require_ops_store(runtime)
+    target_res = await resolve_connection_entity_target(
+        connection_repo=runtime.connection_repo,
+        connection_id=connection_id,
+        entity_id=entity_id,
+    )
+    if target_res.is_err:
+        raise_http_for_domain_error(target_res.unwrap_err())
+    resolved_target = target_res.unwrap()
+    _, spec = resolved_target
+    visibility_mode = await resolve_pii_visibility_mode(
+        request,
+        operator=operator,
+        spec=spec,
+    )
+    res = await ListConnectionEntityRecordsUseCase(
+        ops_store=ops_store,
+        silver_query=runtime.silver_query,
+        connection_repo=runtime.connection_repo,
+    ).execute(
+        ListConnectionEntityRecordsQuery(
+            connection_id=connection_id,
+            entity_id=entity_id,
+            query=q,
+            status=status,
+            hes_vendor=hes_vendor,
+            batch_id=batch_id,
+            obis_code=obis_code,
+            limit=limit,
+            offset=offset,
+            visibility_mode=visibility_mode,
+        ),
+        operator=operator,
+        resolved_target=resolved_target,
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    return build_entity_records_response(res.unwrap())
+
+
+@router.get(
+    "/{connection_id}/entities/{entity_id}/records/{record_id}",
+    response_model=EntityRecordDetailResponse,
+)
+async def get_connection_entity_record_detail(
+    request: Request,
+    connection_id: str,
+    entity_id: str,
+    record_id: str,
+    operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="connection",
+                resource_id_param="connection_id",
+            )
+        ),
+    ],
+) -> EntityRecordDetailResponse:
+    runtime = get_api_runtime(request)
+    ops_store = require_ops_store(runtime)
+    target_res = await resolve_connection_entity_target(
+        connection_repo=runtime.connection_repo,
+        connection_id=connection_id,
+        entity_id=entity_id,
+    )
+    if target_res.is_err:
+        raise_http_for_domain_error(target_res.unwrap_err())
+    resolved_target = target_res.unwrap()
+    _, spec = resolved_target
+    visibility_mode = await resolve_pii_visibility_mode(
+        request,
+        operator=operator,
+        spec=spec,
+        record_id=record_id,
+    )
+    res = await GetConnectionEntityRecordDetailUseCase(
+        ops_store=ops_store,
+        connection_repo=runtime.connection_repo,
+    ).execute(
+        GetConnectionEntityRecordDetailQuery(
+            connection_id=connection_id,
+            entity_id=entity_id,
+            record_id=record_id,
+            visibility_mode=visibility_mode,
+        ),
+        operator=operator,
+        resolved_target=resolved_target,
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    return build_entity_record_detail_response(res.unwrap())

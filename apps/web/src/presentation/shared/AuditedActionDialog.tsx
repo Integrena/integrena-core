@@ -24,6 +24,8 @@ export interface AuditedActionDialogProps {
   readonly targetLabel: string;
   readonly targetId: string;
   readonly confirmLabel: string;
+  readonly confirmVariant?: 'default' | 'destructive';
+  readonly reasonPlaceholder?: string;
   readonly showIdempotencyKey?: boolean;
   readonly isPending?: boolean;
   readonly problem?: ApiProblem | null;
@@ -41,6 +43,8 @@ export function AuditedActionDialog({
   targetLabel,
   targetId,
   confirmLabel,
+  confirmVariant = 'default',
+  reasonPlaceholder = 'e.g. INC-48219: MDM endpoint recovered after maintenance window',
   showIdempotencyKey = false,
   isPending = false,
   problem = null,
@@ -89,15 +93,23 @@ export function AuditedActionDialog({
     setValidationError(null);
     const trimmedKey = idempotencyKey.trim();
     const submittedTargetId = targetId;
-    const succeeded = await onConfirm({
-      reason: trimmedReason,
-      idempotencyKey: trimmedKey.length > 0 ? trimmedKey : undefined,
-    });
-    if (succeeded && activeTargetRef.current === submittedTargetId) {
-      setReason('');
-      setIdempotencyKey('');
-      setValidationError(null);
-      onOpenChange(false);
+    try {
+      const succeeded = await onConfirm({
+        reason: trimmedReason,
+        idempotencyKey: trimmedKey.length > 0 ? trimmedKey : undefined,
+      });
+      if (succeeded && activeTargetRef.current === submittedTargetId) {
+        setReason('');
+        setIdempotencyKey('');
+        setValidationError(null);
+        onOpenChange(false);
+      }
+    } catch (error) {
+      setValidationError(
+        error instanceof Error
+          ? error.message
+          : 'Unexpected error while submitting audited action.',
+      );
     }
   };
 
@@ -133,15 +145,26 @@ export function AuditedActionDialog({
           <ApiProblemBanner problem={problem} titlePrefix="Audited Action Rejected" />
 
           <div className="space-y-1.5">
-            <Label htmlFor={reasonId}>
-              Audit Reason / Incident Ticket <span className="text-destructive">*</span>
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={reasonId}>
+                Audit Reason / Incident Ticket <span className="text-destructive">*</span>
+              </Label>
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  reason.trim().length > 0 && reason.trim().length < 5
+                    ? 'text-status-warning-fg'
+                    : 'text-muted-foreground'
+                }`}
+              >
+                {reason.length} / 500
+              </span>
+            </div>
             <Textarea
               id={reasonId}
               rows={3}
               maxLength={500}
               aria-required="true"
-              placeholder="e.g. INC-48219: MDM endpoint recovered after maintenance window"
+              placeholder={reasonPlaceholder}
               value={reason}
               onChange={(event) => {
                 setReason(event.target.value);
@@ -187,7 +210,7 @@ export function AuditedActionDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" variant={confirmVariant} disabled={isPending}>
               {isPending ? <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" /> : null}
               {confirmLabel}
             </Button>

@@ -11,11 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from api.adapters import (
-    DatabaseProviderConnectionStore,
-    DatabaseProviderOAuth2TokenStore,
-    DatabaseProviderRawEventStore,
     DatabaseProviderReplayLedgerAdapter,
-    DatabaseProviderSyncRunStore,
     DeclarativePipelineCatalogAdapter,
     ParquetQuarantineQueryAdapter,
     ParquetSilverQueryAdapter,
@@ -41,6 +37,12 @@ from config import CellEnvironment, CellSettings
 from connectors.discovery import GenericRestDiscoveryConnector
 from connectors.transports import DistributedOAuth2TokenManager, ResilientHttpClient
 from database import DatabaseError, DatabaseProvider
+from energy_store import (
+    DatabaseProviderConnectionRepository,
+    DatabaseProviderOAuth2TokenRepository,
+    DatabaseProviderRawEventRepository,
+    DatabaseProviderSyncRunRepository,
+)
 from notification import (
     NotificationAdminService,
     NotificationInboxService,
@@ -144,14 +146,14 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
         token_verifier: OidcJwksTokenVerifierAdapter | None = None
         temporal_ops: TemporalOpsAdapter | None = None
         discovery_http_client: ResilientHttpClient | None = None
-        oauth2_token_store: DatabaseProviderOAuth2TokenStore | None = None
+        oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None = None
         oauth2_token_manager: DistributedOAuth2TokenManager | None = None
         try:
             db_provider = DatabaseProvider.from_url(resolved.database_url)
             ops_store = SqlAlchemyOpsStore(db_provider=db_provider)
-            connection_repo = DatabaseProviderConnectionStore(db_provider=db_provider)
-            sync_run_repo = DatabaseProviderSyncRunStore(db_provider=db_provider)
-            raw_event_repo = DatabaseProviderRawEventStore(db_provider=db_provider)
+            connection_repo = DatabaseProviderConnectionRepository(db_provider=db_provider)
+            sync_run_repo = DatabaseProviderSyncRunRepository(db_provider=db_provider)
+            raw_event_repo = DatabaseProviderRawEventRepository(db_provider=db_provider)
             ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
             discovery_http_client = ResilientHttpClient(
                 ssrf_policy=ssrf_policy,
@@ -167,7 +169,7 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 secret_lookup=secret_provider,
             )
             if token_cipher is not None:
-                oauth2_token_store = DatabaseProviderOAuth2TokenStore(
+                oauth2_token_store = DatabaseProviderOAuth2TokenRepository(
                     db_provider=db_provider,
                     cipher=token_cipher,
                 )

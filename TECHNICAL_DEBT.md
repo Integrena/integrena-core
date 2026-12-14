@@ -1,0 +1,70 @@
+# Technical Debt Register — `integrena-core`
+
+> Single source of truth for intentionally deferred architectural refactors, non-blocking cleanups, and verification follow-ups identified during Principal Architect & Principal Code Reviewer audits on `development`.
+>
+> **Policy:** Active V1 development — eliminate legacy paths cleanly when addressing each item (no shims or dual architectures).
+
+---
+
+## P1 — Structural Decomposition (God-File Splits & DRY)
+
+1. **Split Frontend God Pages (`<250` LOC per component)**
+   - `apps/web/src/presentation/pages/ConnectionDetailPage.tsx` (~1,800 LOC): extract `ConnectionSettingsTab`, `ConnectionEntitiesTab`, `DiscoverEntitiesDialog`, `WebhookSecretDialog`, and `CustomSyncFromDialog` into `apps/web/src/presentation/pages/connections/`.
+   - `apps/web/src/presentation/pages/EntityDetailPage.tsx` (~1,150 LOC): extract `EntityDataTab`, `EntitySchemaTab`, `EntityRunsTab`, and `EntitySettingsTab` into `apps/web/src/presentation/pages/connections/entity/`.
+
+2. **Split Backend Application God Files & 8-Way Entity Dispatch**
+   - `apps/api/src/api/application/data_explorer.py` (~1,370 LOC): split into co-located per-use-case modules (`list_data_entities.py`, `list_entity_records.py`, `get_entity_record_detail.py`, `get_orphan_quality_report.py`) backed by a declarative `EntityHandlerRegistry` instead of 8-way `if/elif` chains.
+   - `apps/api/src/api/application/connections.py` (~1,650 LOC): split into co-located CQRS use-case modules under `apps/api/src/api/application/connections/` (`create_connection.py`, `update_connection.py`, `delete_connection.py`, `test_connection.py`, `discover_entities.py`, `save_entities.py`, `trigger_sync.py`, `stop_sync.py`, `reset_checkpoint.py`).
+
+3. **Canonical Model & Arrow Schema Clean V1 Alignment**
+   - `packages/ami/src/ami/schemas/arrow_schemas.py`: rename Arrow columns `service_point_id`/`premise_id` -> `service_point_code`/`premise_code` and update Parquet readers/writers/seeds together.
+   - `packages/canonical/src/canonical/models/meter_hes_binding.py` + `models.py` + `0001_initial_utility_cell_schema.py`: replace raw string `MeterHesBinding.protocol` (`"REST"`) with a `StrEnum` + PostgreSQL `CheckConstraint`.
+   - `packages/canonical/src/canonical/models/meter_asset.py`: add invariant validation on `MeterAssetVeeSnapshot` and extract shared `_clean()` / pagination validator helpers across canonical models & repositories.
+   - `packages/connectors/src/connectors/discovery.py`: verify `DiscoveredEntitySchema.to_dict()` handles `canonical_entity_type is None` cleanly and tighten `EntityConfigInputRequest.canonical_entity_type` to `CanonicalSyncEntityType | None`.
+
+---
+
+## P2 — Performance, Schema & Operational Hardening
+
+1. **Migration & Index Alignment (`0001_initial_utility_cell_schema.py` & `models.py`)**
+   - Align explicit `fk_*` constraint names between `0001_initial_utility_cell_schema.py` and `packages/energy_store/src/energy_store/models.py`.
+   - Add `(effective_from_utc DESC, meter_serial)` index on `meter_assets` to support default Data Explorer sorting (`ops_read_repository.py:850`).
+2. **Worker & Ingestor Cleanups**
+   - Remove unused legacy silent-fallback parsing helpers (`parse_decimal`, `parse_strenum`, `parse_optional_strenum`, `parse_datetime`) from `solutions/energy/src/energy/activities/ingestors/base.py`.
+   - Deduplicate terminal failure handling in `connection_entity_sync_activities.py:282-304` via `self._fail_run_and_raise(...)`.
+   - Sort `(msg.partition, msg.offset)` in `apps/worker/src/worker/stream_bridge.py:_deterministic_batch_id` and validate chunk byte budgets against `validate_temporal_payload_size`.
+   - Regenerate `simulators/fixtures/temporal_histories/outage_batch_v1.json` so `heartbeatTimeout` reflects `10s` (matching `OutageBatchWorkflow`).
+3. **Minor Backend Polish**
+   - Include `service_point`, `hes_binding`, and `grid_topology` in `has_any` check in `apps/api/src/api/application/lineage.py:160-170`.
+   - Replace `"BATCH"` magic string in `apps/api/src/api/adapters/sqlalchemy_ops_store.py:747` with `DeliverySourceRefType.BATCH`, and magic status tuple in `ops_read_repository.py:1373` with `MeterLifecycleStatus`.
+   - Map `updated_at_utc` in `meter_asset_to_record` (`meter_asset_repository.py:52-70`).
+   - Add `platform/notification/src/` to `_TARGETS` in `scripts/check_coverage.py`.
+   - Add `__test__ = False` on `TestConnectionUseCase` (prevents pytest collection warnings if imported in tests) and tighten `OpsStorePort.get_record_detail_snapshot` typing.
+
+---
+
+## P3 — Frontend Design System, Polish & Documentation
+
+1. **Theme & Styling Token Cleanup**
+   - Move `localStorage.setItem` side effect out of `setThemeState` updater in `apps/web/src/application/theme.tsx:85-91` and update `apps/web/index.html:6` to `<meta name="color-scheme" content="light dark" />`.
+   - Replace remaining non-semantic Tailwind palette colors (`OidcProviderRuntime.tsx:85`, `ConnectorIcon.tsx:10,150,164`) and arbitrary pixel classes (`max-w-[1600px]`, `max-w-[210px]`, `w-[108px]`, `min-h-[220px]`, `rounded-[2px]`, etc.) across `apps/web` and `packages/ui` with design-system scale tokens.
+   - Remove duplicate `iconSm` size variant in `packages/ui/src/components/ui/button.tsx:32` (keep `icon-sm`).
+2. **Accessibility Polish**
+   - Add `aria-pressed` on template buttons (`CreateConnectionPage.tsx:169-178`) and heatmap cells (`activity-heatmap.tsx:75-110`); add `role="img"` + `aria-hidden="true"` on tooltip icon (`form-layout.tsx:45-51`); add `aria-hidden="true"` on decorative status dots (`WorkflowsPage.tsx:460`, `HealthOverviewPage.tsx:339-357`) and legend swatches.
+   - Add client-side `secretRef` / `mtlsCertPath` required validation on `ConnectionDetailPage.tsx` edit form to match `CreateConnectionPage.tsx`.
+3. **Architecture Documentation Sync**
+   - `docs/01_repo_topology_and_packaging.md:70-71`: update directory tree to document `apps/worker/` and remove deleted `solutions/energy/src/energy/{storm_worker,workers}/`.
+   - `docs/07_infrastructure_security_and_utility_cells.md:59`: fix dangling Mermaid node `GRAF` -> `OO`.
+   - `scripts/seed_local_cell.py:217`: update docstring from `29-column` to `30-column`.
+
+---
+
+## P4 — Testing & Live-Database Verification Debt
+
+1. **Live PostgreSQL Integration Suite (24 tests)**
+   - Run the 21 live-PG integration tests (`platform/database/tests/integration`, `platform/replay/tests/integration`, `platform/strace/tests/integration`, `packages/energy_store/tests/integration`) and 3 PG adapter tests (`apps/api/tests/api_tests/test_sqlalchemy_adapters_pg.py`) once `integrena-core` local Postgres is up on `:5432` (`pnpm infra:up && pnpm db:migrate`).
+   - Refactor `apps/api/tests/api_tests/test_sqlalchemy_adapters_pg.py` to use nested `SAVEPOINT` rollbacks (`connection.begin_nested()`) instead of live commits + `finally: DELETE` cleanup, and mark with `@pytest.mark.integration`.
+2. **SRP Test Naming & Missing Regression Coverage**
+   - Split remaining conjoined `_and_` test functions across `test_worker_entrypoints.py`, `test_workflow_registry.py`, `test_outage_batch_activities.py`, `test_connection_entity_sync_workflow.py`, `test_connections_sync.py`, `test_data_explorer.py`, and `connections-hub.test.tsx`.
+   - Add backend security regression tests for: (a) `resource_id` propagation to Local PDP on all 7 entity-scoped connection routes, (b) `premises` PII masking over HTTP, and (c) `source_entity_name` path traversal rejection.
+   - Add frontend unit/component tests for: `AppThemeProvider`, `OidcProviderRuntime` 401 silent-renew failure recovery, `resolveConnectionStatusBadge` (`DISABLED` + `HEALTHY`), `EntityDetailPage` paused-entity retry / `CUSTOM` sync window, `DataExplorerPage` entity-switch isolation, and `CodeBlockViewer`.

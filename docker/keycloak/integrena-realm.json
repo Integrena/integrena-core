@@ -1,7 +1,8 @@
 {
   "realm": "integrena",
   "enabled": true,
-  "displayName": "Integrena Utility Cell (Local)",
+  "displayName": "Integrena",
+  "loginTheme": "integrena",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,

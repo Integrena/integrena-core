@@ -1,0 +1,48 @@
+# Integrena Local OpenTelemetry Collector (OTLP-First -> OpenObserve)
+# Applications emit pure OTLP (gRPC :4317 / HTTP :4318) with zero vendor credentials.
+# In customer cells, swap the exporter block below to forward to OpenObserve, Datadog, Splunk, or Azure Monitor.
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+  batch:
+    timeout: 1s
+    send_batch_size: 1024
+
+exporters:
+  otlphttp/openobserve:
+    endpoint: "${env:OPENOBSERVE_OTLP_ENDPOINT}"
+    headers:
+      Authorization: "Basic ${env:OPENOBSERVE_BASIC_AUTH}"
+      organization: "default"
+      stream-name: "default"
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/openobserve]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/openobserve]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/openobserve]

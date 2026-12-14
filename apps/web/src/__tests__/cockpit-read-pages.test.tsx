@@ -18,13 +18,13 @@ import {
 import { InMemoryOpsCockpitRepository, renderWithCockpit } from '../testing';
 
 describe('Energy Operations Cockpit read screens', () => {
-  it('renders HealthOverviewPage KPIs, zero-loss accounting, and visual pipelines', async () => {
+  it('renders HealthOverviewPage KPIs linking lineage search', async () => {
     const onNavigate = vi.fn();
     renderWithCockpit(<HealthOverviewPage onNavigate={onNavigate} />);
 
     expect(await screen.findByText('99.42%')).toBeInTheDocument();
     expect(screen.getByText('ZERO-LOSS BALANCED')).toBeInTheDocument();
-    expect(screen.getByText('AMI Interval Ingestion & Pre-VEE')).toBeInTheDocument();
+    expect(screen.getByText('Recent Activity')).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('Global lineage search'), 'M-100');
@@ -45,7 +45,7 @@ describe('Energy Operations Cockpit read screens', () => {
   it('renders ExtractionDetailPage with live Temporal progress and slices', async () => {
     renderWithCockpit(<ExtractionDetailPage jobId="ig_job_01J9EXT0001" onBack={vi.fn()} />);
 
-    expect(await screen.findByText('LIVE @workflow.query')).toBeInTheDocument();
+    expect(await screen.findByText('LIVE')).toBeInTheDocument();
     expect(screen.getByText('HES_TIMEOUT')).toBeInTheDocument();
     const replayButtons = screen.getAllByRole('button', { name: 'Replay Slice' });
     // First slice is DELIVERED (disabled); second slice is TIMED_OUT (enabled)
@@ -97,12 +97,11 @@ describe('Energy Operations Cockpit read screens', () => {
     expect(onTraceMeter).toHaveBeenCalledWith('M-100');
   });
 
-  it('renders ConnectionsHealthPage with mTLS cert countdown and circuit breaker state', async () => {
-    renderWithCockpit(<ConnectionsHealthPage />);
+  it('renders ConnectionsHealthPage Active Connections tab with clean connection cards', async () => {
+    renderWithCockpit(<ConnectionsHealthPage initialTab="active" />);
 
     expect(await screen.findByText('Landis+Gyr Command Center (North)')).toBeInTheDocument();
-    expect(screen.getByText('CRITICAL (5d)')).toBeInTheDocument();
-    expect(screen.getByText('CB: OPEN')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Manage Entities' }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('blocks AuditLogPage when operator lacks security:auditor capability', async () => {

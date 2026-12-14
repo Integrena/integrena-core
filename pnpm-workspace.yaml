@@ -2,5 +2,5 @@ packages:
   - "packages/ui"
   - "apps/web"
   - "apps/api"
-  - "solutions/energy"
+  - "apps/worker"
   - "simulators"

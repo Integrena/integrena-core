@@ -253,7 +253,7 @@ export function TimeSeriesBarChart<TMode extends string = string>({
               <div className="flex gap-2.5 pt-1">
                 {/* Y-Axis Labels */}
                 <div
-                  className="flex h-48 w-9 shrink-0 flex-col justify-between pb-0.5 text-right font-mono text-[11px] text-muted-foreground tabular-nums"
+                  className="flex h-48 w-9 shrink-0 flex-col justify-between pb-0.5 text-right font-mono text-xs text-muted-foreground tabular-nums"
                   aria-hidden="true"
                 >
                   {yTicks.map((tick, idx) => (
@@ -377,7 +377,7 @@ export function TimeSeriesBarChart<TMode extends string = string>({
 
                   {/* X-Axis Labels */}
                   <div
-                    className="mt-2 flex items-center gap-1 px-0.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+                    className="mt-2 flex items-center gap-1 px-0.5 font-mono text-xs text-muted-foreground tabular-nums"
                     aria-hidden="true"
                   >
                     {buckets.map((bucket, idx) => {
@@ -421,14 +421,14 @@ export function TimeSeriesBarChart<TMode extends string = string>({
                           </span>
                         ) : null}
                         {item.sharePct !== undefined ? (
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                          <span className="text-xs text-muted-foreground tabular-nums">
                             ({item.sharePct}%)
                           </span>
                         ) : null}
                         {item.alertLabel ? (
                           <Badge
                             variant="outline"
-                            className="h-4 border-destructive/30 bg-destructive/10 px-1 text-[10px] font-medium text-destructive"
+                            className="h-5 border-destructive/30 bg-destructive/10 px-1.5 text-xs font-medium text-destructive"
                           >
                             {item.alertLabel}
                           </Badge>

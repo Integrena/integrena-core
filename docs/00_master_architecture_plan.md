@@ -73,7 +73,7 @@ flowchart LR
 
     subgraph Ops["Layer 4: Operations & Observability"]
         OPS_UI["Energy Ops Cockpit<br/>(React 19 + FastAPI + Entra ID SSO)"]
-        OTEL["OpenTelemetry -> Grafana /<br/>Utility SIEM (Datadog / Splunk)"]
+        OTEL["OpenTelemetry (OTLP) -> OpenObserve /<br/>Utility SIEM (Datadog / Splunk)"]
     end
 
     HES --> SFTP --> BRONZE
@@ -123,14 +123,14 @@ Every architectural choice in Integrena starts from the **three physically incom
 | **Columnar AMI Compute** | **Polars + PyArrow** (Bronze→Silver) + **DuckDB** (Read-Only Ops/Quarantine Queries) | Zero-OOM vectorized streaming parsing, UTC/DST 23h–25h & DLMS/OBIS normalization, Pre-VEE Quarantine; zero Spark cold-start tax |
 | **Durable Orchestration** | Temporal (self-hosted on Postgres per utility cell) | Multi-day MDM ↔ Multi-HES scatter-gather (per-HES Child Workflows), async signals, escalation sweeps, live progress queries, replay UI |
 | **Event Streaming** | **Apache Kafka Wire Protocol** (Strimzi / Redpanda / MSK / Event Hubs) + **Schema Registry** | Storm burst absorption, per-meter ordered streaming (`key=meter_serial`), schema compatibility checks, zero cloud lock-in |
-| **Object & Lakehouse Storage** | **S3-Compatible Object Storage (S3 / MinIO / ADLS) + Apache Iceberg REST Catalog (Polaris / Lakekeeper)** *(swappable/extendable to ClickHouse)* | Bronze WORM raw files, ACID Silver canonical & revision-aware Iceberg tables, Quarantine Parquet, >10 MB claim-check, optional ClickHouse hot serving |
+| **Object & Lakehouse Storage** | **S3-Compatible Object Storage (S3 / RustFS / ADLS) + Apache Iceberg REST Catalog (Polaris / Lakekeeper)** *(swappable/extendable to ClickHouse)* | Bronze WORM raw files, ACID Silver canonical & revision-aware Iceberg tables, Quarantine Parquet, >10 MB claim-check, optional ClickHouse hot serving |
 | **Operational Database** | **PostgreSQL 16+** (CloudNativePG on K8s / RDS / Azure PG Flexible) | SCD-2 Meter-to-HES Asset Registry, Batch Manifests, Extraction Slice state, Outbound Delivery Ledger, Outages |
-| **Inbound SFTP Ingress** | **SFTPGo (OSS on K8s → S3/MinIO)** *(or optional AWS Transfer Family)* | Cloud-agnostic & air-gap friendly HES/MDM SFTP file drop straight to Bronze object storage |
+| **Inbound SFTP Ingress** | **SFTPGo (OSS on K8s → S3/RustFS)** *(or optional AWS Transfer Family)* | Cloud-agnostic & air-gap friendly HES/MDM SFTP file drop straight to Bronze object storage |
 | **HTTP / SOAP / mTLS** | `httpx` + `lxml` + `zeep` | MultiSpeak SOAP 1.1/1.2, WS-Security, mTLS, REST/OAuth2 with circuit breakers |
 | **Ops Cockpit UI & API** | FastAPI + React 19 + TypeScript + TanStack + Tailwind v4 | Global <2s Search, Visual Pipeline, Slice Tracker, Meter Lineage, Quarantine Workbench, 4-Stage Replay + Preview Diff |
 | **Identity & Secrets** | **OIDC / SAML 2.0** (Entra ID / Okta / On-Prem Keycloak) + **K8s External Secrets Operator** (Vault / OpenBao / AWS SM / Azure KV) | Utility SSO + fail-closed RBAC; zero cloud secret SDK inside application code |
 | **Deployment & IaC** | **Universal Kubernetes Helm Chart (`integrena-cell`)** + thin provider bootstraps (`aws`/`azure`/`gcp`/`onprem`) in `integrena-infra` | Runs identically on EKS, AKS, GKE, OpenShift, Rancher RKE2, or Air-Gapped Private Data Centers |
-| **Observability** | OpenTelemetry (OTel) + `structlog` | Traces, metrics, structured logs routed to Grafana Stack or utility's Datadog/Splunk |
+| **Observability** | OpenTelemetry (OTLP-First) + `structlog` | Traces, metrics, structured logs routed via OTel Collector to OpenObserve (default) or utility's Datadog/Splunk/SIEM |
 
 ---
 

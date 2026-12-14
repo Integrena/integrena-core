@@ -587,6 +587,7 @@ class ServiceOrder:
     completed_at_utc: datetime | None = None
     correlation_id: str | None = None
     source_event_id: str | None = None
+    source_connection_id: str | None = None
     payload: JsonDict = field(default_factory=dict)
 
     @classmethod
@@ -605,6 +606,7 @@ class ServiceOrder:
         completed_at_utc: datetime | None = None,
         correlation_id: str | None = None,
         source_event_id: str | None = None,
+        source_connection_id: str | None = None,
         payload: JsonDict | None = None,
         service_order_id: str | None = None,
     ) -> Result[ServiceOrder, DomainError]:
@@ -700,6 +702,11 @@ class ServiceOrder:
                 source_event_id=(
                     source_event_id.strip() if source_event_id and source_event_id.strip() else None
                 ),
+                source_connection_id=(
+                    source_connection_id.strip()
+                    if source_connection_id and source_connection_id.strip()
+                    else None
+                ),
                 payload=dict(payload or {}),
             )
         )
@@ -787,6 +794,7 @@ class WorkOrder:
     assigned_crew: str | None = None
     correlation_id: str | None = None
     source_event_id: str | None = None
+    source_connection_id: str | None = None
     completed_at_utc: datetime | None = None
     payload: JsonDict = field(default_factory=dict)
 
@@ -806,6 +814,7 @@ class WorkOrder:
         assigned_crew: str | None = None,
         correlation_id: str | None = None,
         source_event_id: str | None = None,
+        source_connection_id: str | None = None,
         completed_at_utc: datetime | None = None,
         payload: JsonDict | None = None,
         work_order_id: str | None = None,
@@ -915,6 +924,11 @@ class WorkOrder:
                 ),
                 source_event_id=(
                     source_event_id.strip() if source_event_id and source_event_id.strip() else None
+                ),
+                source_connection_id=(
+                    source_connection_id.strip()
+                    if source_connection_id and source_connection_id.strip()
+                    else None
                 ),
                 completed_at_utc=utc_comp,
                 payload=dict(payload or {}),

@@ -20,9 +20,8 @@ from canonical import (
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    HesVendor,
     IdPrefix,
-    MeterAssetRepositoryPort,
+    MeterHesBindingRepositoryPort,
 )
 from connectors.enterprise import MdmEgressRegistry
 from connectors.hes import HesConnectorRegistry
@@ -132,7 +131,7 @@ class MdmExtractActivities:
     def __init__(
         self,
         *,
-        meter_asset_repo: MeterAssetRepositoryPort,
+        hes_binding_repo: MeterHesBindingRepositoryPort,
         extraction_job_repo: ExtractionJobRepositoryPort,
         hes_registry: HesConnectorRegistry,
         object_storage: ObjectStoragePort,
@@ -140,7 +139,7 @@ class MdmExtractActivities:
         allowed_mdm_systems: Sequence[str] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._meter_asset_repo = meter_asset_repo
+        self._hes_binding_repo = hes_binding_repo
         self._extraction_job_repo = extraction_job_repo
         self._hes_registry = hes_registry
         self._object_storage = object_storage
@@ -318,22 +317,15 @@ class MdmExtractActivities:
             chunk = all_serials[offset : offset + _ASSET_LOOKUP_CHUNK_SIZE]
             if activity.in_activity():
                 activity.heartbeat(f"resolved:{offset}/{len(all_serials)}")
-            found_assets = await self._meter_asset_repo.get_current_by_serials(chunk)
+            found_bindings = await self._hes_binding_repo.get_by_serials(chunk)
             for serial in chunk:
-                asset = found_assets.get(serial)
-                if asset is None:
+                binding = found_bindings.get(serial)
+                if binding is None:
                     unmapped.append(serial)
                     continue
-                vendor_key = (
-                    (
-                        asset.hes_vendor.value
-                        if isinstance(asset.hes_vendor, HesVendor)
-                        else str(asset.hes_vendor)
-                    )
-                    .strip()
-                    .lower()
-                )
-                grouped_serials[(vendor_key, asset.hes_endpoint_key.strip())].append(serial)
+                grouped_serials[
+                    (binding.hes_vendor.strip().lower(), binding.hes_endpoint_key.strip())
+                ].append(serial)
 
         windows = _split_time_windows(
             range_start_utc, range_end_utc, window_hours=cmd.slice_window_hours

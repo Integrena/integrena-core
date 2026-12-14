@@ -96,6 +96,7 @@ class UtilityCapability(StrEnum):
     OPS_OPERATOR = "ops:operator"
     OPS_REPLAY_ADMIN = "ops:replay_admin"
     SECURITY_AUDITOR = "security:auditor"
+    PII_VIEWER = "pii:viewer"
 
 
 class StandardUtilityRole(StrEnum):
@@ -105,3 +106,4 @@ class StandardUtilityRole(StrEnum):
     OPS_OPERATOR = "role_ops_operator"
     OPS_REPLAY_ADMIN = "role_ops_replay_admin"
     SECURITY_AUDITOR = "role_security_auditor"
+    PII_VIEWER = "role_pii_viewer"

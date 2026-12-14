@@ -53,6 +53,7 @@ from canonical import (
     IdempotencyPayloadMismatchError,
     IdPrefix,
     MeterAssetRepositoryPort,
+    MeterHesBindingRepositoryPort,
     ServiceOrderRepositoryPort,
     TargetSystem,
     WorkOrderRepositoryPort,
@@ -82,8 +83,6 @@ from seedwork import (
 from temporal import ActivityQueueTarget, activity_tier, raise_temporal_non_retryable_error
 
 logger = structlog.get_logger(__name__)
-
-_REPLAY_ID_PREFIX = "ig_rpl"
 
 _EDITABLE_QUARANTINE_STR_COLS: frozenset[str] = frozenset(
     {
@@ -117,8 +116,9 @@ class _RepositoryMeterAssetSnapshot:
     ) -> Result[pa.Table, DomainError]:
         if self._repo is None or not meter_serials:
             return Result.ok(meter_assets_to_arrow_table(()))
-        found = await self._repo.get_current_by_serials(sorted(meter_serials))
-        table = await asyncio.to_thread(meter_assets_to_arrow_table, tuple(found.values()))
+        # All SCD-2 versions: historical replays use the meter spec effective at reading time.
+        snapshots = await self._repo.list_vee_snapshots_by_serials(sorted(meter_serials))
+        table = await asyncio.to_thread(meter_assets_to_arrow_table, tuple(snapshots))
         return Result.ok(table)
 
 
@@ -327,6 +327,7 @@ class ReplayActivities:
         object_storage: ObjectStoragePort,
         batch_manifest_repo: BatchManifestRepositoryPort | None = None,
         meter_asset_repo: MeterAssetRepositoryPort | None = None,
+        hes_binding_repo: MeterHesBindingRepositoryPort | None = None,
         delivery_ledger_repo: DeliveryLedgerRepositoryPort | None = None,
         service_order_repo: ServiceOrderRepositoryPort | None = None,
         work_order_repo: WorkOrderRepositoryPort | None = None,
@@ -341,6 +342,7 @@ class ReplayActivities:
         self._object_storage = object_storage
         self._batch_manifest_repo = batch_manifest_repo
         self._meter_asset_repo = meter_asset_repo
+        self._hes_binding_repo = hes_binding_repo
         self._delivery_ledger_repo = delivery_ledger_repo
         self._service_order_repo = service_order_repo
         self._work_order_repo = work_order_repo
@@ -416,15 +418,15 @@ class ReplayActivities:
                 if serials:
                     return serials
 
-        if self._meter_asset_repo is not None:
-            assets = await self._meter_asset_repo.list_current_by_hes(
+        if self._hes_binding_repo is not None:
+            bindings = await self._hes_binding_repo.list_by_hes(
                 hes_vendor,
                 hes_endpoint_key,
                 limit=1000,
             )
-            if not assets:
-                assets = await self._meter_asset_repo.list_current_by_hes(hes_vendor, limit=1000)
-            return tuple(asset.meter_serial for asset in assets)
+            if not bindings:
+                bindings = await self._hes_binding_repo.list_by_hes(hes_vendor, limit=1000)
+            return tuple(binding.meter_serial for binding in bindings)
         return ()
 
     async def _execute_slice_replay(self, cmd: ReplayWorkflowInput) -> ReplayWorkflowOutcomeDto:
@@ -459,7 +461,7 @@ class ReplayActivities:
                 ),
             )
 
-        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
+        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
         spec = HesSliceDispatchSpec(
             slice_id=slc.id,
             job_id=slc.job_id,
@@ -850,7 +852,7 @@ class ReplayActivities:
 
         payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
         reuse_key = payload_sha256 == entry.payload_sha256 and not cmd.payload_override
-        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
+        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
         idempotency_key = (
             entry.idempotency_key
             if reuse_key
@@ -911,7 +913,7 @@ class ReplayActivities:
             raise_for_domain_error(erp_res.unwrap_err())
         connector = erp_res.unwrap()
 
-        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
+        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
         primary_key = (
             f"{entry.idempotency_key}:replay:{replay_suffix}"[:256]
             if cmd.payload_override
@@ -974,11 +976,20 @@ class ReplayActivities:
                     code="ENTITY_NOT_FOUND",
                     message=f"MeterAsset '{entry.source_ref_id}' not found for delivery replay.",
                 )
-            sync_res = await connector.sync_meter_asset(asset, idempotency_key=primary_key)
+            hes_binding = (
+                await self._hes_binding_repo.get_by_serial(asset.meter_serial)
+                if self._hes_binding_repo is not None
+                else None
+            )
+            sync_res = await connector.sync_meter_asset(
+                asset, idempotency_key=primary_key, hes_binding=hes_binding
+            )
             if sync_res.is_err and isinstance(
                 sync_res.unwrap_err(), IdempotencyPayloadMismatchError
             ):
-                sync_res = await connector.sync_meter_asset(asset, idempotency_key=fallback_key)
+                sync_res = await connector.sync_meter_asset(
+                    asset, idempotency_key=fallback_key, hes_binding=hes_binding
+                )
         else:
             raise_temporal_non_retryable_error(
                 code="UNSUPPORTED_ERP_REPLAY_ENTITY",
@@ -1072,7 +1083,7 @@ class ReplayActivities:
             raise_for_domain_error(mdm_res.unwrap_err())
         adapter = mdm_res.unwrap()
 
-        replay_suffix = cmd.trace_id or generate_id(_REPLAY_ID_PREFIX)
+        replay_suffix = cmd.trace_id or generate_id(IdPrefix.REPLAY)
         metadata = BatchDeliveryMetadata(
             batch_id=batch.id if batch is not None else cmd.target_id,
             hes_vendor=batch.hes_vendor if batch is not None else target_system,

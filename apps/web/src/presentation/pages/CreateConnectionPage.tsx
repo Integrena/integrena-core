@@ -1,11 +1,10 @@
 import {
+  Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
+  FormGrid,
+  FormRow,
+  FormSection,
   Input,
-  Label,
   PageHeader,
   Select,
   SelectContent,
@@ -13,8 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@integrena/ui';
-import { ArrowLeft, Cable, Lock } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import { Lock, Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectorCatalog, useCreateConnection, useOperatorSession } from '../../application';
 import {
   canOperateCockpit,
@@ -24,8 +23,15 @@ import {
   type ConnectionCategoryValue,
   ConnectionProtocol,
   type ConnectionProtocolValue,
+  type ConnectorCatalogItem,
+  UtilityCapability,
 } from '../../domain';
-import { ApiProblemBanner, type CockpitNavigateFn } from '../shared';
+import {
+  AccessRestrictedCard,
+  ApiProblemBanner,
+  type CockpitNavigateFn,
+  ConnectorIcon,
+} from '../shared';
 
 export interface CreateConnectionPageProps {
   readonly initialVendor?: string;
@@ -41,9 +47,11 @@ export function CreateConnectionPage({
   const session = useOperatorSession();
   const canOperate = canOperateCockpit(session.capabilities);
 
+  const catalogItems = catalogQuery.data ?? [];
+  const [selectedVendorKey, setSelectedVendorKey] = useState<string | undefined>(initialVendor);
   const selectedCatalog = useMemo(
-    () => (catalogQuery.data ?? []).find((c) => c.vendor === initialVendor),
-    [catalogQuery.data, initialVendor],
+    () => catalogItems.find((c) => c.vendor === selectedVendorKey),
+    [catalogItems, selectedVendorKey],
   );
 
   const [vendor, setVendor] = useState(initialVendor || 'sap_isu');
@@ -63,18 +71,30 @@ export function CreateConnectionPage({
     authType === ConnectionAuthType.HMAC;
   const requiresMtlsCert = authType === ConnectionAuthType.MTLS;
 
+  const applyCatalogTemplate = useCallback((item: ConnectorCatalogItem): void => {
+    setSelectedVendorKey(item.vendor);
+    setVendor(item.vendor);
+    setName(item.name);
+    setSlug(`${item.vendor.replaceAll('_', '-')}-01`);
+    setCategory(item.category);
+    setProtocol(item.protocol);
+    setEndpointUrl(item.sampleEndpointUrl || 'https://api.utility.internal');
+    setAuthType(item.defaultAuthType);
+    setValidationError(null);
+  }, []);
+
+  const appliedInitialVendorRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!selectedCatalog) {
+    if (!initialVendor || !selectedCatalog) {
       return;
     }
-    setVendor(selectedCatalog.vendor);
-    setName(selectedCatalog.name);
-    setSlug(`${selectedCatalog.vendor.replaceAll('_', '-')}-01`);
-    setCategory(selectedCatalog.category);
-    setProtocol(selectedCatalog.protocol);
-    setEndpointUrl(selectedCatalog.sampleEndpointUrl || 'https://api.utility.internal');
-    setAuthType(selectedCatalog.defaultAuthType);
-  }, [selectedCatalog]);
+    if (appliedInitialVendorRef.current === selectedCatalog.vendor) {
+      return;
+    }
+    appliedInitialVendorRef.current = selectedCatalog.vendor;
+    applyCatalogTemplate(selectedCatalog);
+  }, [applyCatalogTemplate, initialVendor, selectedCatalog]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -99,8 +119,8 @@ export function CreateConnectionPage({
       protocol,
       endpointUrl: endpointUrl.trim(),
       authType,
-      secretRef: secretRef.trim() || null,
-      mtlsCertPath: mtlsCertPath.trim() || null,
+      secretRef: requiresSecretRef ? secretRef.trim() || null : null,
+      mtlsCertPath: requiresMtlsCert ? mtlsCertPath.trim() || null : null,
     });
     if (result.ok) {
       onNavigate({ to: '/connections/$connectionId', connectionId: result.value.id });
@@ -109,113 +129,165 @@ export function CreateConnectionPage({
 
   const problem = createMutation.data && !createMutation.data.ok ? createMutation.data.error : null;
 
+  if (!canOperate) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Connect Utility Endpoint"
+          backButton={{
+            label: 'Back to Connections',
+            onClick: () => onNavigate({ to: '/connections' }),
+          }}
+        />
+        <AccessRestrictedCard
+          title="Connection Provisioning Restricted"
+          description="Creating or modifying external utility connections requires operator write privileges."
+          requiredCapability={UtilityCapability.OPS_OPERATOR}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Connect Utility Endpoint"
-        description="Configure an external HES, MDM, ERP, OMS, or REST endpoint. Secrets are referenced strictly by logical key (NERC CIP zero plaintext)."
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigate({ to: '/connections' })}
-            className="gap-1.5"
-          >
-            <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>Back to Connections</span>
-          </Button>
-        }
+        title="New Connection"
+        backButton={{
+          label: 'Back to Connections',
+          onClick: () => onNavigate({ to: '/connections' }),
+        }}
       />
 
       <ApiProblemBanner problem={problem} titlePrefix="Create Connection Failed" />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Cable aria-hidden="true" className="h-4 w-4 text-primary" />
-            <span>Connection Specification</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="conn-name">Connection Name</Label>
-                <Input
-                  id="conn-name"
-                  placeholder="SAP IS-U Production"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="conn-slug">Slug (unique identifier)</Label>
-                <Input
-                  id="conn-slug"
-                  placeholder="sap-isu-prod"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  className="font-mono"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div className="space-y-2">
-                <Label htmlFor="conn-category">Category</Label>
-                <Select
-                  value={category}
-                  onValueChange={(v) => setCategory(v as ConnectionCategoryValue)}
+      {!initialVendor && catalogItems.length > 0 ? (
+        <FormSection title="Connector Template">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {catalogItems.map((item) => {
+              const isSelected = selectedVendorKey === item.vendor;
+              return (
+                <button
+                  key={item.vendor}
+                  type="button"
+                  onClick={() => applyCatalogTemplate(item)}
+                  className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                    isSelected
+                      ? 'border-brand-ink bg-accent/60 ring-1 ring-brand-ink/30'
+                      : 'border-border bg-card hover:border-foreground/25 hover:bg-muted/40'
+                  }`}
                 >
-                  <SelectTrigger id="conn-category">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(ConnectionCategory).map((val) => (
-                      <SelectItem key={val} value={val}>
-                        {val}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <ConnectorIcon connectorType={item.vendor} label={item.name} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-foreground">
+                      {item.name}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+                      <span>{item.category}</span>
+                      <span>·</span>
+                      <span>{item.protocol}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </FormSection>
+      ) : null}
 
-              <div className="space-y-2">
-                <Label htmlFor="conn-vendor">Vendor Key</Label>
-                <Input
-                  id="conn-vendor"
-                  value={vendor}
-                  onChange={(e) => setVendor(e.target.value)}
-                  className="font-mono"
-                  required
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
+        <FormSection
+          title="Connection Specification"
+          actions={
+            selectedCatalog ? (
+              <div className="flex items-center gap-2">
+                <ConnectorIcon
+                  connectorType={selectedCatalog.vendor}
+                  label={selectedCatalog.name}
+                  size="sm"
                 />
+                <Badge variant="secondary" className="gap-1 text-xs">
+                  <Sparkles aria-hidden="true" className="h-3 w-3 text-brand-ink" />
+                  <span>{selectedCatalog.name}</span>
+                </Badge>
               </div>
+            ) : undefined
+          }
+        >
+          <FormGrid>
+            <FormRow label="Connection Name" htmlFor="conn-name" required>
+              <Input
+                id="conn-name"
+                placeholder="SAP IS-U Production"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </FormRow>
 
-              <div className="space-y-2">
-                <Label htmlFor="conn-protocol">Protocol</Label>
-                <Select
-                  value={protocol}
-                  onValueChange={(v) => setProtocol(v as ConnectionProtocolValue)}
-                >
-                  <SelectTrigger id="conn-protocol">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(ConnectionProtocol).map((val) => (
-                      <SelectItem key={val} value={val}>
-                        {val}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+            <FormRow label="Slug" htmlFor="conn-slug" required>
+              <Input
+                id="conn-slug"
+                placeholder="sap-isu-prod"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+                className="font-mono"
+                required
+              />
+            </FormRow>
 
-            <div className="space-y-2">
-              <Label htmlFor="conn-url">Endpoint URL</Label>
+            <FormRow label="Category" htmlFor="conn-category" required>
+              <Select
+                value={category}
+                onValueChange={(v) => {
+                  const next = Object.values(ConnectionCategory).find((item) => item === v);
+                  if (next) setCategory(next);
+                }}
+              >
+                <SelectTrigger id="conn-category">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(ConnectionCategory).map((val) => (
+                    <SelectItem key={val} value={val}>
+                      {val}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormRow>
+
+            <FormRow label="Protocol" htmlFor="conn-protocol" required>
+              <Select
+                value={protocol}
+                onValueChange={(v) => {
+                  const next = Object.values(ConnectionProtocol).find((item) => item === v);
+                  if (next) setProtocol(next);
+                }}
+              >
+                <SelectTrigger id="conn-protocol">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(ConnectionProtocol).map((val) => (
+                    <SelectItem key={val} value={val}>
+                      {val}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormRow>
+
+            <FormRow label="Vendor Key" htmlFor="conn-vendor" required>
+              <Input
+                id="conn-vendor"
+                value={vendor}
+                onChange={(e) => setVendor(e.target.value)}
+                className="font-mono"
+                required
+              />
+            </FormRow>
+
+            <FormRow label="Endpoint URL" htmlFor="conn-url" required>
               <Input
                 id="conn-url"
                 type="url"
@@ -225,70 +297,20 @@ export function CreateConnectionPage({
                 className="font-mono"
                 required
               />
-            </div>
+            </FormRow>
+          </FormGrid>
+        </FormSection>
 
-            <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-4">
-              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-                <Lock aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
-                <span>Authentication & NERC CIP Secret References (Zero Plaintext Secrets)</span>
-              </div>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <div className="space-y-2">
-                  <Label htmlFor="conn-auth-type">Auth Type</Label>
-                  <Select
-                    value={authType}
-                    onValueChange={(v) => setAuthType(v as ConnectionAuthTypeValue)}
-                  >
-                    <SelectTrigger id="conn-auth-type">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.values(ConnectionAuthType).map((val) => (
-                        <SelectItem key={val} value={val}>
-                          {val}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="conn-secret-ref">
-                    Secret Reference Key {requiresSecretRef ? '*' : '(optional)'}
-                  </Label>
-                  <Input
-                    id="conn-secret-ref"
-                    placeholder="sap_isu_oauth"
-                    value={secretRef}
-                    onChange={(e) => setSecretRef(e.target.value)}
-                    className="font-mono"
-                    required={requiresSecretRef}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="conn-mtls-path">
-                    mTLS Certificate Path {requiresMtlsCert ? '*' : '(optional)'}
-                  </Label>
-                  <Input
-                    id="conn-mtls-path"
-                    placeholder="client.crt"
-                    value={mtlsCertPath}
-                    onChange={(e) => setMtlsCertPath(e.target.value)}
-                    className="font-mono"
-                    required={requiresMtlsCert}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {validationError ? (
-              <p role="alert" className="text-xs font-medium text-destructive">
-                {validationError}
-              </p>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-2">
+        <FormSection
+          title="Authentication & Secret References"
+          actions={
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+              <Lock aria-hidden="true" className="h-3 w-3 text-brand-ink" />
+              <span>Zero-Plaintext</span>
+            </span>
+          }
+          footer={
+            <>
               <Button
                 type="button"
                 variant="outline"
@@ -296,13 +318,71 @@ export function CreateConnectionPage({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!canOperate || createMutation.isPending}>
-                {createMutation.isPending ? 'Creating...' : 'Save & Continue'}
+              <Button type="submit" disabled={createMutation.isPending}>
+                {createMutation.isPending ? 'Creating…' : 'Save & Continue'}
               </Button>
+            </>
+          }
+        >
+          <FormGrid>
+            <FormRow label="Auth Type" htmlFor="conn-auth-type" required>
+              <Select
+                value={authType}
+                onValueChange={(v) => {
+                  const next = Object.values(ConnectionAuthType).find((item) => item === v);
+                  if (next) setAuthType(next);
+                }}
+              >
+                <SelectTrigger id="conn-auth-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(ConnectionAuthType).map((val) => (
+                    <SelectItem key={val} value={val}>
+                      {val}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormRow>
+
+            {requiresSecretRef ? (
+              <FormRow label="Secret Reference Key" htmlFor="conn-secret-ref" required>
+                <Input
+                  id="conn-secret-ref"
+                  placeholder="sap_isu_oauth"
+                  value={secretRef}
+                  onChange={(e) => setSecretRef(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </FormRow>
+            ) : null}
+
+            {requiresMtlsCert ? (
+              <FormRow label="mTLS Certificate Path" htmlFor="conn-mtls-path" required>
+                <Input
+                  id="conn-mtls-path"
+                  placeholder="client.crt"
+                  value={mtlsCertPath}
+                  onChange={(e) => setMtlsCertPath(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </FormRow>
+            ) : null}
+          </FormGrid>
+
+          {validationError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-status-critical-border bg-status-critical-bg px-3 py-2 text-xs font-medium text-status-critical-fg"
+            >
+              {validationError}
             </div>
-          </form>
-        </CardContent>
-      </Card>
+          ) : null}
+        </FormSection>
+      </form>
     </div>
   );
 }

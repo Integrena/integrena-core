@@ -39,17 +39,23 @@ from authz import (
 from canonical import (
     BatchManifest,
     BatchStatus,
+    Consumer,
     DeliveryLedgerEntry,
     DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
+    GridTopology,
     MeterAsset,
+    MeterHesBinding,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
+    OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
+    Premise,
     ServiceOrder,
+    ServicePoint,
     WorkOrder,
 )
 from replay import (
@@ -125,6 +131,7 @@ class OidcTestHarness:
                 memberships=(MembershipDTO("opco_root", scope=MembershipScope.SUBTREE),),
                 role_assignments=(
                     RoleAssignmentDTO("opco_root", StandardUtilityRole.OPS_REPLAY_ADMIN.value),
+                    RoleAssignmentDTO("opco_root", StandardUtilityRole.PII_VIEWER.value),
                 ),
             ),
             PrincipalSnapshotDTO(
@@ -197,7 +204,12 @@ class InMemoryOpsStore:
         slices: Sequence[ExtractionSlice] = (),
         deliveries: Sequence[DeliveryLedgerEntry] = (),
         outages: Sequence[OutageRecord] = (),
+        consumers: Sequence[Consumer] = (),
+        premises: Sequence[Premise] = (),
+        service_points: Sequence[ServicePoint] = (),
         meters: Sequence[MeterAsset] = (),
+        hes_bindings: Sequence[MeterHesBinding] = (),
+        grid_topology: Sequence[GridTopology] = (),
         service_orders: Sequence[ServiceOrder] = (),
         work_orders: Sequence[WorkOrder] = (),
         traces: Sequence[TraceLineageItemDTO] = (),
@@ -208,7 +220,12 @@ class InMemoryOpsStore:
         self.slices = {s.id: s for s in slices}
         self.deliveries = {d.id: d for d in deliveries}
         self.outages = {o.id: o for o in outages}
+        self.consumers = {c.account_number: c for c in consumers}
+        self.premises = {p.premise_code: p for p in premises}
+        self.service_points = {sp.service_point_code: sp for sp in service_points}
         self.meters = {m.meter_serial: m for m in meters}
+        self.hes_bindings = {hb.meter_serial: hb for hb in hes_bindings}
+        self.grid_topology = {gt.service_point_code: gt for gt in grid_topology}
         self.service_orders = {s.id: s for s in service_orders}
         self.work_orders = {w.id: w for w in work_orders}
         self.traces = list(traces)
@@ -270,6 +287,41 @@ class InMemoryOpsStore:
 
     async def get_batch_by_id(self, batch_id: str) -> BatchManifest | None:
         return self.batches.get(batch_id)
+
+    async def sum_silver_interval_rows(self) -> int:
+        return sum(b.valid_row_count for b in self.batches.values() if b.silver_uri is not None)
+
+    async def get_entity_catalog_counts(self) -> dict[str, int]:
+        return {
+            "consumers": len(self.consumers),
+            "premises": len(self.premises),
+            "service_points": len(self.service_points),
+            "meter_assets": len(self.meters),
+            "meter_hes_bindings": len(self.hes_bindings),
+            "grid_topology": len(self.grid_topology),
+            "service_orders": len(self.service_orders),
+            "work_orders": len(self.work_orders),
+            "interval_readings": await self.sum_silver_interval_rows(),
+        }
+
+    async def list_silver_batches(
+        self,
+        *,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> OpsPage[BatchManifest]:
+        items = [b for b in self.batches.values() if b.silver_uri is not None]
+        if hes_vendor and hes_vendor.strip():
+            items = [b for b in items if b.hes_vendor.lower() == hes_vendor.strip().lower()]
+        if batch_id and batch_id.strip():
+            items = [b for b in items if b.id == batch_id.strip()]
+        if source_connection_id and source_connection_id.strip():
+            items = [b for b in items if b.source_connection_id == source_connection_id.strip()]
+        items.sort(key=lambda b: b.received_at_utc, reverse=True)
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
 
     async def list_extraction_jobs(
         self,
@@ -382,7 +434,19 @@ class InMemoryOpsStore:
         clean = query.strip()
         meter = self.meters.get(clean)
         if meter is None:
-            meter = next((m for m in self.meters.values() if m.service_point_id == clean), None)
+            meter = next((m for m in self.meters.values() if m.service_point_code == clean), None)
+        hes_binding = (
+            self.hes_bindings.get(meter.meter_serial)
+            if meter is not None
+            else self.hes_bindings.get(clean)
+        )
+        if meter is None and hes_binding is not None:
+            meter = self.meters.get(hes_binding.meter_serial)
+        sp_lookup = (
+            meter.service_point_code if meter is not None and meter.service_point_code else clean
+        )
+        service_point = self.service_points.get(sp_lookup)
+        grid_topology = self.grid_topology.get(sp_lookup)
         batches_map: dict[str, BatchManifest] = {}
         if clean in self.batches:
             batches_map[clean] = self.batches[clean]
@@ -424,6 +488,9 @@ class InMemoryOpsStore:
         traces = tuple(t for t in self.traces if t.correlation_id == clean or t.trace_id == clean)
         return LineageDbSnapshot(
             meter_asset=meter,
+            service_point=service_point,
+            hes_binding=hes_binding,
+            grid_topology=grid_topology,
             batches=tuple(batches_map.values()),
             extraction_job=job,
             deliveries=deliveries,
@@ -471,15 +538,22 @@ class InMemoryOpsStore:
         *,
         query: str | None = None,
         hes_vendor: str | None = None,
+        source_connection_id: str | None = None,
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[MeterAsset]:
         items = list(self.meters.values())
         if hes_vendor:
-            items = [m for m in items if str(m.hes_vendor) == hes_vendor.strip().lower()]
+            norm_v = hes_vendor.strip().lower()
+            matching_serials = {
+                s for s, hb in self.hes_bindings.items() if hb.hes_vendor.lower() == norm_v
+            }
+            items = [m for m in items if m.meter_serial in matching_serials]
+        if source_connection_id:
+            items = [m for m in items if m.source_connection_id == source_connection_id.strip()]
         if status:
-            items = [m for m in items if m.status.value == status.strip().upper()]
+            items = [m for m in items if m.lifecycle_status.value == status.strip().upper()]
         if query and query.strip():
             q = query.strip().lower()
             items = [
@@ -487,19 +561,215 @@ class InMemoryOpsStore:
                 for m in items
                 if q in m.id.lower()
                 or q in m.meter_serial.lower()
-                or (m.service_point_id is not None and q in m.service_point_id.lower())
+                or (m.service_point_code is not None and q in m.service_point_code.lower())
             ]
         return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_consumers(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Consumer]:
+        items = list(self.consumers.values())
+        if source_connection_id:
+            items = [c for c in items if c.source_connection_id == source_connection_id.strip()]
+        if status:
+            items = [c for c in items if c.lifecycle_status.value == status.strip().upper()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                c
+                for c in items
+                if q in c.id.lower()
+                or q in c.account_number.lower()
+                or (c.billing_cycle is not None and q in c.billing_cycle.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_premises(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Premise]:
+        items = list(self.premises.values())
+        if source_connection_id:
+            items = [p for p in items if p.source_connection_id == source_connection_id.strip()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                p
+                for p in items
+                if q in p.id.lower()
+                or q in p.premise_code.lower()
+                or (p.city is not None and q in p.city.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_service_points(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServicePoint]:
+        items = list(self.service_points.values())
+        if source_connection_id:
+            items = [sp for sp in items if sp.source_connection_id == source_connection_id.strip()]
+        if status:
+            items = [sp for sp in items if sp.lifecycle_status.value == status.strip().upper()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                sp
+                for sp in items
+                if q in sp.id.lower()
+                or q in sp.service_point_code.lower()
+                or (sp.premise_code is not None and q in sp.premise_code.lower())
+                or (sp.account_number is not None and q in sp.account_number.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_meter_hes_bindings(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterHesBinding]:
+        items = list(self.hes_bindings.values())
+        if source_connection_id:
+            items = [hb for hb in items if hb.source_connection_id == source_connection_id.strip()]
+        if hes_vendor:
+            items = [hb for hb in items if hb.hes_vendor == hes_vendor.strip().lower()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                hb
+                for hb in items
+                if q in hb.id.lower()
+                or q in hb.meter_serial.lower()
+                or q in hb.hes_endpoint_key.lower()
+                or q in hb.hes_device_id.lower()
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_grid_topology(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[GridTopology]:
+        items = list(self.grid_topology.values())
+        if source_connection_id:
+            items = [gt for gt in items if gt.source_connection_id == source_connection_id.strip()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                gt
+                for gt in items
+                if q in gt.id.lower()
+                or q in gt.service_point_code.lower()
+                or (gt.feeder_id is not None and q in gt.feeder_id.lower())
+                or (gt.transformer_id is not None and q in gt.transformer_id.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]:
+        missing_sp = [
+            m.meter_serial
+            for m in self.meters.values()
+            if m.is_current
+            and m.service_point_code is not None
+            and m.service_point_code not in self.service_points
+        ]
+        missing_hb = [
+            m.meter_serial
+            for m in self.meters.values()
+            if m.is_current and m.meter_serial not in self.hes_bindings
+        ]
+        missing_prem = [
+            sp.service_point_code
+            for sp in self.service_points.values()
+            if sp.premise_code is not None and sp.premise_code not in self.premises
+        ]
+        missing_csm = [
+            sp.service_point_code
+            for sp in self.service_points.values()
+            if sp.account_number is not None and sp.account_number not in self.consumers
+        ]
+        missing_gt_sp = [
+            gt.service_point_code
+            for gt in self.grid_topology.values()
+            if gt.service_point_code not in self.service_points
+        ]
+        return (
+            OrphanCheckSummary(
+                check_key="meter_assets_missing_service_point",
+                label="Meter Assets referencing un-synced Service Points",
+                source_entity_key="meter_assets",
+                target_entity_key="service_points",
+                orphan_count=len(missing_sp),
+                sample_keys=tuple(missing_sp[:25]),
+            ),
+            OrphanCheckSummary(
+                check_key="meter_assets_missing_hes_binding",
+                label="Active Meter Assets without a Head-End System routing binding",
+                source_entity_key="meter_assets",
+                target_entity_key="meter_hes_bindings",
+                orphan_count=len(missing_hb),
+                sample_keys=tuple(missing_hb[:25]),
+            ),
+            OrphanCheckSummary(
+                check_key="service_points_missing_premise",
+                label="Service Points referencing un-synced Premises",
+                source_entity_key="service_points",
+                target_entity_key="premises",
+                orphan_count=len(missing_prem),
+                sample_keys=tuple(missing_prem[:25]),
+            ),
+            OrphanCheckSummary(
+                check_key="service_points_missing_consumer",
+                label="Service Points referencing un-synced Consumer accounts",
+                source_entity_key="service_points",
+                target_entity_key="consumers",
+                orphan_count=len(missing_csm),
+                sample_keys=tuple(missing_csm[:25]),
+            ),
+            OrphanCheckSummary(
+                check_key="grid_topology_missing_service_point",
+                label="Grid Topology records referencing un-synced Service Points",
+                source_entity_key="grid_topology",
+                target_entity_key="service_points",
+                orphan_count=len(missing_gt_sp),
+                sample_keys=tuple(missing_gt_sp[:25]),
+            ),
+        )
 
     async def list_service_orders(
         self,
         *,
         query: str | None = None,
+        source_connection_id: str | None = None,
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[ServiceOrder]:
         items = list(self.service_orders.values())
+        if source_connection_id:
+            items = [o for o in items if o.source_connection_id == source_connection_id.strip()]
         if status:
             items = [o for o in items if o.status.value == status.strip().upper()]
         if query and query.strip():
@@ -518,11 +788,14 @@ class InMemoryOpsStore:
         self,
         *,
         query: str | None = None,
+        source_connection_id: str | None = None,
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[WorkOrder]:
         items = list(self.work_orders.values())
+        if source_connection_id:
+            items = [w for w in items if w.source_connection_id == source_connection_id.strip()]
         if status:
             items = [w for w in items if w.status.value == status.strip().upper()]
         if query and query.strip():
@@ -540,9 +813,79 @@ class InMemoryOpsStore:
     async def get_record_detail_snapshot(
         self, *, entity_type: str, record_id: str
     ) -> RecordDetailSnapshot | None:
-        clean_type = entity_type.strip().lower()
+        alias_map = {
+            "consumer": "consumers",
+            "consumers": "consumers",
+            "premise": "premises",
+            "premises": "premises",
+            "service_point": "service_points",
+            "service_points": "service_points",
+            "meter_asset": "meter_assets",
+            "meter_assets": "meter_assets",
+            "meter_hes_binding": "meter_hes_bindings",
+            "meter_hes_bindings": "meter_hes_bindings",
+            "grid_topology": "grid_topology",
+            "service_order": "service_orders",
+            "service_orders": "service_orders",
+            "work_order": "work_orders",
+            "work_orders": "work_orders",
+        }
+        clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
-        if clean_type == "meter_asset":
+        if clean_type is None or not clean_id:
+            return None
+        if clean_type == "consumers":
+            consumer = next(
+                (
+                    c
+                    for c in self.consumers.values()
+                    if c.id == clean_id or c.account_number == clean_id
+                ),
+                None,
+            )
+            if consumer is None:
+                return None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=consumer.id,
+                consumer=consumer,
+            )
+        if clean_type == "premises":
+            premise = next(
+                (
+                    p
+                    for p in self.premises.values()
+                    if p.id == clean_id or p.premise_code == clean_id
+                ),
+                None,
+            )
+            if premise is None:
+                return None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=premise.id,
+                premise=premise,
+            )
+        if clean_type == "service_points":
+            sp = next(
+                (
+                    s
+                    for s in self.service_points.values()
+                    if s.id == clean_id or s.service_point_code == clean_id
+                ),
+                None,
+            )
+            if sp is None:
+                return None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=sp.id,
+                service_point=sp,
+                premise=self.premises.get(sp.premise_code) if sp.premise_code else None,
+                consumer=self.consumers.get(sp.account_number) if sp.account_number else None,
+                grid_topology=self.grid_topology.get(sp.service_point_code),
+            )
+        if clean_type == "meter_assets":
             meter = next(
                 (m for m in self.meters.values() if m.id == clean_id or m.meter_serial == clean_id),
                 None,
@@ -554,17 +897,65 @@ class InMemoryOpsStore:
                 for d in self.deliveries.values()
                 if d.source_ref_id in (meter.id, meter.meter_serial)
             )
-            batches = tuple(
-                b for b in self.batches.values() if b.hes_vendor == str(meter.hes_vendor)
+            hb = self.hes_bindings.get(meter.meter_serial)
+            batches = (
+                tuple(b for b in self.batches.values() if b.hes_vendor == hb.hes_vendor)
+                if hb is not None
+                else ()
             )
             return RecordDetailSnapshot(
                 entity_type=clean_type,
                 record_id=meter.id,
                 meter_asset=meter,
+                hes_binding=hb,
+                service_point=(
+                    self.service_points.get(meter.service_point_code)
+                    if meter.service_point_code
+                    else None
+                ),
+                grid_topology=(
+                    self.grid_topology.get(meter.service_point_code)
+                    if meter.service_point_code
+                    else None
+                ),
                 batches=batches,
                 deliveries=dlvs,
             )
-        if clean_type == "service_order":
+        if clean_type == "meter_hes_bindings":
+            hb = next(
+                (
+                    b
+                    for b in self.hes_bindings.values()
+                    if b.id == clean_id or b.meter_serial == clean_id
+                ),
+                None,
+            )
+            if hb is None:
+                return None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=hb.id,
+                hes_binding=hb,
+                meter_asset=self.meters.get(hb.meter_serial),
+            )
+        if clean_type == "grid_topology":
+            gt = next(
+                (
+                    g
+                    for g in self.grid_topology.values()
+                    if g.id == clean_id or g.service_point_code == clean_id
+                ),
+                None,
+            )
+            if gt is None:
+                return None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=gt.id,
+                grid_topology=gt,
+                service_point=self.service_points.get(gt.service_point_code),
+            )
+        if clean_type == "service_orders":
             so = next(
                 (
                     o
@@ -587,7 +978,7 @@ class InMemoryOpsStore:
                 service_order=so,
                 deliveries=dlvs,
             )
-        if clean_type == "work_order":
+        if clean_type == "work_orders":
             wo = next(
                 (
                     w

@@ -43,8 +43,8 @@ def iter_hurricane_last_gasp_envelopes(
         if asset_count > 0:
             asset = assets[idx % asset_count]
             meter_serial = asset.meter_serial
-            sp_id = asset.service_point_id or f"SP-STORM-{idx + 1:07d}"
-            hes_vendor = asset.hes_vendor
+            sp_id = asset.service_point_code or f"SP-STORM-{idx + 1:07d}"
+            hes_vendor = HesVendor.LANDIS_GYR.value
         else:
             meter_serial = f"MTR-STORM-{idx + 1:07d}"
             sp_id = f"SP-STORM-{idx + 1:07d}"
@@ -82,7 +82,7 @@ def iter_hurricane_last_gasp_envelopes(
         if asset_count > 0:
             dup_asset = assets[dup_idx % asset_count]
             meter_serial = dup_asset.meter_serial
-            dup_vendor = dup_asset.hes_vendor
+            dup_vendor = HesVendor.LANDIS_GYR.value
         else:
             meter_serial = f"MTR-STORM-{dup_idx + 1:07d}"
             dup_vendor = HesVendor.LANDIS_GYR.value

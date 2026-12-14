@@ -22,6 +22,10 @@ const ROLE_TO_CAPABILITIES: ReadonlyMap<string, readonly UtilityCapabilityValue[
     StandardUtilityRole.SECURITY_AUDITOR,
     [UtilityCapability.OPS_VIEWER, UtilityCapability.SECURITY_AUDITOR],
   ],
+  [
+    StandardUtilityRole.PII_VIEWER,
+    [UtilityCapability.OPS_VIEWER, UtilityCapability.PII_VIEWER],
+  ],
 ]);
 
 const VALID_CAPABILITIES = new Set<string>(Object.values(UtilityCapability));
@@ -69,4 +73,8 @@ export function canExecuteReplay(granted: ReadonlySet<string>): boolean {
 
 export function canViewAuditLog(granted: ReadonlySet<string>): boolean {
   return hasCapability(granted, UtilityCapability.SECURITY_AUDITOR);
+}
+
+export function canViewUnmaskedPii(granted: ReadonlySet<string>): boolean {
+  return hasCapability(granted, UtilityCapability.PII_VIEWER);
 }

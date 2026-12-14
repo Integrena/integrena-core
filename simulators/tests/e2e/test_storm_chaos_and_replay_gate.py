@@ -143,9 +143,7 @@ async def test_in_memory_meter_asset_store_enforces_scd2_keyset_pagination() -> 
 
     bad_v2 = MeterAsset.create(
         meter_serial=assets[0].meter_serial,
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-east-02",
-        hes_device_id="DEV-OLD",
+        model_code="E650-V2",
         iana_timezone="America/Chicago",
         effective_from_utc=t1,
     ).unwrap()
@@ -156,9 +154,7 @@ async def test_in_memory_meter_asset_store_enforces_scd2_keyset_pagination() -> 
 
     v2 = MeterAsset.create(
         meter_serial=assets[0].meter_serial,
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-east-02",
-        hes_device_id="DEV-UPDATED",
+        model_code="E650-V2",
         iana_timezone="America/Chicago",
         effective_from_utc=t2,
     ).unwrap()
@@ -166,16 +162,12 @@ async def test_in_memory_meter_asset_store_enforces_scd2_keyset_pagination() -> 
     hist = await meter_store.get_effective_at(
         assets[0].meter_serial, datetime(2026, 3, 1, tzinfo=UTC)
     )
-    assert hist is not None and hist.hes_device_id == assets[0].hes_device_id
+    assert hist is not None and hist.model_code == assets[0].model_code
 
-    page1 = await meter_store.list_current_by_hes(HesVendor.LANDIS_GYR.value, limit=2)
-    assert len(page1) == 2
-    page2 = await meter_store.list_current_by_hes(
-        HesVendor.LANDIS_GYR.value, limit=2, after_id=page1[-1].id
-    )
-    assert len(page2) == 1
-    with pytest.raises(ValueError, match="limit"):
-        await meter_store.list_current_by_hes(HesVendor.LANDIS_GYR.value, limit=0)
+    snaps = await meter_store.list_vee_snapshots_by_serials([a.meter_serial for a in assets])
+    assert len(snaps) == 4  # 2 SCD-2 versions for asset 0 + 1 each for assets 1, 2
+    topo = await meter_store.get_current_topology_by_serials([a.meter_serial for a in assets])
+    assert set(topo.keys()) == {a.meter_serial for a in assets}
 
 
 @pytest.mark.unit

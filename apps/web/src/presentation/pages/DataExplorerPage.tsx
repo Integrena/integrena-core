@@ -1,263 +1,285 @@
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CopyableIdPill,
-  DataTable,
-  formatUtcTimestamp,
-  Input,
   PageHeader,
-  StatusBadge,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  SearchableSelect,
+  type SearchableSelectOption,
 } from '@integrena/ui';
-import type { ColumnDef, PaginationState } from '@tanstack/react-table';
-import {
-  ArrowRight,
-  Database,
-  RefreshCw,
-  Search,
-} from 'lucide-react';
+import type { PaginationState } from '@tanstack/react-table';
+import { AlertTriangle, ChevronDown, ChevronUp, Lock, RefreshCw } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useDebouncedValue, useOperatorSession, useRecords } from '../../application';
 import {
-  ExplorerEntityType,
-  type ExplorerEntityTypeValue,
-  type ExplorerRecordSummary,
+  useDataEntities,
+  useDataEntityRecords,
+  useDebouncedValue,
+  useOperatorSession,
+  useOrphanQualityReport,
+} from '../../application';
+import {
+  canViewUnmaskedPii,
+  DataEntityStorageTier,
+  KnownDataEntityKey,
 } from '../../domain';
 import {
   ApiProblemBanner,
   type CockpitNavigateFn,
+  EntityRecordsGrid,
   formatInteger,
-  mapOpsStatusTone,
 } from '../shared';
 
 export interface DataExplorerPageProps {
-  readonly initialEntityType?: ExplorerEntityTypeValue;
+  readonly initialEntityKey?: string;
   readonly initialQuery?: string;
   readonly initialBatchId?: string;
   readonly onNavigate: CockpitNavigateFn;
 }
 
-const ENTITY_TABS: readonly {
-  readonly value: ExplorerEntityTypeValue;
-  readonly label: string;
-}[] = [
-  { value: ExplorerEntityType.METER_ASSET, label: 'Meters' },
-  { value: ExplorerEntityType.SERVICE_ORDER, label: 'Service Orders' },
-  { value: ExplorerEntityType.WORK_ORDER, label: 'Work Orders' },
-  { value: ExplorerEntityType.SILVER_INTERVAL, label: 'Clean Intervals' },
-];
-
 const DEFAULT_PAGE_SIZE = 50;
 
 export function DataExplorerPage({
-  initialEntityType = ExplorerEntityType.METER_ASSET,
+  initialEntityKey = KnownDataEntityKey.METER_ASSETS,
   initialQuery = '',
   initialBatchId = '',
   onNavigate,
 }: DataExplorerPageProps): React.JSX.Element {
-  const { orgUnitId } = useOperatorSession();
-  const [entityType, setEntityType] = useState<ExplorerEntityTypeValue>(initialEntityType);
+  const { orgUnitId, capabilities } = useOperatorSession();
+  const hasPiiViewer = canViewUnmaskedPii(capabilities);
+
+  const [entityKey, setEntityKey] = useState<string>(initialEntityKey);
   const [searchInput, setSearchInput] = useState<string>(initialQuery);
   const [batchIdFilter, setBatchIdFilter] = useState<string>(initialBatchId);
+  const [orphansExpanded, setOrphansExpanded] = useState(false);
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: DEFAULT_PAGE_SIZE,
   });
 
   useEffect(() => {
-    setEntityType(initialEntityType);
+    setEntityKey(initialEntityKey);
     setSearchInput(initialQuery);
     setBatchIdFilter(initialBatchId);
     setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
-  }, [initialEntityType, initialQuery, initialBatchId]);
+  }, [initialEntityKey, initialQuery, initialBatchId]);
 
+  const entitiesQuery = useDataEntities();
+  const orphanQuery = useOrphanQualityReport();
+
+  const catalog = entitiesQuery.data ?? [];
+  const activeSpec = useMemo(() => {
+    const exact = catalog.find((item) => item.entityKey === entityKey);
+    return exact ?? catalog[0] ?? null;
+  }, [catalog, entityKey]);
+
+  const effectiveEntityKey = activeSpec?.entityKey ?? entityKey;
   const debouncedQuery = useDebouncedValue(searchInput.trim(), 250);
-  const debouncedBatchId = useDebouncedValue(batchIdFilter.trim(), 250);
 
-  const recordsQuery = useRecords({
-    entityType,
+  const recordsQuery = useDataEntityRecords({
+    entityKey: effectiveEntityKey,
     query: debouncedQuery || undefined,
     batchId:
-      entityType === ExplorerEntityType.SILVER_INTERVAL ? debouncedBatchId || undefined : undefined,
+      effectiveEntityKey === KnownDataEntityKey.INTERVAL_READINGS &&
+      batchIdFilter.trim().length > 0
+        ? batchIdFilter.trim()
+        : undefined,
     limit: pagination.pageSize,
     offset: pagination.pageIndex * pagination.pageSize,
   });
 
-  const rows = recordsQuery.data?.items ?? [];
+  const rows = recordsQuery.data?.rows ?? [];
+  const columns = recordsQuery.data?.columns ?? activeSpec?.columns ?? [];
+  const totalCount = recordsQuery.data?.totalCount ?? activeSpec?.totalCount ?? 0;
+  const activeEntityLabel = recordsQuery.data?.label ?? activeSpec?.label ?? 'Meter Assets';
+  const activePrimaryKey = activeSpec?.primaryKey ?? 'id';
+  const activeStorageTier = activeSpec?.storageTier ?? DataEntityStorageTier.POSTGRES;
+  const isPiiMasked = Boolean(recordsQuery.data?.piiMasked);
 
-  const columns = useMemo<ColumnDef<ExplorerRecordSummary>[]>(
-    () => [
-      {
-        accessorKey: 'primaryKey',
-        header: 'Primary Key',
-        cell: ({ row }) => (
-          <div>
-            <div className="font-mono text-sm font-semibold text-foreground">
-              {row.original.primaryKey}
-            </div>
-            <CopyableIdPill value={row.original.recordId} />
-          </div>
-        ),
-      },
-      {
-        accessorKey: 'status',
-        header: 'Status',
-        cell: ({ row }) => (
-          <StatusBadge
-            label={row.original.status}
-            tone={mapOpsStatusTone(row.original.status)}
-          />
-        ),
-      },
-      {
-        accessorKey: 'sourceSystem',
-        header: 'Source',
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.sourceSystem ?? '—'}
+  const selectOptions = useMemo<readonly SearchableSelectOption[]>(
+    () =>
+      catalog.map((item) => ({
+        value: item.entityKey,
+        label: (
+          <span className="flex w-full items-center justify-between gap-3 py-0.5">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium text-foreground">{item.label}</span>
+              {item.piiProtected && !hasPiiViewer ? (
+                <Lock
+                  role="img"
+                  aria-label="Protected entity"
+                  className="h-3 w-3 shrink-0 text-status-warning-fg"
+                />
+              ) : null}
+            </span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+              {formatInteger(
+                item.entityKey === effectiveEntityKey && recordsQuery.data
+                  ? recordsQuery.data.totalCount
+                  : item.totalCount,
+              )}
+            </span>
           </span>
         ),
-      },
-      {
-        accessorKey: 'summary',
-        header: 'Details',
-        cell: ({ row }) => (
-          <span className="text-xs text-foreground">{row.original.summary}</span>
-        ),
-      },
-      {
-        accessorKey: 'updatedAtUtc',
-        header: 'Updated (UTC)',
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.updatedAtUtc ? formatUtcTimestamp(row.original.updatedAtUtc) : '—'}
-          </span>
-        ),
-      },
-      {
-        id: 'inspect',
-        header: 'Pipeline',
-        cell: ({ row }) => (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2.5 text-xs"
-            onClick={() =>
-              onNavigate({
-                to: '/explorer/$entityType/$recordId',
-                entityType: row.original.entityType,
-                recordId: row.original.recordId,
-              })
-            }
-          >
-            <span>Inspect Pipeline</span>
-            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-          </Button>
-        ),
-      },
-    ],
-    [onNavigate],
+        searchString: `${item.label} ${item.entityKey} ${item.canonicalEntityType}`,
+      })),
+    [catalog, effectiveEntityKey, hasPiiViewer, recordsQuery.data],
+  );
+
+  const orphanReport = orphanQuery.data;
+  const nonZeroOrphans = useMemo(
+    () => (orphanReport?.checks ?? []).filter((c) => c.orphanCount > 0),
+    [orphanReport?.checks],
   );
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Data Explorer"
-        description="Browse individual meters, service orders, work orders, and clean Silver interval readings — click any record to view its complete 4-stage pipeline and replay any stage."
         actions={
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void recordsQuery.refetch()}
+            disabled={entitiesQuery.isFetching || recordsQuery.isFetching || orphanQuery.isFetching}
+            onClick={() => {
+              void entitiesQuery.refetch();
+              void recordsQuery.refetch();
+              void orphanQuery.refetch();
+            }}
             className="gap-1.5"
           >
-            <RefreshCw aria-hidden="true" className="h-4 w-4" />
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 ${
+                entitiesQuery.isFetching || recordsQuery.isFetching ? 'animate-spin' : ''
+              }`}
+            />
             <span>Refresh</span>
           </Button>
         }
       />
 
-      <Tabs
-        value={entityType}
-        onValueChange={(next) => {
-          const matched = ENTITY_TABS.find((t) => t.value === next);
-          if (matched) {
-            setEntityType(matched.value);
-          }
+      <ApiProblemBanner
+        problem={entitiesQuery.problem ?? recordsQuery.problem}
+        onRetry={() => {
+          void entitiesQuery.refetch();
+          void recordsQuery.refetch();
         }}
-      >
-        <TabsList>
-          {ENTITY_TABS.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value}>
-              {tab.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      />
 
-      <ApiProblemBanner problem={recordsQuery.problem} titlePrefix="Unable to load records" />
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center justify-between text-base">
-            <span className="flex items-center gap-2">
-              <Database aria-hidden="true" className="h-4 w-4 text-primary" />
-              <span>
-                {ENTITY_TABS.find((t) => t.value === entityType)?.label ?? 'Records'} (
-                {formatInteger(recordsQuery.data?.totalCount ?? 0)})
-              </span>
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="relative">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                aria-label="Search records"
-                className="pl-9 font-mono text-sm"
-                placeholder="Search by Meter Serial, Order ID, Service Point, or Record ID..."
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-              />
+      {orphanReport && orphanReport.totalOrphanCount > 0 ? (
+        <Alert className="border-status-warning-border bg-status-warning-bg/40">
+          <AlertTriangle aria-hidden="true" className="h-4 w-4 text-status-warning-fg" />
+          <div className="flex w-full flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <AlertTitle className="text-sm font-medium text-foreground">
+                {formatInteger(orphanReport.totalOrphanCount)} cross-entity business-key references
+                pending upstream sync
+              </AlertTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-expanded={orphansExpanded}
+                onClick={() => setOrphansExpanded((prev) => !prev)}
+                className="gap-1 text-xs"
+              >
+                <span>{orphansExpanded ? 'Hide checks' : 'View checks'}</span>
+                {orphansExpanded ? (
+                  <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+                )}
+              </Button>
             </div>
-            {entityType === ExplorerEntityType.SILVER_INTERVAL ? (
-              <Input
-                aria-label="Filter by Batch ID"
-                className="font-mono text-sm"
-                placeholder="Optional Batch ID filter (e.g. ig_bat_...)..."
-                value={batchIdFilter}
-                onChange={(event) => setBatchIdFilter(event.target.value)}
-              />
+            {orphansExpanded ? (
+              <AlertDescription className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                {nonZeroOrphans.map((check) => (
+                  <button
+                    key={check.checkKey}
+                    type="button"
+                    onClick={() => {
+                      setEntityKey(check.sourceEntityKey);
+                      setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:border-primary/40 hover:bg-muted/40"
+                  >
+                    <span className="min-w-0 truncate text-foreground">{check.label}</span>
+                    <Badge variant="outline" className="shrink-0 font-mono tabular-nums">
+                      {formatInteger(check.orphanCount)}
+                    </Badge>
+                  </button>
+                ))}
+              </AlertDescription>
             ) : null}
           </div>
+        </Alert>
+      ) : null}
 
-          <DataTable
-            columns={columns}
-            data={rows}
-            getRowId={(r) => r.recordId}
-            ariaLabel="Data Explorer records table"
-            manualPagination
-            pagination={pagination}
-            onPaginationChange={setPagination}
-            totalRowCount={recordsQuery.data?.totalCount ?? 0}
-            filterResetKey={`${orgUnitId}|${entityType}|${debouncedQuery}|${debouncedBatchId}`}
-            emptyTitle="No matching records found"
-            emptyDescription="Try another search term or switch entity tabs."
-            isLoading={recordsQuery.isLoading}
+      <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-center">
+        <div className="w-full sm:max-w-sm">
+          <SearchableSelect
+            ariaLabel="Select data entity"
+            options={selectOptions}
+            value={effectiveEntityKey}
+            onChange={(next) => {
+              setEntityKey(next);
+              if (next !== KnownDataEntityKey.INTERVAL_READINGS) {
+                setBatchIdFilter('');
+              }
+              setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+            }}
+            placeholder="Select an entity..."
+            searchPlaceholder="Search entities..."
+            emptyText="No entities found."
           />
-        </CardContent>
-      </Card>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {isPiiMasked ? (
+            <Badge
+              variant="outline"
+              className="gap-1 border-status-warning-border bg-status-warning-bg text-xs font-medium text-status-warning-fg"
+            >
+              <Lock aria-hidden="true" className="h-3 w-3" />
+              <span>Sensitive fields masked</span>
+            </Badge>
+          ) : null}
+          <span className="font-mono text-xs text-muted-foreground">
+            Viewing <span className="font-semibold text-foreground">{activeEntityLabel}</span> ·{' '}
+            <span className="font-semibold text-foreground">{formatInteger(totalCount)}</span>{' '}
+            {totalCount === 1 ? 'record' : 'records'}
+          </span>
+        </div>
+      </div>
+
+      <EntityRecordsGrid
+        entityKey={effectiveEntityKey}
+        entityLabel={activeEntityLabel}
+        primaryKey={activePrimaryKey}
+        storageTier={activeStorageTier}
+        columns={columns}
+        piiMasked={isPiiMasked}
+        rows={rows}
+        totalCount={totalCount}
+        isLoading={entitiesQuery.isLoading || recordsQuery.isLoading}
+        pagination={pagination}
+        onPaginationChange={setPagination}
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
+        batchIdFilter={
+          effectiveEntityKey === KnownDataEntityKey.INTERVAL_READINGS ? batchIdFilter : undefined
+        }
+        onClearBatchFilter={
+          effectiveEntityKey === KnownDataEntityKey.INTERVAL_READINGS && batchIdFilter
+            ? () => setBatchIdFilter('')
+            : undefined
+        }
+        filterResetKey={`${orgUnitId}|${effectiveEntityKey}|${debouncedQuery}|${batchIdFilter}`}
+        ariaLabel="Data Explorer records table"
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }
