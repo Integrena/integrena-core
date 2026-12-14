@@ -56,8 +56,8 @@ def default_utility_pipeline_specs() -> tuple[PipelineGraphSpec, ...]:
             ),
         ),
         PipelineGraphSpec(
-            pipeline_id="storm_outage_escalation",
-            name="Storm Outage Feeder Escalation",
+            pipeline_id="outage_feeder_escalation",
+            name="Outage Feeder Escalation",
             stages=(
                 PipelineStageNode(
                     stage_id="last_gasp", label="HES Last-Gasp Events", kind="INGEST"
@@ -121,7 +121,7 @@ class DeclarativePipelineCatalogAdapter(PipelineCatalogPort):
                         failed_24h=metrics.failed_deliveries_24h,
                     ),
                 )
-            elif spec.pipeline_id == "storm_outage_escalation":
+            elif spec.pipeline_id == "outage_feeder_escalation":
                 stage_metrics = (
                     PipelineStageStatusDto(
                         stage_id="feeder_group",

@@ -1,4 +1,4 @@
-"""Streaming Hurricane 'Last Gasp' outage event generator with real-time emission timestamps."""
+"""Streaming high-volume 'Last Gasp' outage event generator with real-time emission timestamps."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from canonical import HesVendor, MeterAsset, OutageSeverity
 from pubsub import PubSubEnvelope
 
 
-def iter_hurricane_last_gasp_envelopes(
+def iter_outage_burst_envelopes(
     *,
     event_count: int,
     feeder_count: int,
     assets: tuple[MeterAsset, ...],
     duplicate_count: int = 0,
     poison_pill_count: int = 0,
-    storm_id: str = "STORM-2026-ALPHA",
+    burst_id: str = "BURST-2026-ALPHA",
     stamp_per_event_utc: bool = True,
 ) -> Iterator[PubSubEnvelope]:
     """Stream deterministic Last-Gasp envelopes, stamping fresh ``detected_at_utc`` at emission."""
@@ -43,11 +43,11 @@ def iter_hurricane_last_gasp_envelopes(
         if asset_count > 0:
             asset = assets[idx % asset_count]
             meter_serial = asset.meter_serial
-            sp_id = asset.service_point_code or f"SP-STORM-{idx + 1:07d}"
+            sp_id = asset.service_point_code or f"SP-BURST-{idx + 1:07d}"
             hes_vendor = HesVendor.LANDIS_GYR.value
         else:
-            meter_serial = f"MTR-STORM-{idx + 1:07d}"
-            sp_id = f"SP-STORM-{idx + 1:07d}"
+            meter_serial = f"MTR-BURST-{idx + 1:07d}"
+            sp_id = f"SP-BURST-{idx + 1:07d}"
             hes_vendor = HesVendor.LANDIS_GYR.value
 
         severity = (
@@ -58,7 +58,7 @@ def iter_hurricane_last_gasp_envelopes(
             else OutageSeverity.SINGLE_METER.value
         )
         payload = {
-            "external_outage_id": f"{storm_id}-LG-{idx + 1:07d}",
+            "external_outage_id": f"{burst_id}-LG-{idx + 1:07d}",
             "meter_serial": meter_serial,
             "hes_vendor": hes_vendor,
             "detected_at_utc": now_utc.isoformat(),
@@ -68,11 +68,11 @@ def iter_hurricane_last_gasp_envelopes(
             "feeder_id": f"FDR-{feeder_idx + 1:03d}",
         }
         yield PubSubEnvelope(
-            event_id=f"{storm_id}-ev-{idx + 1:07d}",
+            event_id=f"{burst_id}-ev-{idx + 1:07d}",
             event_type="energy.outage.last_gasp",
             payload_bytes=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
             partition_key=meter_serial,
-            correlation_id=storm_id,
+            correlation_id=burst_id,
             produced_at_utc=now_utc,
         )
 
@@ -84,10 +84,10 @@ def iter_hurricane_last_gasp_envelopes(
             meter_serial = dup_asset.meter_serial
             dup_vendor = HesVendor.LANDIS_GYR.value
         else:
-            meter_serial = f"MTR-STORM-{dup_idx + 1:07d}"
+            meter_serial = f"MTR-BURST-{dup_idx + 1:07d}"
             dup_vendor = HesVendor.LANDIS_GYR.value
         payload = {
-            "external_outage_id": f"{storm_id}-LG-{dup_idx + 1:07d}",
+            "external_outage_id": f"{burst_id}-LG-{dup_idx + 1:07d}",
             "meter_serial": meter_serial,
             "hes_vendor": dup_vendor,
             "detected_at_utc": now_utc.isoformat(),
@@ -95,27 +95,27 @@ def iter_hurricane_last_gasp_envelopes(
             "feeder_id": f"FDR-{feeder_idx + 1:03d}",
         }
         yield PubSubEnvelope(
-            event_id=f"{storm_id}-dup-{dup_idx + 1:07d}",
+            event_id=f"{burst_id}-dup-{dup_idx + 1:07d}",
             event_type="energy.outage.last_gasp",
             payload_bytes=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
             partition_key=meter_serial,
-            correlation_id=storm_id,
+            correlation_id=burst_id,
             produced_at_utc=now_utc,
         )
 
     for p_idx in range(poison_pill_count):
         now_utc = _now()
         yield PubSubEnvelope(
-            event_id=f"{storm_id}-poison-{p_idx + 1:06d}",
+            event_id=f"{burst_id}-poison-{p_idx + 1:06d}",
             event_type="energy.outage.last_gasp",
-            payload_bytes=f"{{corrupt-storm-payload-{p_idx}".encode(),
+            payload_bytes=f"{{corrupt-outage-payload-{p_idx}".encode(),
             partition_key=f"POISON-{p_idx}",
-            correlation_id=storm_id,
+            correlation_id=burst_id,
             produced_at_utc=now_utc,
         )
 
 
-def iter_hurricane_last_gasp_batches(
+def iter_outage_burst_batches(
     *,
     event_count: int,
     feeder_count: int,
@@ -123,19 +123,19 @@ def iter_hurricane_last_gasp_batches(
     batch_size: int,
     duplicate_count: int = 0,
     poison_pill_count: int = 0,
-    storm_id: str = "STORM-2026-ALPHA",
+    burst_id: str = "BURST-2026-ALPHA",
 ) -> Iterator[list[PubSubEnvelope]]:
     """Yield bounded chunks of Last-Gasp envelopes for concurrent O(1)-memory streaming publish."""
     if isinstance(batch_size, bool) or batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size!r}")
     chunk: list[PubSubEnvelope] = []
-    for envelope in iter_hurricane_last_gasp_envelopes(
+    for envelope in iter_outage_burst_envelopes(
         event_count=event_count,
         feeder_count=feeder_count,
         assets=assets,
         duplicate_count=duplicate_count,
         poison_pill_count=poison_pill_count,
-        storm_id=storm_id,
+        burst_id=burst_id,
         stamp_per_event_utc=True,
     ):
         chunk.append(envelope)

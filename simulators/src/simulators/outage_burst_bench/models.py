@@ -1,4 +1,4 @@
-"""Immutable configuration and telemetry DTOs for the Storm Chaos & Scale Benchmark."""
+"""Immutable configuration and telemetry DTOs for the Outage Burst & Scale Benchmark."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from enum import StrEnum
 from seedwork import JsonDict
 
 
-class StormChaosPreset(StrEnum):
-    """Pre-defined scale and storm chaos certification profiles."""
+class OutageBurstPreset(StrEnum):
+    """Pre-defined scale and outage burst certification profiles."""
 
     CI_FAST = "ci"
-    FULL_STORM = "full-storm"
+    FULL_BURST = "full-burst"
     TEN_MILLION_SCALE = "10m-scale"
 
 
@@ -28,14 +28,14 @@ def _require_non_neg_int(name: str, value: int) -> None:
 
 
 @dataclass(frozen=True)
-class StormChaosConfig:
-    """Validated benchmark parameters for concurrent Storm + AMI Backfill chaos testing."""
+class OutageBurstConfig:
+    """Validated benchmark parameters for concurrent Outage Burst + AMI Backfill testing."""
 
-    storm_event_count: int = 5_000
-    storm_feeder_count: int = 50
-    storm_batch_size: int = 500
-    storm_poison_pill_count: int = 10
-    storm_duplicate_count: int = 50
+    outage_event_count: int = 5_000
+    outage_feeder_count: int = 50
+    outage_batch_size: int = 500
+    outage_poison_pill_count: int = 10
+    outage_duplicate_count: int = 50
     ami_meter_count: int = 100
     ami_meters_per_batch: int = 2_000
     ami_intervals_per_meter: int = 96
@@ -43,16 +43,16 @@ class StormChaosConfig:
     ami_unknown_meter_rows: int = 10
     ami_negative_non_solar_rows: int = 5
     ami_chunk_size: int = 25_000
-    storm_sla_p99_ms: float = 5_000.0
+    outage_sla_p99_ms: float = 5_000.0
     max_peak_ram_mb: float = 2_048.0
     verify_crash_recovery: bool = True
 
     def __post_init__(self) -> None:
-        _require_pos_int("storm_event_count", self.storm_event_count)
-        _require_pos_int("storm_feeder_count", self.storm_feeder_count)
-        _require_pos_int("storm_batch_size", self.storm_batch_size)
-        _require_non_neg_int("storm_poison_pill_count", self.storm_poison_pill_count)
-        _require_non_neg_int("storm_duplicate_count", self.storm_duplicate_count)
+        _require_pos_int("outage_event_count", self.outage_event_count)
+        _require_pos_int("outage_feeder_count", self.outage_feeder_count)
+        _require_pos_int("outage_batch_size", self.outage_batch_size)
+        _require_non_neg_int("outage_poison_pill_count", self.outage_poison_pill_count)
+        _require_non_neg_int("outage_duplicate_count", self.outage_duplicate_count)
         _require_pos_int("ami_meter_count", self.ami_meter_count)
         _require_pos_int("ami_meters_per_batch", self.ami_meters_per_batch)
         _require_pos_int("ami_intervals_per_meter", self.ami_intervals_per_meter)
@@ -61,11 +61,13 @@ class StormChaosConfig:
         _require_non_neg_int("ami_negative_non_solar_rows", self.ami_negative_non_solar_rows)
         _require_pos_int("ami_chunk_size", self.ami_chunk_size)
         if (
-            isinstance(self.storm_sla_p99_ms, bool)
-            or not math.isfinite(self.storm_sla_p99_ms)
-            or self.storm_sla_p99_ms <= 0.0
+            isinstance(self.outage_sla_p99_ms, bool)
+            or not math.isfinite(self.outage_sla_p99_ms)
+            or self.outage_sla_p99_ms <= 0.0
         ):
-            raise ValueError(f"storm_sla_p99_ms must be finite > 0, got {self.storm_sla_p99_ms!r}")
+            raise ValueError(
+                f"outage_sla_p99_ms must be finite > 0, got {self.outage_sla_p99_ms!r}"
+            )
         if (
             isinstance(self.max_peak_ram_mb, bool)
             or not math.isfinite(self.max_peak_ram_mb)
@@ -75,19 +77,19 @@ class StormChaosConfig:
 
     @property
     def effective_duplicate_count(self) -> int:
-        return min(self.storm_duplicate_count, self.storm_event_count)
+        return min(self.outage_duplicate_count, self.outage_event_count)
 
     @classmethod
-    def for_preset(cls, preset: StormChaosPreset) -> StormChaosConfig:
-        if preset is StormChaosPreset.CI_FAST:
+    def for_preset(cls, preset: OutageBurstPreset) -> OutageBurstConfig:
+        if preset is OutageBurstPreset.CI_FAST:
             return cls()
-        if preset is StormChaosPreset.FULL_STORM:
+        if preset is OutageBurstPreset.FULL_BURST:
             return cls(
-                storm_event_count=500_000,
-                storm_feeder_count=100,
-                storm_batch_size=2_000,
-                storm_poison_pill_count=100,
-                storm_duplicate_count=2_500,
+                outage_event_count=500_000,
+                outage_feeder_count=100,
+                outage_batch_size=2_000,
+                outage_poison_pill_count=100,
+                outage_duplicate_count=2_500,
                 ami_meter_count=5_000,
                 ami_meters_per_batch=1_000,
                 ami_intervals_per_meter=96,
@@ -97,11 +99,11 @@ class StormChaosConfig:
                 ami_chunk_size=50_000,
             )
         return cls(
-            storm_event_count=500_000,
-            storm_feeder_count=200,
-            storm_batch_size=2_500,
-            storm_poison_pill_count=250,
-            storm_duplicate_count=5_000,
+            outage_event_count=500_000,
+            outage_feeder_count=200,
+            outage_batch_size=2_500,
+            outage_poison_pill_count=250,
+            outage_duplicate_count=5_000,
             ami_meter_count=25_000,
             ami_meters_per_batch=1_000,
             ami_intervals_per_meter=96,
@@ -113,20 +115,20 @@ class StormChaosConfig:
 
 
 @dataclass(frozen=True)
-class StormBenchmarkReport:
-    """Certified telemetry and SLA verification report for one Storm Chaos benchmark run."""
+class OutageBurstReport:
+    """Certified telemetry and SLA verification report for one Outage Burst benchmark run."""
 
-    storm_events_published: int
-    storm_unique_outages_persisted: int
-    storm_oms_outages_delivered: int
-    storm_poison_pills_dlq: int
-    storm_elapsed_seconds: float
-    storm_throughput_eps: float
-    storm_e2e_latency_p50_ms: float
-    storm_e2e_latency_p95_ms: float
-    storm_e2e_latency_p99_ms: float
-    storm_e2e_latency_max_ms: float
-    storm_batch_proc_p99_ms: float
+    outage_events_published: int
+    outage_unique_persisted: int
+    outage_oms_delivered: int
+    outage_poison_pills_dlq: int
+    outage_elapsed_seconds: float
+    outage_throughput_eps: float
+    outage_e2e_latency_p50_ms: float
+    outage_e2e_latency_p95_ms: float
+    outage_e2e_latency_p99_ms: float
+    outage_e2e_latency_max_ms: float
+    outage_batch_proc_p99_ms: float
     ami_batches_processed: int
     ami_raw_rows: int
     ami_valid_rows: int
@@ -146,18 +148,18 @@ class StormBenchmarkReport:
 
     def to_json_dict(self) -> JsonDict:
         return {
-            "storm": {
-                "events_published": self.storm_events_published,
-                "unique_outages_persisted": self.storm_unique_outages_persisted,
-                "oms_outages_delivered": self.storm_oms_outages_delivered,
-                "poison_pills_dlq": self.storm_poison_pills_dlq,
-                "elapsed_seconds": round(self.storm_elapsed_seconds, 4),
-                "throughput_eps": round(self.storm_throughput_eps, 2),
-                "e2e_latency_p50_ms": round(self.storm_e2e_latency_p50_ms, 3),
-                "e2e_latency_p95_ms": round(self.storm_e2e_latency_p95_ms, 3),
-                "e2e_latency_p99_ms": round(self.storm_e2e_latency_p99_ms, 3),
-                "e2e_latency_max_ms": round(self.storm_e2e_latency_max_ms, 3),
-                "batch_proc_p99_ms": round(self.storm_batch_proc_p99_ms, 3),
+            "outage_burst": {
+                "events_published": self.outage_events_published,
+                "unique_outages_persisted": self.outage_unique_persisted,
+                "oms_outages_delivered": self.outage_oms_delivered,
+                "poison_pills_dlq": self.outage_poison_pills_dlq,
+                "elapsed_seconds": round(self.outage_elapsed_seconds, 4),
+                "throughput_eps": round(self.outage_throughput_eps, 2),
+                "e2e_latency_p50_ms": round(self.outage_e2e_latency_p50_ms, 3),
+                "e2e_latency_p95_ms": round(self.outage_e2e_latency_p95_ms, 3),
+                "e2e_latency_p99_ms": round(self.outage_e2e_latency_p99_ms, 3),
+                "e2e_latency_max_ms": round(self.outage_e2e_latency_max_ms, 3),
+                "batch_proc_p99_ms": round(self.outage_batch_proc_p99_ms, 3),
             },
             "ami_backfill": {
                 "batches_processed": self.ami_batches_processed,

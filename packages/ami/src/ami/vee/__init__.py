@@ -1,13 +1,13 @@
-"""Vectorized Pre-VEE engine, DST disambiguation, register rollover, and storm outage clustering."""
+"""Vectorized Pre-VEE engine, DST disambiguation, register rollover, and feeder outage clustering."""
 
 from ami.vee.engine import PolarsPreVeeEngine
-from ami.vee.outage_cluster import StormSafeOutageClusterer
+from ami.vee.outage_cluster import FeederOutageClusterer
 from ami.vee.policy import (
     BatchAccountingCounts,
     DstAmbiguousPolicy,
     FeederOutageCluster,
+    OutageClusteringPolicy,
     PreVeeResult,
-    StormOutagePolicy,
     VeePolicy,
 )
 from ami.vee.rollover import (
@@ -21,12 +21,12 @@ __all__ = [
     "BatchAccountingCounts",
     "DstAmbiguousPolicy",
     "FeederOutageCluster",
+    "FeederOutageClusterer",
+    "OutageClusteringPolicy",
     "PolarsPreVeeEngine",
     "PreVeeResult",
     "RegisterRolloverDelta",
     "ResolvedTimestamp",
-    "StormOutagePolicy",
-    "StormSafeOutageClusterer",
     "VeePolicy",
     "compute_register_delta",
     "register_modulus",

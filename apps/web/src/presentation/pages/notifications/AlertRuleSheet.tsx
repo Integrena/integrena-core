@@ -307,7 +307,7 @@ export function AlertRuleSheet({
                   id="rule-name"
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
-                  placeholder="e.g. Feeder Storm PagerDuty Escalation"
+                  placeholder="e.g. Feeder Outage PagerDuty Escalation"
                 />
               </FormRow>
               <FormRow label="Event Type" htmlFor="rule-event-type" required>
@@ -382,7 +382,7 @@ export function AlertRuleSheet({
                   placeholder="*, role_ops_operator"
                 />
               </FormRow>
-              <FormRow label="Storm Cooldown (seconds)" htmlFor="rule-cooldown">
+              <FormRow label="Burst Cooldown (seconds)" htmlFor="rule-cooldown">
                 <Input
                   id="rule-cooldown"
                   type="number"
@@ -487,7 +487,7 @@ export function AlertRuleSheet({
                     id="rule-secret-ref"
                     value={ruleSecretRef}
                     onChange={(e) => setRuleSecretRef(e.target.value)}
-                    placeholder="e.g. pagerduty_storm_routing_key"
+                    placeholder="e.g. pagerduty_outage_routing_key"
                     className="font-mono"
                   />
                 </FormRow>

@@ -50,8 +50,8 @@ from simulators.common import (
 )
 from simulators.itron_sim import create_itron_simulator_app, generate_multispeak_xml_bytes
 from simulators.landis_sim import create_landis_simulator_app, generate_cmep_csv_bytes
+from simulators.outage_burst_bench import InMemoryBatchManifestStore, InMemoryDeliveryLedgerStore
 from simulators.siemens_sim import create_siemens_simulator_app, generate_energyip_ndjson_bytes
-from simulators.storm_chaos_bench import InMemoryBatchManifestStore, InMemoryDeliveryLedgerStore
 from simulators.zonos_sim import (
     ZonosBillingProfileSpec,
     create_zonos_simulator_app,

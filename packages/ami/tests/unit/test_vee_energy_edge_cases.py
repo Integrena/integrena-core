@@ -13,8 +13,8 @@ from ami.ports.storage import BatchIngestContext
 from ami.schemas import RAW_PARSED_SCHEMA
 from ami.vee import (
     DstAmbiguousPolicy,
+    OutageClusteringPolicy,
     PolarsPreVeeEngine,
-    StormOutagePolicy,
     VeePolicy,
     compute_register_delta,
     register_modulus,
@@ -925,9 +925,9 @@ def test_dedup_runs_before_spike_guard_so_corrected_revision_wins() -> None:
 
 
 @pytest.mark.unit
-def test_storm_clusterer_suppresses_adjacent_bucket_straggler_alerts() -> None:
+def test_feeder_outage_clusterer_suppresses_adjacent_bucket_straggler_alerts() -> None:
     assets = [
-        _make_asset(f"MTR-F{i}", feeder_id="FDR-STORM", transformer_id=f"TX-{i % 2}")
+        _make_asset(f"MTR-F{i}", feeder_id="FDR-OUTAGE", transformer_id=f"TX-{i % 2}")
         for i in range(5)
     ]
     rows = [
@@ -953,9 +953,11 @@ def test_storm_clusterer_suppresses_adjacent_bucket_straggler_alerts() -> None:
         .evaluate(
             raw,
             context=_ctx(),
-            bronze_uri="memory://integrena/bronze/zonos/storm_straggler.json",
+            bronze_uri="memory://integrena/bronze/zonos/outage_straggler.json",
             meter_assets=assets,
-            storm_policy=StormOutagePolicy(storm_threshold_meters=5, time_window_minutes=15),
+            outage_clustering_policy=OutageClusteringPolicy(
+                feeder_cluster_threshold_meters=5, time_window_minutes=15
+            ),
         )
         .unwrap()
     )
@@ -968,7 +970,7 @@ def test_storm_clusterer_suppresses_adjacent_bucket_straggler_alerts() -> None:
 
 
 @pytest.mark.unit
-def test_storm_clusterer_preserves_distinct_transformer_id_per_single_meter() -> None:
+def test_feeder_outage_clusterer_preserves_distinct_transformer_id_per_single_meter() -> None:
     assets = [
         _make_asset("MTR-S1", feeder_id="FDR-SOLO", transformer_id="TX-ALPHA"),
         _make_asset("MTR-S2", feeder_id="FDR-SOLO", transformer_id="TX-BETA"),
@@ -996,7 +998,7 @@ def test_storm_clusterer_preserves_distinct_transformer_id_per_single_meter() ->
             context=_ctx(),
             bronze_uri="memory://integrena/bronze/zonos/solo.json",
             meter_assets=assets,
-            storm_policy=StormOutagePolicy(storm_threshold_meters=5),
+            outage_clustering_policy=OutageClusteringPolicy(feeder_cluster_threshold_meters=5),
         )
         .unwrap()
     )
@@ -1007,7 +1009,7 @@ def test_storm_clusterer_preserves_distinct_transformer_id_per_single_meter() ->
 
 
 @pytest.mark.unit
-def test_storm_clusterer_filters_stale_events_outside_freshness_window() -> None:
+def test_feeder_outage_clusterer_filters_stale_events_outside_freshness_window() -> None:
     assets = [_make_asset("MTR-STALE", feeder_id="FDR-SOLO")]
     raw = _rows_to_table(
         [
@@ -1026,7 +1028,7 @@ def test_storm_clusterer_filters_stale_events_outside_freshness_window() -> None
             context=_ctx(),
             bronze_uri="memory://integrena/bronze/zonos/stale.json",
             meter_assets=assets,
-            storm_policy=StormOutagePolicy(freshness_window_minutes=30),
+            outage_clustering_policy=OutageClusteringPolicy(freshness_window_minutes=30),
             now_utc=datetime(2026, 10, 15, 12, 0, tzinfo=UTC),
         )
         .unwrap()
@@ -1035,7 +1037,7 @@ def test_storm_clusterer_filters_stale_events_outside_freshness_window() -> None
 
 
 @pytest.mark.unit
-def test_storm_clusterer_rejects_naive_now_utc() -> None:
+def test_feeder_outage_clusterer_rejects_naive_now_utc() -> None:
     raw = _rows_to_table([_row(meter_serial="MTR-N", raw_measured_at="2026-10-15T04:00:00Z")])
     res = PolarsPreVeeEngine().evaluate(
         raw,

@@ -88,7 +88,7 @@ describe('WorkflowsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('energy.ConnectionEntitySyncWorkflow')).toBeInTheDocument();
     });
-    expect(screen.getByText('storm-esc:FDR-NORTH-12')).toBeInTheDocument();
+    expect(screen.getByText('outage-esc:FDR-NORTH-12')).toBeInTheDocument();
     expect(screen.getByLabelText('Filter workflows by status')).toBeInTheDocument();
     expect(screen.getByLabelText('Filter workflows by queue')).toBeInTheDocument();
   });
@@ -132,7 +132,7 @@ describe('WorkflowsPage', () => {
 describe('WorkflowDetailPage', () => {
   it('renders timeline steps while hiding Force Terminate for non-admin operators', async () => {
     renderWithCockpit(
-      <WorkflowDetailPage workflowId="storm-esc:FDR-NORTH-12" onNavigate={vi.fn()} />,
+      <WorkflowDetailPage workflowId="outage-esc:FDR-NORTH-12" onNavigate={vi.fn()} />,
       {
         session: {
           capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
@@ -192,11 +192,11 @@ describe('NotificationsPage', () => {
 
     await user.click(screen.getByRole('tab', { name: /Alert Rules/i }));
     await waitFor(() => {
-      expect(screen.getByText('Storm Outage Escalations (In-App)')).toBeInTheDocument();
+      expect(screen.getByText('Outage Escalations (In-App)')).toBeInTheDocument();
     });
 
     await user.click(
-      screen.getByRole('button', { name: /Delete rule Storm Outage Escalations/i }),
+      screen.getByRole('button', { name: /Delete rule Outage Escalations/i }),
     );
     expect(screen.getByText('Delete Alert Rule')).toBeInTheDocument();
   });

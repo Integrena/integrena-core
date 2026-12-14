@@ -19,7 +19,7 @@ from seedwork import DomainError, Result, TransientError
 
 @dataclass(frozen=True)
 class ListOutagesQuery:
-    """Co-located CQRS query DTO for paginated Storm Outages listing."""
+    """Co-located CQRS query DTO for paginated Grid Outages listing."""
 
     status: OutageStatus | None = None
     feeder_id: str | None = None
@@ -82,7 +82,7 @@ class GetConnectionsHealthUseCase:
 
 
 class ListOutagesUseCase:
-    """Lists paginated Storm Outages through OpsStorePort."""
+    """Lists paginated Grid Outages through OpsStorePort."""
 
     def __init__(self, *, ops_store: OpsStorePort) -> None:
         self._ops_store = ops_store

@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Enterprise QA & Testing Engineer for Integrena — enforces TDD (Red-Green-Refactor), 5-layer Energy testing pyramid, DST 23h/25h & OBIS unit tests, Temporal time-skipping & Replayer gates, Postgres SAVEPOINT integration tests, and 10M-meter storm chaos verification.
+description: Enterprise QA & Testing Engineer for Integrena — enforces TDD (Red-Green-Refactor), 5-layer Energy testing pyramid, DST 23h/25h & OBIS unit tests, Temporal time-skipping & Replayer gates, Postgres SAVEPOINT integration tests, and 10M-meter outage burst verification.
 ---
 
 # Integrena QA & Testing Playbook
@@ -16,8 +16,8 @@ description: Enterprise QA & Testing Engineer for Integrena — enforces TDD (Re
    - Run `temporalio.worker.Replayer` against archived production workflow histories in CI to guarantee zero `NonDeterminismError` regressions.
 4. **Layer 4 — Narrow Integration Tests:**
    - Test against real local PostgreSQL 16 inside nested `SAVEPOINT` rollbacks (`connection.begin_nested()`), Redpanda, MinIO, Polaris Iceberg REST, and optional ClickHouse — verifying SCD-2 meter-swap joins, `ck_batch_zero_loss`, Two-Phase Delivery Ledger idempotency, K8s `..data` symlink secrets, and fail-closed `503` OIDC/AuthZ.
-5. **Layer 5 — Scale & Storm Chaos Certification:**
-   - Run `simulators/storm_chaos_bench` proving 10M-meter / 1B-interval throughput (<2 GB RAM/pod) and <5s Storm Outage SLA during simultaneous 50M-row historical backfill.
+5. **Layer 5 — Scale & Outage Burst Certification:**
+   - Run `simulators/outage_burst_bench` proving 10M-meter / 1B-interval throughput (<2 GB RAM/pod) and <5s Outage Burst SLA during simultaneous 50M-row historical backfill.
 
 ## Test Discipline
 - Follow Red-Green-Refactor strictly.

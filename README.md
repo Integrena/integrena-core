@@ -30,7 +30,7 @@ See the complete 12-document architecture suite in [docs/00_master_architecture_
 ### Applications, Simulators & Container Packaging
 * `apps/api` (`api`) — Pure HTTP FastAPI Energy Operations Cockpit API (Composition Root, OIDC + Hierarchical Local PDP)
 * `apps/web` (`@integrena/web`) — React 19 + TypeScript + TanStack Energy Operations Cockpit UI
-* `simulators/` — Landis, Itron, ZONOS, Siemens, MDM/SAP & 500K-event Hurricane Storm simulators
+* `simulators/` — Landis, Itron, ZONOS, Siemens, MDM/SAP/OMS & 500K-event Outage Burst simulators
 * `docker/` — Local Utility Cell (`docker-compose.local.yml`) and multi-stage OCI Dockerfiles
 
 ## Quick Start (Local Utility Cell)

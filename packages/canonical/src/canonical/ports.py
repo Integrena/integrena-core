@@ -62,7 +62,7 @@ class DeliveryClaimResult:
 
 
 class MeterAssetRepositoryPort(Protocol):
-    """Port for pure SCD Type-2 MeterAsset persistence and AMI/Storm read projections."""
+    """Port for pure SCD Type-2 MeterAsset persistence and AMI/Outage read projections."""
 
     async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None: ...
 
@@ -259,7 +259,7 @@ class DeliveryLedgerRepositoryPort(Protocol):
 
 
 class OutageRepositoryPort(Protocol):
-    """Port for high-throughput storm outage upserts and two-phase lease escalation sweeps."""
+    """Port for high-throughput outage upserts and two-phase lease escalation sweeps."""
 
     async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None: ...
 

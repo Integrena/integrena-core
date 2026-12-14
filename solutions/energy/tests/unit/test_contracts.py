@@ -15,8 +15,8 @@ from energy.contracts import (
     UtilityTopic,
     build_mdm_extract_pipeline_graph,
     build_meter_asset_sync_pipeline_graph,
+    build_outage_telemetry_pipeline_graph,
     build_service_order_sync_pipeline_graph,
-    build_storm_outage_pipeline_graph,
     build_work_order_sync_pipeline_graph,
 )
 from temporal import DEFAULT_EGRESS_RATE_LIMIT_RPS, WorkflowTaskQueue, egress_task_queue
@@ -33,7 +33,7 @@ def test_egress_task_queue_resolves_connection_slugs() -> None:
 @pytest.mark.unit
 def test_pipeline_graph_manifests_export_expected_ids() -> None:
     assert build_mdm_extract_pipeline_graph().pipeline_id == "energy.mdm_hes_extract"
-    assert build_storm_outage_pipeline_graph().pipeline_id == "energy.storm_outages"
+    assert build_outage_telemetry_pipeline_graph().pipeline_id == "energy.outage_telemetry"
     assert build_service_order_sync_pipeline_graph().pipeline_id == "energy.service_order_sync"
     assert build_work_order_sync_pipeline_graph().pipeline_id == "energy.work_order_sync"
     assert build_meter_asset_sync_pipeline_graph().pipeline_id == "energy.meter_asset_sync"

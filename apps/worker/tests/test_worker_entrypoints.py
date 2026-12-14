@@ -15,7 +15,7 @@ from temporalio.worker import Worker
 
 from config import CellSettings
 from connectors.enterprise import OmsHttpPublisher
-from energy.activities import OutageBatchActivities, StormEscalationActivities
+from energy.activities import OutageBatchActivities, OutageEscalationActivities
 from energy.contracts import DEFAULT_OUTAGE_CONSUMER_GROUP, OUTAGE_TELEMETRY_TRIGGER_NAME
 from pubsub import (
     BatchDisposition,
@@ -820,7 +820,7 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             http_client=deps.http_client,
             delivery_executor=deps.delivery_executor,
         )
-        storm_acts = StormEscalationActivities(
+        escalation_acts = OutageEscalationActivities(
             outage_repo=deps.outage_repo,
             oms_publisher=oms_pub,
         )
@@ -830,7 +830,7 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             oms_publisher=oms_pub,
         )
         combined_critical = collect_activities_for_tier(
-            (storm_acts, outage_batch_acts, deps.notification_activities),
+            (escalation_acts, outage_batch_acts, deps.notification_activities),
             ActivityQueueTarget.CRITICAL,
         )
         default_cell_workflow_catalog().validate_activities_for_tier(

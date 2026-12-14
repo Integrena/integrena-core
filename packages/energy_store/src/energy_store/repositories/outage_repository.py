@@ -1,4 +1,4 @@
-"""Explicit SQLAlchemy Data Mapper repository for Storm Outages and two-phase lease escalation."""
+"""Explicit SQLAlchemy Data Mapper repository for Grid Outages and two-phase lease escalation."""
 
 from __future__ import annotations
 
@@ -341,7 +341,7 @@ def build_claim_overdue_outages_stmt(
 
 
 class SqlAlchemyOutageRepository(OutageRepositoryPort):
-    """PostgreSQL repository for storm outage micro-batch upserts and two-phase lease sweeps."""
+    """PostgreSQL repository for outage micro-batch upserts and two-phase lease sweeps."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

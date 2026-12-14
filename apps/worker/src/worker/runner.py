@@ -27,7 +27,7 @@ from temporalio.worker import Worker
 
 from config import CellEnvironment, CellSettings
 from connectors.enterprise import OmsHttpPublisher
-from energy.activities import OutageBatchActivities, StormEscalationActivities
+from energy.activities import OutageBatchActivities, OutageEscalationActivities
 from energy.contracts import OUTAGE_TELEMETRY_TRIGGER_NAME
 from notification import TemporalNotificationDispatchTrigger
 from observability import ObservabilityContainer, install_process_exception_hooks
@@ -317,7 +317,7 @@ def _build_critical_escalation_worker(
         return Result.ok(client)
 
     notification_trigger = TemporalNotificationDispatchTrigger(client_resolver=_resolve_client)
-    escalation_activities = StormEscalationActivities(
+    escalation_activities = OutageEscalationActivities(
         outage_repo=deps.outage_repo,
         oms_publisher=oms_publisher,
         notification_trigger=notification_trigger,

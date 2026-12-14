@@ -225,7 +225,7 @@ describe('HttpOpsCockpitRepository', () => {
             title: 'Outage alert',
             body: 'Feeder offline',
             dedup_key: 'outage:1',
-            source_service: 'energy.storm_escalation',
+            source_service: 'energy.outage_escalation',
             correlation_id: 'wf-1',
             deep_link_path: '/outages?feederId=FDR-1',
             suppressed_count: 3,

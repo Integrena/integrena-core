@@ -1,4 +1,4 @@
-"""Immutable Pre-VEE policies, accounting counts, and storm outage cluster DTOs."""
+"""Immutable Pre-VEE policies, accounting counts, and feeder outage cluster DTOs."""
 
 from __future__ import annotations
 
@@ -33,11 +33,11 @@ class VeePolicy:
 
 
 @dataclass(frozen=True)
-class StormOutagePolicy:
-    """Policy governing storm-safe feeder outage clustering."""
+class OutageClusteringPolicy:
+    """Policy governing burst-safe spatial feeder outage clustering."""
 
     zero_voltage_threshold: float = 10.0
-    storm_threshold_meters: int = 5
+    feeder_cluster_threshold_meters: int = 5
     time_window_minutes: int = 15
     freshness_window_minutes: int = 0
     power_fail_status_mask: int = 0x08

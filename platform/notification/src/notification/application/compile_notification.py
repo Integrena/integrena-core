@@ -1,4 +1,4 @@
-"""Stage 2 Notification Compiler use case with atomic storm cooldown deduplication."""
+"""Stage 2 Notification Compiler use case with atomic burst cooldown deduplication."""
 
 from __future__ import annotations
 

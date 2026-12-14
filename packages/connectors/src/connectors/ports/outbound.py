@@ -385,7 +385,7 @@ class ErpConnectorPort(Protocol):
 
 @dataclass(frozen=True)
 class OutageAlertReceipt:
-    """Receipt from publishing real-time outage or storm cluster alerts to OMS."""
+    """Receipt from publishing real-time outage or feeder cluster alerts to OMS."""
 
     delivery_ledger_id: str
     idempotency_key: str

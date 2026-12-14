@@ -1,4 +1,4 @@
-"""Concurrent Bulkhead Storm Chaos & Sharded Streaming AMI Scale Verification Runner."""
+"""Concurrent Bulkhead Outage Burst & Sharded Streaming AMI Scale Verification Runner."""
 
 from __future__ import annotations
 
@@ -62,16 +62,16 @@ from simulators.common.payload_spec import (
 )
 from simulators.landis_sim.generator import iter_cmep_csv_chunks
 from simulators.mdm_sap_sim.server import create_mdm_sap_oms_simulator_app
-from simulators.storm_chaos_bench.in_memory_stores import (
+from simulators.outage_burst_bench.in_memory_stores import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
     InMemoryMeterAssetStore,
     InMemoryOutageStore,
 )
-from simulators.storm_chaos_bench.models import StormBenchmarkReport, StormChaosConfig
-from simulators.storm_chaos_bench.storm_generator import (
-    iter_hurricane_last_gasp_batches,
-    iter_hurricane_last_gasp_envelopes,
+from simulators.outage_burst_bench.models import OutageBurstConfig, OutageBurstReport
+from simulators.outage_burst_bench.outage_burst_generator import (
+    iter_outage_burst_batches,
+    iter_outage_burst_envelopes,
 )
 from temporal import StreamBatchMessageDto
 
@@ -233,31 +233,31 @@ class _FailOnceSilverSink:
         return await self._inner.write_quarantine(table, context)
 
 
-class StormChaosBenchmarkRunner:
-    """Runs simultaneous streaming Storm Last-Gasp bursts + sharded AMI backfills & certifies SLAs."""
+class OutageBurstBenchmarkRunner:
+    """Runs simultaneous streaming Outage Last-Gasp bursts + sharded AMI backfills & certifies SLAs."""
 
-    def __init__(self, config: StormChaosConfig | None = None) -> None:
-        self._config = config or StormChaosConfig()
+    def __init__(self, config: OutageBurstConfig | None = None) -> None:
+        self._config = config or OutageBurstConfig()
 
-    async def run(self) -> StormBenchmarkReport:
+    async def run(self) -> OutageBurstReport:
         """Execute both bulkhead lanes concurrently and verify all SLA, RAM & zero-loss invariants."""
         cfg = self._config
         assets = build_meter_fleet(
             MeterFleetSpec(
                 meter_count=cfg.ami_meter_count,
                 hes_vendor=HesVendor.LANDIS_GYR,
-                feeder_count=cfg.storm_feeder_count,
+                feeder_count=cfg.outage_feeder_count,
             )
         )
         baseline_rss_mb = _current_peak_rss_mb()
         baseline_arrow_mb = float(pa.default_memory_pool().max_memory() or 0) / (1024.0 * 1024.0)
 
-        with tempfile.TemporaryDirectory(prefix="integrena_storm_bench_") as tmp_dir:
+        with tempfile.TemporaryDirectory(prefix="integrena_outage_bench_") as tmp_dir:
             root = Path(tmp_dir)
             async with asyncio.TaskGroup() as tg:
-                storm_task = tg.create_task(self._run_storm_lane(assets))
+                outage_task = tg.create_task(self._run_outage_burst_lane(assets))
                 ami_task = tg.create_task(self._run_ami_backfill_lane(assets, root))
-            storm_res = storm_task.result()
+            outage_res = outage_task.result()
             ami_res = ami_task.result()
 
             crash_verified = True
@@ -275,10 +275,10 @@ class StormChaosBenchmarkRunner:
             unique_persisted,
             oms_delivered,
             dlq_count,
-            storm_elapsed,
+            outage_elapsed,
             e2e_latencies_ms,
             batch_proc_latencies_ms,
-        ) = storm_res
+        ) = outage_res
         (
             ami_batches,
             raw_rows,
@@ -296,27 +296,27 @@ class StormChaosBenchmarkRunner:
         e2e_max = sorted_e2e[-1] if sorted_e2e else 0.0
         batch_proc_p99 = _percentile(sorted(batch_proc_latencies_ms), 99.0)
 
-        storm_eps = events_pub / max(storm_elapsed, 1e-6)
+        outage_eps = events_pub / max(outage_elapsed, 1e-6)
         ami_rps = raw_rows / max(ami_elapsed, 1e-6)
 
         failures: list[str] = []
-        if e2e_p99 >= cfg.storm_sla_p99_ms:
+        if e2e_p99 >= cfg.outage_sla_p99_ms:
             failures.append(
-                f"Storm E2E P99 latency {e2e_p99:.2f}ms exceeded SLA threshold {cfg.storm_sla_p99_ms:.2f}ms"
+                f"Outage burst E2E P99 latency {e2e_p99:.2f}ms exceeded SLA threshold {cfg.outage_sla_p99_ms:.2f}ms"
             )
-        if unique_persisted != cfg.storm_event_count:
+        if unique_persisted != cfg.outage_event_count:
             failures.append(
-                f"Expected {cfg.storm_event_count} unique outages persisted, got {unique_persisted}"
+                f"Expected {cfg.outage_event_count} unique outages persisted, got {unique_persisted}"
             )
-        max_expected_oms = cfg.storm_event_count + cfg.effective_duplicate_count
-        if oms_delivered < cfg.storm_event_count or oms_delivered > max_expected_oms:
+        max_expected_oms = cfg.outage_event_count + cfg.effective_duplicate_count
+        if oms_delivered < cfg.outage_event_count or oms_delivered > max_expected_oms:
             failures.append(
-                f"Expected OMS outage alerts in [{cfg.storm_event_count}, {max_expected_oms}], "
+                f"Expected OMS outage alerts in [{cfg.outage_event_count}, {max_expected_oms}], "
                 f"got {oms_delivered}"
             )
-        if dlq_count != cfg.storm_poison_pill_count:
+        if dlq_count != cfg.outage_poison_pill_count:
             failures.append(
-                f"Expected {cfg.storm_poison_pill_count} poison pills in DLQ, got {dlq_count}"
+                f"Expected {cfg.outage_poison_pill_count} poison pills in DLQ, got {dlq_count}"
             )
         if not zero_loss_ok:
             failures.append("AMI zero-loss invariant raw == valid + quarantined + duplicate failed")
@@ -327,18 +327,18 @@ class StormChaosBenchmarkRunner:
                 f"Peak process RSS {peak_rss_mb:.2f}MB exceeded limit {cfg.max_peak_ram_mb:.2f}MB"
             )
 
-        report = StormBenchmarkReport(
-            storm_events_published=events_pub,
-            storm_unique_outages_persisted=unique_persisted,
-            storm_oms_outages_delivered=oms_delivered,
-            storm_poison_pills_dlq=dlq_count,
-            storm_elapsed_seconds=storm_elapsed,
-            storm_throughput_eps=storm_eps,
-            storm_e2e_latency_p50_ms=e2e_p50,
-            storm_e2e_latency_p95_ms=e2e_p95,
-            storm_e2e_latency_p99_ms=e2e_p99,
-            storm_e2e_latency_max_ms=e2e_max,
-            storm_batch_proc_p99_ms=batch_proc_p99,
+        report = OutageBurstReport(
+            outage_events_published=events_pub,
+            outage_unique_persisted=unique_persisted,
+            outage_oms_delivered=oms_delivered,
+            outage_poison_pills_dlq=dlq_count,
+            outage_elapsed_seconds=outage_elapsed,
+            outage_throughput_eps=outage_eps,
+            outage_e2e_latency_p50_ms=e2e_p50,
+            outage_e2e_latency_p95_ms=e2e_p95,
+            outage_e2e_latency_p99_ms=e2e_p99,
+            outage_e2e_latency_max_ms=e2e_max,
+            outage_batch_proc_p99_ms=batch_proc_p99,
             ami_batches_processed=ami_batches,
             ami_raw_rows=raw_rows,
             ami_valid_rows=valid_rows,
@@ -357,17 +357,17 @@ class StormChaosBenchmarkRunner:
             arrow_pool_growth_mb=arrow_pool_growth_mb,
         )
         logger.info(
-            "storm_chaos_benchmark_completed",
+            "outage_burst_benchmark_completed",
             sla_passed=report.sla_passed,
-            storm_eps=round(report.storm_throughput_eps, 2),
-            storm_e2e_p99_ms=round(report.storm_e2e_latency_p99_ms, 3),
+            outage_eps=round(report.outage_throughput_eps, 2),
+            outage_e2e_p99_ms=round(report.outage_e2e_latency_p99_ms, 3),
             ami_rps=round(report.ami_throughput_rps, 2),
             peak_rss_mb=round(report.peak_rss_mb, 2),
             peak_arrow_pool_mb=round(report.peak_arrow_pool_mb, 2),
         )
         return report
 
-    async def _run_storm_lane(
+    async def _run_outage_burst_lane(
         self,
         assets: tuple[MeterAsset, ...],
     ) -> tuple[int, int, int, int, float, list[float], list[float]]:
@@ -401,10 +401,10 @@ class StormChaosBenchmarkRunner:
             consumer = InMemoryBatchConsumer(
                 bus,
                 source_uri=dest_uri,
-                group_id="storm-outage-bench-group",
+                group_id="outage-burst-bench-group",
                 handler=processor.handle_batch,
                 dlq_publisher=publisher,
-                max_batch_size=cfg.storm_batch_size,
+                max_batch_size=cfg.outage_batch_size,
             )
             await consumer.start()
 
@@ -416,13 +416,13 @@ class StormChaosBenchmarkRunner:
             async def _produce_stream() -> None:
                 nonlocal published_total
                 try:
-                    for batch in iter_hurricane_last_gasp_batches(
-                        event_count=cfg.storm_event_count,
-                        feeder_count=cfg.storm_feeder_count,
+                    for batch in iter_outage_burst_batches(
+                        event_count=cfg.outage_event_count,
+                        feeder_count=cfg.outage_feeder_count,
                         assets=assets,
-                        batch_size=cfg.storm_batch_size,
+                        batch_size=cfg.outage_batch_size,
                         duplicate_count=cfg.effective_duplicate_count,
-                        poison_pill_count=cfg.storm_poison_pill_count,
+                        poison_pill_count=cfg.outage_poison_pill_count,
                     ):
                         (await publisher.publish_batch(dest_uri, batch)).unwrap()
                         published_total += len(batch)
@@ -454,7 +454,7 @@ class StormChaosBenchmarkRunner:
                             continue
                         if consumed_total < published_total:
                             raise RuntimeError(
-                                f"Storm consumer stalled with uncommitted messages: "
+                                f"Outage burst consumer stalled with uncommitted messages: "
                                 f"consumed={consumed_total}, published={published_total}"
                             )
                         break
@@ -537,7 +537,7 @@ class StormChaosBenchmarkRunner:
                 solar_meter_serials=solar_serials,
                 error_injection=error_inj,
             )
-            batch_id = f"bat_storm_bench_{shard_idx + 1:03d}"
+            batch_id = f"bat_outage_bench_{shard_idx + 1:03d}"
             bronze_key = storage.build_partitioned_key(
                 layer=StorageLayer.BRONZE,
                 stream_name=HesVendor.LANDIS_GYR.value,
@@ -605,7 +605,7 @@ class StormChaosBenchmarkRunner:
         root_dir: Path,
     ) -> bool:
         """Execute 3 real crash/SIGKILL recovery proofs (Post-OMS, Phase 1->2 Ledger, Mid-Batch AMI)."""
-        # Proof 1: Post-OMS pre-ACK Storm crash -> restart replays uncommitted batch with 0 duplicate OMS deliveries
+        # Proof 1: Post-OMS pre-ACK Outage Burst crash -> restart replays uncommitted batch with 0 duplicate OMS deliveries
         bus = InMemoryEventBus(num_partitions=4)
         publisher = InMemoryMessagePublisher(bus)
         await publisher.start()
@@ -617,11 +617,11 @@ class StormChaosBenchmarkRunner:
         meter_store = InMemoryMeterAssetStore(assets[:5])
         dest_uri = f"memory://{UtilityTopic.OUTAGES_REALTIME.value}"
         envelopes = list(
-            iter_hurricane_last_gasp_envelopes(
+            iter_outage_burst_envelopes(
                 event_count=20,
                 feeder_count=4,
                 assets=assets[:5],
-                storm_id="CRASH-RECOVERY",
+                burst_id="CRASH-RECOVERY",
             )
         )
         (await publisher.publish_batch(dest_uri, envelopes)).unwrap()
@@ -673,7 +673,7 @@ class StormChaosBenchmarkRunner:
                 await consumer.stop()
                 await publisher.close()
 
-        storm_ok = (
+        outage_burst_ok = (
             crashed
             and not recovery_failed
             and pre_replay_outages == 20
@@ -793,4 +793,4 @@ class StormChaosBenchmarkRunner:
             == recovered_res.unwrap().manifest.silver_uri
             and fail_once_sink.write_silver_calls == 2
         )
-        return storm_ok and ledger_stale_ok and ami_ok
+        return outage_burst_ok and ledger_stale_ok and ami_ok

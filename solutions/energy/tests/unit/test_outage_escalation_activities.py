@@ -1,4 +1,4 @@
-"""Unit tests for StormEscalationActivities two-phase lease claim, grouping, and partial-failure rollback."""
+"""Unit tests for OutageEscalationActivities two-phase lease claim, grouping, and partial-failure rollback."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from canonical import OutageEvent, OutageRecord, OutageSeverity, OutageStatus
-from energy.activities import StormEscalationActivities
+from energy.activities import OutageEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
 
 from .._fakes import FakeOmsPublisher, InMemoryOutageRepo
 
 
 @pytest.mark.unit
-async def test_storm_escalation_activity_groups_by_feeder_transformer_single() -> None:
+async def test_outage_escalation_activity_groups_by_feeder_transformer_single() -> None:
     now = datetime(2026, 6, 1, 13, 0, tzinfo=UTC)
     old_ts = now - timedelta(minutes=15)
     repo = InMemoryOutageRepo()
@@ -40,7 +40,7 @@ async def test_storm_escalation_activity_groups_by_feeder_transformer_single() -
         ]
     )
     oms = FakeOmsPublisher()
-    acts = StormEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
+    acts = OutageEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
 
     res = await acts.sweep_overdue_open_outages(
         OutageEscalationSweepInput(escalation_threshold_seconds=300, batch_limit=50)
@@ -58,7 +58,7 @@ async def test_storm_escalation_activity_groups_by_feeder_transformer_single() -
 
 
 @pytest.mark.unit
-async def test_storm_escalation_releases_unconfirmed_claims_on_partial_oms_failure() -> None:
+async def test_outage_escalation_releases_unconfirmed_claims_on_partial_oms_failure() -> None:
     now = datetime(2026, 6, 1, 13, 0, tzinfo=UTC)
     old_ts = now - timedelta(minutes=15)
     repo = InMemoryOutageRepo()
@@ -74,7 +74,7 @@ async def test_storm_escalation_releases_unconfirmed_claims_on_partial_oms_failu
     )
     # Succeed on F1, fail on F2
     oms = FakeOmsPublisher(fail_after_n_calls=1)
-    acts = StormEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
+    acts = OutageEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
 
     with pytest.raises(ApplicationError):
         await acts.sweep_overdue_open_outages(
@@ -96,7 +96,7 @@ async def test_storm_escalation_releases_unconfirmed_claims_on_partial_oms_failu
 
 
 @pytest.mark.unit
-async def test_storm_escalation_generates_distinct_keys_for_same_feeder_across_chunks() -> None:
+async def test_outage_escalation_generates_distinct_keys_for_same_feeder_across_chunks() -> None:
     now = datetime(2026, 6, 1, 13, 0, tzinfo=UTC)
     old_ts = now - timedelta(minutes=15)
     repo = InMemoryOutageRepo()
@@ -111,7 +111,7 @@ async def test_storm_escalation_generates_distinct_keys_for_same_feeder_across_c
         ]
     )
     oms = FakeOmsPublisher()
-    acts = StormEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
+    acts = OutageEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
 
     await acts.sweep_overdue_open_outages(
         OutageEscalationSweepInput(escalation_threshold_seconds=300, batch_limit=1)
@@ -124,7 +124,7 @@ async def test_storm_escalation_generates_distinct_keys_for_same_feeder_across_c
 
 
 @pytest.mark.unit
-async def test_storm_escalation_releases_remaining_groups_on_confirm_failure() -> None:
+async def test_outage_escalation_releases_remaining_groups_on_confirm_failure() -> None:
     now = datetime(2026, 6, 1, 13, 0, tzinfo=UTC)
     old_ts = now - timedelta(minutes=15)
     repo = InMemoryOutageRepo(fail_confirm=True)
@@ -139,7 +139,7 @@ async def test_storm_escalation_releases_remaining_groups_on_confirm_failure() -
         ]
     )
     oms = FakeOmsPublisher()
-    acts = StormEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
+    acts = OutageEscalationActivities(outage_repo=repo, oms_publisher=oms, clock=lambda: now)
 
     with pytest.raises(ApplicationError):
         await acts.sweep_overdue_open_outages(

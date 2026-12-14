@@ -1,4 +1,4 @@
-"""Domain-agnostic 3-stage storm-safe Notification Engine.
+"""Domain-agnostic 3-stage burst-safe Notification Engine.
 
 Root package eagerly exports ONLY workflow-sandbox-pure domain & Temporal contract types;
 host-only adapters, ORM models, use cases, and Temporal activities are lazily resolved via

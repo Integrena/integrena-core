@@ -132,7 +132,7 @@ class BrokerTransportRegistry:
                 ValidationError(
                     code="INVALID_CONSUMER_GROUP",
                     message="Consumer group_id must be non-empty.",
-                    remediation_hint="Provide a non-blank consumer group_id (e.g. 'storm-workers').",
+                    remediation_hint="Provide a non-blank consumer group_id (e.g. 'outage-workers').",
                 )
             )
         if isinstance(max_batch_size, bool) or max_batch_size <= 0 or max_batch_size > 10_000:

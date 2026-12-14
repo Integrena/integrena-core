@@ -1,4 +1,4 @@
-"""Storm Outages and Feeder/Transformer Escalations HTTP endpoint."""
+"""Grid Outages and Feeder/Transformer Escalations HTTP endpoint."""
 
 from __future__ import annotations
 

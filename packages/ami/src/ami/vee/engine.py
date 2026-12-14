@@ -18,11 +18,11 @@ from ami.schemas.arrow_schemas import (
     empty_table,
     meter_assets_to_arrow_table,
 )
-from ami.vee.outage_cluster import StormSafeOutageClusterer
+from ami.vee.outage_cluster import FeederOutageClusterer
 from ami.vee.policy import (
     BatchAccountingCounts,
+    OutageClusteringPolicy,
     PreVeeResult,
-    StormOutagePolicy,
     VeePolicy,
 )
 from ami.vee.rollover import MAX_REGISTER_DIGITS, MIN_REGISTER_DIGITS
@@ -322,12 +322,12 @@ class PolarsPreVeeEngine:
         *,
         obis_registry: ObisMappingRegistry | None = None,
         vee_policy: VeePolicy | None = None,
-        storm_policy: StormOutagePolicy | None = None,
+        outage_clustering_policy: OutageClusteringPolicy | None = None,
     ) -> None:
         self._obis_registry = obis_registry or ObisMappingRegistry.with_defaults()
         self._vee_policy = vee_policy or VeePolicy()
-        self._storm_policy = storm_policy or StormOutagePolicy()
-        self._outage_clusterer = StormSafeOutageClusterer(self._storm_policy)
+        self._outage_clustering_policy = outage_clustering_policy or OutageClusteringPolicy()
+        self._outage_clusterer = FeederOutageClusterer(self._outage_clustering_policy)
 
     def evaluate(
         self,
@@ -337,14 +337,14 @@ class PolarsPreVeeEngine:
         bronze_uri: str,
         meter_assets: Sequence[MeterAssetVeeSnapshot] | pa.Table,
         vee_policy: VeePolicy | None = None,
-        storm_policy: StormOutagePolicy | None = None,
+        outage_clustering_policy: OutageClusteringPolicy | None = None,
         now_utc: datetime | None = None,
         row_bronze_uris: pl.Series | None = None,
         row_original_batch_ids: pl.Series | None = None,
     ) -> Result[PreVeeResult, DomainError]:
         """Vectorized Pre-VEE evaluation accepting either a compact Arrow asset table or Sequence."""
         effective_vee = vee_policy or self._vee_policy
-        effective_storm = storm_policy or self._storm_policy
+        effective_clustering = outage_clustering_policy or self._outage_clustering_policy
         if now_utc is not None and (now_utc.tzinfo is None or now_utc.utcoffset() is None):
             return Result.fail(
                 ValidationError(
@@ -527,7 +527,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -565,7 +565,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -623,7 +623,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -663,7 +663,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -695,7 +695,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -788,7 +788,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=0,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -900,7 +900,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=duplicate_row_count,
                 rollover_adjusted_count=0,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -981,7 +981,7 @@ class PolarsPreVeeEngine:
                 duplicate_row_count=duplicate_row_count,
                 rollover_adjusted_count=rollover_adjusted_count,
                 context=context,
-                storm_policy=effective_storm,
+                outage_clustering_policy=effective_clustering,
                 now_utc=timestamp_now,
             )
 
@@ -1042,7 +1042,7 @@ class PolarsPreVeeEngine:
             duplicate_row_count=duplicate_row_count,
             rollover_adjusted_count=rollover_adjusted_count,
             context=context,
-            storm_policy=effective_storm,
+            outage_clustering_policy=effective_clustering,
             now_utc=timestamp_now,
         )
 
@@ -1326,7 +1326,7 @@ class PolarsPreVeeEngine:
         duplicate_row_count: int,
         rollover_adjusted_count: int,
         context: BatchIngestContext,
-        storm_policy: StormOutagePolicy,
+        outage_clustering_policy: OutageClusteringPolicy,
         now_utc: datetime,
     ) -> Result[PreVeeResult, DomainError]:
         silver_table = (
@@ -1371,7 +1371,7 @@ class PolarsPreVeeEngine:
             silver_table,
             batch_id=context.batch_id,
             correlation_id=context.correlation_id,
-            policy=storm_policy,
+            policy=outage_clustering_policy,
             now_utc=now_utc,
         )
 

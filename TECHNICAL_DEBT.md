@@ -53,7 +53,8 @@
    - Add `aria-pressed` on template buttons (`CreateConnectionPage.tsx:169-178`) and heatmap cells (`activity-heatmap.tsx:75-110`); add `role="img"` + `aria-hidden="true"` on tooltip icon (`form-layout.tsx:45-51`); add `aria-hidden="true"` on decorative status dots (`WorkflowsPage.tsx:460`, `HealthOverviewPage.tsx:339-357`) and legend swatches.
    - Add client-side `secretRef` / `mtlsCertPath` required validation on `ConnectionDetailPage.tsx` edit form to match `CreateConnectionPage.tsx`.
 3. **Architecture Documentation Sync**
-   - `docs/01_repo_topology_and_packaging.md:70-71`: update directory tree to document `apps/worker/` and remove deleted `solutions/energy/src/energy/{storm_worker,workers}/`.
+   - `docs/01_repo_topology_and_packaging.md:70-71`: update directory tree to document `apps/worker/` and remove deleted legacy worker directory references.
+   - `docs/00_*.md`–`docs/11_*.md`: replace legacy `storm` / `hurricane` terminology and `storm_chaos_bench` references with cause-agnostic `outage_burst` / `outage_burst_bench` naming.
    - `docs/07_infrastructure_security_and_utility_cells.md:59`: fix dangling Mermaid node `GRAF` -> `OO`.
    - `scripts/seed_local_cell.py:217`: update docstring from `29-column` to `30-column`.
 

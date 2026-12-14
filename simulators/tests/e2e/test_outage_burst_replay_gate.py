@@ -1,4 +1,4 @@
-"""E2E and unit tests for Storm Chaos Benchmark, PG-Parity Stores, and Golden Temporal Replay Gate."""
+"""E2E and unit tests for Outage Burst Benchmark, PG-Parity Stores, and Golden Temporal Replay Gate."""
 
 from __future__ import annotations
 
@@ -26,6 +26,18 @@ from canonical import (
     OutageStatus,
 )
 from simulators.common import MeterFleetSpec, build_meter_fleet
+from simulators.outage_burst_bench import (
+    InMemoryBatchManifestStore,
+    InMemoryDeliveryLedgerStore,
+    InMemoryGlobalEntityMapStore,
+    InMemoryMeterAssetStore,
+    InMemoryOutageStore,
+    OutageBurstBenchmarkRunner,
+    OutageBurstConfig,
+    OutageBurstPreset,
+    OutageBurstReport,
+)
+from simulators.outage_burst_bench.cli import main as bench_cli_main
 from simulators.replay_gate import (
     ENERGY_WORKFLOW_TYPE_NAMES,
     ReplayGateCase,
@@ -33,46 +45,34 @@ from simulators.replay_gate import (
     verify_history_directory,
 )
 from simulators.replay_gate.cli import main as replay_gate_cli_main
-from simulators.storm_chaos_bench import (
-    InMemoryBatchManifestStore,
-    InMemoryDeliveryLedgerStore,
-    InMemoryGlobalEntityMapStore,
-    InMemoryMeterAssetStore,
-    InMemoryOutageStore,
-    StormBenchmarkReport,
-    StormChaosBenchmarkRunner,
-    StormChaosConfig,
-    StormChaosPreset,
-)
-from simulators.storm_chaos_bench.cli import main as bench_cli_main
 
 _GOLDEN_HISTORIES_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "temporal_histories"
 
 
 @pytest.mark.e2e
-async def test_storm_chaos_benchmark_certifies_streaming_bulkheads_sla_3way_crash() -> None:
-    cfg = StormChaosConfig(
-        storm_event_count=1_000,
-        storm_feeder_count=25,
-        storm_batch_size=250,
-        storm_poison_pill_count=5,
-        storm_duplicate_count=20,
+async def test_outage_burst_benchmark_certifies_streaming_bulkheads_sla_3way_crash() -> None:
+    cfg = OutageBurstConfig(
+        outage_event_count=1_000,
+        outage_feeder_count=25,
+        outage_batch_size=250,
+        outage_poison_pill_count=5,
+        outage_duplicate_count=20,
         ami_meter_count=25,
         ami_meters_per_batch=10,
         ami_intervals_per_meter=96,
         ami_corrupt_rows=5,
         ami_unknown_meter_rows=5,
         ami_negative_non_solar_rows=3,
-        storm_sla_p99_ms=5_000.0,
+        outage_sla_p99_ms=5_000.0,
         verify_crash_recovery=True,
     )
-    report: StormBenchmarkReport = await StormChaosBenchmarkRunner(cfg).run()
+    report: OutageBurstReport = await OutageBurstBenchmarkRunner(cfg).run()
 
     assert report.sla_passed is True, f"SLA failed: {report.failure_reasons}"
-    assert report.storm_unique_outages_persisted == 1_000
-    assert 1_000 <= report.storm_oms_outages_delivered <= 1_020
-    assert report.storm_poison_pills_dlq == 5
-    assert report.storm_e2e_latency_p99_ms < 5_000.0
+    assert report.outage_unique_persisted == 1_000
+    assert 1_000 <= report.outage_oms_delivered <= 1_020
+    assert report.outage_poison_pills_dlq == 5
+    assert report.outage_e2e_latency_p99_ms < 5_000.0
     assert report.ami_batches_processed == 3
     assert report.ami_zero_loss_verified is True
     assert report.ami_quarantined_rows == 13
@@ -85,13 +85,13 @@ async def test_storm_chaos_benchmark_certifies_streaming_bulkheads_sla_3way_cras
 
 
 @pytest.mark.e2e
-def test_storm_chaos_cli_writes_certified_json_report_creates_parents(tmp_path: Path) -> None:
-    out_file = tmp_path / "nested" / "storm_report.json"
+def test_outage_burst_cli_writes_certified_json_report_creates_parents(tmp_path: Path) -> None:
+    out_file = tmp_path / "nested" / "outage_report.json"
     exit_code = bench_cli_main(
         [
             "--preset",
             "ci",
-            "--storm-events",
+            "--outage-events",
             "150",
             "--ami-meters",
             "5",
@@ -104,34 +104,36 @@ def test_storm_chaos_cli_writes_certified_json_report_creates_parents(tmp_path: 
     assert exit_code == 0
     data = json.loads(out_file.read_text(encoding="utf-8"))
     assert data["sla_passed"] is True
-    assert data["storm"]["unique_outages_persisted"] == 150
+    assert data["outage_burst"]["unique_outages_persisted"] == 150
     assert data["ami_backfill"]["batches_processed"] == 2
 
 
 @pytest.mark.unit
-def test_storm_chaos_config_presets_match_scale_targets() -> None:
-    assert StormChaosConfig.for_preset(StormChaosPreset.FULL_STORM).storm_event_count == 500_000
-    assert StormChaosConfig.for_preset(StormChaosPreset.TEN_MILLION_SCALE).ami_meter_count == 25_000
+def test_outage_burst_config_presets_match_scale_targets() -> None:
+    assert OutageBurstConfig.for_preset(OutageBurstPreset.FULL_BURST).outage_event_count == 500_000
+    assert (
+        OutageBurstConfig.for_preset(OutageBurstPreset.TEN_MILLION_SCALE).ami_meter_count == 25_000
+    )
 
 
 @pytest.mark.unit
-def test_storm_chaos_config_rejects_invalid_numeric_bounds() -> None:
-    with pytest.raises(ValueError, match="storm_event_count"):
-        StormChaosConfig(storm_event_count=0)
-    with pytest.raises(ValueError, match="storm_feeder_count"):
-        StormChaosConfig(storm_feeder_count=True)
-    with pytest.raises(ValueError, match="storm_batch_size"):
-        StormChaosConfig(storm_batch_size=0)
+def test_outage_burst_config_rejects_invalid_numeric_bounds() -> None:
+    with pytest.raises(ValueError, match="outage_event_count"):
+        OutageBurstConfig(outage_event_count=0)
+    with pytest.raises(ValueError, match="outage_feeder_count"):
+        OutageBurstConfig(outage_feeder_count=True)
+    with pytest.raises(ValueError, match="outage_batch_size"):
+        OutageBurstConfig(outage_batch_size=0)
     with pytest.raises(ValueError, match="ami_meter_count"):
-        StormChaosConfig(ami_meter_count=0)
+        OutageBurstConfig(ami_meter_count=0)
     with pytest.raises(ValueError, match="ami_meters_per_batch"):
-        StormChaosConfig(ami_meters_per_batch=0)
+        OutageBurstConfig(ami_meters_per_batch=0)
     with pytest.raises(ValueError, match="ami_intervals_per_meter"):
-        StormChaosConfig(ami_intervals_per_meter=0)
-    with pytest.raises(ValueError, match="storm_sla_p99_ms"):
-        StormChaosConfig(storm_sla_p99_ms=float("nan"))
+        OutageBurstConfig(ami_intervals_per_meter=0)
+    with pytest.raises(ValueError, match="outage_sla_p99_ms"):
+        OutageBurstConfig(outage_sla_p99_ms=float("nan"))
     with pytest.raises(ValueError, match="max_peak_ram_mb"):
-        StormChaosConfig(max_peak_ram_mb=-1.0)
+        OutageBurstConfig(max_peak_ram_mb=-1.0)
 
 
 @pytest.mark.unit

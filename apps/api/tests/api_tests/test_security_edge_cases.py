@@ -214,7 +214,7 @@ async def test_declarative_pipeline_catalog_enriches_default_specs_with_live_met
     pipelines = await catalog.list_pipelines()
     assert len(pipelines) == 3
     ids = {p.spec.pipeline_id for p in pipelines}
-    assert ids == {"ami_interval_ingest", "mdm_scheduled_extraction", "storm_outage_escalation"}
+    assert ids == {"ami_interval_ingest", "mdm_scheduled_extraction", "outage_feeder_escalation"}
 
 
 @pytest.mark.unit

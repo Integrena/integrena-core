@@ -34,7 +34,7 @@ from ami.schemas.arrow_schemas import (
     meter_assets_to_arrow_table,
 )
 from ami.vee.engine import PolarsPreVeeEngine
-from ami.vee.policy import PreVeeResult, StormOutagePolicy, VeePolicy
+from ami.vee.policy import OutageClusteringPolicy, PreVeeResult, VeePolicy
 from canonical import (
     BatchManifest,
     BatchManifestRepositoryPort,
@@ -109,7 +109,7 @@ class ProcessBronzeBatchCommand:
     meter_assets: MeterAssetSnapshotPort | Sequence[MeterAssetVeeSnapshot] | pa.Table
     chunk_size: int = 50_000
     vee_policy: VeePolicy | None = None
-    storm_policy: StormOutagePolicy | None = None
+    outage_clustering_policy: OutageClusteringPolicy | None = None
     decompression_limits: DecompressionLimits = field(default_factory=DecompressionLimits)
 
 
@@ -420,7 +420,7 @@ class ProcessBronzeBatchCoordinator:
                     bronze_uri=command.bronze_uri,
                     meter_assets=assets_res.unwrap(),
                     vee_policy=command.vee_policy,
-                    storm_policy=command.storm_policy,
+                    outage_clustering_policy=command.outage_clustering_policy,
                     now_utc=ts_now,
                 )
                 if vee_res.is_err:

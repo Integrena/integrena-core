@@ -146,7 +146,7 @@ markers = [
     "unit: Pure domain and helper unit tests (zero mocks, zero external I/O)",
     "narrow_integration: Narrow integration tests against local Postgres SAVEPOINT, RustFS, Redpanda, or Temporal time-skipping",
     "integration: Multi-service Utility Cell workflow integration tests",
-    "e2e: End-to-end simulator, multi-stage replay, and storm chaos tests",
+    "e2e: End-to-end simulator, multi-stage replay, and outage burst tests",
 ]
 testpaths = [
     "platform/seedwork/tests",
