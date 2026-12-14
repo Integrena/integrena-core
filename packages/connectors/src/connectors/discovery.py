@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import structlog
 
@@ -53,7 +54,7 @@ class DiscoveredEntitySchema:
     """Entity metadata discovered from a utility endpoint (HES / MDM / ERP / OMS / REST)."""
 
     name: str
-    canonical_entity_type: CanonicalSyncEntityType
+    canonical_entity_type: CanonicalSyncEntityType | None
     primary_key: str
     description: str = ""
     fields: tuple[DiscoveredEntityField, ...] = field(default_factory=tuple)
@@ -66,7 +67,7 @@ class DiscoveredEntitySchema:
             "fields": [
                 {
                     "name": item.name,
-                    "type": item.field_type,
+                    "field_type": item.field_type,
                     "nullable": item.nullable,
                 }
                 for item in self.fields
@@ -88,9 +89,16 @@ class EntityBatchPage:
 class ResolvedConnectionAuth:
     """Resolved outbound HTTP headers and optional OAuth2 rotation context for a connection."""
 
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({}),
+        repr=False,
+    )
     oauth2_config: DistributedOAuth2Config | None = None
     access_token: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.headers, MappingProxyType):
+            object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
 
 
 async def resolve_connection_auth(
@@ -211,22 +219,90 @@ class EntityDiscoveryPort(Protocol):
 
 
 def _default_vendor_catalog(vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-    """Vendor-native fallback schema catalog for SOAP/legacy utility endpoints without REST discovery."""
+    """Vendor-native 1-SoR fallback schema catalog for SOAP/legacy utility endpoints."""
     norm = vendor.strip().lower()
+    consumer_schema = DiscoveredEntitySchema(
+        name="Consumers",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        primary_key="account_number",
+        description="Authoritative customer and billing account master directory.",
+        fields=(
+            DiscoveredEntityField("account_number", "string", False),
+            DiscoveredEntityField("full_name", "string", False),
+            DiscoveredEntityField("consumer_type", "string", False),
+            DiscoveredEntityField("email", "string", True),
+            DiscoveredEntityField("phone", "string", True),
+            DiscoveredEntityField("billing_cycle", "string", True),
+            DiscoveredEntityField("lifecycle_status", "string", False),
+        ),
+    )
+    premise_schema = DiscoveredEntitySchema(
+        name="Premises",
+        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
+        primary_key="premise_code",
+        description="Physical service premises and geographic location directory.",
+        fields=(
+            DiscoveredEntityField("premise_code", "string", False),
+            DiscoveredEntityField("street_address", "string", True),
+            DiscoveredEntityField("city", "string", True),
+            DiscoveredEntityField("state_region", "string", True),
+            DiscoveredEntityField("postal_code", "string", True),
+            DiscoveredEntityField("premise_type", "string", True),
+        ),
+    )
+    service_point_schema = DiscoveredEntitySchema(
+        name="ServicePoints",
+        canonical_entity_type=CanonicalSyncEntityType.SERVICE_POINT,
+        primary_key="service_point_code",
+        description="Physical utility delivery points linking Premises and Consumer accounts.",
+        fields=(
+            DiscoveredEntityField("service_point_code", "string", False),
+            DiscoveredEntityField("premise_code", "string", True),
+            DiscoveredEntityField("account_number", "string", True),
+            DiscoveredEntityField("commodity_type", "string", False),
+            DiscoveredEntityField("voltage_level", "string", True),
+            DiscoveredEntityField("lifecycle_status", "string", False),
+        ),
+    )
     meter_schema = DiscoveredEntitySchema(
         name="MeterAssets",
         canonical_entity_type=CanonicalSyncEntityType.METER_ASSET,
         primary_key="meter_serial",
-        description="Utility smart meter fleet registry with HES routing & OBIS multiplier metadata.",
+        description="Authoritative meter hardware registry (SCD Type-2) with CT/PT & timezone specs.",
         fields=(
             DiscoveredEntityField("meter_serial", "string", False),
-            DiscoveredEntityField("service_point_id", "string", False),
+            DiscoveredEntityField("service_point_code", "string", True),
+            DiscoveredEntityField("manufacturer", "string", True),
+            DiscoveredEntityField("model_code", "string", True),
+            DiscoveredEntityField("iana_timezone", "string", False),
+            DiscoveredEntityField("multiplier", "number", False),
+            DiscoveredEntityField("lifecycle_status", "string", False),
+        ),
+    )
+    hes_binding_schema = DiscoveredEntitySchema(
+        name="MeterHesBindings",
+        canonical_entity_type=CanonicalSyncEntityType.METER_HES_BINDING,
+        primary_key="meter_serial",
+        description="Operational AMI Head-End System routing bindings for meter serials.",
+        fields=(
+            DiscoveredEntityField("meter_serial", "string", False),
             DiscoveredEntityField("hes_vendor", "string", False),
             DiscoveredEntityField("hes_endpoint_key", "string", False),
-            DiscoveredEntityField("meter_timezone", "string", False),
-            DiscoveredEntityField("ct_pt_multiplier", "number", False),
+            DiscoveredEntityField("hes_device_id", "string", False),
+            DiscoveredEntityField("protocol", "string", False),
+        ),
+    )
+    topology_schema = DiscoveredEntitySchema(
+        name="GridTopology",
+        canonical_entity_type=CanonicalSyncEntityType.GRID_TOPOLOGY,
+        primary_key="service_point_code",
+        description="GIS electrical network connectivity (Substation -> Feeder -> Transformer).",
+        fields=(
+            DiscoveredEntityField("service_point_code", "string", False),
+            DiscoveredEntityField("substation_id", "string", True),
             DiscoveredEntityField("feeder_id", "string", True),
             DiscoveredEntityField("transformer_id", "string", True),
+            DiscoveredEntityField("phase_configuration", "string", True),
         ),
     )
     service_order_schema = DiscoveredEntitySchema(
@@ -271,11 +347,22 @@ def _default_vendor_catalog(vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
             DiscoveredEntityField("quality_flag", "string", False),
         ),
     )
-    if norm in ("sap_isu", "sap", "erp"):
-        return (meter_schema, service_order_schema, work_order_schema)
+    if norm in ("sap_isu", "sap", "erp", "oracle_ccb"):
+        return (
+            consumer_schema,
+            premise_schema,
+            service_point_schema,
+            meter_schema,
+            service_order_schema,
+            work_order_schema,
+        )
+    if norm in ("esri_gis", "gis"):
+        return (topology_schema, premise_schema)
+    if norm in ("landis_gyr", "itron", "siemens", "zonos", "sensus", "hes"):
+        return (hes_binding_schema, readings_schema)
     if norm in ("oracle_mdm", "itron_ee", "mdm"):
-        return (meter_schema, readings_schema)
-    if norm in ("oms", "utility_oms"):
+        return (readings_schema,)
+    if norm in ("oms", "utility_oms", "ibm_maximo", "eam"):
         return (work_order_schema, service_order_schema)
     return (meter_schema, readings_schema)
 
@@ -288,13 +375,13 @@ def _health_probe_url(endpoint_url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}/health"
 
 
-def _parse_canonical_entity_type(raw: object) -> CanonicalSyncEntityType:
+def _parse_canonical_entity_type(raw: object) -> CanonicalSyncEntityType | None:
     if isinstance(raw, str):
         candidate = raw.strip().upper()
         for member in CanonicalSyncEntityType:
             if member.value == candidate:
                 return member
-    return CanonicalSyncEntityType.METER_ASSET
+    return None
 
 
 def _parse_discovered_entities(raw_payload: object) -> tuple[DiscoveredEntitySchema, ...] | None:
@@ -319,7 +406,7 @@ def _parse_discovered_entities(raw_payload: object) -> tuple[DiscoveredEntitySch
                 if not isinstance(field_item, dict):
                     continue
                 f_name = field_item.get("name")
-                f_type = field_item.get("type")
+                f_type = field_item.get("field_type") or field_item.get("type")
                 f_nullable = field_item.get("nullable")
                 if isinstance(f_name, str) and f_name.strip():
                     fields_list.append(
@@ -453,7 +540,22 @@ class GenericRestDiscoveryConnector:
     ) -> Result[EntityBatchPage, DomainError]:
         base = endpoint_url.strip().rstrip("/")
         clean_entity = entity_name.strip()
-        url = f"{base}/discovery/entities/{clean_entity}"
+        if (
+            not clean_entity
+            or "/" in clean_entity
+            or "\\" in clean_entity
+            or ".." in clean_entity
+            or "?" in clean_entity
+            or "#" in clean_entity
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_ENTITY_NAME",
+                    message=f"Entity name '{clean_entity}' is not a valid URL path segment.",
+                    remediation_hint="Provide a single entity identifier without path separators or query characters.",
+                )
+            )
+        url = f"{base}/discovery/entities/{quote(clean_entity, safe='')}"
         safe_url = sanitize_url_for_logging(url)
         params: dict[str, str] | None = {"cursor": cursor} if cursor else None
         res = await self._http.request("GET", url, headers=headers, params=params)

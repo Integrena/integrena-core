@@ -12,9 +12,10 @@ import {
   type BatchManifest,
   type ConnectionDetail,
   type ConnectorCatalogItem,
+  type DataEntityCatalogItem,
+  type DataEntityRecordDetail,
+  type DataEntityRecordsPage,
   type DeliveryLedgerItem,
-  type ExplorerEntityTypeValue,
-  type ExplorerRecordsPage,
   type ExtractionJob,
   type ExtractionJobDetail,
   ExtractionJobStatus,
@@ -25,11 +26,11 @@ import {
   type NotificationPreferenceItem,
   type NotificationRouteItem,
   type OpsPage,
+  type OrphanQualityReport,
   type OutageItem,
   type PipelineSummary,
   type QuarantinePage,
   type RawSnippet,
-  type RecordDetail,
   type SyncRun,
   type WorkflowExecutionDetail,
   type WorkflowExecutionPage,
@@ -40,13 +41,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
+  ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
-  ListRecordsParams,
   ListSchedulesParams,
   ListWorkflowsParams,
 } from '../ports';
@@ -72,7 +74,7 @@ function isTerminalAuthProblem<T>(data: Result<T, ApiProblem> | undefined): bool
 function keepPreviousWithinScope<T>(
   orgUnitId: string,
   subject: string,
-  batchId?: string,
+  scopePredicate?: (previousQueryKey: readonly unknown[]) => boolean,
 ): PlaceholderDataFunction<Result<T, ApiProblem>, Error, Result<T, ApiProblem>, readonly unknown[]> {
   return (previousData, previousQuery) => {
     if (!previousQuery) {
@@ -81,16 +83,8 @@ function keepPreviousWithinScope<T>(
     if (previousQuery.queryKey[1] !== orgUnitId || previousQuery.queryKey[2] !== subject) {
       return undefined;
     }
-    if (batchId !== undefined) {
-      const prevParams: unknown = previousQuery.queryKey[5];
-      if (
-        typeof prevParams !== 'object' ||
-        prevParams === null ||
-        !('batchId' in prevParams) ||
-        prevParams.batchId !== batchId
-      ) {
-        return undefined;
-      }
+    if (scopePredicate && !scopePredicate(previousQuery.queryKey)) {
+      return undefined;
     }
     return previousData;
   };
@@ -170,7 +164,17 @@ export function useBatchQuarantine(
     placeholderData: keepPreviousWithinScope<QuarantinePage>(
       orgUnitId,
       subject,
-      activeParams?.batchId,
+      activeParams?.batchId !== undefined
+        ? (prevKey) => {
+            const prevParams: unknown = prevKey[5];
+            return (
+              typeof prevParams === 'object' &&
+              prevParams !== null &&
+              'batchId' in prevParams &&
+              prevParams.batchId === activeParams.batchId
+            );
+          }
+        : undefined,
     ),
   });
   return projectPlatformResultQuery(query);
@@ -280,33 +284,75 @@ export function useAuditLog(
   return projectPlatformResultQuery(query);
 }
 
-export function useRecords(
-  params: ListRecordsParams,
-): PlatformResultQueryView<ExplorerRecordsPage> {
+export function useDataEntities(): PlatformResultQueryView<readonly DataEntityCatalogItem[]> {
   const repo = useOpsRepository();
   const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
   const canQuery = isAuthenticated && !isLoading;
-  const query = useQuery<Result<ExplorerRecordsPage, ApiProblem>>({
-    queryKey: opsQueryKeys.records(orgUnitId, subject, params),
-    queryFn: canQuery ? ({ signal }) => repo.listRecords(params, signal) : skipToken,
-    staleTime: resultQueryStaleTime(10_000),
-    placeholderData: keepPreviousWithinScope<ExplorerRecordsPage>(orgUnitId, subject),
+  const query = useQuery<Result<readonly DataEntityCatalogItem[], ApiProblem>>({
+    queryKey: opsQueryKeys.dataEntities(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listDataEntities(signal) : skipToken,
+    staleTime: resultQueryStaleTime(30_000),
   });
   return projectPlatformResultQuery(query);
 }
 
-export function useRecordDetail(
-  entityType: ExplorerEntityTypeValue,
-  recordId: string,
-): PlatformResultQueryView<RecordDetail> {
+export function useDataEntityRecords(
+  params: ListEntityRecordsParams,
+): PlatformResultQueryView<DataEntityRecordsPage> {
   const repo = useOpsRepository();
   const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
-  const trimmed = recordId.trim();
-  const canQuery = isAuthenticated && !isLoading && trimmed.length > 0;
-  const query = useQuery<Result<RecordDetail, ApiProblem>>({
-    queryKey: opsQueryKeys.recordDetail(orgUnitId, subject, entityType, trimmed),
-    queryFn: canQuery ? ({ signal }) => repo.getRecordDetail(entityType, trimmed, signal) : skipToken,
+  const cleanKey = params.entityKey.trim();
+  const canQuery = isAuthenticated && !isLoading && cleanKey.length > 0;
+  const query = useQuery<Result<DataEntityRecordsPage, ApiProblem>>({
+    queryKey: opsQueryKeys.dataEntityRecords(orgUnitId, subject, params),
+    queryFn: canQuery
+      ? ({ signal }) => repo.listDataEntityRecords({ ...params, entityKey: cleanKey }, signal)
+      : skipToken,
     staleTime: resultQueryStaleTime(10_000),
+    placeholderData: keepPreviousWithinScope<DataEntityRecordsPage>(
+      orgUnitId,
+      subject,
+      (prevKey) => {
+        const prevParams: unknown = prevKey[5];
+        return (
+          typeof prevParams === 'object' &&
+          prevParams !== null &&
+          'entityKey' in prevParams &&
+          prevParams.entityKey === cleanKey
+        );
+      },
+    ),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useDataEntityRecordDetail(
+  entityKey: string,
+  recordId: string,
+): PlatformResultQueryView<DataEntityRecordDetail> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const cleanKey = entityKey.trim();
+  const cleanId = recordId.trim();
+  const canQuery = isAuthenticated && !isLoading && cleanKey.length > 0 && cleanId.length > 0;
+  const query = useQuery<Result<DataEntityRecordDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.dataEntityRecordDetail(orgUnitId, subject, cleanKey, cleanId),
+    queryFn: canQuery
+      ? ({ signal }) => repo.getDataEntityRecordDetail(cleanKey, cleanId, signal)
+      : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useOrphanQualityReport(): PlatformResultQueryView<OrphanQualityReport> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<OrphanQualityReport, ApiProblem>>({
+    queryKey: opsQueryKeys.orphanQuality(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.getOrphanQualityReport(signal) : skipToken,
+    staleTime: resultQueryStaleTime(30_000),
   });
   return projectPlatformResultQuery(query);
 }
@@ -361,6 +407,86 @@ export function useConnectionRuns(
     queryKey: opsQueryKeys.connectionRuns(orgUnitId, subject, trimmed),
     queryFn: canQuery ? ({ signal }) => repo.listConnectionRuns(trimmed, signal) : skipToken,
     staleTime: resultQueryStaleTime(5_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useEntityRuns(
+  connectionId: string,
+  entityId: string,
+): PlatformResultQueryView<readonly SyncRun[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const cleanConn = connectionId.trim();
+  const cleanEnt = entityId.trim();
+  const canQuery = isAuthenticated && !isLoading && cleanConn.length > 0 && cleanEnt.length > 0;
+  const query = useQuery<Result<readonly SyncRun[], ApiProblem>>({
+    queryKey: opsQueryKeys.entityRuns(orgUnitId, subject, cleanConn, cleanEnt),
+    queryFn: canQuery
+      ? ({ signal }) => repo.listEntityRuns(cleanConn, cleanEnt, signal)
+      : skipToken,
+    staleTime: resultQueryStaleTime(5_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnectionEntityRecords(
+  params: ListConnectionEntityRecordsParams,
+): PlatformResultQueryView<DataEntityRecordsPage> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const cleanConn = params.connectionId.trim();
+  const cleanEnt = params.entityId.trim();
+  const canQuery = isAuthenticated && !isLoading && cleanConn.length > 0 && cleanEnt.length > 0;
+  const normalizedParams: ListConnectionEntityRecordsParams = {
+    ...params,
+    connectionId: cleanConn,
+    entityId: cleanEnt,
+  };
+  const query = useQuery<Result<DataEntityRecordsPage, ApiProblem>>({
+    queryKey: opsQueryKeys.connectionEntityRecords(orgUnitId, subject, normalizedParams),
+    queryFn: canQuery
+      ? ({ signal }) => repo.listConnectionEntityRecords(normalizedParams, signal)
+      : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
+    placeholderData: keepPreviousWithinScope<DataEntityRecordsPage>(
+      orgUnitId,
+      subject,
+      (prevKey) => prevKey[5] === cleanConn && prevKey[6] === cleanEnt,
+    ),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useConnectionEntityRecordDetail(
+  connectionId: string,
+  entityId: string,
+  recordId: string,
+): PlatformResultQueryView<DataEntityRecordDetail> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const cleanConn = connectionId.trim();
+  const cleanEnt = entityId.trim();
+  const cleanRec = recordId.trim();
+  const canQuery =
+    isAuthenticated &&
+    !isLoading &&
+    cleanConn.length > 0 &&
+    cleanEnt.length > 0 &&
+    cleanRec.length > 0;
+  const query = useQuery<Result<DataEntityRecordDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.connectionEntityRecordDetail(
+      orgUnitId,
+      subject,
+      cleanConn,
+      cleanEnt,
+      cleanRec,
+    ),
+    queryFn: canQuery
+      ? ({ signal }) =>
+          repo.getConnectionEntityRecordDetail(cleanConn, cleanEnt, cleanRec, signal)
+      : skipToken,
+    staleTime: resultQueryStaleTime(10_000),
   });
   return projectPlatformResultQuery(query);
 }

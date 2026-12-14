@@ -1,15 +1,9 @@
-import { ExplorerEntityType, type ExplorerEntityTypeValue } from '../../domain';
+const ENTITY_KEY_PATTERN = /^[a-z0-9_]{2,64}$/;
 
-const EXPLORER_ENTITY_TYPES: readonly ExplorerEntityTypeValue[] = [
-  ExplorerEntityType.METER_ASSET,
-  ExplorerEntityType.SERVICE_ORDER,
-  ExplorerEntityType.WORK_ORDER,
-  ExplorerEntityType.SILVER_INTERVAL,
-];
-
-function parseExplorerEntityType(raw: string | null): ExplorerEntityTypeValue | undefined {
+function parseExplorerEntityKey(raw: string | null): string | undefined {
   if (!raw) return undefined;
-  return EXPLORER_ENTITY_TYPES.find((value) => value === raw);
+  const cleaned = raw.trim().toLowerCase();
+  return ENTITY_KEY_PATTERN.test(cleaned) ? cleaned : undefined;
 }
 
 function safeDecodePathParam(raw: string): string | null {
@@ -20,18 +14,21 @@ function safeDecodePathParam(raw: string): string | null {
   }
 }
 
+export type ConnectionsHubTab = 'catalog' | 'active';
+export type ConnectionDetailTab = 'connection' | 'entities';
+
 export type CockpitNavTarget =
   | { readonly to: '/' }
   | { readonly to: '/lineage'; readonly q?: string }
   | {
       readonly to: '/explorer';
-      readonly entityType?: ExplorerEntityTypeValue;
+      readonly entityKey?: string;
       readonly q?: string;
       readonly batchId?: string;
     }
   | {
-      readonly to: '/explorer/$entityType/$recordId';
-      readonly entityType: ExplorerEntityTypeValue;
+      readonly to: '/explorer/$entityKey/$recordId';
+      readonly entityKey: string;
       readonly recordId: string;
     }
   | { readonly to: '/batches' }
@@ -40,9 +37,24 @@ export type CockpitNavTarget =
   | { readonly to: '/quarantine'; readonly batchId?: string }
   | { readonly to: '/deliveries'; readonly correlationId?: string }
   | { readonly to: '/outages'; readonly feederId?: string }
-  | { readonly to: '/connections' }
+  | { readonly to: '/connections'; readonly tab?: ConnectionsHubTab }
   | { readonly to: '/connections/new'; readonly vendor?: string }
-  | { readonly to: '/connections/$connectionId'; readonly connectionId: string }
+  | {
+      readonly to: '/connections/$connectionId';
+      readonly connectionId: string;
+      readonly tab?: ConnectionDetailTab;
+    }
+  | {
+      readonly to: '/connections/$connectionId/entities/$entityId';
+      readonly connectionId: string;
+      readonly entityId: string;
+    }
+  | {
+      readonly to: '/connections/$connectionId/entities/$entityId/records/$recordId';
+      readonly connectionId: string;
+      readonly entityId: string;
+      readonly recordId: string;
+    }
   | { readonly to: '/workflows' }
   | { readonly to: '/workflows/$workflowId'; readonly workflowId: string }
   | { readonly to: '/notifications' }
@@ -58,14 +70,14 @@ export function cockpitTargetToHref(target: CockpitNavTarget): string {
       return target.q ? `/lineage?q=${encodeURIComponent(target.q)}` : '/lineage';
     case '/explorer': {
       const qs = new URLSearchParams();
-      if (target.entityType) qs.set('entityType', target.entityType);
+      if (target.entityKey) qs.set('entityKey', target.entityKey);
       if (target.q) qs.set('q', target.q);
       if (target.batchId) qs.set('batchId', target.batchId);
       const encoded = qs.toString();
       return encoded ? `/explorer?${encoded}` : '/explorer';
     }
-    case '/explorer/$entityType/$recordId':
-      return `/explorer/${encodeURIComponent(target.entityType)}/${encodeURIComponent(target.recordId)}`;
+    case '/explorer/$entityKey/$recordId':
+      return `/explorer/${encodeURIComponent(target.entityKey)}/${encodeURIComponent(target.recordId)}`;
     case '/batches':
       return '/batches';
     case '/extractions':
@@ -85,13 +97,19 @@ export function cockpitTargetToHref(target: CockpitNavTarget): string {
         ? `/outages?feederId=${encodeURIComponent(target.feederId)}`
         : '/outages';
     case '/connections':
-      return '/connections';
+      return target.tab === 'active' ? '/connections?tab=active' : '/connections';
     case '/connections/new':
       return target.vendor
         ? `/connections/new?vendor=${encodeURIComponent(target.vendor)}`
         : '/connections/new';
     case '/connections/$connectionId':
-      return `/connections/${encodeURIComponent(target.connectionId)}`;
+      return target.tab === 'entities'
+        ? `/connections/${encodeURIComponent(target.connectionId)}?tab=entities`
+        : `/connections/${encodeURIComponent(target.connectionId)}`;
+    case '/connections/$connectionId/entities/$entityId':
+      return `/connections/${encodeURIComponent(target.connectionId)}/entities/${encodeURIComponent(target.entityId)}`;
+    case '/connections/$connectionId/entities/$entityId/records/$recordId':
+      return `/connections/${encodeURIComponent(target.connectionId)}/entities/${encodeURIComponent(target.entityId)}/records/${encodeURIComponent(target.recordId)}`;
     case '/workflows':
       return '/workflows';
     case '/workflows/$workflowId':
@@ -137,12 +155,12 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
     return q ? { to: '/lineage', q } : { to: '/lineage' };
   }
   if (pathname === '/explorer') {
-    const entityType = parseExplorerEntityType(params.get('entityType'));
+    const entityKey = parseExplorerEntityKey(params.get('entityKey'));
     const q = params.get('q') ?? undefined;
     const batchId = params.get('batchId') ?? undefined;
     return {
       to: '/explorer',
-      ...(entityType ? { entityType } : {}),
+      ...(entityKey ? { entityKey } : {}),
       ...(q ? { q } : {}),
       ...(batchId ? { batchId } : {}),
     };
@@ -150,11 +168,11 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
   if (pathname.startsWith('/explorer/')) {
     const parts = pathname.slice('/explorer/'.length).split('/').filter(Boolean);
     if (parts.length === 2) {
-      const decodedType = safeDecodePathParam(parts[0] ?? '');
-      const entityType = parseExplorerEntityType(decodedType);
+      const decodedKey = safeDecodePathParam(parts[0] ?? '');
+      const entityKey = parseExplorerEntityKey(decodedKey);
       const recordId = safeDecodePathParam(parts[1] ?? '');
-      if (entityType && recordId) {
-        return { to: '/explorer/$entityType/$recordId', entityType, recordId };
+      if (entityKey && recordId) {
+        return { to: '/explorer/$entityKey/$recordId', entityKey, recordId };
       }
     }
     return null;
@@ -179,15 +197,47 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
     return jobId ? { to: '/extractions/$jobId', jobId } : null;
   }
   if (pathname === '/connections') {
-    return { to: '/connections' };
+    const tab = params.get('tab');
+    return tab === 'active' ? { to: '/connections', tab: 'active' } : { to: '/connections' };
   }
   if (pathname === '/connections/new') {
     const vendor = params.get('vendor') ?? undefined;
     return vendor ? { to: '/connections/new', vendor } : { to: '/connections/new' };
   }
   if (pathname.startsWith('/connections/')) {
+    const parts = pathname.slice('/connections/'.length).split('/').filter(Boolean);
+    if (parts.length === 5 && parts[1] === 'entities' && parts[3] === 'records') {
+      const connectionId = safeDecodePathParam(parts[0] ?? '');
+      const entityId = safeDecodePathParam(parts[2] ?? '');
+      const recordId = safeDecodePathParam(parts[4] ?? '');
+      if (connectionId && entityId && recordId) {
+        return {
+          to: '/connections/$connectionId/entities/$entityId/records/$recordId',
+          connectionId,
+          entityId,
+          recordId,
+        };
+      }
+      return null;
+    }
+    if (parts.length === 3 && parts[1] === 'entities') {
+      const connectionId = safeDecodePathParam(parts[0] ?? '');
+      const entityId = safeDecodePathParam(parts[2] ?? '');
+      if (connectionId && entityId) {
+        return {
+          to: '/connections/$connectionId/entities/$entityId',
+          connectionId,
+          entityId,
+        };
+      }
+      return null;
+    }
     const connectionId = safeDecodePathParam(pathname.slice('/connections/'.length));
-    return connectionId ? { to: '/connections/$connectionId', connectionId } : null;
+    if (!connectionId) return null;
+    const tab = params.get('tab');
+    return tab === 'entities'
+      ? { to: '/connections/$connectionId', connectionId, tab: 'entities' }
+      : { to: '/connections/$connectionId', connectionId };
   }
   if (pathname === '/workflows') {
     return { to: '/workflows' };

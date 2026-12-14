@@ -50,52 +50,62 @@ async def test_meter_asset_repository_scd2_swap_preserves_historical_window(
     repo = SqlAlchemyMeterAssetRepository(db_session)
     v1 = MeterAsset.create(
         meter_serial="MTR-SWAP-001",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-V1",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2026, 10, 1, 0, 0, tzinfo=UTC),
-        service_point_id="SP-100",
+        service_point_code="SP-100",
+        manufacturer="Zonos",
+        model_code="Z-100",
         multiplier=Decimal("1.000000"),
     ).unwrap()
     assert (await repo.upsert_scd2(v1)).is_ok
 
+    # Idempotent SCD-2 no-op: identical business state does NOT create a duplicate version
+    v1_dup = MeterAsset.create(
+        meter_serial="MTR-SWAP-001",
+        iana_timezone="America/Chicago",
+        effective_from_utc=datetime(2026, 10, 5, 0, 0, tzinfo=UTC),
+        service_point_code="SP-100",
+        manufacturer="Zonos",
+        model_code="Z-100",
+        multiplier=Decimal("1.000000"),
+    ).unwrap()
+    noop_res = await repo.upsert_scd2(v1_dup)
+    assert noop_res.is_ok
+    assert noop_res.unwrap().id == v1.id
+
     v2 = MeterAsset.create(
         meter_serial="MTR-SWAP-001",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-V2",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
-        service_point_id="SP-100",
+        service_point_code="SP-100",
+        manufacturer="Zonos",
+        model_code="Z-200",
         multiplier=Decimal("2.000000"),
     ).unwrap()
     assert (await repo.upsert_scd2(v2)).is_ok
 
     current = await repo.get_current_by_serial("MTR-SWAP-001")
     assert current is not None
-    assert current.hes_device_id == "DEV-V2"
+    assert current.model_code == "Z-200"
     assert current.multiplier == Decimal("2.000000")
 
     oct_14 = await repo.get_effective_at("MTR-SWAP-001", datetime(2026, 10, 14, 12, 0, tzinfo=UTC))
     assert oct_14 is not None
-    assert oct_14.hes_device_id == "DEV-V1"
+    assert oct_14.model_code == "Z-100"
     assert oct_14.is_current is False
 
     oct_15 = await repo.get_effective_at("MTR-SWAP-001", datetime(2026, 10, 15, 0, 0, tzinfo=UTC))
     assert oct_15 is not None
-    assert oct_15.hes_device_id == "DEV-V2"
+    assert oct_15.model_code == "Z-200"
 
-    by_hes = await repo.list_current_by_hes(HesVendor.ZONOS.value, "zonos_west")
-    assert any(item.meter_serial == "MTR-SWAP-001" for item in by_hes)
+    vee_snapshots = await repo.list_vee_snapshots_by_serials(["MTR-SWAP-001"])
+    assert len(vee_snapshots) == 2
 
     out_of_order = MeterAsset.create(
         meter_serial="MTR-SWAP-001",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-STALE",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2026, 10, 10, 0, 0, tzinfo=UTC),
+        model_code="Z-STALE",
     ).unwrap()
     stale_res = await repo.upsert_scd2(out_of_order)
     assert stale_res.is_err

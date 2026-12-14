@@ -148,6 +148,7 @@ def service_order_to_domain(record: ServiceOrderRecord) -> ServiceOrder:
         premise_id=record.premise_id,
         correlation_id=record.correlation_id,
         source_event_id=record.source_event_id,
+        source_connection_id=record.source_connection_id,
         payload=dict(record.payload_json),
         scheduled_at_utc=record.scheduled_at_utc,
         completed_at_utc=record.completed_at_utc,
@@ -165,6 +166,7 @@ def service_order_to_record(order: ServiceOrder) -> ServiceOrderRecord:
         premise_id=order.premise_id,
         correlation_id=order.correlation_id,
         source_event_id=order.source_event_id,
+        source_connection_id=order.source_connection_id,
         payload_json=dict(order.payload),
         requested_at_utc=order.requested_at_utc,
         scheduled_at_utc=order.scheduled_at_utc,
@@ -188,6 +190,7 @@ def work_order_to_domain(record: WorkOrderRecord) -> WorkOrder:
         assigned_crew=record.assigned_crew,
         correlation_id=record.correlation_id,
         source_event_id=record.source_event_id,
+        source_connection_id=record.source_connection_id,
         payload=dict(record.payload_json),
         completed_at_utc=record.completed_at_utc,
     )
@@ -206,6 +209,7 @@ def work_order_to_record(order: WorkOrder) -> WorkOrderRecord:
         assigned_crew=order.assigned_crew,
         correlation_id=order.correlation_id,
         source_event_id=order.source_event_id,
+        source_connection_id=order.source_connection_id,
         payload_json=dict(order.payload),
         created_at_utc=order.created_at_utc,
         completed_at_utc=order.completed_at_utc,
@@ -558,6 +562,7 @@ def build_service_order_insert_stmt(order: ServiceOrder) -> PgInsert:
             premise_id=order.premise_id,
             correlation_id=order.correlation_id,
             source_event_id=order.source_event_id,
+            source_connection_id=order.source_connection_id,
             payload_json=dict(order.payload),
             requested_at_utc=order.requested_at_utc,
             scheduled_at_utc=order.scheduled_at_utc,
@@ -614,6 +619,8 @@ def apply_service_order_update(existing: ServiceOrderRecord, order: ServiceOrder
     existing.premise_id = order.premise_id
     existing.correlation_id = order.correlation_id
     existing.source_event_id = order.source_event_id
+    if order.source_connection_id is not None:
+        existing.source_connection_id = order.source_connection_id
     existing.payload_json = dict(order.payload)
     existing.scheduled_at_utc = order.scheduled_at_utc
     existing.completed_at_utc = order.completed_at_utc
@@ -641,6 +648,7 @@ def build_work_order_insert_stmt(order: WorkOrder) -> PgInsert:
             assigned_crew=order.assigned_crew,
             correlation_id=order.correlation_id,
             source_event_id=order.source_event_id,
+            source_connection_id=order.source_connection_id,
             payload_json=dict(order.payload),
             created_at_utc=order.created_at_utc,
             completed_at_utc=order.completed_at_utc,
@@ -696,6 +704,8 @@ def apply_work_order_update(existing: WorkOrderRecord, order: WorkOrder) -> None
     existing.assigned_crew = order.assigned_crew
     existing.correlation_id = order.correlation_id
     existing.source_event_id = order.source_event_id
+    if order.source_connection_id is not None:
+        existing.source_connection_id = order.source_connection_id
     existing.payload_json = dict(order.payload)
     existing.completed_at_utc = order.completed_at_utc
     existing.updated_at_utc = order.updated_at_utc
@@ -957,6 +967,28 @@ async def _fetch_all_mapped[RecordT, DomainT](
     return [mapper(row) for row in rows]
 
 
+def _order_fk_error(
+    exc: ForeignKeyViolationError,
+    *,
+    entity_label: str,
+    source_event_id: str | None,
+    source_connection_id: str | None,
+) -> DomainError:
+    detail = str(exc).lower()
+    if "source_connection" in detail or (
+        source_connection_id is not None and source_event_id is None
+    ):
+        return ValidationError(
+            code="INVALID_SOURCE_CONNECTION_REFERENCE",
+            message=(
+                f"{entity_label} references source_connection_id '{source_connection_id}', "
+                "which does not exist in connections."
+            ),
+            remediation_hint="Ensure the referenced connection exists before persisting the order.",
+        )
+    return invalid_source_event_error(source_event_id=source_event_id, entity_label=entity_label)
+
+
 async def _upsert_order_with_fk_guard[RecordT, DomainT](
     *,
     session: AsyncSession,
@@ -970,15 +1002,21 @@ async def _upsert_order_with_fk_guard[RecordT, DomainT](
     entity_id: str,
     external_key: str,
     source_event_id: str | None,
+    source_connection_id: str | None = None,
     conflict_code: str,
     race_code: str,
 ) -> Result[DomainT, DomainError]:
     try:
         async with session.begin_nested(), intercept_db_errors():
             inserted = (await session.scalars(insert_stmt.returning(record_cls))).one_or_none()
-    except ForeignKeyViolationError:
+    except ForeignKeyViolationError as exc:
         return Result.fail(
-            invalid_source_event_error(source_event_id=source_event_id, entity_label=entity_label)
+            _order_fk_error(
+                exc,
+                entity_label=entity_label,
+                source_event_id=source_event_id,
+                source_connection_id=source_connection_id,
+            )
         )
     except DuplicateEntityError:
         return Result.fail(
@@ -1002,9 +1040,14 @@ async def _upsert_order_with_fk_guard[RecordT, DomainT](
         async with session.begin_nested(), intercept_db_errors():
             apply_fn(existing)
             await session.flush()
-    except ForeignKeyViolationError:
+    except ForeignKeyViolationError as exc:
         return Result.fail(
-            invalid_source_event_error(source_event_id=source_event_id, entity_label=entity_label)
+            _order_fk_error(
+                exc,
+                entity_label=entity_label,
+                source_event_id=source_event_id,
+                source_connection_id=source_connection_id,
+            )
         )
     return Result.ok(mapper(existing))
 
@@ -1235,6 +1278,7 @@ class SqlAlchemyServiceOrderRepository(ServiceOrderRepositoryPort):
             entity_id=order.id,
             external_key=order.external_order_id,
             source_event_id=order.source_event_id,
+            source_connection_id=order.source_connection_id,
             conflict_code="SERVICE_ORDER_CONFLICT",
             race_code="SERVICE_ORDER_UPSERT_RACE",
         )
@@ -1271,6 +1315,7 @@ class SqlAlchemyWorkOrderRepository(WorkOrderRepositoryPort):
             entity_id=order.id,
             external_key=order.external_work_order_id,
             source_event_id=order.source_event_id,
+            source_connection_id=order.source_connection_id,
             conflict_code="WORK_ORDER_CONFLICT",
             race_code="WORK_ORDER_UPSERT_RACE",
         )

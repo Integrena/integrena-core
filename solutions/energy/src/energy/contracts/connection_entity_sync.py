@@ -19,6 +19,7 @@ class ConnectionEntitySyncInput:
     correlation_id: str
     sync_run_id: str | None = None
     raw_event_audit_id: str | None = None
+    sync_strategy: str | None = None
 
 
 @dataclass(frozen=True)

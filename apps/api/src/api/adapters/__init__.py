@@ -24,12 +24,6 @@ from api.adapters.replay_processors import (
     build_default_stage_processors,
 )
 from api.adapters.silver_query import ParquetSilverQueryAdapter
-from api.adapters.sqlalchemy_connections import (
-    DatabaseProviderConnectionStore,
-    DatabaseProviderOAuth2TokenStore,
-    DatabaseProviderRawEventStore,
-    DatabaseProviderSyncRunStore,
-)
 from api.adapters.sqlalchemy_ops_store import SqlAlchemyOpsStore
 from api.adapters.sqlalchemy_replay_ledger import DatabaseProviderReplayLedgerAdapter
 from api.adapters.temporal_ops import ReplayKind, TemporalOpsAdapter
@@ -37,11 +31,7 @@ from api.adapters.temporal_ops import ReplayKind, TemporalOpsAdapter
 __all__ = [
     "BronzeReplayProcessor",
     "CertInspectionResult",
-    "DatabaseProviderConnectionStore",
-    "DatabaseProviderOAuth2TokenStore",
-    "DatabaseProviderRawEventStore",
     "DatabaseProviderReplayLedgerAdapter",
-    "DatabaseProviderSyncRunStore",
     "DeclarativePipelineCatalogAdapter",
     "ParquetQuarantineQueryAdapter",
     "ParquetSilverQueryAdapter",

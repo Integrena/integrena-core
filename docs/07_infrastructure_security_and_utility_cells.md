@@ -42,8 +42,8 @@ flowchart TD
         end
 
         subgraph Obs["Observability & SIEM"]
-            OTEL["OTel Collector"]
-            GRAF["Grafana LGTM / Utility Datadog / Splunk"]
+            OTEL["OTel Collector (OTLP)"]
+            OO["OpenObserve (Default) / Utility Datadog / Splunk"]
         end
     end
 

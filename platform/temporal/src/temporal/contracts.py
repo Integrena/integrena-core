@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import re
 from collections.abc import Callable
@@ -196,3 +197,68 @@ class WorkerPoolSpec:
         object.__setattr__(self, "task_queue", tq)
         object.__setattr__(self, "build_id", bid)
         object.__setattr__(self, "identity", ident)
+
+
+@dataclass(frozen=True)
+class StreamMessageCoordinateDto:
+    """Partition/offset coordinate identifying one broker message inside a micro-batch."""
+
+    partition: int
+    offset: int
+
+
+@dataclass(frozen=True)
+class StreamBatchMessageDto:
+    """Broker-agnostic immutable frame passed into a ``@stream_trigger`` Temporal workflow."""
+
+    topic: str
+    partition: int
+    offset: int
+    message_id: str
+    payload_b64: str
+    key: str | None = None
+
+    @classmethod
+    def from_raw(
+        cls,
+        *,
+        topic: str,
+        partition: int,
+        offset: int,
+        message_id: str,
+        payload_bytes: bytes,
+        key: str | None = None,
+    ) -> StreamBatchMessageDto:
+        """Encode raw broker bytes deterministically into a JSON-safe DTO."""
+        return cls(
+            topic=topic,
+            partition=partition,
+            offset=offset,
+            message_id=message_id,
+            payload_b64=base64.b64encode(payload_bytes).decode("ascii"),
+            key=key,
+        )
+
+    def decode_payload_bytes(self) -> bytes:
+        """Decode base64 payload bytes back into raw immutable bytes."""
+        return base64.b64decode(self.payload_b64.encode("ascii"), validate=True)
+
+
+@dataclass(frozen=True)
+class StreamBatchWorkflowInput:
+    """Generic micro-batch payload passed from a stream ingress bridge into a Temporal workflow."""
+
+    batch_id: str
+    source_topic: str
+    messages: tuple[StreamBatchMessageDto, ...] = ()
+
+
+@dataclass(frozen=True)
+class StreamBatchWorkflowOutcome:
+    """Generic micro-batch execution outcome returned to the platform stream bridge."""
+
+    received_count: int
+    processed_count: int = 0
+    rejected_coordinates: tuple[StreamMessageCoordinateDto, ...] = ()
+    nack_batch: bool = False
+    failure_reason: str | None = None

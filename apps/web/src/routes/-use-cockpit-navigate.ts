@@ -21,16 +21,16 @@ export function useCockpitNavigate(): CockpitNavigateFn {
           void navigate({
             to: '/explorer',
             search: {
-              ...(target.entityType ? { entityType: target.entityType } : {}),
+              ...(target.entityKey ? { entityKey: target.entityKey } : {}),
               ...(target.q ? { q: target.q } : {}),
               ...(target.batchId ? { batchId: target.batchId } : {}),
             },
           });
           return;
-        case '/explorer/$entityType/$recordId':
+        case '/explorer/$entityKey/$recordId':
           void navigate({
-            to: '/explorer/$entityType/$recordId',
-            params: { entityType: target.entityType, recordId: target.recordId },
+            to: '/explorer/$entityKey/$recordId',
+            params: { entityKey: target.entityKey, recordId: target.recordId },
           });
           return;
         case '/batches':
@@ -61,7 +61,10 @@ export function useCockpitNavigate(): CockpitNavigateFn {
           });
           return;
         case '/connections':
-          void navigate({ to: '/connections' });
+          void navigate({
+            to: '/connections',
+            search: target.tab === 'active' ? { tab: 'active' } : {},
+          });
           return;
         case '/connections/new':
           void navigate({
@@ -73,6 +76,23 @@ export function useCockpitNavigate(): CockpitNavigateFn {
           void navigate({
             to: '/connections/$connectionId',
             params: { connectionId: target.connectionId },
+            search: target.tab === 'entities' ? { tab: 'entities' } : {},
+          });
+          return;
+        case '/connections/$connectionId/entities/$entityId':
+          void navigate({
+            to: '/connections/$connectionId/entities/$entityId',
+            params: { connectionId: target.connectionId, entityId: target.entityId },
+          });
+          return;
+        case '/connections/$connectionId/entities/$entityId/records/$recordId':
+          void navigate({
+            to: '/connections/$connectionId/entities/$entityId/records/$recordId',
+            params: {
+              connectionId: target.connectionId,
+              entityId: target.entityId,
+              recordId: target.recordId,
+            },
           });
           return;
         case '/workflows':

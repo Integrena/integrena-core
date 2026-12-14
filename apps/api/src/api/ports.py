@@ -15,22 +15,28 @@ from canonical import (
     BatchManifest,
     BatchStatus,
     ConnectionRepositoryPort,
+    Consumer,
     DeliveryLedgerEntry,
     DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     GlobalEntityMapEntry,
+    GridTopology,
     MeterAsset,
+    MeterHesBinding,
     OAuth2TokenStorePort,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
+    OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
     PipelineGraphSpec,
+    Premise,
     RawEventAudit,
     RawEventAuditRepositoryPort,
     ServiceOrder,
+    ServicePoint,
     SyncRunRepositoryPort,
     WorkOrder,
 )
@@ -82,6 +88,27 @@ class CertExpiryStatus(StrEnum):
     ERROR = "ERROR"
 
 
+class DataExplorerEntityKey(StrEnum):
+    """Schema-driven Canonical Data Explorer plural entity route keys."""
+
+    CONSUMERS = "consumers"
+    PREMISES = "premises"
+    SERVICE_POINTS = "service_points"
+    METER_ASSETS = "meter_assets"
+    METER_HES_BINDINGS = "meter_hes_bindings"
+    GRID_TOPOLOGY = "grid_topology"
+    SERVICE_ORDERS = "service_orders"
+    WORK_ORDERS = "work_orders"
+    INTERVAL_READINGS = "interval_readings"
+
+
+class PiiVisibilityMode(StrEnum):
+    """Explicit PII rendering strategy resolved from operator capability."""
+
+    MASKED = "MASKED"
+    UNMASKED = "UNMASKED"
+
+
 @dataclass(frozen=True)
 class OpsPage[TItem]:
     """Paginated read-only result returned by OpsStorePort list queries."""
@@ -95,6 +122,9 @@ class LineageDbSnapshot:
     """Single-session consistent DB snapshot returned for <2s global lineage search."""
 
     meter_asset: MeterAsset | None = None
+    service_point: ServicePoint | None = None
+    hes_binding: MeterHesBinding | None = None
+    grid_topology: GridTopology | None = None
     batches: tuple[BatchManifest, ...] = ()
     extraction_job: ExtractionJob | None = None
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
@@ -110,7 +140,12 @@ class RecordDetailSnapshot:
 
     entity_type: str
     record_id: str
+    consumer: Consumer | None = None
+    premise: Premise | None = None
+    service_point: ServicePoint | None = None
     meter_asset: MeterAsset | None = None
+    hes_binding: MeterHesBinding | None = None
+    grid_topology: GridTopology | None = None
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
     raw_event: RawEventAudit | None = None
@@ -366,7 +401,10 @@ class ConnectionSyncOrchestratorPort(Protocol):
         correlation_id: str,
         sync_run_id: str | None = None,
         raw_event_audit_id: str | None = None,
+        sync_strategy: str | None = None,
     ) -> Result[str, DomainError]: ...
+
+    async def cancel_entity_sync(self, *, workflow_id: str) -> Result[None, DomainError]: ...
 
 
 @dataclass(frozen=True)
@@ -476,6 +514,20 @@ class OpsStorePort(Protocol):
 
     async def get_batch_by_id(self, batch_id: str) -> BatchManifest | None: ...
 
+    async def sum_silver_interval_rows(self) -> int: ...
+
+    async def get_entity_catalog_counts(self) -> dict[str, int]: ...
+
+    async def list_silver_batches(
+        self,
+        *,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> OpsPage[BatchManifest]: ...
+
     async def list_extraction_jobs(
         self,
         *,
@@ -532,6 +584,7 @@ class OpsStorePort(Protocol):
         query: str | None = None,
         hes_vendor: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[MeterAsset]: ...
@@ -541,6 +594,7 @@ class OpsStorePort(Protocol):
         *,
         query: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[ServiceOrder]: ...
@@ -550,9 +604,60 @@ class OpsStorePort(Protocol):
         *,
         query: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[WorkOrder]: ...
+
+    async def list_consumers(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Consumer]: ...
+
+    async def list_premises(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Premise]: ...
+
+    async def list_service_points(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServicePoint]: ...
+
+    async def list_meter_hes_bindings(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterHesBinding]: ...
+
+    async def list_grid_topology(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[GridTopology]: ...
+
+    async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]: ...
 
     async def get_record_detail_snapshot(
         self, *, entity_type: str, record_id: str

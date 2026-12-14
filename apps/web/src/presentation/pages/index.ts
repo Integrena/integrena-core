@@ -5,6 +5,7 @@ export * from './ConnectionsHealthPage';
 export * from './CreateConnectionPage';
 export * from './DataExplorerPage';
 export * from './DeliveriesPage';
+export * from './EntityDetailPage';
 export * from './ExtractionDetailPage';
 export * from './ExtractionsPage';
 export * from './HealthOverviewPage';

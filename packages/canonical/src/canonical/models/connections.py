@@ -13,11 +13,14 @@ from canonical.enums import (
     ConnectionProtocol,
     ConnectionStatus,
     ConnectionTestStatus,
+    SyncFromWindow,
     SyncMode,
     SyncRunStatus,
+    SyncStrategy,
     SyncTriggerType,
 )
 from canonical.ids import IdPrefix
+from canonical.models._timestamps import normalize_optional_utc
 from seedwork import DomainError, JsonDict, Result, ValidationError, generate_id
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
@@ -70,6 +73,17 @@ def _validate_secret_ref(
             )
         )
     return Result.ok(cleaned)
+
+
+_SOURCE_ENTITY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _require_aware_utc(dt: datetime | None, *, field_name: str) -> datetime:
+    if dt is None:
+        return _utc_now()
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(f"{field_name} must be a timezone-aware UTC datetime.")
+    return dt.astimezone(UTC)
 
 
 def _utc_now() -> datetime:
@@ -162,7 +176,10 @@ class ConnectionSpec:
                     remediation_hint="Provide a relative certificate path (e.g. 'client.crt').",
                 )
             )
-        ts = (now_utc or _utc_now()).astimezone(UTC)
+        ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
+        if ts_res.is_err:
+            return Result.fail(ts_res.unwrap_err())
+        ts = ts_res.unwrap() or _utc_now()
         return Result.ok(
             cls(
                 id=generate_id(IdPrefix.CONNECTION),
@@ -224,16 +241,37 @@ class ConnectionSpec:
                     remediation_hint="Provide a relative certificate path (e.g. 'client.crt').",
                 )
             )
-        ts = (now_utc or _utc_now()).astimezone(UTC)
+        next_name = self.name
+        if name is not None:
+            next_name = name.strip()
+            if not next_name:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_CONNECTION",
+                        message="Connection name must be non-empty.",
+                        remediation_hint="Provide a non-blank connection name.",
+                    )
+                )
+        next_url = self.endpoint_url
+        if endpoint_url is not None:
+            next_url = endpoint_url.strip()
+            if not next_url:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_CONNECTION",
+                        message="Connection endpoint_url must be non-empty.",
+                        remediation_hint="Provide a non-blank endpoint_url.",
+                    )
+                )
+        ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
+        if ts_res.is_err:
+            return Result.fail(ts_res.unwrap_err())
+        ts = ts_res.unwrap() or _utc_now()
         return Result.ok(
             replace(
                 self,
-                name=name.strip() if name is not None and name.strip() else self.name,
-                endpoint_url=(
-                    endpoint_url.strip()
-                    if endpoint_url is not None and endpoint_url.strip()
-                    else self.endpoint_url
-                ),
+                name=next_name,
+                endpoint_url=next_url,
                 auth_type=next_auth,
                 secret_ref=clean_secret,
                 mtls_cert_path=clean_cert,
@@ -250,7 +288,7 @@ class ConnectionSpec:
 
 @dataclass(frozen=True)
 class ConnectionEntityConfig:
-    """Selected entity & sync policy (MANUAL | SCHEDULED | WEBHOOK) bound to a ConnectionSpec."""
+    """Selected entity & sync policy bound to a ConnectionSpec."""
 
     id: str
     connection_id: str
@@ -258,6 +296,9 @@ class ConnectionEntityConfig:
     canonical_entity_type: CanonicalSyncEntityType
     is_enabled: bool = True
     sync_mode: SyncMode = SyncMode.MANUAL
+    sync_strategy: SyncStrategy = SyncStrategy.INCREMENTAL
+    sync_from: SyncFromWindow = SyncFromWindow.ALL
+    sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     temporal_schedule_id: str | None = None
     webhook_secret_ref: str | None = None
@@ -276,6 +317,9 @@ class ConnectionEntityConfig:
         canonical_entity_type: CanonicalSyncEntityType,
         is_enabled: bool = True,
         sync_mode: SyncMode = SyncMode.MANUAL,
+        sync_strategy: SyncStrategy = SyncStrategy.INCREMENTAL,
+        sync_from: SyncFromWindow = SyncFromWindow.ALL,
+        sync_from_at_utc: datetime | None = None,
         schedule_interval: str | None = None,
         webhook_secret_ref: str | None = None,
         schema_json: JsonDict | None = None,
@@ -291,6 +335,19 @@ class ConnectionEntityConfig:
                     remediation_hint="Provide valid connection_id and source_entity_name.",
                 )
             )
+        if not _SOURCE_ENTITY_NAME_RE.match(clean_source) or ".." in clean_source:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SOURCE_ENTITY_NAME",
+                    message=(
+                        f"source_entity_name '{clean_source}' contains invalid URI path characters."
+                    ),
+                    remediation_hint=(
+                        "Use a single safe identifier (alphanumeric, '.', '_', '-', ':') "
+                        "without path separators, query strings, or '..'."
+                    ),
+                )
+            )
         clean_interval = (
             schedule_interval.strip() if schedule_interval and schedule_interval.strip() else None
         )
@@ -317,7 +374,29 @@ class ConnectionEntityConfig:
                     remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
                 )
             )
-        ts = (now_utc or _utc_now()).astimezone(UTC)
+        normalized_from_at: datetime | None = None
+        if sync_from is SyncFromWindow.CUSTOM:
+            if sync_from_at_utc is None:
+                return Result.fail(
+                    ValidationError(
+                        code="MISSING_SYNC_FROM_DATE",
+                        message="CUSTOM sync_from window requires sync_from_at_utc.",
+                        remediation_hint="Provide an explicit UTC start timestamp for CUSTOM sync_from.",
+                    )
+                )
+            if sync_from_at_utc.tzinfo is None or sync_from_at_utc.utcoffset() is None:
+                return Result.fail(
+                    ValidationError(
+                        code="NAIVE_TIMESTAMP",
+                        message="sync_from_at_utc must be timezone-aware UTC.",
+                        remediation_hint="Provide a timezone-aware UTC timestamp.",
+                    )
+                )
+            normalized_from_at = sync_from_at_utc.astimezone(UTC)
+        ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
+        if ts_res.is_err:
+            return Result.fail(ts_res.unwrap_err())
+        ts = ts_res.unwrap()
         return Result.ok(
             cls(
                 id=generate_id(IdPrefix.CONNECTION_ENTITY),
@@ -326,6 +405,9 @@ class ConnectionEntityConfig:
                 canonical_entity_type=canonical_entity_type,
                 is_enabled=is_enabled,
                 sync_mode=sync_mode,
+                sync_strategy=sync_strategy,
+                sync_from=sync_from,
+                sync_from_at_utc=normalized_from_at,
                 schedule_interval=clean_interval,
                 webhook_secret_ref=clean_webhook_secret,
                 schema_json=dict(schema_json or {}),
@@ -341,10 +423,13 @@ class ConnectionEntityConfig:
         sync_mode: SyncMode,
         schedule_interval: str | None,
         webhook_secret_ref: str | None,
+        sync_strategy: SyncStrategy | None = None,
+        sync_from: SyncFromWindow | None = None,
+        sync_from_at_utc: datetime | None = None,
         schema_json: JsonDict | None = None,
         now_utc: datetime | None = None,
     ) -> Result[ConnectionEntityConfig, DomainError]:
-        """Return an updated entity policy enforcing SCHEDULED and WEBHOOK fail-closed invariants."""
+        """Return an updated entity policy enforcing SCHEDULED, WEBHOOK, and CUSTOM window invariants."""
         clean_interval = (
             schedule_interval.strip() if schedule_interval and schedule_interval.strip() else None
         )
@@ -371,13 +456,43 @@ class ConnectionEntityConfig:
                     remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
                 )
             )
-        ts = (now_utc or _utc_now()).astimezone(UTC)
+        next_strategy = sync_strategy if sync_strategy is not None else self.sync_strategy
+        next_from = sync_from if sync_from is not None else self.sync_from
+        normalized_from_at: datetime | None = None
+        if next_from is SyncFromWindow.CUSTOM:
+            candidate_from_at = (
+                sync_from_at_utc if sync_from_at_utc is not None else self.sync_from_at_utc
+            )
+            if candidate_from_at is None:
+                return Result.fail(
+                    ValidationError(
+                        code="MISSING_SYNC_FROM_DATE",
+                        message="CUSTOM sync_from window requires sync_from_at_utc.",
+                        remediation_hint="Provide an explicit UTC start timestamp for CUSTOM sync_from.",
+                    )
+                )
+            if candidate_from_at.tzinfo is None or candidate_from_at.utcoffset() is None:
+                return Result.fail(
+                    ValidationError(
+                        code="NAIVE_TIMESTAMP",
+                        message="sync_from_at_utc must be timezone-aware UTC.",
+                        remediation_hint="Provide a timezone-aware UTC timestamp.",
+                    )
+                )
+            normalized_from_at = candidate_from_at.astimezone(UTC)
+        ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
+        if ts_res.is_err:
+            return Result.fail(ts_res.unwrap_err())
+        ts = ts_res.unwrap()
         return Result.ok(
             replace(
                 self,
                 canonical_entity_type=canonical_entity_type,
                 is_enabled=is_enabled,
                 sync_mode=sync_mode,
+                sync_strategy=next_strategy,
+                sync_from=next_from,
+                sync_from_at_utc=normalized_from_at,
                 schedule_interval=clean_interval,
                 webhook_secret_ref=clean_webhook_secret,
                 schema_json=dict(schema_json) if schema_json is not None else self.schema_json,
@@ -395,6 +510,7 @@ class SyncRun:
     trigger_type: SyncTriggerType
     correlation_id: str
     status: SyncRunStatus = SyncRunStatus.QUEUED
+    sync_strategy: SyncStrategy = SyncStrategy.INCREMENTAL
     temporal_workflow_id: str | None = None
     records_fetched: int = 0
     records_synced: int = 0
@@ -410,16 +526,18 @@ class SyncRun:
         connection_entity_id: str,
         trigger_type: SyncTriggerType,
         correlation_id: str,
+        sync_strategy: SyncStrategy = SyncStrategy.INCREMENTAL,
         temporal_workflow_id: str | None = None,
         now_utc: datetime | None = None,
     ) -> SyncRun:
-        ts = (now_utc or _utc_now()).astimezone(UTC)
+        ts = _require_aware_utc(now_utc, field_name="now_utc")
         return cls(
             id=generate_id(IdPrefix.SYNC_RUN),
             connection_entity_id=connection_entity_id.strip(),
             trigger_type=trigger_type,
             correlation_id=correlation_id.strip(),
             status=SyncRunStatus.QUEUED,
+            sync_strategy=sync_strategy,
             temporal_workflow_id=temporal_workflow_id,
             started_at_utc=ts,
         )
@@ -440,7 +558,7 @@ class SyncRun:
         records_failed: int = 0,
         completed_at_utc: datetime | None = None,
     ) -> SyncRun:
-        ts = (completed_at_utc or _utc_now()).astimezone(UTC)
+        ts = _require_aware_utc(completed_at_utc, field_name="completed_at_utc")
         return replace(
             self,
             status=SyncRunStatus.COMPLETED,
@@ -448,6 +566,26 @@ class SyncRun:
             records_synced=max(0, records_synced),
             records_failed=max(0, records_failed),
             error_detail=None,
+            completed_at_utc=ts,
+        )
+
+    def mark_partial(
+        self,
+        *,
+        error_detail: str,
+        records_fetched: int,
+        records_synced: int,
+        records_failed: int,
+        completed_at_utc: datetime | None = None,
+    ) -> SyncRun:
+        ts = _require_aware_utc(completed_at_utc, field_name="completed_at_utc")
+        return replace(
+            self,
+            status=SyncRunStatus.PARTIAL,
+            records_fetched=max(0, records_fetched),
+            records_synced=max(0, records_synced),
+            records_failed=max(1, records_failed),
+            error_detail=error_detail.strip() or "Sync run partially completed with failures",
             completed_at_utc=ts,
         )
 
@@ -460,7 +598,7 @@ class SyncRun:
         records_failed: int = 0,
         completed_at_utc: datetime | None = None,
     ) -> SyncRun:
-        ts = (completed_at_utc or _utc_now()).astimezone(UTC)
+        ts = _require_aware_utc(completed_at_utc, field_name="completed_at_utc")
         return replace(
             self,
             status=SyncRunStatus.FAILED,
@@ -468,5 +606,19 @@ class SyncRun:
             records_synced=max(0, records_synced),
             records_failed=max(0, records_failed),
             error_detail=error_detail.strip() or "Sync run failed",
+            completed_at_utc=ts,
+        )
+
+    def mark_canceled(
+        self,
+        *,
+        reason: str = "Stopped by operator",
+        completed_at_utc: datetime | None = None,
+    ) -> SyncRun:
+        ts = _require_aware_utc(completed_at_utc, field_name="completed_at_utc")
+        return replace(
+            self,
+            status=SyncRunStatus.CANCELED,
+            error_detail=reason.strip() or "Stopped by operator",
             completed_at_utc=ts,
         )

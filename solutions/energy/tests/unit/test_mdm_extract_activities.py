@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from canonical import ExtractionSliceStatus, HesVendor
+from canonical import ExtractionSliceStatus, HesVendor, MeterHesBinding
 from connectors.enterprise import MdmEgressRegistry
 from connectors.hes import HesConnectorRegistry
 from energy.activities import MdmExtractActivities
@@ -28,10 +28,18 @@ from .._fakes import (
     FakeHesConnector,
     FakeMdmEgress,
     InMemoryExtractionJobRepo,
-    InMemoryMeterAssetRepo,
+    InMemoryMeterHesBindingRepo,
     InMemoryObjectStorage,
-    make_meter_asset,
 )
+
+
+def _make_binding(serial: str, vendor: HesVendor, endpoint: str) -> MeterHesBinding:
+    return MeterHesBinding.create(
+        meter_serial=serial,
+        hes_vendor=vendor.value,
+        hes_endpoint_key=endpoint,
+        hes_device_id=f"dev-{serial}",
+    ).unwrap()
 
 
 @pytest.mark.unit
@@ -71,10 +79,10 @@ def test_raise_for_domain_error_honors_typed_retry_metadata() -> None:
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_plan_is_idempotent_on_retry() -> None:
-    asset_repo = InMemoryMeterAssetRepo(
+    binding_repo = InMemoryMeterHesBindingRepo(
         [
-            make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east"),
-            make_meter_asset("M-2", HesVendor.ITRON, "itron-west"),
+            _make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east"),
+            _make_binding("M-2", HesVendor.ITRON, "itron-west"),
         ]
     )
     job_repo = InMemoryExtractionJobRepo()
@@ -82,7 +90,7 @@ async def test_mdm_extract_activities_plan_is_idempotent_on_retry() -> None:
         {"manifests/input/corr-idem.json": json.dumps(["M-1", "M-2", "M-UNMAPPED"]).encode("utf-8")}
     )
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=storage,
@@ -104,15 +112,17 @@ async def test_mdm_extract_activities_plan_is_idempotent_on_retry() -> None:
     assert len(job_repo.slices) == 2
     assert second_plan.unmapped_meter_count == 1
     assert second_plan.unmapped_meter_serials_uri is not None
-    assert asset_repo.batch_lookup_calls == 1
+    assert binding_repo.batch_lookup_calls == 1
 
 
 @pytest.mark.unit
 async def test_mdm_extract_finalize_marks_failed_slices_in_repository() -> None:
-    asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east")])
+    binding_repo = InMemoryMeterHesBindingRepo(
+        [_make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east")]
+    )
     job_repo = InMemoryExtractionJobRepo()
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -145,7 +155,7 @@ async def test_mdm_extract_finalize_marks_failed_slices_in_repository() -> None:
 @pytest.mark.unit
 async def test_mdm_extract_activities_reject_invalid_range() -> None:
     acts = MdmExtractActivities(
-        meter_asset_repo=InMemoryMeterAssetRepo(),
+        hes_binding_repo=InMemoryMeterHesBindingRepo(),
         extraction_job_repo=InMemoryExtractionJobRepo(),
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -167,10 +177,10 @@ async def test_mdm_extract_activities_reject_invalid_range() -> None:
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_consolidated_isolates_rejected_batch() -> None:
-    asset_repo = InMemoryMeterAssetRepo(
+    binding_repo = InMemoryMeterHesBindingRepo(
         [
-            make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east"),
-            make_meter_asset("M-2", HesVendor.ITRON, "itron-west"),
+            _make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east"),
+            _make_binding("M-2", HesVendor.ITRON, "itron-west"),
         ]
     )
     job_repo = InMemoryExtractionJobRepo()
@@ -181,7 +191,7 @@ async def test_mdm_extract_activities_consolidated_isolates_rejected_batch() -> 
     storage = InMemoryObjectStorage({"silver/good.parquet": silver, "silver/bad.parquet": silver})
     mdm_egress = FakeMdmEgress(fail_batch_ids={"ig_bat_bad"})
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry((hes_lg, hes_it)),
         object_storage=storage,
@@ -257,10 +267,12 @@ def test_mdm_extract_input_rejects_invalid_delivery_mode() -> None:
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_reject_unregistered_mdm_system_at_plan_time() -> None:
-    asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east")])
+    binding_repo = InMemoryMeterHesBindingRepo(
+        [_make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east")]
+    )
     job_repo = InMemoryExtractionJobRepo()
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -279,13 +291,15 @@ async def test_mdm_extract_activities_reject_unregistered_mdm_system_at_plan_tim
     assert exc.value.non_retryable
     assert exc.value.type == "UNSUPPORTED_MDM_SYSTEM"
     assert "[Remediation:" in str(exc.value)
-    assert asset_repo.batch_lookup_calls == 0
+    assert binding_repo.batch_lookup_calls == 0
     assert job_repo.jobs == {}
 
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_routes_silver_delivery_to_requested_mdm() -> None:
-    asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.ITRON, "itron-west")])
+    binding_repo = InMemoryMeterHesBindingRepo(
+        [_make_binding("M-1", HesVendor.ITRON, "itron-west")]
+    )
     job_repo = InMemoryExtractionJobRepo()
     silver = b"PAR1-itron-ee-batch"
     sha = hashlib.sha256(silver).hexdigest()
@@ -293,7 +307,7 @@ async def test_mdm_extract_activities_routes_silver_delivery_to_requested_mdm() 
     oracle_mdm = FakeMdmEgress("oracle_mdm")
     itron_ee = FakeMdmEgress("itron_ee")
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=storage,
@@ -329,11 +343,13 @@ async def test_mdm_extract_activities_routes_silver_delivery_to_requested_mdm() 
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_supports_least_privilege_allowed_mdm_systems() -> None:
-    asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east")])
+    binding_repo = InMemoryMeterHesBindingRepo(
+        [_make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east")]
+    )
     job_repo = InMemoryExtractionJobRepo()
     # default-tier pod mounts zero MDM egress credentials; validates against allowlist only.
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -368,10 +384,12 @@ async def test_mdm_extract_activities_supports_least_privilege_allowed_mdm_syste
 
 @pytest.mark.unit
 async def test_mdm_extract_activities_reject_changed_mdm_system_on_retry() -> None:
-    asset_repo = InMemoryMeterAssetRepo([make_meter_asset("M-1", HesVendor.LANDIS_GYR, "lg-east")])
+    binding_repo = InMemoryMeterHesBindingRepo(
+        [_make_binding("M-1", HesVendor.LANDIS_GYR, "lg-east")]
+    )
     job_repo = InMemoryExtractionJobRepo()
     acts = MdmExtractActivities(
-        meter_asset_repo=asset_repo,
+        hes_binding_repo=binding_repo,
         extraction_job_repo=job_repo,
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -403,7 +421,7 @@ async def test_mdm_extract_activities_reject_changed_mdm_system_on_retry() -> No
 @pytest.mark.unit
 async def test_mdm_extract_consolidated_delivery_fails_fast_for_unknown_mdm() -> None:
     acts = MdmExtractActivities(
-        meter_asset_repo=InMemoryMeterAssetRepo(),
+        hes_binding_repo=InMemoryMeterHesBindingRepo(),
         extraction_job_repo=InMemoryExtractionJobRepo(),
         hes_registry=HesConnectorRegistry(),
         object_storage=InMemoryObjectStorage(),
@@ -427,7 +445,7 @@ async def test_mdm_extract_consolidated_delivery_fails_fast_for_unknown_mdm() ->
 def test_mdm_extract_activities_reject_invalid_allowed_mdm_systems_config() -> None:
     with pytest.raises(TypeError, match="bare str"):
         MdmExtractActivities(
-            meter_asset_repo=InMemoryMeterAssetRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
             extraction_job_repo=InMemoryExtractionJobRepo(),
             hes_registry=HesConnectorRegistry(),
             object_storage=InMemoryObjectStorage(),
@@ -436,7 +454,7 @@ def test_mdm_extract_activities_reject_invalid_allowed_mdm_systems_config() -> N
         )
     with pytest.raises(ValueError, match="at least one non-blank"):
         MdmExtractActivities(
-            meter_asset_repo=InMemoryMeterAssetRepo(),
+            hes_binding_repo=InMemoryMeterHesBindingRepo(),
             extraction_job_repo=InMemoryExtractionJobRepo(),
             hes_registry=HesConnectorRegistry(),
             object_storage=InMemoryObjectStorage(),

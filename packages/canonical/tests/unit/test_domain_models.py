@@ -13,6 +13,7 @@ from canonical import (
     BatchManifest,
     BatchStatus,
     CanonicalMeterReading,
+    Consumer,
     DeliveryMode,
     ExtractionJob,
     ExtractionJobStatus,
@@ -25,7 +26,7 @@ from canonical import (
     IdPrefix,
     MdmExtractCommand,
     MeterAsset,
-    MeterStatus,
+    MeterLifecycleStatus,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
@@ -52,14 +53,11 @@ def _utc(year: int, month: int, day: int, hour: int = 0) -> datetime:
 def test_meter_asset_create_validates_scd2_fields() -> None:
     res = MeterAsset.create(
         meter_serial="LG-88412093",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-001",
         iana_timezone="Asia/Kolkata",
         effective_from_utc=_utc(2026, 10, 1),
-        service_point_id="SP-100",
-        transformer_id="TX-42",
-        feeder_id="FDR-07",
+        service_point_code="SP-100",
+        manufacturer="Landis+Gyr",
+        model_code="E650",
         multiplier=Decimal("1.5"),
         register_digits=6,
         is_solar_bidirectional=True,
@@ -68,7 +66,7 @@ def test_meter_asset_create_validates_scd2_fields() -> None:
     asset = res.unwrap()
     assert asset.id.startswith("ig_mtr_")
     assert asset.is_current is True
-    assert asset.status is MeterStatus.ACTIVE
+    assert asset.lifecycle_status is MeterLifecycleStatus.ENERGIZED
     assert asset.effective_to_utc is None
     assert asset.is_effective_at(_utc(2026, 10, 15)) is True
     assert asset.is_effective_at(_utc(2026, 9, 30)) is False
@@ -77,9 +75,6 @@ def test_meter_asset_create_validates_scd2_fields() -> None:
 def test_meter_asset_rejects_invalid_iana_timezone() -> None:
     res = MeterAsset.create(
         meter_serial="LG-88412093",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="lg_north",
-        hes_device_id="DEV-001",
         iana_timezone="Mars/Olympus_Mons",
         effective_from_utc=_utc(2026, 10, 1),
     )
@@ -90,9 +85,6 @@ def test_meter_asset_rejects_invalid_iana_timezone() -> None:
 def test_meter_asset_rejects_non_positive_multiplier() -> None:
     res = MeterAsset.create(
         meter_serial="LG-88412093",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="lg_north",
-        hes_device_id="DEV-001",
         iana_timezone="UTC",
         effective_from_utc=_utc(2026, 10, 1),
         multiplier=Decimal("0"),
@@ -104,9 +96,6 @@ def test_meter_asset_rejects_non_positive_multiplier() -> None:
 def test_meter_asset_rejects_naive_effective_timestamp() -> None:
     res = MeterAsset.create(
         meter_serial="LG-88412093",
-        hes_vendor=HesVendor.ITRON.value,
-        hes_endpoint_key="itron_east",
-        hes_device_id="DEV-002",
         iana_timezone="UTC",
         effective_from_utc=datetime(2026, 10, 1, 0, 0),
     )
@@ -117,9 +106,6 @@ def test_meter_asset_rejects_naive_effective_timestamp() -> None:
 def test_meter_asset_supersede_closes_old_window() -> None:
     old = MeterAsset.create(
         meter_serial="MTR-A",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-A",
         iana_timezone="America/Chicago",
         effective_from_utc=_utc(2026, 10, 1),
     ).unwrap()
@@ -134,9 +120,6 @@ def test_meter_asset_supersede_closes_old_window() -> None:
 def test_meter_asset_close_rejects_earlier_timestamp() -> None:
     old = MeterAsset.create(
         meter_serial="MTR-A",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-A",
         iana_timezone="UTC",
         effective_from_utc=_utc(2026, 10, 15),
     ).unwrap()
@@ -397,3 +380,35 @@ def test_unset_sentinel_resolves_defaults() -> None:
     assert repr(UNSET) == "UNSET"
     assert resolve_unset(UNSET, "current") == "current"
     assert resolve_unset("updated", "current") == "updated"
+
+
+def test_consumer_create_rejects_invalid_inputs() -> None:
+    assert (
+        Consumer.create(account_number="   ", full_name="Alice").unwrap_err().code
+        == "INVALID_ACCOUNT_NUMBER"
+    )
+    assert (
+        Consumer.create(account_number="ACC-1", full_name="  ").unwrap_err().code
+        == "INVALID_CONSUMER_NAME"
+    )
+    assert (
+        Consumer.create(
+            account_number="ACC-1",
+            full_name="Alice",
+            email="not-an-email",
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_CONSUMER_EMAIL"
+    )
+    naive = datetime(2026, 10, 2, 12, 0)
+    assert Consumer.create(
+        account_number="ACC-1",
+        full_name="Alice",
+        effective_from_utc=naive,
+    ).is_err
+    assert Consumer.create(
+        account_number="ACC-1",
+        full_name="Alice",
+        updated_at_utc=naive,
+    ).is_err

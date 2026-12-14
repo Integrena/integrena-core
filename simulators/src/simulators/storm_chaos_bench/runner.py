@@ -29,6 +29,7 @@ from canonical import (
     DeliveryTransport,
     HesVendor,
     MeterAsset,
+    MeterAssetVeeSnapshot,
 )
 from connectors.enterprise.oms_generic import OmsHttpPublisher
 from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecutor
@@ -40,10 +41,11 @@ from connectors.ports.outbound import (
 )
 from connectors.sinks.parquet_sink import ParquetSilverSink
 from connectors.storage.filesystem import FileSystemObjectStorage
+from energy.activities import OutageBatchActivities
 from energy.contracts import UtilityTopic
-from energy.storm_worker import StormOutageMicroBatchProcessor
 from pubsub import (
     BatchDisposition,
+    ConsumerVerdict,
     InMemoryBatchConsumer,
     InMemoryEventBus,
     InMemoryMessagePublisher,
@@ -71,8 +73,25 @@ from simulators.storm_chaos_bench.storm_generator import (
     iter_hurricane_last_gasp_batches,
     iter_hurricane_last_gasp_envelopes,
 )
+from temporal import StreamBatchMessageDto
 
 logger = structlog.get_logger(__name__)
+
+
+def _to_vee_snapshots(assets: Sequence[MeterAsset]) -> tuple[MeterAssetVeeSnapshot, ...]:
+    return tuple(
+        MeterAssetVeeSnapshot(
+            meter_serial=asset.meter_serial,
+            effective_from_utc=asset.effective_from_utc,
+            effective_to_utc=asset.effective_to_utc,
+            iana_timezone=asset.iana_timezone,
+            multiplier=asset.multiplier,
+            register_digits=asset.register_digits,
+            is_solar_bidirectional=asset.is_solar_bidirectional,
+            service_point_code=asset.service_point_code,
+        )
+        for asset in assets
+    )
 
 
 def _percentile(sorted_values: Sequence[float], pct: float) -> float:
@@ -127,10 +146,45 @@ def _write_stream_to_bronze_file_sync(
     return dest_path.as_uri()
 
 
-class _PostOmsCrashOnceHandler:
-    """Runs StormOutageMicroBatchProcessor to completion (DB + OMS), then crashes before offset ACK."""
+class _OutageBatchActivityAdapter:
+    """Bridges InMemoryBatchConsumer messages into OutageBatchActivities without broker coupling."""
 
-    def __init__(self, inner: StormOutageMicroBatchProcessor) -> None:
+    def __init__(self, activities: OutageBatchActivities) -> None:
+        self._activities = activities
+
+    async def handle_batch(self, messages: Sequence[ReceivedMessage]) -> BatchDisposition:
+        if not messages:
+            return BatchDisposition.ack_all()
+        encoded = tuple(
+            StreamBatchMessageDto.from_raw(
+                topic=msg.topic,
+                partition=msg.partition,
+                offset=msg.offset,
+                message_id=msg.message_id,
+                payload_bytes=msg.payload_bytes,
+                key=msg.key,
+            )
+            for msg in messages
+        )
+        outcome = await self._activities.process_batch_messages(encoded)
+        if outcome.nack_batch:
+            return BatchDisposition.nack_all()
+        if not outcome.rejected_coordinates:
+            return BatchDisposition.ack_all()
+        overrides = {
+            (coord.partition, coord.offset): ConsumerVerdict.REJECT
+            for coord in outcome.rejected_coordinates
+        }
+        return BatchDisposition.with_overrides(
+            default_verdict=ConsumerVerdict.ACK,
+            overrides=overrides,
+        )
+
+
+class _PostOmsCrashOnceHandler:
+    """Runs OutageBatchActivities to completion (DB + OMS), then crashes before offset ACK."""
+
+    def __init__(self, inner: _OutageBatchActivityAdapter) -> None:
         self._inner = inner
         self.crashed_once = False
 
@@ -337,10 +391,12 @@ class StormChaosBenchmarkRunner:
                 http_client=oms_http,
                 delivery_executor=delivery_executor,
             )
-            processor = StormOutageMicroBatchProcessor(
-                meter_asset_repo=meter_store,
-                outage_repo=outage_store,
-                oms_publisher=oms_publisher,
+            processor = _OutageBatchActivityAdapter(
+                OutageBatchActivities(
+                    meter_asset_repo=meter_store,
+                    outage_repo=outage_store,
+                    oms_publisher=oms_publisher,
+                )
             )
             consumer = InMemoryBatchConsumer(
                 bus,
@@ -506,7 +562,7 @@ class StormChaosBenchmarkRunner:
                         source_filename=f"{batch_id}.csv",
                         partition_date_utc=datetime(2026, 6, 1, tzinfo=UTC),
                     ),
-                    meter_assets=InMemoryMeterAssetSnapshot(shard_assets),
+                    meter_assets=InMemoryMeterAssetSnapshot(_to_vee_snapshots(shard_assets)),
                     chunk_size=cfg.ami_chunk_size,
                 )
             )
@@ -576,10 +632,12 @@ class StormChaosBenchmarkRunner:
                 http_client=oms_http,
                 delivery_executor=delivery_executor,
             )
-            processor = StormOutageMicroBatchProcessor(
-                meter_asset_repo=meter_store,
-                outage_repo=outage_store,
-                oms_publisher=oms_publisher,
+            processor = _OutageBatchActivityAdapter(
+                OutageBatchActivities(
+                    meter_asset_repo=meter_store,
+                    outage_repo=outage_store,
+                    oms_publisher=oms_publisher,
+                )
             )
             crash_wrapper = _PostOmsCrashOnceHandler(processor)
             consumer = InMemoryBatchConsumer(
@@ -715,7 +773,7 @@ class StormChaosBenchmarkRunner:
                 source_filename="bat_crash_001.csv",
                 partition_date_utc=datetime(2026, 6, 2, tzinfo=UTC),
             ),
-            meter_assets=InMemoryMeterAssetSnapshot(assets[:1]),
+            meter_assets=InMemoryMeterAssetSnapshot(_to_vee_snapshots(assets[:1])),
         )
         crash_run = await coordinator.execute(cmd)
         failed_manifest = await manifest_repo.get_by_id("bat_crash_001")

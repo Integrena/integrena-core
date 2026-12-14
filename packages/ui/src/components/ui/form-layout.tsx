@@ -35,8 +35,12 @@ export function FormRow({
         <div className="flex items-center gap-1.5 text-sm font-medium leading-5 text-foreground">
           <label htmlFor={htmlFor} className="cursor-pointer select-none">
             {label}
-            {required ? <span className="ml-0.5 text-destructive">*</span> : null}
           </label>
+          {required ? (
+            <span aria-hidden="true" className="-ml-1 text-destructive">
+              *
+            </span>
+          ) : null}
           {tooltip ? (
             <span
               title={tooltip}

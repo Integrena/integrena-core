@@ -26,10 +26,26 @@ from seedwork import JsonDict
 
 
 class MeterAssetRecord(Base):
-    """SCD Type-2 Authoritative Meter-to-HES Asset Directory & Grid Topology."""
+    """Pure SCD Type-2 authoritative meter hardware & metering specification."""
 
     __tablename__ = "meter_assets"
     __table_args__ = (
+        CheckConstraint(
+            "lifecycle_status IN ('IN_STOCK', 'INSTALLED', 'ENERGIZED', 'DISCONNECTED', 'REMOVED', 'RETIRED')",
+            name="ck_meter_assets_lifecycle",
+        ),
+        CheckConstraint(
+            "(is_current = true AND effective_to_utc IS NULL) "
+            "OR (is_current = false AND effective_to_utc IS NOT NULL)",
+            name="ck_meter_assets_scd2_current",
+        ),
+        CheckConstraint(
+            "effective_to_utc IS NULL OR effective_to_utc > effective_from_utc",
+            name="ck_meter_assets_scd2_window",
+        ),
+        CheckConstraint("multiplier > 0", name="ck_meter_assets_multiplier_pos"),
+        CheckConstraint("register_digits >= 4", name="ck_meter_assets_register_digits"),
+        CheckConstraint("btrim(meter_serial) <> ''", name="ck_meter_assets_serial_non_blank"),
         Index(
             "uq_meter_assets_current_serial",
             "meter_serial",
@@ -42,19 +58,13 @@ class MeterAssetRecord(Base):
             "effective_from_utc",
             "effective_to_utc",
         ),
-        Index("ix_meter_assets_hes_routing", "hes_vendor", "hes_endpoint_key"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     meter_serial: Mapped[str] = mapped_column(String(128), nullable=False)
-    hes_vendor: Mapped[str] = mapped_column(String(64), nullable=False)
-    hes_endpoint_key: Mapped[str] = mapped_column(String(128), nullable=False)
-    hes_device_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    service_point_id: Mapped[str | None] = mapped_column(String(128), index=True)
-    premise_id: Mapped[str | None] = mapped_column(String(128))
-    sap_equipment_id: Mapped[str | None] = mapped_column(String(128), index=True)
-    transformer_id: Mapped[str | None] = mapped_column(String(128), index=True)
-    feeder_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    service_point_code: Mapped[str | None] = mapped_column(String(128), index=True)
+    manufacturer: Mapped[str | None] = mapped_column(String(128))
+    model_code: Mapped[str | None] = mapped_column(String(128))
     iana_timezone: Mapped[str] = mapped_column(String(64), nullable=False)
     multiplier: Mapped[Decimal] = mapped_column(
         Numeric(18, 6), nullable=False, default=Decimal("1"), server_default="1"
@@ -65,16 +75,21 @@ class MeterAssetRecord(Base):
     is_solar_bidirectional: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
-    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    lifecycle_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ENERGIZED", server_default="ENERGIZED", index=True
+    )
     effective_from_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     effective_to_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_current: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true"), index=True
     )
-    external_ids: Mapped[dict[str, str]] = mapped_column(
-        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
     )
-    updated_at: Mapped[datetime] = mapped_column(
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         default=utc_now,
@@ -123,6 +138,9 @@ class BatchManifestRecord(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     received_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     normalized_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
 
 
 class ExtractionJobRecord(Base):
@@ -242,6 +260,11 @@ class DeliveryLedgerRecord(Base):
         CheckConstraint(
             "transport IN ('KAFKA', 'OBJECT_CLAIM_CHECK', 'SOAP', 'REST', 'SFTP')",
             name="ck_delivery_ledger_transport",
+        ),
+        CheckConstraint(
+            "source_ref_type IN ('BATCH', 'METER_EVENT', 'OUTAGE', 'OUTAGE_CLUSTER', "
+            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', 'DEVICE_COMMAND')",
+            name="ck_delivery_ledger_source_ref_type",
         ),
         CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
         CheckConstraint("attempt_count >= 1", name="ck_delivery_ledger_attempt_count"),
@@ -486,7 +509,7 @@ class GlobalEntityMapRecord(Base):
     __tablename__ = "global_entity_map"
     __table_args__ = (
         CheckConstraint(
-            "entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'PREMISE', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
+            "entity_type IN ('CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
             name="ck_gem_entity_type",
         ),
         Index(
@@ -554,6 +577,9 @@ class ServiceOrderRecord(Base):
     source_event_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
     )
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
     payload_json: Mapped[JsonDict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
@@ -600,6 +626,9 @@ class WorkOrderRecord(Base):
     source_event_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
     )
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
     payload_json: Mapped[JsonDict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
@@ -621,7 +650,7 @@ class ConnectionRecord(Base):
     __tablename__ = "connections"
     __table_args__ = (
         CheckConstraint(
-            "category IN ('HES', 'MDM', 'ERP', 'OMS', 'GENERIC')",
+            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'GENERIC')",
             name="ck_connections_category",
         ),
         CheckConstraint(
@@ -666,7 +695,11 @@ class ConnectionRecord(Base):
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
     )
     updated_at_utc: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
     )
 
 
@@ -676,12 +709,26 @@ class ConnectionEntityRecord(Base):
     __tablename__ = "connection_entities"
     __table_args__ = (
         CheckConstraint(
-            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            "canonical_entity_type IN ("
+            "'CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', "
+            "'METER_HES_BINDING', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
             name="ck_connection_entities_canonical_type",
         ),
         CheckConstraint(
             "sync_mode IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
             name="ck_connection_entities_sync_mode",
+        ),
+        CheckConstraint(
+            "sync_strategy IN ('INCREMENTAL', 'FULL_REFRESH')",
+            name="ck_connection_entities_sync_strategy",
+        ),
+        CheckConstraint(
+            "sync_from IN ('ALL', 'LAST_30D', 'LAST_7D', 'LAST_24H', 'CUSTOM')",
+            name="ck_connection_entities_sync_from",
+        ),
+        CheckConstraint(
+            "(sync_from = 'CUSTOM' AND sync_from_at_utc IS NOT NULL) OR sync_from <> 'CUSTOM'",
+            name="ck_connection_entities_sync_from_at",
         ),
         CheckConstraint(
             "(sync_mode = 'SCHEDULED' AND schedule_interval IS NOT NULL) OR sync_mode <> 'SCHEDULED'",
@@ -715,6 +762,13 @@ class ConnectionEntityRecord(Base):
     sync_mode: Mapped[str] = mapped_column(
         String(32), nullable=False, default="MANUAL", server_default="MANUAL"
     )
+    sync_strategy: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="INCREMENTAL", server_default="INCREMENTAL"
+    )
+    sync_from: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ALL", server_default="ALL"
+    )
+    sync_from_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     schedule_interval: Mapped[str | None] = mapped_column(String(64))
     temporal_schedule_id: Mapped[str | None] = mapped_column(String(256))
     webhook_secret_ref: Mapped[str | None] = mapped_column(String(256))
@@ -727,7 +781,11 @@ class ConnectionEntityRecord(Base):
     )
     last_synced_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at_utc: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
     )
 
 
@@ -741,11 +799,15 @@ class SyncRunRecord(Base):
             name="ck_sync_runs_trigger_type",
         ),
         CheckConstraint(
-            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')",
+            "sync_strategy IN ('INCREMENTAL', 'FULL_REFRESH')",
+            name="ck_sync_runs_sync_strategy",
+        ),
+        CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELED')",
             name="ck_sync_runs_status",
         ),
         CheckConstraint(
-            "(status IN ('COMPLETED', 'FAILED') AND completed_at_utc IS NOT NULL) "
+            "(status IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELED') AND completed_at_utc IS NOT NULL) "
             "OR (status IN ('QUEUED', 'RUNNING') AND completed_at_utc IS NULL)",
             name="ck_sync_runs_completion",
         ),
@@ -763,6 +825,9 @@ class SyncRunRecord(Base):
         index=True,
     )
     trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    sync_strategy: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="INCREMENTAL", server_default="INCREMENTAL"
+    )
     temporal_workflow_id: Mapped[str | None] = mapped_column(String(256), index=True)
     correlation_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
@@ -808,5 +873,221 @@ class ConnectionOAuthTokenRecord(Base):
         DateTime(timezone=True),
         nullable=False,
         default=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class ConsumerRecord(Base):
+    """IEC 61968 CIM authoritative utility Consumer (Customer / Billing Account)."""
+
+    __tablename__ = "consumers"
+    __table_args__ = (
+        CheckConstraint("btrim(account_number) <> ''", name="ck_consumers_account_non_blank"),
+        CheckConstraint("btrim(full_name) <> ''", name="ck_consumers_name_non_blank"),
+        CheckConstraint(
+            "consumer_type IN ('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'MUNICIPAL')",
+            name="ck_consumers_type",
+        ),
+        CheckConstraint(
+            "lifecycle_status IN ('PENDING', 'ACTIVE', 'MOVE_OUT', 'SUSPENDED', 'CLOSED')",
+            name="ck_consumers_lifecycle",
+        ),
+        Index("ix_consumers_updated_at", text("updated_at_utc DESC"), "account_number"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_number: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    full_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    consumer_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="RESIDENTIAL", server_default="RESIDENTIAL"
+    )
+    email: Mapped[str | None] = mapped_column(String(256))
+    phone: Mapped[str | None] = mapped_column(String(64))
+    billing_cycle: Mapped[str | None] = mapped_column(String(32))
+    lifecycle_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ACTIVE", server_default="ACTIVE", index=True
+    )
+    effective_from_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class PremiseRecord(Base):
+    """IEC 61968 CIM authoritative physical Premise keyed by business premise_code."""
+
+    __tablename__ = "premises"
+    __table_args__ = (
+        CheckConstraint("btrim(premise_code) <> ''", name="ck_premises_code_non_blank"),
+        CheckConstraint(
+            "premise_type IS NULL OR premise_type IN "
+            "('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'SUBSTATION')",
+            name="ck_premises_type",
+        ),
+        CheckConstraint(
+            "latitude IS NULL OR (latitude >= -90 AND latitude <= 90)",
+            name="ck_premises_latitude_bounds",
+        ),
+        CheckConstraint(
+            "longitude IS NULL OR (longitude >= -180 AND longitude <= 180)",
+            name="ck_premises_longitude_bounds",
+        ),
+        Index("ix_premises_updated_at", text("updated_at_utc DESC"), "premise_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    premise_code: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    street_address: Mapped[str | None] = mapped_column(String(512))
+    city: Mapped[str | None] = mapped_column(String(128))
+    state_region: Mapped[str | None] = mapped_column(String(64))
+    postal_code: Mapped[str | None] = mapped_column(String(32))
+    country_code: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="US", server_default="US"
+    )
+    premise_type: Mapped[str | None] = mapped_column(String(32))
+    latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class ServicePointRecord(Base):
+    """IEC 61968 CIM ServicePoint referencing Premise/Consumer by business keys (no FKs)."""
+
+    __tablename__ = "service_points"
+    __table_args__ = (
+        CheckConstraint("btrim(service_point_code) <> ''", name="ck_service_points_code_non_blank"),
+        CheckConstraint(
+            "commodity_type IN ('ELECTRIC', 'GAS', 'WATER')",
+            name="ck_service_points_commodity",
+        ),
+        CheckConstraint(
+            "lifecycle_status IN ('PROVISIONED', 'ENERGIZED', 'DE_ENERGIZED', 'RETIRED')",
+            name="ck_service_points_lifecycle",
+        ),
+        Index("ix_service_points_updated_at", text("updated_at_utc DESC"), "service_point_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service_point_code: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    premise_code: Mapped[str | None] = mapped_column(String(128), index=True)
+    account_number: Mapped[str | None] = mapped_column(String(128), index=True)
+    commodity_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ELECTRIC", server_default="ELECTRIC"
+    )
+    voltage_level: Mapped[str | None] = mapped_column(String(64))
+    service_class: Mapped[str | None] = mapped_column(String(64))
+    lifecycle_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ENERGIZED", server_default="ENERGIZED", index=True
+    )
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class MeterHesBindingRecord(Base):
+    """Operational AMI routing binding mapping meter_serial to its Head-End System endpoint."""
+
+    __tablename__ = "meter_hes_bindings"
+    __table_args__ = (
+        CheckConstraint("btrim(meter_serial) <> ''", name="ck_meter_hes_bindings_serial_non_blank"),
+        CheckConstraint("btrim(hes_vendor) <> ''", name="ck_meter_hes_bindings_vendor_non_blank"),
+        CheckConstraint(
+            "btrim(hes_endpoint_key) <> ''", name="ck_meter_hes_bindings_endpoint_non_blank"
+        ),
+        CheckConstraint(
+            "btrim(hes_device_id) <> ''", name="ck_meter_hes_bindings_device_non_blank"
+        ),
+        Index("ix_meter_hes_bindings_routing", "hes_vendor", "hes_endpoint_key", "id"),
+        Index("ix_meter_hes_bindings_updated_at", text("updated_at_utc DESC"), "meter_serial"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    meter_serial: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    hes_vendor: Mapped[str] = mapped_column(String(64), nullable=False)
+    hes_endpoint_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    hes_device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    protocol: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="REST", server_default="REST"
+    )
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class GridTopologyRecord(Base):
+    """GIS electrical connectivity (Substation -> Feeder -> Transformer) keyed by service_point_code."""
+
+    __tablename__ = "grid_topology"
+    __table_args__ = (
+        CheckConstraint(
+            "btrim(service_point_code) <> ''", name="ck_grid_topology_sp_code_non_blank"
+        ),
+        CheckConstraint(
+            "phase_configuration IS NULL OR phase_configuration IN "
+            "('A', 'B', 'C', 'AB', 'BC', 'CA', 'ABC')",
+            name="ck_grid_topology_phase",
+        ),
+        Index("ix_grid_topology_updated_at", text("updated_at_utc DESC"), "service_point_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service_point_code: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    substation_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    feeder_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    transformer_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    phase_configuration: Mapped[str | None] = mapped_column(String(16))
+    source_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    source_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
         server_default=text("now()"),
     )

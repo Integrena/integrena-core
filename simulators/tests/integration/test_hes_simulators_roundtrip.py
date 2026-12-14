@@ -16,7 +16,7 @@ from ami.pipeline.process_bronze_batch import (
 )
 from ami.vee.engine import PolarsPreVeeEngine
 from ami.vee.policy import DstAmbiguousPolicy, VeePolicy
-from canonical import BatchStatus, DeviceCommandType, HesVendor
+from canonical import BatchStatus, DeviceCommandType, HesVendor, MeterAssetVeeSnapshot
 from connectors.hes import (
     ItronOpenWayHesConnector,
     LandisGyrHesConnector,
@@ -112,7 +112,7 @@ async def test_landis_sim_connector_recovers_from_429_drops_bronze_csv(
                 hes_vendor=HesVendor.LANDIS_GYR.value,
                 hes_endpoint_key="hes-east-01",
                 meter_serial=assets[0].meter_serial,
-                hes_device_id=assets[0].hes_device_id,
+                hes_device_id=f"DEV-{assets[0].meter_serial}",
                 command_type=DeviceCommandType.REMOTE_DISCONNECT,
                 requested_at_utc=datetime(2026, 6, 1, 2, 0, tzinfo=UTC),
                 reason="MOVE_OUT",
@@ -217,7 +217,21 @@ async def test_landis_cmep_generator_quarantines_all_injected_edge_cases(tmp_pat
                     source_filename="bat_lg_vee.csv",
                     partition_date_utc=datetime(2026, 6, 1, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot(assets),
+                meter_assets=InMemoryMeterAssetSnapshot(
+                    tuple(
+                        MeterAssetVeeSnapshot(
+                            meter_serial=a.meter_serial,
+                            iana_timezone=a.iana_timezone,
+                            effective_from_utc=a.effective_from_utc,
+                            effective_to_utc=a.effective_to_utc,
+                            service_point_code=a.service_point_code,
+                            multiplier=a.multiplier,
+                            register_digits=a.register_digits,
+                            is_solar_bidirectional=a.is_solar_bidirectional,
+                        )
+                        for a in assets
+                    )
+                ),
                 vee_policy=VeePolicy(
                     dst_ambiguous_policy=DstAmbiguousPolicy.QUARANTINE_MISSING_OFFSET
                 ),

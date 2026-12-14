@@ -18,6 +18,8 @@ from canonical import (
     GlobalEntityMapEntry,
     IdempotencyPayloadMismatchError,
     MeterAsset,
+    MeterAssetVeeSnapshot,
+    MeterTopologySnapshot,
     OutageRecord,
     OutageSeverity,
     OutageStatus,
@@ -125,6 +127,8 @@ class InMemoryMeterAssetStore:
         versions = self._by_serial.setdefault(serial, [])
         for idx, existing in enumerate(versions):
             if existing.is_current:
+                if existing.has_same_business_state(asset):
+                    return Result.ok(existing)
                 if asset.effective_from_utc <= existing.effective_from_utc:
                     return Result.fail(
                         ValidationError(
@@ -145,28 +149,40 @@ class InMemoryMeterAssetStore:
         self._by_id.add(asset.id)
         return Result.ok(asset)
 
-    async def list_current_by_hes(
-        self,
-        hes_vendor: str,
-        hes_endpoint_key: str | None = None,
-        *,
-        limit: int = 5000,
-        after_id: str | None = None,
-    ) -> Sequence[MeterAsset]:
-        if isinstance(limit, bool) or limit <= 0 or limit > 10_000:
-            raise ValueError("limit must be between 1 and 10000 for bounded keyset pagination.")
-        items: list[MeterAsset] = []
-        for versions in self._by_serial.values():
-            for asset in versions:
-                if not asset.is_current or asset.hes_vendor != hes_vendor:
-                    continue
-                if hes_endpoint_key is not None and asset.hes_endpoint_key != hes_endpoint_key:
-                    continue
-                if after_id is not None and asset.id <= after_id:
-                    continue
-                items.append(asset)
-        items.sort(key=lambda a: a.id)
-        return items[:limit]
+    async def list_vee_snapshots_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Sequence[MeterAssetVeeSnapshot]:
+        snapshots: list[MeterAssetVeeSnapshot] = []
+        wanted = {s.strip() for s in meter_serials if s.strip()}
+        for serial in sorted(wanted):
+            for asset in self._by_serial.get(serial, ()):
+                snapshots.append(
+                    MeterAssetVeeSnapshot(
+                        meter_serial=asset.meter_serial,
+                        effective_from_utc=asset.effective_from_utc,
+                        effective_to_utc=asset.effective_to_utc,
+                        iana_timezone=asset.iana_timezone,
+                        multiplier=asset.multiplier,
+                        register_digits=asset.register_digits,
+                        is_solar_bidirectional=asset.is_solar_bidirectional,
+                        service_point_code=asset.service_point_code,
+                    )
+                )
+        return tuple(snapshots)
+
+    async def get_current_topology_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Mapping[str, MeterTopologySnapshot]:
+        found: dict[str, MeterTopologySnapshot] = {}
+        for serial in meter_serials:
+            cleaned = serial.strip()
+            asset = await self.get_current_by_serial(cleaned)
+            if asset is not None:
+                found[cleaned] = MeterTopologySnapshot(
+                    meter_serial=asset.meter_serial,
+                    service_point_code=asset.service_point_code,
+                )
+        return found
 
 
 class InMemoryOutageStore:

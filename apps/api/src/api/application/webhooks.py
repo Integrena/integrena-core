@@ -10,8 +10,10 @@ from datetime import UTC, datetime
 
 import structlog
 
+from ami import ObjectStoragePort, StorageLayer
 from api.ports import ConnectionSyncOrchestratorPort
 from canonical import (
+    INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES,
     ConnectionRepositoryPort,
     IdPrefix,
     RawEventAudit,
@@ -73,6 +75,7 @@ class ReceiveConnectionWebhookUseCase:
         sync_run_repo: SyncRunRepositoryPort | None,
         sync_orchestrator: ConnectionSyncOrchestratorPort | None,
         raw_event_repo: RawEventAuditRepositoryPort | None = None,
+        object_storage: ObjectStoragePort | None = None,
         secret_provider: SecretProviderPort | None = None,
         verifier: HmacSha256Verifier | None = None,
         clock: Callable[[], datetime] = _utc_now,
@@ -81,6 +84,7 @@ class ReceiveConnectionWebhookUseCase:
         self._runs = sync_run_repo
         self._orchestrator = sync_orchestrator
         self._raw_events = raw_event_repo
+        self._object_storage = object_storage
         self._secrets = secret_provider
         self._verifier = verifier or HmacSha256Verifier()
         self._clock = clock
@@ -240,6 +244,37 @@ class ReceiveConnectionWebhookUseCase:
         correlation_id = f"wh:{conn.slug}:{generate_id(IdPrefix.SYNC_RUN)}"
         digest = hashlib.sha256(cmd.raw_body).hexdigest()
         audit_payload: JsonDict = {"records": list(records)}
+        audit_bytes = json.dumps(audit_payload, separators=(",", ":"), default=str).encode("utf-8")
+        request_payload_json: JsonDict | None = audit_payload
+        bronze_uri: str | None = None
+        if (
+            len(cmd.raw_body) > INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES
+            or len(audit_bytes) > INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES
+        ):
+            if self._object_storage is None:
+                return Result.fail(
+                    TransientError(
+                        code="OBJECT_STORAGE_UNAVAILABLE",
+                        message=(
+                            "ObjectStoragePort is required to spill webhook payloads larger than 100 KiB."
+                        ),
+                        remediation_hint="Wire object_storage on ApiRuntime before accepting large webhooks.",
+                    )
+                )
+            put_res = await self._object_storage.put_partitioned(
+                layer=StorageLayer.CLAIM_CHECK,
+                stream_name=f"webhook-{conn.slug}",
+                batch_id=correlation_id,
+                data=audit_bytes,
+                extension="json",
+                content_type="application/json",
+                partition_date_utc=now,
+            )
+            if put_res.is_err:
+                return Result.fail(put_res.unwrap_err())
+            request_payload_json = None
+            bronze_uri = put_res.unwrap()
+
         raw_res = RawEventAudit.received(
             source_system=conn.slug,
             event_type=f"webhook.{entity.source_entity_name}",
@@ -248,7 +283,8 @@ class ReceiveConnectionWebhookUseCase:
             received_at_utc=now,
             correlation_id=correlation_id,
             http_status_code=202,
-            request_payload_json=audit_payload,
+            request_payload_json=request_payload_json,
+            bronze_uri=bronze_uri,
         )
         if raw_res.is_err:
             return Result.fail(raw_res.unwrap_err())
@@ -278,16 +314,38 @@ class ReceiveConnectionWebhookUseCase:
         )
         if wf_res.is_err:
             err = wf_res.unwrap_err()
-            await self._runs.save_run(
+            fail_save = await self._runs.save_run(
                 saved_run.mark_failed(
                     error_detail=f"{err.code}: {err.message}",
                     completed_at_utc=self._clock().astimezone(UTC),
                 )
             )
+            if fail_save.is_err:
+                fail_err = fail_save.unwrap_err()
+                logger.error(
+                    "connection_webhook_run_fail_persist_error",
+                    connection_id=conn.id,
+                    entity_id=entity.id,
+                    sync_run_id=saved_run.id,
+                    error_code=fail_err.code,
+                    error_message=fail_err.message,
+                )
             return Result.fail(err)
 
         workflow_id = wf_res.unwrap()
-        await self._runs.save_run(replace(saved_run, temporal_workflow_id=workflow_id))
+        wf_save = await self._runs.save_run(replace(saved_run, temporal_workflow_id=workflow_id))
+        if wf_save.is_err:
+            save_err = wf_save.unwrap_err()
+            logger.error(
+                "connection_webhook_run_update_failed",
+                connection_id=conn.id,
+                entity_id=entity.id,
+                sync_run_id=saved_run.id,
+                workflow_id=workflow_id,
+                error_code=save_err.code,
+                error_message=save_err.message,
+            )
+            return Result.fail(save_err)
         logger.info(
             "connection_webhook_accepted",
             connection_id=conn.id,

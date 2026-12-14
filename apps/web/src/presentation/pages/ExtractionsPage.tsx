@@ -19,7 +19,6 @@ import { useDebouncedValue, useExtractions, useOperatorSession } from '../../app
 import {
   type ExtractionJob,
   ExtractionJobStatus,
-  type ExtractionJobStatusValue,
 } from '../../domain';
 import { ApiProblemBanner, formatInteger, mapOpsStatusTone } from '../shared';
 
@@ -40,7 +39,10 @@ export function ExtractionsPage({ onOpenJob }: ExtractionsPageProps): React.JSX.
   const debouncedHesVendor = useDebouncedValue(hesVendorFilter.trim(), 300);
 
   const extractionsQuery = useExtractions({
-    status: statusFilter === ALL_STATUS ? undefined : (statusFilter as ExtractionJobStatusValue),
+    status:
+      statusFilter === ALL_STATUS
+        ? undefined
+        : Object.values(ExtractionJobStatus).find((s) => s === statusFilter),
     requestedBySystem: debouncedRequestedBy || undefined,
     hesVendor: debouncedHesVendor || undefined,
     limit: pagination.pageSize,
@@ -135,8 +137,7 @@ export function ExtractionsPage({ onOpenJob }: ExtractionsPageProps): React.JSX.
   return (
     <div className="space-y-6">
       <PageHeader
-        title="HES Extraction Jobs"
-        description="Orchestrated Temporal fan-out jobs across utility HES endpoints with live slice completion tracking."
+        title="Extractions"
         actions={
           <Button
             type="button"
@@ -213,7 +214,6 @@ export function ExtractionsPage({ onOpenJob }: ExtractionsPageProps): React.JSX.
         }
         emptyIcon={<Layers aria-hidden="true" className="h-6 w-6" />}
         emptyTitle="No extraction jobs recorded"
-        emptyDescription="Dispatched HES interval extraction jobs will appear here automatically."
       />
     </div>
   );

@@ -40,6 +40,10 @@
         {
           "org_unit_id": "opco_root",
           "role_id": "role_security_auditor"
+        },
+        {
+          "org_unit_id": "opco_root",
+          "role_id": "role_pii_viewer"
         }
       ]
     },

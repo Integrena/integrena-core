@@ -18,7 +18,6 @@ from energy_store import (
     BatchManifestRecord,
     ConnectionOAuthTokenRecord,
     SqlAlchemyBatchManifestRepository,
-    SqlAlchemyMeterAssetRepository,
     batch_manifest_to_domain,
     batch_manifest_to_record,
     meter_asset_to_domain,
@@ -68,20 +67,14 @@ class _StubManifestSession:
 def test_meter_asset_mapper_round_trips_all_fields() -> None:
     asset = MeterAsset.create(
         meter_serial="ZNS-7788",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-7788",
         iana_timezone="Asia/Kolkata",
         effective_from_utc=datetime(2026, 10, 1, 0, 0, tzinfo=UTC),
-        service_point_id="SP-7788",
-        premise_id="PRM-10",
-        sap_equipment_id="SAP-EQ-9",
-        transformer_id="TX-44",
-        feeder_id="FDR-11",
+        service_point_code="SP-7788",
+        manufacturer="Zonos",
+        model_code="Z-200",
         multiplier=Decimal("2.500000"),
         register_digits=6,
         is_solar_bidirectional=True,
-        external_ids={"cis": "CIS-77"},
     ).unwrap()
 
     orm_record = meter_asset_to_record(asset)
@@ -235,19 +228,14 @@ def test_oauth2_token_to_domain_decrypts_explicit_fields() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_meter_asset_repository_rejects_unbounded_pagination_limit() -> None:
-    repo = SqlAlchemyMeterAssetRepository(cast("AsyncSession", _StubManifestSession()))
-    with pytest.raises(ValueError, match="limit must be between"):
-        await repo.list_current_by_hes("zonos", limit=0)
-    with pytest.raises(ValueError, match="limit must be between"):
-        await repo.list_current_by_hes("zonos", limit=50_000)
-
-
-@pytest.mark.unit
-def test_energy_store_registers_all_15_canonical_tables_on_base_metadata() -> None:
+def test_energy_store_registers_all_canonical_tables_on_base_metadata() -> None:
     expected_energy_tables = {
+        "consumers",
+        "premises",
+        "service_points",
         "meter_assets",
+        "meter_hes_bindings",
+        "grid_topology",
         "batch_manifests",
         "extraction_jobs",
         "extraction_slices",

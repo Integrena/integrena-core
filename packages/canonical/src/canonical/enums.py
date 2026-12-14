@@ -80,26 +80,85 @@ class QuarantineReasonCode(StrEnum):
                 "in MeterAsset or flag as tamper."
             ),
             QuarantineReasonCode.IMPLAUSIBLE_SPIKE_THRESHOLD: (
-                "Reading exceeded configured plausibility threshold. Inspect raw Bronze snippet."
+                "Reading exceeded configured plausibility threshold. Inspect raw payload snippet."
             ),
             QuarantineReasonCode.UNSUPPORTED_UNIT_OR_OBIS: (
                 "Register OBIS code or unit is unmapped. Register mapping in utility OBIS registry "
-                "and replay from Bronze."
+                "and replay from raw payload."
             ),
             QuarantineReasonCode.MALFORMED_RECORD_SCHEMA: (
-                "Source record failed schema parsing. Inspect raw Bronze snippet and contact HES."
+                "Source record failed schema parsing. Inspect raw payload snippet and contact source system."
             ),
         }
         return hints[self]
 
 
-class MeterStatus(StrEnum):
-    """Lifecycle status of an authoritative MeterAsset."""
+class MeterLifecycleStatus(StrEnum):
+    """IEC 61968 CIM operational lifecycle state of an authoritative MeterAsset."""
 
-    ACTIVE = "ACTIVE"
-    INACTIVE = "INACTIVE"
-    RETIRED = "RETIRED"
+    IN_STOCK = "IN_STOCK"
+    INSTALLED = "INSTALLED"
+    ENERGIZED = "ENERGIZED"
     DISCONNECTED = "DISCONNECTED"
+    REMOVED = "REMOVED"
+    RETIRED = "RETIRED"
+
+
+class ConsumerType(StrEnum):
+    """Utility customer account classification."""
+
+    RESIDENTIAL = "RESIDENTIAL"
+    COMMERCIAL = "COMMERCIAL"
+    INDUSTRIAL = "INDUSTRIAL"
+    MUNICIPAL = "MUNICIPAL"
+
+
+class ConsumerLifecycleStatus(StrEnum):
+    """Operational lifecycle state of a utility Consumer account."""
+
+    PENDING = "PENDING"
+    ACTIVE = "ACTIVE"
+    MOVE_OUT = "MOVE_OUT"
+    SUSPENDED = "SUSPENDED"
+    CLOSED = "CLOSED"
+
+
+class PremiseType(StrEnum):
+    """Physical location classification for a utility Premise."""
+
+    RESIDENTIAL = "RESIDENTIAL"
+    COMMERCIAL = "COMMERCIAL"
+    INDUSTRIAL = "INDUSTRIAL"
+    SUBSTATION = "SUBSTATION"
+
+
+class CommodityType(StrEnum):
+    """Metered commodity delivered at a ServicePoint."""
+
+    ELECTRIC = "ELECTRIC"
+    GAS = "GAS"
+    WATER = "WATER"
+
+
+class ServicePointLifecycleStatus(StrEnum):
+    """Operational energization lifecycle state of a utility ServicePoint."""
+
+    PROVISIONED = "PROVISIONED"
+    ENERGIZED = "ENERGIZED"
+    DE_ENERGIZED = "DE_ENERGIZED"
+    RETIRED = "RETIRED"
+
+
+class PhaseConfiguration(StrEnum):
+    """Electrical phase configuration for GIS GridTopology."""
+
+    A = "A"
+    B = "B"
+    C = "C"
+    AB = "AB"
+    BC = "BC"
+    CA = "CA"
+    ABC = "ABC"
 
 
 class BatchStatus(StrEnum):
@@ -193,9 +252,11 @@ class RawEventStatus(StrEnum):
 class GemEntityType(StrEnum):
     """Canonical entity types tracked in the Global Entity Map (GEM) crosswalk table."""
 
-    METER_ASSET = "METER_ASSET"
-    SERVICE_POINT = "SERVICE_POINT"
+    CONSUMER = "CONSUMER"
     PREMISE = "PREMISE"
+    SERVICE_POINT = "SERVICE_POINT"
+    METER_ASSET = "METER_ASSET"
+    GRID_TOPOLOGY = "GRID_TOPOLOGY"
     SERVICE_ORDER = "SERVICE_ORDER"
     WORK_ORDER = "WORK_ORDER"
     OUTAGE = "OUTAGE"
@@ -261,6 +322,7 @@ class TargetSystem(StrEnum):
     ORACLE_MDM = "oracle_mdm"
     ORACLE_CCB = "oracle_ccb"
     IBM_MAXIMO = "ibm_maximo"
+    ESRI_GIS = "esri_gis"
     ITRON_EE = "itron_ee"
     OMS = "oms"
     LANDIS_GYR = "landis_gyr"
@@ -293,6 +355,8 @@ class ConnectionCategory(StrEnum):
     HES = "HES"
     MDM = "MDM"
     ERP = "ERP"
+    GIS = "GIS"
+    EAM = "EAM"
     OMS = "OMS"
     GENERIC = "GENERIC"
 
@@ -335,7 +399,12 @@ class ConnectionTestStatus(StrEnum):
 class CanonicalSyncEntityType(StrEnum):
     """Target canonical entity type populated by a connection entity sync."""
 
+    CONSUMER = "CONSUMER"
+    PREMISE = "PREMISE"
+    SERVICE_POINT = "SERVICE_POINT"
     METER_ASSET = "METER_ASSET"
+    METER_HES_BINDING = "METER_HES_BINDING"
+    GRID_TOPOLOGY = "GRID_TOPOLOGY"
     SERVICE_ORDER = "SERVICE_ORDER"
     WORK_ORDER = "WORK_ORDER"
     INTERVAL_READINGS = "INTERVAL_READINGS"
@@ -357,10 +426,29 @@ class SyncTriggerType(StrEnum):
     WEBHOOK = "WEBHOOK"
 
 
+class SyncStrategy(StrEnum):
+    """Data extraction strategy for a connection entity sync."""
+
+    INCREMENTAL = "INCREMENTAL"
+    FULL_REFRESH = "FULL_REFRESH"
+
+
+class SyncFromWindow(StrEnum):
+    """Initial lookback boundary for entity synchronization."""
+
+    ALL = "ALL"
+    LAST_30D = "LAST_30D"
+    LAST_7D = "LAST_7D"
+    LAST_24H = "LAST_24H"
+    CUSTOM = "CUSTOM"
+
+
 class SyncRunStatus(StrEnum):
     """Lifecycle status of an individual connection entity sync run."""
 
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
+    PARTIAL = "PARTIAL"
     FAILED = "FAILED"
+    CANCELED = "CANCELED"

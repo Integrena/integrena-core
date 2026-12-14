@@ -18,6 +18,7 @@ members = [
     "packages/connectors",
     "solutions/energy",
     "apps/api",
+    "apps/worker",
     "simulators",
 ]
 
@@ -93,6 +94,7 @@ known-first-party = [
     "connectors",
     "energy",
     "api",
+    "worker",
     "simulators",
     "scripts",
 ]
@@ -127,6 +129,7 @@ mypy_path = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "apps/worker/src",
     "simulators/src",
 ]
 
@@ -164,6 +167,7 @@ testpaths = [
     "packages/connectors/tests",
     "solutions/energy/tests",
     "apps/api/tests",
+    "apps/worker/tests",
     "simulators/tests",
     "scripts/tests",
 ]
@@ -189,6 +193,7 @@ source = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "apps/worker/src",
     "simulators/src",
 ]
 

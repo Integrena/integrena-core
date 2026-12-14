@@ -100,6 +100,7 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 interface DataTableSharedProps<TData> {
   readonly ariaLabel?: string;
   readonly variant?: 'grid' | 'plain';
+  readonly density?: 'comfortable' | 'compact';
   /**
    * Maximum scroll container height (defaults to `"calc(100vh - 260px)"` for a sticky,
    * opaque header when content overflows). Pass `"none"` to disable vertical scrolling
@@ -244,7 +245,7 @@ function UnifiedDataTableView<TData>({
     variant === 'grid' ? DATA_TABLE_GRID_WRAPPER_CLASS : DATA_TABLE_PLAIN_WRAPPER_CLASS;
   const tableClass = variant === 'grid' ? DATA_TABLE_GRID_CLASS : DATA_TABLE_PLAIN_CLASS;
   const headerPadding = density === 'compact' ? 'h-9 px-3' : 'px-4 py-2.5';
-  const cellPadding = density === 'compact' ? 'px-3 py-2' : 'px-4 py-3';
+  const cellPadding = density === 'compact' ? 'h-10 px-3 py-1.5' : 'px-4 py-3';
   const resolvedMaxHeight =
     maxHeight === 'none' ? undefined : (maxHeight ?? DEFAULT_STICKY_MAX_HEIGHT);
   const hasStickyHeader = Boolean(resolvedMaxHeight);
@@ -314,7 +315,7 @@ function UnifiedDataTableView<TData>({
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr
                   key={headerGroup.id}
-                  className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+                  className="text-xs font-medium uppercase tracking-wider text-muted-foreground"
                 >
                   {headerGroup.headers.map((header) => {
                     const meta = header.column.columnDef.meta;
@@ -334,6 +335,11 @@ function UnifiedDataTableView<TData>({
                         key={header.id}
                         scope="col"
                         aria-sort={ariaSort}
+                        style={
+                          header.column.columnDef.size !== undefined
+                            ? { width: header.column.columnDef.size }
+                            : undefined
+                        }
                         className={cn(
                           'whitespace-nowrap text-left align-middle',
                           hasStickyHeader && 'sticky top-0 z-10',
@@ -594,7 +600,7 @@ function ManagedDataTable<TData>({
       columnCount={columns.length}
       filteredCount={totalItems}
       unfilteredCount={totalUnfilteredCount ?? totalItems}
-      density="comfortable"
+      density={sharedProps.density ?? 'comfortable'}
       onActivateRow={
         onRowClick
           ? (row) => onRowClick(row.original)
@@ -640,7 +646,7 @@ export function DataTable<TData>(props: DataTableProps<TData>): React.JSX.Elemen
         columnCount={columnsLength}
         filteredCount={dataLength}
         unfilteredCount={totalUnfilteredCount ?? dataLength}
-        density="compact"
+        density={sharedProps.density ?? 'compact'}
         onActivateRow={onRowClick ? (row) => onRowClick(row) : undefined}
         paginationFooter={
           pagination &&

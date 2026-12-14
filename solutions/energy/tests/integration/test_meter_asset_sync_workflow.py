@@ -9,9 +9,13 @@ from canonical import HesVendor
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities import GemCrosswalkActivities, MeterAssetSyncActivities
 from energy.contracts import MeterAssetSyncInput
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
-from energy.workflows import MeterAssetSyncWorkflow
-from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES, MeterAssetSyncWorkflow
+from temporal import (
+    WorkflowCatalog,
+    WorkflowTaskQueue,
+    build_default_worker,
+    replay_workflow_history_json,
+)
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryMeterAssetRepo, make_meter_asset
 
@@ -31,6 +35,7 @@ async def test_meter_asset_sync_workflow_delivers_directly_without_parent() -> N
             client=env.client,
             activity_handlers=(gem_acts, mtr_acts),
             workflow_catalog=WorkflowCatalog.from_workflows((MeterAssetSyncWorkflow,)),
+            passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
         )
         async with worker:
             handle = await env.client.start_workflow(

@@ -15,6 +15,10 @@ from temporal.contracts import (
     EGRESS_TASK_QUEUE_PREFIX,
     HARD_TEMPORAL_GRPC_PAYLOAD_BYTES,
     MAX_TEMPORAL_PAYLOAD_BYTES,
+    StreamBatchMessageDto,
+    StreamBatchWorkflowInput,
+    StreamBatchWorkflowOutcome,
+    StreamMessageCoordinateDto,
     TemporalActivityFn,
     TemporalConnectionConfig,
     TemporalTlsConfig,
@@ -35,14 +39,17 @@ from temporal.registry import (
     ActivityQueueTarget,
     TieredActivityProtocol,
     WorkflowCatalog,
+    WorkflowStreamTriggerSpec,
     activity_tier,
     get_activity_tiers,
     get_workflow_required_activities,
+    get_workflow_stream_trigger,
     get_workflow_tier,
     normalize_activity_queue_target,
     normalize_activity_queue_targets,
     resolve_activity_name,
     resolve_workflow_type_name,
+    stream_trigger,
     workflow_tier,
 )
 
@@ -63,6 +70,14 @@ if TYPE_CHECKING:
         decode_next_page_token,
         encode_next_page_token,
     )
+    from temporal.pools import (
+        DEFAULT_EGRESS_RATE_LIMIT_RPS,
+        build_batch_worker,
+        build_critical_worker,
+        build_default_worker,
+        build_egress_worker,
+        build_tier_worker,
+    )
     from temporal.replayer import replay_workflow_history_json
     from temporal.runtime import (
         DEFAULT_PASSTHROUGH_MODULES,
@@ -78,6 +93,7 @@ if TYPE_CHECKING:
     )
 
 _LAZY_EXPORTS: dict[str, str] = {
+    "DEFAULT_EGRESS_RATE_LIMIT_RPS": "temporal.pools",
     "DEFAULT_PASSTHROUGH_MODULES": "temporal.runtime",
     "ParsedScheduleCadence": "temporal.schedules",
     "TemporalScheduleManager": "temporal.schedules",
@@ -91,8 +107,14 @@ _LAZY_EXPORTS: dict[str, str] = {
     "WorkflowTimelineStep": "temporal.inspector",
     "WorkflowTimelineStepKind": "temporal.inspector",
     "WorkflowTimelineStepStatus": "temporal.inspector",
+    "build_activity_retry_policy": "temporal.errors",
+    "build_batch_worker": "temporal.pools",
+    "build_critical_worker": "temporal.pools",
+    "build_default_worker": "temporal.pools",
+    "build_egress_worker": "temporal.pools",
     "build_sandbox_runner": "temporal.runtime",
     "build_temporal_worker": "temporal.runtime",
+    "build_tier_worker": "temporal.pools",
     "build_visibility_query": "temporal.inspector",
     "collect_activities_for_tier": "temporal.discovery",
     "connect_temporal_client": "temporal.runtime",
@@ -114,6 +136,7 @@ def __getattr__(name: str) -> object:
 
 
 __all__ = [
+    "DEFAULT_EGRESS_RATE_LIMIT_RPS",
     "DEFAULT_HISTORY_CONTINUE_AS_NEW_EVENTS",
     "DEFAULT_MAX_RATE_LIMIT_DELAY_SECONDS",
     "DEFAULT_PASSTHROUGH_MODULES",
@@ -122,6 +145,10 @@ __all__ = [
     "MAX_TEMPORAL_PAYLOAD_BYTES",
     "ActivityQueueTarget",
     "ParsedScheduleCadence",
+    "StreamBatchMessageDto",
+    "StreamBatchWorkflowInput",
+    "StreamBatchWorkflowOutcome",
+    "StreamMessageCoordinateDto",
     "TemporalActivityFn",
     "TemporalConnectionConfig",
     "TemporalScheduleManager",
@@ -136,14 +163,20 @@ __all__ = [
     "WorkflowExecutionSummary",
     "WorkflowSchedulePage",
     "WorkflowScheduleSummary",
+    "WorkflowStreamTriggerSpec",
     "WorkflowTaskQueue",
     "WorkflowTimelineStep",
     "WorkflowTimelineStepKind",
     "WorkflowTimelineStepStatus",
     "activity_tier",
     "build_activity_retry_policy",
+    "build_batch_worker",
+    "build_critical_worker",
+    "build_default_worker",
+    "build_egress_worker",
     "build_sandbox_runner",
     "build_temporal_worker",
+    "build_tier_worker",
     "build_visibility_query",
     "collect_activities_for_tier",
     "connect_temporal_client",
@@ -153,6 +186,7 @@ __all__ = [
     "encode_next_page_token",
     "get_activity_tiers",
     "get_workflow_required_activities",
+    "get_workflow_stream_trigger",
     "get_workflow_tier",
     "load_temporal_tls_config",
     "normalize_activity_queue_target",
@@ -165,6 +199,7 @@ __all__ = [
     "replay_workflow_history_json",
     "resolve_activity_name",
     "resolve_workflow_type_name",
+    "stream_trigger",
     "validate_temporal_payload_size",
     "workflow_tier",
 ]

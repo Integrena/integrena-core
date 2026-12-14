@@ -46,7 +46,7 @@ from canonical import (
     BatchStatus,
     HesVendor,
     IdPrefix,
-    MeterAsset,
+    MeterAssetVeeSnapshot,
     QuarantineReasonCode,
 )
 from seedwork import (
@@ -109,7 +109,7 @@ class ReprocessQuarantineCommand:
 
     quarantine_uri: str
     context: BatchIngestContext
-    meter_assets: MeterAssetSnapshotPort | Sequence[MeterAsset] | pa.Table
+    meter_assets: MeterAssetSnapshotPort | Sequence[MeterAssetVeeSnapshot] | pa.Table
     mode: ReprocessMode = ReprocessMode.DRY_RUN
     schema_error_policy: SchemaErrorPolicy = SchemaErrorPolicy.PRESERVE_SCHEMA_ERRORS
     meter_serials: frozenset[str] | None = None
@@ -301,7 +301,7 @@ class ReprocessQuarantineCoordinator:
 
     async def _resolve_assets_table(
         self,
-        source: MeterAssetSnapshotPort | Sequence[MeterAsset] | pa.Table,
+        source: MeterAssetSnapshotPort | Sequence[MeterAssetVeeSnapshot] | pa.Table,
         *,
         meter_serials: frozenset[str] | None,
     ) -> Result[pa.Table, DomainError]:

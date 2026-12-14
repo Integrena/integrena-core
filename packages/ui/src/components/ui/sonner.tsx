@@ -1,15 +1,13 @@
 'use client';
 
 import { InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from 'lucide-react';
-import { useTheme } from 'next-themes';
+import type * as React from 'react';
 import { Toaster as Sonner, type ToasterProps } from 'sonner';
 
-const Toaster = ({ position = 'bottom-right', ...props }: ToasterProps) => {
-  const { theme = 'system' } = useTheme();
-
+const Toaster = ({ position = 'bottom-right', theme = 'light', ...props }: ToasterProps) => {
   return (
     <Sonner
-      theme={theme as ToasterProps['theme']}
+      theme={theme}
       position={position}
       className="toaster group"
       icons={{
@@ -28,9 +26,9 @@ const Toaster = ({ position = 'bottom-right', ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: 'cn-toast flex items-start gap-4',
-          title: 'text-lg font-bold',
-          description: 'text-base',
+          toast: 'cn-toast flex items-start gap-3 shadow-md',
+          title: 'text-sm font-semibold',
+          description: 'text-xs text-muted-foreground',
         },
       }}
       {...props}

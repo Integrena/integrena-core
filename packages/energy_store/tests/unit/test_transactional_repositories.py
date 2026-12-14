@@ -20,7 +20,6 @@ from canonical import (
     DeliveryTransport,
     GemEntityType,
     GlobalEntityMapEntry,
-    HesVendor,
     MeterAsset,
     RawEventAudit,
     RawEventStatus,
@@ -47,9 +46,7 @@ from energy_store import (
 from energy_store.repositories.meter_asset_repository import (
     build_current_meter_stmt,
     build_effective_at_meter_stmt,
-    build_list_current_meters_stmt,
     build_lock_current_meter_stmt,
-    close_scd2_record,
     meter_asset_to_record,
     validate_scd2_transition,
 )
@@ -600,34 +597,22 @@ def test_sql_statement_builders_emit_for_update_populate_existing_on_conflict() 
 def test_meter_asset_scd2_guards_sql_builders_enforce_strict_ordering() -> None:
     v1 = MeterAsset.create(
         meter_serial="MTR-1",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-1",
         iana_timezone="UTC",
         effective_from_utc=_utc(1),
+        service_point_code="SP-1",
     ).unwrap()
     v2 = MeterAsset.create(
         meter_serial="MTR-1",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_west",
-        hes_device_id="DEV-2",
         iana_timezone="UTC",
         effective_from_utc=_utc(2),
+        service_point_code="SP-2",
     ).unwrap()
     rec = meter_asset_to_record(v1)
     assert validate_scd2_transition(rec, v1) is not None
     assert validate_scd2_transition(rec, v2) is None
-    close_scd2_record(rec, v2)
-    assert rec.is_current is False
-    assert rec.effective_to_utc == _utc(2)
 
     assert "is_current" in str(build_current_meter_stmt("MTR-1").compile())
     lock_meter = build_lock_current_meter_stmt("MTR-1")
     assert lock_meter.get_execution_options().get("populate_existing") is True
     assert "FOR UPDATE" in str(lock_meter.compile())
     assert "effective_from_utc" in str(build_effective_at_meter_stmt("MTR-1", _utc(2)).compile())
-    assert "LIMIT" in str(
-        build_list_current_meters_stmt(
-            HesVendor.ZONOS.value, "zonos_west", limit=50, after_id="ig_mtr_0"
-        ).compile()
-    )

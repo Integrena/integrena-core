@@ -1,0 +1,300 @@
+"""Shared HTTP response models and PII visibility helpers for schema-driven record endpoints."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import structlog
+from fastapi import Request
+from pydantic import BaseModel
+
+from api.application import (
+    CanonicalEntitySpec,
+    DataEntityRecordDetailDto,
+    ListDataEntityRecordsResultDto,
+)
+from api.auth import extract_bearer_token, get_api_runtime
+from api.ports import AuthenticatedOperator, PiiVisibilityMode
+from api.routers.errors import raise_http_for_domain_error
+from authz import UtilityCapability
+from seedwork import AuthorizationError, JsonDict, TransientError
+from strace import TraceStatus
+
+logger = structlog.get_logger(__name__)
+
+
+class EntityColumnSchemaResponse(BaseModel):
+    key: str
+    label: str
+    data_type: str
+    primary: bool = False
+    pii: bool = False
+    filterable: bool = True
+    sortable: bool = True
+    hidden_by_default: bool = False
+
+
+class EntityRecordsResponse(BaseModel):
+    entity_key: str
+    label: str
+    total_count: int
+    limit: int
+    offset: int
+    pii_masked: bool
+    columns: list[EntityColumnSchemaResponse]
+    rows: list[JsonDict]
+
+
+class RecordLineageBatchResponse(BaseModel):
+    id: str
+    hes_vendor: str
+    bronze_uri: str
+    bronze_sha256: str
+    silver_uri: str | None = None
+    status: str
+    raw_row_count: int
+    valid_row_count: int
+    quarantined_row_count: int
+
+
+class RecordLineageDeliveryResponse(BaseModel):
+    id: str
+    target_system: str
+    transport: str
+    status: str
+    external_ack_id: str | None = None
+    http_status_code: int | None = None
+    error_code: str | None = None
+
+
+class RecordLineageGemResponse(BaseModel):
+    external_system: str
+    external_id: str
+    entity_type: str
+
+
+class RecordLineageTraceResponse(BaseModel):
+    trace_id: str
+    parent_trace_id: str | None = None
+    original_trace_id: str | None = None
+    correlation_id: str | None = None
+    status: str
+    primary_layer: str
+    replay_count: int
+    created_at: str | None = None
+
+
+class RecordRawEventLineageResponse(BaseModel):
+    id: str
+    source_system: str
+    event_type: str
+    status: str
+    payload_sha256: str
+    payload_bytes: int
+    bronze_uri: str | None = None
+    received_at_utc: str
+
+
+class RecordLineageResponse(BaseModel):
+    service_point_code: str | None = None
+    account_number: str | None = None
+    premise_code: str | None = None
+    hes_vendor: str | None = None
+    hes_endpoint_key: str | None = None
+    hes_device_id: str | None = None
+    substation_id: str | None = None
+    feeder_id: str | None = None
+    transformer_id: str | None = None
+    raw_event: RecordRawEventLineageResponse | None = None
+    batches: list[RecordLineageBatchResponse]
+    deliveries: list[RecordLineageDeliveryResponse]
+    gem_entries: list[RecordLineageGemResponse]
+    traces: list[RecordLineageTraceResponse]
+
+
+class EntityRecordDetailResponse(BaseModel):
+    entity_key: str
+    record_id: str
+    pii_masked: bool
+    columns: list[EntityColumnSchemaResponse]
+    data: JsonDict
+    lineage: RecordLineageResponse
+
+
+def serialize_columns(spec: CanonicalEntitySpec) -> list[EntityColumnSchemaResponse]:
+    """Convert canonical column specs into schema-driven HTTP column descriptors."""
+    return [
+        EntityColumnSchemaResponse(
+            key=col.key,
+            label=col.label,
+            data_type=col.data_type.value,
+            primary=col.primary,
+            pii=col.pii,
+            filterable=col.filterable,
+            sortable=col.sortable,
+            hidden_by_default=col.hidden_by_default,
+        )
+        for col in spec.columns
+    ]
+
+
+async def resolve_pii_visibility_mode(
+    request: Request,
+    *,
+    operator: AuthenticatedOperator,
+    spec: CanonicalEntitySpec | None,
+    record_id: str | None = None,
+) -> PiiVisibilityMode:
+    """Resolve PII unmask entitlement fail-closed against Local PDP runtime."""
+    if spec is None or not spec.pii_protected:
+        return PiiVisibilityMode.MASKED
+    runtime = get_api_runtime(request)
+    if runtime.authz_runtime is None:
+        logger.error("pii_viewer_authz_runtime_unconfigured", entity_key=spec.entity_key.value)
+        raise_http_for_domain_error(
+            TransientError(
+                code="AUTHZ_UNAVAILABLE",
+                message="Local PDP authorization runtime is unavailable.",
+                remediation_hint="Configure AuthzRuntimePort before serving PII-protected entities.",
+            )
+        )
+    token = extract_bearer_token(request.headers.get("authorization"))
+    if not token:
+        return PiiVisibilityMode.MASKED
+    res = await runtime.authz_runtime.authorize_request(
+        bearer_token=token,
+        required_capability=UtilityCapability.PII_VIEWER,
+        resource_type=f"data:{spec.entity_key.value}",
+        resource_id=record_id,
+        org_unit_id=operator.org_unit_id,
+        client_ip=operator.client_ip,
+    )
+    if res.is_ok:
+        return PiiVisibilityMode.UNMASKED
+    err = res.unwrap_err()
+    if isinstance(err, AuthorizationError):
+        return PiiVisibilityMode.MASKED
+    # Fail closed with 503/5xx on PDP runtime outages rather than silently masking.
+    raise_http_for_domain_error(err)
+
+
+def build_entity_records_response(dto: ListDataEntityRecordsResultDto) -> EntityRecordsResponse:
+    """Map an SSOT records page DTO to its wire response model."""
+    return EntityRecordsResponse(
+        entity_key=dto.spec.entity_key.value,
+        label=dto.spec.label,
+        total_count=dto.total_count,
+        limit=dto.limit,
+        offset=dto.offset,
+        pii_masked=dto.pii_masked,
+        columns=serialize_columns(dto.spec),
+        rows=[row.to_dict() for row in dto.rows],
+    )
+
+
+def build_entity_record_detail_response(
+    dto: DataEntityRecordDetailDto,
+) -> EntityRecordDetailResponse:
+    """Map an SSOT single-record + lineage DTO to its wire response model."""
+    lin = dto.lineage
+    return EntityRecordDetailResponse(
+        entity_key=dto.spec.entity_key.value,
+        record_id=dto.record_id,
+        pii_masked=dto.pii_masked,
+        columns=serialize_columns(dto.spec),
+        data=dto.data.to_dict(),
+        lineage=RecordLineageResponse(
+            service_point_code=(
+                lin.service_point.service_point_code
+                if lin.service_point is not None
+                else (lin.meter_asset.service_point_code if lin.meter_asset is not None else None)
+            ),
+            account_number=(
+                lin.consumer.account_number
+                if lin.consumer is not None
+                else (lin.service_point.account_number if lin.service_point is not None else None)
+            ),
+            premise_code=(
+                lin.premise.premise_code
+                if lin.premise is not None
+                else (lin.service_point.premise_code if lin.service_point is not None else None)
+            ),
+            hes_vendor=lin.hes_binding.hes_vendor if lin.hes_binding is not None else None,
+            hes_endpoint_key=(
+                lin.hes_binding.hes_endpoint_key if lin.hes_binding is not None else None
+            ),
+            hes_device_id=lin.hes_binding.hes_device_id if lin.hes_binding is not None else None,
+            substation_id=(
+                lin.grid_topology.substation_id if lin.grid_topology is not None else None
+            ),
+            feeder_id=lin.grid_topology.feeder_id if lin.grid_topology is not None else None,
+            transformer_id=(
+                lin.grid_topology.transformer_id if lin.grid_topology is not None else None
+            ),
+            raw_event=(
+                RecordRawEventLineageResponse(
+                    id=lin.raw_event.id,
+                    source_system=lin.raw_event.source_system,
+                    event_type=lin.raw_event.event_type,
+                    status=lin.raw_event.status.value,
+                    payload_sha256=lin.raw_event.payload_sha256,
+                    payload_bytes=lin.raw_event.payload_bytes,
+                    bronze_uri=lin.raw_event.bronze_uri,
+                    received_at_utc=lin.raw_event.received_at_utc.isoformat(),
+                )
+                if lin.raw_event is not None
+                else None
+            ),
+            batches=[
+                RecordLineageBatchResponse(
+                    id=b.id,
+                    hes_vendor=b.hes_vendor,
+                    bronze_uri=b.bronze_uri,
+                    bronze_sha256=b.bronze_sha256,
+                    silver_uri=b.silver_uri,
+                    status=b.status.value,
+                    raw_row_count=b.raw_row_count,
+                    valid_row_count=b.valid_row_count,
+                    quarantined_row_count=b.quarantined_row_count,
+                )
+                for b in lin.batches
+            ],
+            deliveries=[
+                RecordLineageDeliveryResponse(
+                    id=d.id,
+                    target_system=d.target_system,
+                    transport=d.transport.value,
+                    status=d.status.value,
+                    external_ack_id=d.external_ack_id,
+                    http_status_code=d.http_status_code,
+                    error_code=d.error_code,
+                )
+                for d in lin.deliveries
+            ],
+            gem_entries=[
+                RecordLineageGemResponse(
+                    external_system=g.external_system,
+                    external_id=g.external_id,
+                    entity_type=g.entity_type.value,
+                )
+                for g in lin.gem_entries
+            ],
+            traces=[
+                RecordLineageTraceResponse(
+                    trace_id=t.trace_id,
+                    parent_trace_id=t.parent_trace_id,
+                    original_trace_id=t.original_trace_id,
+                    correlation_id=t.correlation_id,
+                    status=(t.status.value if isinstance(t.status, TraceStatus) else str(t.status)),
+                    primary_layer=t.primary_layer,
+                    replay_count=t.replay_count,
+                    created_at=(
+                        t.created_at.isoformat()
+                        if isinstance(t.created_at, datetime)
+                        else t.created_at
+                    ),
+                )
+                for t in lin.traces
+            ],
+        ),
+    )

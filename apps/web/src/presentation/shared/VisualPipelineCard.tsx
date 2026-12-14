@@ -131,27 +131,27 @@ export function VisualPipelineCard({
           : 'HEALTHY';
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2">
-          <GitBranch aria-hidden="true" className="h-4 w-4 text-primary" />
-          <CardTitle className="text-base">{pipeline.name}</CardTitle>
-          <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+    <Card className="overflow-hidden rounded-xl shadow-2xs">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/30 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <GitBranch aria-hidden="true" className="h-4 w-4 text-brand-ink" />
+          <CardTitle className="text-sm font-semibold">{pipeline.name}</CardTitle>
+          <span className="rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
             {pipeline.pipelineId}
           </span>
         </div>
         <StatusBadge label={overallLabel} tone={overallTone} />
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-4">
         {pipeline.stages.length === 0 ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
             No pipeline stages configured.
           </p>
         ) : (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
+          <div className="scrollbar-thin flex flex-col gap-3 overflow-x-auto pb-1 lg:flex-row lg:items-stretch">
             {columns.map((column, colIdx) => (
               <React.Fragment key={`col-${colIdx}`}>
-                <div className="flex min-w-[180px] flex-1 flex-col justify-center gap-2">
+                <div className="flex min-w-[205px] flex-1 flex-col justify-center gap-2.5">
                   {column.map((stage) => {
                     const stageTone =
                       stage.failed24h > 0
@@ -159,40 +159,50 @@ export function VisualPipelineCard({
                         : stage.lagCount > 0
                           ? StatusTone.WARNING
                           : StatusTone.HEALTHY;
+                    const accentBorder =
+                      stage.failed24h > 0
+                        ? 'border-l-destructive'
+                        : stage.lagCount > 0
+                          ? 'border-l-warning'
+                          : 'border-l-success';
                     const target = resolveStageTarget(stage);
                     const targets = downstreamMap.get(stage.stageId) ?? [];
-                    const showTargets = targets.length > 1 || (column.length > 1 && targets.length > 0);
+                    const showTargets =
+                      targets.length > 1 || (column.length > 1 && targets.length > 0);
                     const interactive = Boolean(onNavigate && target);
 
                     const body = (
                       <>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-foreground">
+                        <div className="space-y-1.5">
+                          <div className="text-xs font-semibold leading-snug text-foreground">
                             {stage.label}
-                          </span>
-                          <StatusBadge label={stage.kind} tone={stageTone} />
-                        </div>
-                        <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+                          </div>
                           <div>
-                            <div className="text-muted-foreground">24h OK</div>
-                            <div className="font-mono font-semibold tabular-nums text-foreground">
+                            <StatusBadge label={stage.kind} tone={stageTone} />
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-3 divide-x divide-border/70 border-t border-border/70 pt-2 text-xs">
+                          <div className="pr-2">
+                            <div className="text-xs text-muted-foreground">24h OK</div>
+                            <div className="mt-0.5 font-mono font-semibold tabular-nums text-foreground">
                               {formatInteger(stage.processed24h)}
                             </div>
                           </div>
-                          <div>
-                            <div className="text-muted-foreground">Failed</div>
+                          <div className="px-2">
+                            <div className="text-xs text-muted-foreground">Failed</div>
                             <div
-                              className={`font-mono font-semibold tabular-nums ${
+                              className={`mt-0.5 font-mono font-semibold tabular-nums ${
                                 stage.failed24h > 0 ? 'text-status-critical-fg' : 'text-foreground'
                               }`}
                             >
                               {formatInteger(stage.failed24h)}
                             </div>
                           </div>
-                          <div>
-                            <div className="text-muted-foreground">Lag</div>
+                          <div className="pl-2">
+                            <div className="text-xs text-muted-foreground">Lag</div>
                             <div
-                              className={`font-mono font-semibold tabular-nums ${
+                              className={`mt-0.5 font-mono font-semibold tabular-nums ${
                                 stage.lagCount > 0 ? 'text-status-warning-fg' : 'text-foreground'
                               }`}
                             >
@@ -200,8 +210,9 @@ export function VisualPipelineCard({
                             </div>
                           </div>
                         </div>
+
                         {showTargets ? (
-                          <div className="mt-2 truncate border-t border-border/60 pt-1.5 font-mono text-[10px] text-muted-foreground">
+                          <div className="mt-2 truncate border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
                             → {targets.join(' · ')}
                           </div>
                         ) : null}
@@ -214,7 +225,7 @@ export function VisualPipelineCard({
                           key={stage.stageId}
                           type="button"
                           onClick={() => onNavigate(target)}
-                          className="w-full cursor-pointer rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-foreground/30 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className={`w-full cursor-pointer rounded-lg border border-border border-l-3 ${accentBorder} bg-card p-3.5 text-left transition-all hover:border-foreground/25 hover:bg-muted/30 hover:shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                         >
                           {body}
                         </button>
@@ -224,7 +235,7 @@ export function VisualPipelineCard({
                     return (
                       <div
                         key={stage.stageId}
-                        className="w-full rounded-lg border border-border bg-muted/30 p-3 text-left"
+                        className={`w-full rounded-lg border border-border border-l-3 ${accentBorder} bg-card p-3.5 text-left`}
                       >
                         {body}
                       </div>
@@ -232,14 +243,14 @@ export function VisualPipelineCard({
                   })}
                 </div>
                 {colIdx < columns.length - 1 ? (
-                  <div className="flex items-center justify-center">
+                  <div className="flex shrink-0 items-center justify-center">
                     <ArrowDown
                       aria-hidden="true"
-                      className="h-4 w-4 shrink-0 text-muted-foreground sm:hidden"
+                      className="h-4 w-4 text-muted-foreground/70 lg:hidden"
                     />
                     <ArrowRight
                       aria-hidden="true"
-                      className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block"
+                      className="hidden h-4 w-4 text-muted-foreground/70 lg:block"
                     />
                   </div>
                 ) : null}

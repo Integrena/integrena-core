@@ -18,10 +18,14 @@ from canonical import (
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities import GemCrosswalkActivities, WorkOrderSyncActivities
 from energy.contracts import WorkOrderSyncInput
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_default_worker
-from energy.workflows import WorkOrderSyncWorkflow
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES, WorkOrderSyncWorkflow
 from seedwork import generate_id
-from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
+from temporal import (
+    WorkflowCatalog,
+    WorkflowTaskQueue,
+    build_default_worker,
+    replay_workflow_history_json,
+)
 
 from .._fakes import FakeErpConnector, InMemoryGemRepo, InMemoryWorkOrderRepo
 
@@ -59,6 +63,7 @@ async def test_work_order_sync_workflow_uses_existing_gem_parent_link() -> None:
             client=env.client,
             activity_handlers=(gem_acts, wko_acts),
             workflow_catalog=WorkflowCatalog.from_workflows((WorkOrderSyncWorkflow,)),
+            passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
         )
         async with worker:
             handle = await env.client.start_workflow(

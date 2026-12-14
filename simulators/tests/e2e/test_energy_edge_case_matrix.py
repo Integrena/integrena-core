@@ -26,6 +26,7 @@ from ami.vee.policy import DstAmbiguousPolicy, VeePolicy
 from canonical import (
     HesVendor,
     MeterAsset,
+    MeterAssetVeeSnapshot,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
@@ -42,8 +43,7 @@ from connectors.sinks.parquet_sink import ParquetSilverSink
 from connectors.storage.filesystem import FileSystemObjectStorage
 from energy.activities import StormEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
-from energy.workers import build_critical_worker
-from energy.workflows import OutageEscalationSweepWorkflow
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageEscalationSweepWorkflow
 from simulators.common import (
     AsgiHttpClientAdapter,
     ChaosPolicy,
@@ -61,7 +61,7 @@ from simulators.storm_chaos_bench import (
     InMemoryOutageStore,
 )
 from simulators.zonos_sim import ZonosBillingProfileSpec, generate_zonos_profile_bytes
-from temporal import WorkflowCatalog, WorkflowTaskQueue
+from temporal import WorkflowCatalog, WorkflowTaskQueue, build_critical_worker
 
 
 def _read_parquet_rows(uri: str) -> list[dict[str, object]]:
@@ -98,12 +98,14 @@ async def test_edge_case_1_dst_spring_forward_emits_92_intervals_quarantines_gap
     )
     asset = MeterAsset.create(
         meter_serial="MTR-DST-01",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-chi",
-        hes_device_id="DEV-DST-01",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
     ).unwrap()
+    spring_snap = MeterAssetVeeSnapshot(
+        meter_serial=asset.meter_serial,
+        iana_timezone=asset.iana_timezone,
+        effective_from_utc=asset.effective_from_utc,
+    )
 
     spring_points = iter_local_dst_day_timestamps(
         year=2026, month=3, day=8, iana_timezone="America/Chicago"
@@ -135,7 +137,7 @@ async def test_edge_case_1_dst_spring_forward_emits_92_intervals_quarantines_gap
                     source_filename="spring.csv",
                     partition_date_utc=datetime(2026, 3, 8, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((asset,)),
+                meter_assets=InMemoryMeterAssetSnapshot((spring_snap,)),
                 vee_policy=VeePolicy(
                     dst_ambiguous_policy=DstAmbiguousPolicy.QUARANTINE_MISSING_OFFSET
                 ),
@@ -163,12 +165,14 @@ async def test_edge_case_2_dst_fall_back_emits_100_distinct_utc_quarantines_naiv
     )
     asset = MeterAsset.create(
         meter_serial="MTR-DST-01",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-chi",
-        hes_device_id="DEV-DST-01",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
     ).unwrap()
+    fall_snap = MeterAssetVeeSnapshot(
+        meter_serial=asset.meter_serial,
+        iana_timezone=asset.iana_timezone,
+        effective_from_utc=asset.effective_from_utc,
+    )
 
     fall_points = iter_local_dst_day_timestamps(
         year=2026, month=11, day=1, iana_timezone="America/Chicago"
@@ -198,7 +202,7 @@ async def test_edge_case_2_dst_fall_back_emits_100_distinct_utc_quarantines_naiv
                     source_filename="fall.csv",
                     partition_date_utc=datetime(2026, 11, 1, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((asset,)),
+                meter_assets=InMemoryMeterAssetSnapshot((fall_snap,)),
                 vee_policy=VeePolicy(
                     dst_ambiguous_policy=DstAmbiguousPolicy.QUARANTINE_MISSING_OFFSET
                 ),
@@ -229,14 +233,18 @@ async def test_edge_case_3_itron_5_digit_register_rollover_computes_15_5_kwh_del
     )
     std_asset = MeterAsset.create(
         meter_serial="ITR-STD-01",
-        hes_vendor=HesVendor.ITRON.value,
-        hes_endpoint_key="itron-west",
-        hes_device_id="DEV-STD-01",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
         register_digits=5,
         is_solar_bidirectional=False,
     ).unwrap()
+    std_rollover_snap = MeterAssetVeeSnapshot(
+        meter_serial=std_asset.meter_serial,
+        iana_timezone=std_asset.iana_timezone,
+        effective_from_utc=std_asset.effective_from_utc,
+        register_digits=std_asset.register_digits,
+        is_solar_bidirectional=std_asset.is_solar_bidirectional,
+    )
     xml_bytes = generate_multispeak_xml_bytes(
         IntervalGenerationSpec(
             meter_serials=("ITR-STD-01",),
@@ -264,7 +272,7 @@ async def test_edge_case_3_itron_5_digit_register_rollover_computes_15_5_kwh_del
                     source_filename="itr_rollover.xml",
                     partition_date_utc=datetime(2026, 6, 1, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((std_asset,)),
+                meter_assets=InMemoryMeterAssetSnapshot((std_rollover_snap,)),
             )
         )
     ).unwrap()
@@ -291,22 +299,30 @@ async def test_edge_case_4_solar_export_accepted_non_solar_negative_quarantined(
     )
     std_asset = MeterAsset.create(
         meter_serial="ITR-STD-01",
-        hes_vendor=HesVendor.ITRON.value,
-        hes_endpoint_key="itron-west",
-        hes_device_id="DEV-STD-01",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
         is_solar_bidirectional=False,
     ).unwrap()
     solar_asset = MeterAsset.create(
         meter_serial="ITR-SOL-01",
-        hes_vendor=HesVendor.ITRON.value,
-        hes_endpoint_key="itron-west",
-        hes_device_id="DEV-SOL-01",
         iana_timezone="America/Chicago",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
         is_solar_bidirectional=True,
     ).unwrap()
+    solar_snaps = (
+        MeterAssetVeeSnapshot(
+            meter_serial=std_asset.meter_serial,
+            iana_timezone=std_asset.iana_timezone,
+            effective_from_utc=std_asset.effective_from_utc,
+            is_solar_bidirectional=std_asset.is_solar_bidirectional,
+        ),
+        MeterAssetVeeSnapshot(
+            meter_serial=solar_asset.meter_serial,
+            iana_timezone=solar_asset.iana_timezone,
+            effective_from_utc=solar_asset.effective_from_utc,
+            is_solar_bidirectional=solar_asset.is_solar_bidirectional,
+        ),
+    )
 
     xml_bytes = generate_multispeak_xml_bytes(
         IntervalGenerationSpec(
@@ -337,7 +353,7 @@ async def test_edge_case_4_solar_export_accepted_non_solar_negative_quarantined(
                     source_filename="itr_solar.xml",
                     partition_date_utc=datetime(2026, 6, 1, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((std_asset, solar_asset)),
+                meter_assets=InMemoryMeterAssetSnapshot(solar_snaps),
             )
         )
     ).unwrap()
@@ -435,12 +451,14 @@ async def test_edge_case_8_zonos_dual_timestamps_tou_power_fail_revision_superse
     )
     asset = MeterAsset.create(
         meter_serial="ZON-MTR-01",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos-in",
-        hes_device_id="DEV-ZON-01",
         iana_timezone="Asia/Kolkata",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
     ).unwrap()
+    zon_snap = MeterAssetVeeSnapshot(
+        meter_serial=asset.meter_serial,
+        iana_timezone=asset.iana_timezone,
+        effective_from_utc=asset.effective_from_utc,
+    )
 
     captured = datetime(2026, 10, 31, 23, 59, tzinfo=UTC)
     max_demand = datetime(2026, 10, 7, 14, 15, tzinfo=UTC)
@@ -475,7 +493,7 @@ async def test_edge_case_8_zonos_dual_timestamps_tou_power_fail_revision_superse
                     source_filename="zonos_profile.json",
                     partition_date_utc=datetime(2026, 10, 31, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((asset,)),
+                meter_assets=InMemoryMeterAssetSnapshot((zon_snap,)),
             )
         )
     ).unwrap()
@@ -510,12 +528,14 @@ async def test_edge_case_8_zonos_power_fail_status_word_maps_to_power_fail_parti
     )
     asset = MeterAsset.create(
         meter_serial="ZON-PF-01",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos-in",
-        hes_device_id="DEV-ZON-PF",
         iana_timezone="Asia/Kolkata",
         effective_from_utc=datetime(2025, 1, 1, tzinfo=UTC),
     ).unwrap()
+    zon_pf_snap = MeterAssetVeeSnapshot(
+        meter_serial=asset.meter_serial,
+        iana_timezone=asset.iana_timezone,
+        effective_from_utc=asset.effective_from_utc,
+    )
     payload = generate_zonos_profile_bytes(
         ZonosBillingProfileSpec(
             meter_serials=("ZON-PF-01",),
@@ -544,7 +564,7 @@ async def test_edge_case_8_zonos_power_fail_status_word_maps_to_power_fail_parti
                     source_filename="zonos_pf.json",
                     partition_date_utc=datetime(2026, 10, 31, tzinfo=UTC),
                 ),
-                meter_assets=InMemoryMeterAssetSnapshot((asset,)),
+                meter_assets=InMemoryMeterAssetSnapshot((zon_pf_snap,)),
             )
         )
     ).unwrap()
@@ -568,30 +588,20 @@ async def test_edge_case_9_scd2_meter_swap_backfill_applies_historical_multiplie
     )
     t_oct1 = datetime(2026, 10, 1, 0, 0, tzinfo=UTC)
     t_oct15 = datetime(2026, 10, 15, 0, 0, tzinfo=UTC)
-    meter_v1 = MeterAsset(
-        id="ig_mtr_swap_v1",
+    meter_v1 = MeterAssetVeeSnapshot(
         meter_serial="MTR-SWAP-A",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-east",
-        hes_device_id="DEV-A",
         iana_timezone="America/Chicago",
         effective_from_utc=t_oct1,
         effective_to_utc=t_oct15,
-        is_current=False,
-        service_point_id="SP-100",
+        service_point_code="SP-100",
         multiplier=Decimal("1"),
     )
-    meter_v2 = MeterAsset(
-        id="ig_mtr_swap_v2",
+    meter_v2 = MeterAssetVeeSnapshot(
         meter_serial="MTR-SWAP-A",
-        hes_vendor=HesVendor.LANDIS_GYR.value,
-        hes_endpoint_key="hes-east",
-        hes_device_id="DEV-B",
         iana_timezone="America/Chicago",
         effective_from_utc=t_oct15,
         effective_to_utc=None,
-        is_current=True,
-        service_point_id="SP-100",
+        service_point_code="SP-100",
         multiplier=Decimal("40"),
     )
     csv_text = (
@@ -684,6 +694,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
                 client=env.client,
                 activity_handlers=(esc_acts,),
                 workflow_catalog=WorkflowCatalog.from_workflows((OutageEscalationSweepWorkflow,)),
+                passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
             )
             async with worker:
                 summary = await env.client.execute_workflow(

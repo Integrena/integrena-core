@@ -7,14 +7,21 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 import structlog
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.ports import LineageDbSnapshot, OpsPage, OpsStorePort, RecordDetailSnapshot
+from api.ports import (
+    DataExplorerEntityKey,
+    LineageDbSnapshot,
+    OpsPage,
+    OpsStorePort,
+    RecordDetailSnapshot,
+)
 from canonical import (
     BatchManifest,
     BatchStatus,
+    Consumer,
     DeliveryLedgerEntry,
     DeliveryStatus,
     ExtractionJob,
@@ -22,13 +29,18 @@ from canonical import (
     ExtractionSlice,
     GemEntityType,
     GlobalEntityMapEntry,
+    GridTopology,
     MeterAsset,
+    MeterHesBinding,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
+    OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
+    Premise,
     RawEventAudit,
     ServiceOrder,
+    ServicePoint,
     WorkOrder,
 )
 from database import DatabaseError, DatabaseProvider, intercept_db_errors
@@ -41,6 +53,8 @@ from energy_store import (
     SqlAlchemyOpsReadRepository,
     SqlAlchemyRawEventAuditRepository,
 )
+from energy_store.models import BatchManifestRecord
+from energy_store.repositories.batch_manifest_repository import batch_manifest_to_domain
 from seedwork import DomainError, Result, TransientError
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
 
@@ -108,6 +122,39 @@ class SqlAlchemyOpsStore(OpsStorePort):
     async def get_batch_by_id(self, batch_id: str) -> BatchManifest | None:
         async with self._db_provider.session() as session:
             return await SqlAlchemyBatchManifestRepository(session).get_by_id(batch_id)
+
+    async def sum_silver_interval_rows(self) -> int:
+        async with self._read_only_snapshot_session() as session:
+            return await SqlAlchemyOpsReadRepository(session).sum_silver_interval_rows()
+
+    async def get_entity_catalog_counts(self) -> dict[str, int]:
+        async with self._read_only_snapshot_session() as session:
+            return await SqlAlchemyOpsReadRepository(session).get_entity_catalog_counts()
+
+    async def list_silver_batches(
+        self,
+        *,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> OpsPage[BatchManifest]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_silver_batches(
+                hes_vendor=hes_vendor,
+                batch_id=batch_id,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_silver_batches(
+                hes_vendor=hes_vendor,
+                batch_id=batch_id,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
 
     async def list_extraction_jobs(
         self,
@@ -239,7 +286,6 @@ class SqlAlchemyOpsStore(OpsStorePort):
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
             meter_repo = SqlAlchemyMeterAssetRepository(session)
-            batch_repo = SqlAlchemyBatchManifestRepository(session)
             job_repo = SqlAlchemyExtractionJobRepository(session)
             trace_repo = SqlAlchemyTraceRepository(session)
 
@@ -248,6 +294,21 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 by_sp = await ops_repo.find_meter_assets_by_service_point(clean, limit=1)
                 meter_asset = by_sp[0] if by_sp else None
 
+            hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
+                meter_asset.meter_serial if meter_asset is not None else clean
+            )
+            if meter_asset is None and hes_binding is not None:
+                meter_asset = await meter_repo.get_current_by_serial(hes_binding.meter_serial)
+
+            sp_lookup = (
+                meter_asset.service_point_code
+                if meter_asset is not None and meter_asset.service_point_code
+                else clean
+            )
+            service_point = await ops_repo.get_service_point_by_id_or_code(sp_lookup)
+            grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(sp_lookup)
+
+            batch_repo = SqlAlchemyBatchManifestRepository(session)
             batches_map: dict[str, BatchManifest] = {}
             direct_batch = await batch_repo.get_by_id(clean)
             if direct_batch is not None:
@@ -315,6 +376,9 @@ class SqlAlchemyOpsStore(OpsStorePort):
 
             return LineageDbSnapshot(
                 meter_asset=meter_asset,
+                service_point=service_point,
+                hes_binding=hes_binding,
+                grid_topology=grid_topology,
                 batches=tuple(batches_map.values()),
                 extraction_job=extraction_job,
                 deliveries=tuple(deliveries_map.values()),
@@ -392,15 +456,26 @@ class SqlAlchemyOpsStore(OpsStorePort):
         query: str | None = None,
         hes_vendor: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[MeterAsset]:
         async with self._read_only_snapshot_session() as session:
             repo = SqlAlchemyOpsReadRepository(session)
             items = await repo.list_meter_assets(
-                query=query, hes_vendor=hes_vendor, status=status, limit=limit, offset=offset
+                query=query,
+                hes_vendor=hes_vendor,
+                status=status,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
             )
-            total = await repo.count_meter_assets(query=query, hes_vendor=hes_vendor, status=status)
+            total = await repo.count_meter_assets(
+                query=query,
+                hes_vendor=hes_vendor,
+                status=status,
+                source_connection_id=source_connection_id,
+            )
             return OpsPage(items=items, total_count=total)
 
     async def list_service_orders(
@@ -408,15 +483,22 @@ class SqlAlchemyOpsStore(OpsStorePort):
         *,
         query: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[ServiceOrder]:
         async with self._read_only_snapshot_session() as session:
             repo = SqlAlchemyOpsReadRepository(session)
             items = await repo.list_service_orders(
-                query=query, status=status, limit=limit, offset=offset
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
             )
-            total = await repo.count_service_orders(query=query, status=status)
+            total = await repo.count_service_orders(
+                query=query, status=status, source_connection_id=source_connection_id
+            )
             return OpsPage(items=items, total_count=total)
 
     async def list_work_orders(
@@ -424,23 +506,170 @@ class SqlAlchemyOpsStore(OpsStorePort):
         *,
         query: str | None = None,
         status: str | None = None,
+        source_connection_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> OpsPage[WorkOrder]:
         async with self._read_only_snapshot_session() as session:
             repo = SqlAlchemyOpsReadRepository(session)
             items = await repo.list_work_orders(
-                query=query, status=status, limit=limit, offset=offset
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
             )
-            total = await repo.count_work_orders(query=query, status=status)
+            total = await repo.count_work_orders(
+                query=query, status=status, source_connection_id=source_connection_id
+            )
             return OpsPage(items=items, total_count=total)
+
+    async def list_consumers(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Consumer]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_consumers(
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_consumers(
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def list_premises(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[Premise]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_premises(
+                query=query,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_premises(
+                query=query,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def list_service_points(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[ServicePoint]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_service_points(
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_service_points(
+                query=query,
+                status=status,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def list_meter_hes_bindings(
+        self,
+        *,
+        query: str | None = None,
+        hes_vendor: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[MeterHesBinding]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_meter_hes_bindings(
+                query=query,
+                hes_vendor=hes_vendor,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_meter_hes_bindings(
+                query=query,
+                hes_vendor=hes_vendor,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def list_grid_topology(
+        self,
+        *,
+        query: str | None = None,
+        source_connection_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[GridTopology]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_grid_topology(
+                query=query,
+                source_connection_id=source_connection_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_grid_topology(
+                query=query,
+                source_connection_id=source_connection_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]:
+        async with self._read_only_snapshot_session() as session:
+            return await SqlAlchemyOpsReadRepository(session).get_orphan_quality_checks()
 
     async def get_record_detail_snapshot(
         self, *, entity_type: str, record_id: str
     ) -> RecordDetailSnapshot | None:
-        clean_type = entity_type.strip().lower()
+        alias_map: dict[str, DataExplorerEntityKey] = {
+            "consumer": DataExplorerEntityKey.CONSUMERS,
+            DataExplorerEntityKey.CONSUMERS.value: DataExplorerEntityKey.CONSUMERS,
+            "premise": DataExplorerEntityKey.PREMISES,
+            DataExplorerEntityKey.PREMISES.value: DataExplorerEntityKey.PREMISES,
+            "service_point": DataExplorerEntityKey.SERVICE_POINTS,
+            DataExplorerEntityKey.SERVICE_POINTS.value: DataExplorerEntityKey.SERVICE_POINTS,
+            "meter_asset": DataExplorerEntityKey.METER_ASSETS,
+            DataExplorerEntityKey.METER_ASSETS.value: DataExplorerEntityKey.METER_ASSETS,
+            "meter_hes_binding": DataExplorerEntityKey.METER_HES_BINDINGS,
+            DataExplorerEntityKey.METER_HES_BINDINGS.value: DataExplorerEntityKey.METER_HES_BINDINGS,
+            DataExplorerEntityKey.GRID_TOPOLOGY.value: DataExplorerEntityKey.GRID_TOPOLOGY,
+            "service_order": DataExplorerEntityKey.SERVICE_ORDERS,
+            DataExplorerEntityKey.SERVICE_ORDERS.value: DataExplorerEntityKey.SERVICE_ORDERS,
+            "work_order": DataExplorerEntityKey.WORK_ORDERS,
+            DataExplorerEntityKey.WORK_ORDERS.value: DataExplorerEntityKey.WORK_ORDERS,
+        }
+        clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
-        if not clean_id:
+        if clean_type is None or not clean_id:
             return None
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
@@ -448,7 +677,12 @@ class SqlAlchemyOpsStore(OpsStorePort):
             gem_repo = SqlAlchemyGlobalEntityMapRepository(session)
             trace_repo = SqlAlchemyTraceRepository(session)
 
+            consumer: Consumer | None = None
+            premise: Premise | None = None
+            service_point: ServicePoint | None = None
             meter: MeterAsset | None = None
+            hes_binding: MeterHesBinding | None = None
+            grid_topology: GridTopology | None = None
             service_order: ServiceOrder | None = None
             work_order: WorkOrder | None = None
             raw_event: RawEventAudit | None = None
@@ -456,35 +690,117 @@ class SqlAlchemyOpsStore(OpsStorePort):
             deliveries_map: dict[str, DeliveryLedgerEntry] = {}
             batches_map: dict[str, BatchManifest] = {}
             correlation_key: str | None = None
+            resolved_id = clean_id
 
-            if clean_type == "meter_asset":
+            if clean_type is DataExplorerEntityKey.CONSUMERS:
+                consumer = await ops_repo.get_consumer_by_id_or_account(clean_id)
+                if consumer is None:
+                    return None
+                resolved_id = consumer.id
+                if consumer.source_event_id:
+                    raw_event = await raw_repo.get_by_id(consumer.source_event_id)
+                correlation_key = consumer.account_number
+            elif clean_type is DataExplorerEntityKey.PREMISES:
+                premise = await ops_repo.get_premise_by_id_or_code(clean_id)
+                if premise is None:
+                    return None
+                resolved_id = premise.id
+                if premise.source_event_id:
+                    raw_event = await raw_repo.get_by_id(premise.source_event_id)
+                correlation_key = premise.premise_code
+            elif clean_type is DataExplorerEntityKey.SERVICE_POINTS:
+                service_point = await ops_repo.get_service_point_by_id_or_code(clean_id)
+                if service_point is None:
+                    return None
+                resolved_id = service_point.id
+                if service_point.premise_code:
+                    premise = await ops_repo.get_premise_by_id_or_code(service_point.premise_code)
+                if service_point.account_number:
+                    consumer = await ops_repo.get_consumer_by_id_or_account(
+                        service_point.account_number
+                    )
+                grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(
+                    service_point.service_point_code
+                )
+                if service_point.source_event_id:
+                    raw_event = await raw_repo.get_by_id(service_point.source_event_id)
+                correlation_key = service_point.service_point_code
+            elif clean_type is DataExplorerEntityKey.METER_ASSETS:
                 meter = await ops_repo.get_meter_asset_by_id_or_serial(clean_id)
                 if meter is None:
                     return None
+                resolved_id = meter.id
+                if meter.source_event_id:
+                    raw_event = await raw_repo.get_by_id(meter.source_event_id)
+                hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
+                    meter.meter_serial
+                )
+                if meter.service_point_code:
+                    service_point = await ops_repo.get_service_point_by_id_or_code(
+                        meter.service_point_code
+                    )
+                    grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(
+                        meter.service_point_code
+                    )
                 gem_entries = tuple(
                     await gem_repo.list_for_canonical(
                         entity_type=GemEntityType.METER_ASSET,
-                        canonical_id=meter.id,
+                        canonical_id=meter.meter_serial,
                     )
                 )
                 for key in (meter.id, meter.meter_serial):
                     for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
                         deliveries_map[d.id] = d
-                # Correlate only batches explicitly linked to this meter's deliveries/correlations
-                # (never HES-wide batches that may contain unrelated meters' quarantine errors).
-                batch_repo = SqlAlchemyBatchManifestRepository(session)
-                for d in deliveries_map.values():
-                    if d.source_ref_type.value == "BATCH":
-                        linked_batch = await batch_repo.get_by_id(d.source_ref_id)
-                        if linked_batch is not None:
-                            batches_map[linked_batch.id] = linked_batch
+                batch_ids = sorted(
+                    {
+                        d.source_ref_id
+                        for d in deliveries_map.values()
+                        if d.source_ref_type.value == "BATCH"
+                    }
+                )
+                if batch_ids:
+                    batch_rows = (
+                        (
+                            await session.execute(
+                                select(BatchManifestRecord).where(
+                                    BatchManifestRecord.id.in_(batch_ids)
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for batch_row in batch_rows:
+                        linked_batch = batch_manifest_to_domain(batch_row)
+                        batches_map[linked_batch.id] = linked_batch
                 for b in await ops_repo.list_batches(correlation_id=meter.meter_serial, limit=10):
                     batches_map[b.id] = b
                 correlation_key = meter.meter_serial
-            elif clean_type == "service_order":
+            elif clean_type is DataExplorerEntityKey.METER_HES_BINDINGS:
+                hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(clean_id)
+                if hes_binding is None:
+                    return None
+                resolved_id = hes_binding.id
+                if hes_binding.source_event_id:
+                    raw_event = await raw_repo.get_by_id(hes_binding.source_event_id)
+                meter = await ops_repo.get_meter_asset_by_id_or_serial(hes_binding.meter_serial)
+                correlation_key = hes_binding.meter_serial
+            elif clean_type is DataExplorerEntityKey.GRID_TOPOLOGY:
+                grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(clean_id)
+                if grid_topology is None:
+                    return None
+                resolved_id = grid_topology.id
+                if grid_topology.source_event_id:
+                    raw_event = await raw_repo.get_by_id(grid_topology.source_event_id)
+                service_point = await ops_repo.get_service_point_by_id_or_code(
+                    grid_topology.service_point_code
+                )
+                correlation_key = grid_topology.service_point_code
+            elif clean_type is DataExplorerEntityKey.SERVICE_ORDERS:
                 service_order = await ops_repo.get_service_order_by_id_or_external(clean_id)
                 if service_order is None:
                     return None
+                resolved_id = service_order.id
                 if service_order.source_event_id:
                     raw_event = await raw_repo.get_by_id(service_order.source_event_id)
                 gem_entries = tuple(
@@ -503,10 +819,11 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
                         deliveries_map[d.id] = d
                 correlation_key = service_order.correlation_id or service_order.id
-            elif clean_type == "work_order":
+            elif clean_type is DataExplorerEntityKey.WORK_ORDERS:
                 work_order = await ops_repo.get_work_order_by_id_or_external(clean_id)
                 if work_order is None:
                     return None
+                resolved_id = work_order.id
                 if work_order.source_event_id:
                     raw_event = await raw_repo.get_by_id(work_order.source_event_id)
                 gem_entries = tuple(
@@ -525,8 +842,6 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
                         deliveries_map[d.id] = d
                 correlation_key = work_order.correlation_id or work_order.id
-            else:
-                return None
 
             traces: tuple[TraceLineageItemDTO, ...] = ()
             if correlation_key:
@@ -535,16 +850,13 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 )
             return RecordDetailSnapshot(
                 entity_type=clean_type,
-                record_id=(
-                    meter.id
-                    if meter is not None
-                    else service_order.id
-                    if service_order is not None
-                    else work_order.id
-                    if work_order is not None
-                    else clean_id
-                ),
+                record_id=resolved_id,
+                consumer=consumer,
+                premise=premise,
+                service_point=service_point,
                 meter_asset=meter,
+                hes_binding=hes_binding,
+                grid_topology=grid_topology,
                 service_order=service_order,
                 work_order=work_order,
                 raw_event=raw_event,

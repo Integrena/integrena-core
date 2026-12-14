@@ -15,30 +15,25 @@ import {
   SheetHeader,
   SheetTitle,
   Skeleton,
+  StatusBadge,
 } from '@integrena/ui';
 import {
-  AlertTriangle,
   Bell,
   Cable,
   CheckCheck,
   Database,
-  FileSearch,
-  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
-  Package,
-  Search,
-  Send,
   ShieldCheck,
   Sun,
   Workflow,
   Zap,
 } from 'lucide-react';
-import { useTheme } from 'next-themes';
 import React, { useState } from 'react';
 import {
+  useAppTheme,
   useMarkAllNotificationsRead,
   useNotificationInbox,
   useNotificationUnreadCount,
@@ -50,8 +45,11 @@ import {
   type CockpitNavigateFn,
   type CockpitNavTarget,
   cockpitTargetToHref,
+  deriveOperatorRoleLabel,
+  mapOpsStatusTone,
   OpsCommandPalette,
   parseCockpitDeepLink,
+  stripSeverityPrefix,
 } from '../shared';
 
 export interface CockpitNavItem {
@@ -77,19 +75,6 @@ const DATA_WORKSPACE_PREFIXES = [
   '/lineage',
 ] as const;
 
-const DATA_SUB_NAV_ITEMS: readonly {
-  readonly target: CockpitNavTarget;
-  readonly label: string;
-  readonly icon: React.ReactNode;
-}[] = [
-  { target: { to: '/explorer' }, label: 'Records', icon: <Database aria-hidden="true" className="h-3.5 w-3.5" /> },
-  { target: { to: '/batches' }, label: 'AMI Batches', icon: <Package aria-hidden="true" className="h-3.5 w-3.5" /> },
-  { target: { to: '/extractions' }, label: 'Extractions', icon: <Layers aria-hidden="true" className="h-3.5 w-3.5" /> },
-  { target: { to: '/quarantine' }, label: 'Quarantine', icon: <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" /> },
-  { target: { to: '/deliveries' }, label: 'Deliveries', icon: <Send aria-hidden="true" className="h-3.5 w-3.5" /> },
-  { target: { to: '/lineage' }, label: 'Lineage', icon: <FileSearch aria-hidden="true" className="h-3.5 w-3.5" /> },
-];
-
 export interface CockpitShellProps {
   readonly activePath: string;
   readonly onNavigate: CockpitNavigateFn;
@@ -107,15 +92,19 @@ export function CockpitShell({
     availableOrgUnits,
     setOrgUnitId,
     subject,
+    email,
     authMode,
     capabilities,
     signOut,
   } = useOperatorSession();
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedTheme, toggleTheme } = useAppTheme();
   const [commandOpen, setCommandOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const canAudit = canViewAuditLog(capabilities);
+  const operatorDisplayName = email && email.trim().length > 0 ? email.trim() : subject;
+  const operatorInitial = operatorDisplayName.charAt(0).toUpperCase() || 'O';
+  const operatorRoleLabel = deriveOperatorRoleLabel(capabilities);
 
   const unreadQuery = useNotificationUnreadCount();
   const unreadCount = unreadQuery.data ?? 0;
@@ -195,8 +184,6 @@ export function CockpitShell({
     return matchesPrefix(item.target.to);
   };
 
-  const inDataWorkspace = DATA_WORKSPACE_PREFIXES.some((prefix) => matchesPrefix(prefix));
-
   const handleLinkClick = (
     event: React.MouseEvent<HTMLAnchorElement>,
     target: CockpitNavTarget,
@@ -210,7 +197,7 @@ export function CockpitShell({
   };
 
   const renderNavList = (navAriaLabel: string) => (
-    <nav aria-label={navAriaLabel} className="flex-1 space-y-5 overflow-y-auto p-3">
+    <nav aria-label={navAriaLabel} className="scrollbar-thin flex-1 space-y-5 overflow-y-auto px-3 py-4">
       {navGroups.map((group) => {
         const visibleItems = group.items.filter((item) => !item.hidden);
         if (visibleItems.length === 0) {
@@ -218,7 +205,7 @@ export function CockpitShell({
         }
         return (
           <div key={group.heading} className="space-y-1">
-            <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+            <div className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/75">
               {group.heading}
             </div>
             {visibleItems.map((item) => {
@@ -230,10 +217,10 @@ export function CockpitShell({
                   href={href}
                   aria-current={active ? 'page' : undefined}
                   onClick={(event) => handleLinkClick(event, item.target)}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
                     active
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                      ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                      : 'text-sidebar-foreground/80 hover:bg-muted/70 hover:text-foreground'
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
@@ -241,7 +228,7 @@ export function CockpitShell({
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badgeCount !== undefined ? (
-                    <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1.5 text-[10px]">
+                    <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1.5 text-xs">
                       {item.badgeCount > 99 ? '99+' : item.badgeCount}
                     </Badge>
                   ) : null}
@@ -255,19 +242,32 @@ export function CockpitShell({
   );
 
   const renderSessionFooter = () => (
-    <div className="space-y-2 border-t border-border p-3 text-xs">
-      <div className="rounded-md border border-border bg-background/70 px-2.5 py-2">
-        <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+    <div className="space-y-2.5 border-t border-sidebar-border p-3 text-xs">
+      <div className="rounded-lg border border-sidebar-border bg-muted/40 px-2.5 py-2">
+        <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
           Utility Cell
         </div>
-        <div className="mt-0.5 truncate font-mono font-semibold text-foreground">{utilityId}</div>
+        <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">
+          {utilityId}
+        </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div className="min-w-0">
-          <div className="truncate font-mono text-xs font-medium text-foreground">{subject}</div>
-          <div className="text-[10px] text-muted-foreground">
-            {authMode === 'oidc' ? 'OIDC Authenticated' : 'Local Operator Session'}
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+          >
+            {operatorInitial}
+          </div>
+          <div className="min-w-0">
+            <div
+              title={operatorDisplayName}
+              className="truncate text-xs font-medium text-foreground"
+            >
+              {operatorDisplayName}
+            </div>
+            <div className="truncate text-xs text-muted-foreground">{operatorRoleLabel}</div>
           </div>
         </div>
         {authMode === 'oidc' ? (
@@ -276,8 +276,9 @@ export function CockpitShell({
             variant="ghost"
             size="icon"
             aria-label="Sign out"
+            title="Sign out"
             onClick={signOut}
-            className="h-7 w-7 shrink-0"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >
             <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
           </Button>
@@ -287,17 +288,17 @@ export function CockpitShell({
   );
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-sidebar md:flex">
-        <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+    <div className="min-h-screen bg-background text-foreground">
+      <aside className="hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:fixed md:inset-y-0 md:z-30 md:flex md:w-60 md:flex-col">
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-4">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-2xs">
             <Zap aria-hidden="true" className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold tracking-tight text-foreground">
               Integrena
             </div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground">
+            <div className="truncate text-xs text-muted-foreground">
               Energy Ops Cockpit
             </div>
           </div>
@@ -308,10 +309,10 @@ export function CockpitShell({
       </aside>
 
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent side="left" className="flex w-72 flex-col p-0">
-          <SheetHeader className="border-b border-border px-4 py-3 text-left">
+        <SheetContent side="left" className="flex w-72 flex-col bg-sidebar p-0 text-sidebar-foreground">
+          <SheetHeader className="border-b border-sidebar-border px-4 py-3 text-left">
             <SheetTitle className="flex items-center gap-2 text-sm">
-              <Zap aria-hidden="true" className="h-4 w-4 text-primary" />
+              <Zap aria-hidden="true" className="h-4 w-4 text-brand-ink" />
               <span>Integrena Energy Ops</span>
             </SheetTitle>
             <SheetDescription className="sr-only">
@@ -323,7 +324,7 @@ export function CockpitShell({
         </SheetContent>
       </Sheet>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col md:ml-60">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-sm sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Button
@@ -336,22 +337,6 @@ export function CockpitShell({
               className="h-8 w-8 shrink-0 md:hidden"
             >
               <Menu aria-hidden="true" className="h-4 w-4" />
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCommandOpen(true)}
-              className="h-8 w-full max-w-sm justify-between gap-2 text-xs text-muted-foreground"
-            >
-              <span className="flex items-center gap-2 truncate">
-                <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Search meter, batch, workflow, correlation ID…</span>
-              </span>
-              <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">
-                ⌘K
-              </kbd>
             </Button>
           </div>
 
@@ -371,7 +356,7 @@ export function CockpitShell({
                 >
                   <Bell aria-hidden="true" className="h-4 w-4" />
                   {unreadCount > 0 ? (
-                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold text-destructive-foreground">
                       {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   ) : null}
@@ -386,7 +371,7 @@ export function CockpitShell({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
+                        className="h-7 gap-1 px-2 text-xs"
                         disabled={markAllRead.isPending}
                         onClick={() => markAllRead.mutate()}
                       >
@@ -430,16 +415,15 @@ export function CockpitShell({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-xs font-medium text-foreground">
-                            {item.title}
+                            {stripSeverityPrefix(item.title)}
                           </span>
-                          <Badge
-                            variant={item.severity === 'CRITICAL' ? 'destructive' : 'secondary'}
-                            className="shrink-0 text-[10px]"
-                          >
-                            {item.severity}
-                          </Badge>
+                          <StatusBadge
+                            tone={mapOpsStatusTone(item.severity)}
+                            label={item.severity}
+                            className="shrink-0"
+                          />
                         </div>
-                        <p className="line-clamp-2 text-[11px] text-muted-foreground">{item.body}</p>
+                        <p className="line-clamp-2 text-xs text-muted-foreground">{item.body}</p>
                       </button>
                     ))
                   )}
@@ -485,7 +469,8 @@ export function CockpitShell({
               variant="ghost"
               size="icon"
               aria-label="Toggle color theme"
-              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
               className="h-8 w-8"
             >
               {resolvedTheme === 'dark' ? (
@@ -497,37 +482,7 @@ export function CockpitShell({
           </div>
         </header>
 
-        {inDataWorkspace ? (
-          <div className="sticky top-14 z-10 border-b border-border bg-background/95 px-4 backdrop-blur-sm sm:px-6">
-            <nav
-              aria-label="Data workspace sections"
-              className="mx-auto flex max-w-[1440px] items-center gap-1 overflow-x-auto py-1.5"
-            >
-              {DATA_SUB_NAV_ITEMS.map((tab) => {
-                const href = cockpitTargetToHref(tab.target);
-                const active = matchesPrefix(tab.target.to);
-                return (
-                  <a
-                    key={tab.target.to}
-                    href={href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={(event) => handleLinkClick(event, tab.target)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-background text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                    }`}
-                  >
-                    {tab.icon}
-                    <span>{tab.label}</span>
-                  </a>
-                );
-              })}
-            </nav>
-          </div>
-        ) : null}
-
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1600px] flex-1 p-6">{children}</main>
       </div>
 
       <OpsCommandPalette open={commandOpen} onOpenChange={setCommandOpen} onNavigate={onNavigate} />

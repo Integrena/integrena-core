@@ -11,11 +11,13 @@ import type {
   ConnectionTestResult,
   ConnectorCatalogItem,
   CreateConnectionCommand,
+  DataEntityCatalogItem,
+  DataEntityColumn,
+  DataEntityRecordDetail,
+  DataEntityRecordsPage,
   DeliveryLedgerItem,
   DeliveryReplayResult,
   DiscoveredEntity,
-  ExplorerEntityTypeValue,
-  ExplorerRecordsPage,
   ExtractionJob,
   ExtractionJobDetail,
   HealthOverview,
@@ -27,11 +29,11 @@ import type {
   NotificationRouteItem,
   NotificationSeverityValue,
   OpsPage,
+  OrphanQualityReport,
   OutageItem,
   PipelineSummary,
   QuarantinePage,
   RawSnippet,
-  RecordDetail,
   ReplayExecuteCommand,
   ReplayExecuteResult,
   ReplayPreviewRequest,
@@ -41,7 +43,9 @@ import type {
   SaveConnectionEntityInput,
   SendTestNotificationResult,
   SliceReplayResult,
+  StopEntitySyncResult,
   SyncRun,
+  SyncStrategyValue,
   UpdateConnectionCommand,
   UpsertNotificationRouteCommand,
   WorkflowActionResult,
@@ -53,13 +57,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
+  ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
   ListOutagesParams,
   ListQuarantineParams,
-  ListRecordsParams,
   ListSchedulesParams,
   ListWorkflowsParams,
   OpsCockpitRepositoryPort,
@@ -76,6 +81,9 @@ import {
   ConnectionSpecWireSchema,
   ConnectionTestWireSchema,
   ConnectorCatalogWireSchema,
+  DataEntitiesCatalogWireSchema,
+  DataEntityRecordDetailWireSchema,
+  DataEntityRecordsWireSchema,
   DeliveriesListWireSchema,
   DeliveryReplayWireSchema,
   DiscoverEntitiesWireSchema,
@@ -96,16 +104,16 @@ import {
   ExtractionsListWireSchema,
   HealthOverviewWireSchema,
   LineageSearchWireSchema,
+  OrphanQualityWireSchema,
   OutagesListWireSchema,
   PipelinesListWireSchema,
   QuarantinePageWireSchema,
   RawSnippetWireSchema,
-  RecordDetailWireSchema,
-  RecordsListWireSchema,
   ReplayExecuteWireSchema,
   ReplayPreviewWireSchema,
   ReprocessQuarantineWireSchema,
   SliceReplayWireSchema,
+  StopEntitySyncWireSchema,
   SyncRunsListWireSchema,
   SyncRunWireSchema,
 } from './schemas';
@@ -757,125 +765,206 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     );
   }
 
-  public async listRecords(
-    params: ListRecordsParams,
+  private mapColumnSchema(c: {
+    readonly key: string;
+    readonly label: string;
+    readonly data_type: string;
+    readonly primary: boolean;
+    readonly pii: boolean;
+    readonly filterable: boolean;
+    readonly sortable: boolean;
+    readonly hidden_by_default: boolean;
+  }): DataEntityColumn {
+    return {
+      key: c.key,
+      label: c.label,
+      dataType: c.data_type,
+      primary: c.primary,
+      pii: c.pii,
+      filterable: c.filterable,
+      sortable: c.sortable,
+      hiddenByDefault: c.hidden_by_default,
+    };
+  }
+
+  public async listDataEntities(
     signal?: AbortSignal,
-  ): Promise<Result<ExplorerRecordsPage, ApiProblem>> {
-    const raw = await this.http.get<unknown>('/api/v1/records', {
-      signal,
-      params: {
-        entity_type: params.entityType,
-        q: params.query,
-        status: params.status,
-        hes_vendor: params.hesVendor,
-        batch_id: params.batchId,
-        obis_code: params.obisCode,
-        limit: params.limit,
-        offset: params.offset,
-      },
-    });
+  ): Promise<Result<readonly DataEntityCatalogItem[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/data/entities', { signal });
     return parseAndMapResult(
       raw,
-      RecordsListWireSchema,
-      (w) => ({
-        entityType: w.entity_type,
-        totalCount: w.total_count,
-        items: w.items.map((r) => ({
-          entityType: r.entity_type,
-          recordId: r.record_id,
-          primaryKey: r.primary_key,
-          secondaryKey: r.secondary_key,
-          status: r.status,
-          sourceSystem: r.source_system,
-          correlationId: r.correlation_id,
-          updatedAtUtc: r.updated_at_utc,
-          summary: r.summary,
-          attributes: r.attributes,
+      DataEntitiesCatalogWireSchema,
+      (w) =>
+        w.entities.map((e) => ({
+          entityKey: e.entity_key,
+          label: e.label,
+          canonicalEntityType: e.canonical_entity_type,
+          primaryKey: e.primary_key,
+          storageTier: e.storage_tier,
+          piiProtected: e.pii_protected,
+          totalCount: e.total_count,
+          columns: e.columns.map((c) => this.mapColumnSchema(c)),
         })),
-      }),
-      'GET /api/v1/records',
+      'GET /api/v1/data/entities',
       this.logger,
     );
   }
 
-  public async getRecordDetail(
-    entityType: ExplorerEntityTypeValue,
-    recordId: string,
-    signal?: AbortSignal,
-  ): Promise<Result<RecordDetail, ApiProblem>> {
-    const raw = await this.http.get<unknown>(
-      `/api/v1/records/${encodeURIComponent(entityType)}/${encodeURIComponent(recordId)}`,
-      { signal },
-    );
+  private parseEntityRecordsResponse(
+    raw: Result<unknown, ApiProblem>,
+    endpoint: string,
+  ): Result<DataEntityRecordsPage, ApiProblem> {
     return parseAndMapResult(
       raw,
-      RecordDetailWireSchema,
+      DataEntityRecordsWireSchema,
       (w) => ({
-        entityType: w.entity_type,
+        entityKey: w.entity_key,
+        label: w.label,
+        totalCount: w.total_count,
+        limit: w.limit,
+        offset: w.offset,
+        piiMasked: w.pii_masked,
+        columns: w.columns.map((c) => this.mapColumnSchema(c)),
+        rows: w.rows,
+      }),
+      endpoint,
+      this.logger,
+    );
+  }
+
+  private parseEntityRecordDetailResponse(
+    raw: Result<unknown, ApiProblem>,
+    endpoint: string,
+  ): Result<DataEntityRecordDetail, ApiProblem> {
+    return parseAndMapResult(
+      raw,
+      DataEntityRecordDetailWireSchema,
+      (w) => ({
+        entityKey: w.entity_key,
         recordId: w.record_id,
-        displayTitle: w.display_title,
-        status: w.status,
-        correlationId: w.correlation_id,
-        updatedAtUtc: w.updated_at_utc,
-        normalizedFields: w.normalized_fields,
-        rawPayload: w.raw_payload,
-        stages: w.stages.map((s) => ({
-          stageId: s.stage_id,
-          stageNumber: s.stage_number,
-          label: s.label,
-          status: s.status,
-          summary: s.summary,
-          timestampUtc: s.timestamp_utc,
-          replayStage: s.replay_stage,
-          replayTargetType: s.replay_target_type,
-          replayTargetId: s.replay_target_id,
-          replayable: s.replayable,
-          detail: s.detail,
-        })),
-        gemCrosswalk: w.gem_crosswalk.map((g) => ({
-          id: g.id,
-          entityType: g.entity_type,
-          canonicalId: g.canonical_id,
-          externalSystem: g.external_system,
-          externalId: g.external_id,
-          lastSyncedAtUtc: g.last_synced_at_utc,
-        })),
-        deliveries: w.deliveries.map((d) => ({
-          id: d.id,
-          targetSystem: d.target_system,
-          transport: d.transport,
-          status: d.status,
-          attemptCount: d.attempt_count,
-          httpStatusCode: d.http_status_code,
-          externalAckId: d.external_ack_id,
-          errorCode: d.error_code,
-          errorDetail: d.error_detail,
-          createdAtUtc: d.created_at_utc,
-          deliveredAtUtc: d.delivered_at_utc,
-        })),
-        batches: w.batches.map((b) => ({
-          id: b.id,
-          hesVendor: b.hes_vendor,
-          status: b.status,
-          rawRowCount: b.raw_row_count,
-          validRowCount: b.valid_row_count,
-          quarantinedRowCount: b.quarantined_row_count,
-          duplicateRowCount: b.duplicate_row_count,
-          bronzeUri: b.bronze_uri,
-          silverUri: b.silver_uri,
-          quarantineUri: b.quarantine_uri,
-          receivedAtUtc: b.received_at_utc,
-        })),
-        traces: w.traces.map((t) => ({
-          traceId: t.trace_id,
-          layer: t.layer,
-          component: t.component,
-          status: t.status,
-          timestampUtc: t.timestamp_utc,
-          latencyMs: t.latency_ms,
+        piiMasked: w.pii_masked,
+        columns: w.columns.map((c) => this.mapColumnSchema(c)),
+        data: w.data,
+        lineage: {
+          servicePointCode: w.lineage.service_point_code,
+          accountNumber: w.lineage.account_number,
+          premiseCode: w.lineage.premise_code,
+          hesVendor: w.lineage.hes_vendor,
+          hesEndpointKey: w.lineage.hes_endpoint_key,
+          hesDeviceId: w.lineage.hes_device_id,
+          substationId: w.lineage.substation_id,
+          feederId: w.lineage.feeder_id,
+          transformerId: w.lineage.transformer_id,
+          rawEvent: w.lineage.raw_event
+            ? {
+                id: w.lineage.raw_event.id,
+                sourceSystem: w.lineage.raw_event.source_system,
+                eventType: w.lineage.raw_event.event_type,
+                status: w.lineage.raw_event.status,
+                payloadSha256: w.lineage.raw_event.payload_sha256,
+                payloadBytes: w.lineage.raw_event.payload_bytes,
+                bronzeUri: w.lineage.raw_event.bronze_uri,
+                receivedAtUtc: w.lineage.raw_event.received_at_utc,
+              }
+            : null,
+          batches: w.lineage.batches.map((b) => ({
+            id: b.id,
+            hesVendor: b.hes_vendor,
+            bronzeUri: b.bronze_uri,
+            bronzeSha256: b.bronze_sha256,
+            silverUri: b.silver_uri,
+            status: b.status,
+            rawRowCount: b.raw_row_count,
+            validRowCount: b.valid_row_count,
+            quarantinedRowCount: b.quarantined_row_count,
+          })),
+          deliveries: w.lineage.deliveries.map((d) => ({
+            id: d.id,
+            targetSystem: d.target_system,
+            transport: d.transport,
+            status: d.status,
+            externalAckId: d.external_ack_id,
+            httpStatusCode: d.http_status_code,
+            errorCode: d.error_code,
+          })),
+          gemEntries: w.lineage.gem_entries.map((g) => ({
+            externalSystem: g.external_system,
+            externalId: g.external_id,
+            entityType: g.entity_type,
+          })),
+          traces: w.lineage.traces.map((t) => ({
+            traceId: t.trace_id,
+            parentTraceId: t.parent_trace_id,
+            originalTraceId: t.original_trace_id,
+            correlationId: t.correlation_id,
+            status: t.status,
+            primaryLayer: t.primary_layer,
+            replayCount: t.replay_count,
+            createdAt: t.created_at,
+          })),
+        },
+      }),
+      endpoint,
+      this.logger,
+    );
+  }
+
+  public async listDataEntityRecords(
+    params: ListEntityRecordsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/data/entities/${encodeURIComponent(params.entityKey)}/records`,
+      {
+        signal,
+        params: {
+          q: params.query,
+          connection_id: params.connectionId,
+          status: params.status,
+          batch_id: params.batchId,
+          obis_code: params.obisCode,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      },
+    );
+    return this.parseEntityRecordsResponse(raw, 'GET /api/v1/data/entities/{entity_key}/records');
+  }
+
+  public async getDataEntityRecordDetail(
+    entityKey: string,
+    recordId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/data/entities/${encodeURIComponent(entityKey)}/records/${encodeURIComponent(recordId)}`,
+      { signal },
+    );
+    return this.parseEntityRecordDetailResponse(
+      raw,
+      'GET /api/v1/data/entities/{entity_key}/records/{record_id}',
+    );
+  }
+
+  public async getOrphanQualityReport(
+    signal?: AbortSignal,
+  ): Promise<Result<OrphanQualityReport, ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/data/quality/orphans', { signal });
+    return parseAndMapResult(
+      raw,
+      OrphanQualityWireSchema,
+      (w) => ({
+        totalOrphanCount: w.total_orphan_count,
+        checks: w.checks.map((c) => ({
+          checkKey: c.check_key,
+          label: c.label,
+          sourceEntityKey: c.source_entity_key,
+          targetEntityKey: c.target_entity_key,
+          orphanCount: c.orphan_count,
+          sampleKeys: c.sample_keys,
         })),
       }),
-      'GET /api/v1/records/{entity_type}/{record_id}',
+      'GET /api/v1/data/quality/orphans',
       this.logger,
     );
   }
@@ -955,6 +1044,9 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     readonly canonical_entity_type: ConnectionEntityConfig['canonicalEntityType'];
     readonly is_enabled: boolean;
     readonly sync_mode: ConnectionEntityConfig['syncMode'];
+    readonly sync_strategy: ConnectionEntityConfig['syncStrategy'];
+    readonly sync_from: ConnectionEntityConfig['syncFrom'];
+    readonly sync_from_at_utc: string | null;
     readonly schedule_interval: string | null;
     readonly temporal_schedule_id: string | null;
     readonly webhook_secret_ref: string | null;
@@ -972,6 +1064,9 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       canonicalEntityType: w.canonical_entity_type,
       isEnabled: w.is_enabled,
       syncMode: w.sync_mode,
+      syncStrategy: w.sync_strategy,
+      syncFrom: w.sync_from,
+      syncFromAtUtc: w.sync_from_at_utc,
       scheduleInterval: w.schedule_interval,
       temporalScheduleId: w.temporal_schedule_id,
       webhookSecretRef: w.webhook_secret_ref,
@@ -988,6 +1083,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     readonly id: string;
     readonly connection_entity_id: string;
     readonly trigger_type: SyncRun['triggerType'];
+    readonly sync_strategy: SyncRun['syncStrategy'];
     readonly status: SyncRun['status'];
     readonly temporal_workflow_id: string | null;
     readonly correlation_id: string;
@@ -1002,6 +1098,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       id: w.id,
       connectionEntityId: w.connection_entity_id,
       triggerType: w.trigger_type,
+      syncStrategy: w.sync_strategy,
       status: w.status,
       temporalWorkflowId: w.temporal_workflow_id,
       correlationId: w.correlation_id,
@@ -1201,6 +1298,9 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
           canonical_entity_type: e.canonicalEntityType,
           is_enabled: e.isEnabled,
           sync_mode: e.syncMode,
+          sync_strategy: e.syncStrategy,
+          sync_from: e.syncFrom,
+          sync_from_at_utc: e.syncFromAtUtc,
           schedule_interval: e.scheduleInterval ?? null,
           webhook_secret_ref: e.webhookSecretRef ?? null,
           entity_schema: e.entitySchema ?? null,
@@ -1219,10 +1319,11 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
   public async triggerEntitySync(
     connectionId: string,
     entityId: string,
+    syncStrategy?: SyncStrategyValue,
   ): Promise<Result<SyncRun, ApiProblem>> {
     const raw = await this.http.post<unknown>(
       `/api/v1/connections/${encodeURIComponent(connectionId)}/entities/${encodeURIComponent(entityId)}/sync`,
-      {},
+      syncStrategy ? { sync_strategy: syncStrategy } : {},
     );
     return parseAndMapResult(
       raw,
@@ -1232,6 +1333,41 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       this.logger,
       202,
     );
+  }
+
+  public async stopEntitySync(
+    connectionId: string,
+    entityId: string,
+    clearSchedule = true,
+  ): Promise<Result<StopEntitySyncResult, ApiProblem>> {
+    const raw = await this.http.post<unknown>(
+      `/api/v1/connections/${encodeURIComponent(connectionId)}/entities/${encodeURIComponent(entityId)}/stop`,
+      { clear_schedule: clearSchedule },
+    );
+    return parseAndMapResult(
+      raw,
+      StopEntitySyncWireSchema,
+      (w) => ({
+        entity: this.mapConnectionEntity(w.entity),
+        canceledRunIds: w.canceled_run_ids,
+        scheduleCleared: w.schedule_cleared,
+      }),
+      'POST /api/v1/connections/{connection_id}/entities/{entity_id}/stop',
+      this.logger,
+    );
+  }
+
+  public async removeConnectionEntity(
+    connectionId: string,
+    entityId: string,
+  ): Promise<Result<void, ApiProblem>> {
+    const raw = await this.http.delete<unknown>(
+      `/api/v1/connections/${encodeURIComponent(connectionId)}/entities/${encodeURIComponent(entityId)}`,
+    );
+    if (!raw.ok) {
+      return raw;
+    }
+    return { ok: true, value: undefined };
   }
 
   public async resetEntityCheckpoint(
@@ -1266,6 +1402,64 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       (w) => w.items.map((r) => this.mapSyncRun(r)),
       'GET /api/v1/connections/{connection_id}/runs',
       this.logger,
+    );
+  }
+
+  public async listEntityRuns(
+    connectionId: string,
+    entityId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly SyncRun[], ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/connections/${encodeURIComponent(connectionId)}/entities/${encodeURIComponent(entityId)}/runs`,
+      { signal },
+    );
+    return parseAndMapResult(
+      raw,
+      SyncRunsListWireSchema,
+      (w) => w.items.map((r) => this.mapSyncRun(r)),
+      'GET /api/v1/connections/{connection_id}/entities/{entity_id}/runs',
+      this.logger,
+    );
+  }
+
+  public async listConnectionEntityRecords(
+    params: ListConnectionEntityRecordsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordsPage, ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/connections/${encodeURIComponent(params.connectionId)}/entities/${encodeURIComponent(params.entityId)}/records`,
+      {
+        signal,
+        params: {
+          q: params.query,
+          status: params.status,
+          batch_id: params.batchId,
+          obis_code: params.obisCode,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      },
+    );
+    return this.parseEntityRecordsResponse(
+      raw,
+      'GET /api/v1/connections/{connection_id}/entities/{entity_id}/records',
+    );
+  }
+
+  public async getConnectionEntityRecordDetail(
+    connectionId: string,
+    entityId: string,
+    recordId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<DataEntityRecordDetail, ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/connections/${encodeURIComponent(connectionId)}/entities/${encodeURIComponent(entityId)}/records/${encodeURIComponent(recordId)}`,
+      { signal },
+    );
+    return this.parseEntityRecordDetailResponse(
+      raw,
+      'GET /api/v1/connections/{connection_id}/entities/{entity_id}/records/{record_id}',
     );
   }
 

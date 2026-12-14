@@ -5,7 +5,7 @@ from __future__ import annotations
 import structlog
 from temporalio import activity
 
-from canonical import MeterAssetRepositoryPort
+from canonical import MeterAssetRepositoryPort, MeterHesBindingRepositoryPort
 from connectors.enterprise import ErpConnectorRegistry
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import ErpSyncOutcomeDto, SyncMeterAssetActivityRequestDto
@@ -22,9 +22,11 @@ class MeterAssetSyncActivities:
         *,
         meter_asset_repo: MeterAssetRepositoryPort,
         erp_registry: ErpConnectorRegistry,
+        hes_binding_repo: MeterHesBindingRepositoryPort | None = None,
     ) -> None:
         self._meter_asset_repo = meter_asset_repo
         self._erp_registry = erp_registry
+        self._hes_binding_repo = hes_binding_repo
 
     @activity_tier(ActivityQueueTarget.DEFAULT)
     @activity.defn(name="energy.sync_meter_asset")
@@ -39,8 +41,14 @@ class MeterAssetSyncActivities:
                 code="ENTITY_NOT_FOUND",
                 message=f"MeterAsset '{req.meter_serial}' does not exist.",
             )
+        hes_binding = (
+            await self._hes_binding_repo.get_by_serial(req.meter_serial)
+            if self._hes_binding_repo is not None
+            else None
+        )
         sync_res = await connector_res.unwrap().sync_meter_asset(
             asset,
+            hes_binding=hes_binding,
             idempotency_key=req.idempotency_key,
             external_service_point_id=req.external_service_point_id,
             correlation_id=req.correlation_id,

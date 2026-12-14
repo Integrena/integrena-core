@@ -22,6 +22,7 @@ source_roots = [
     "packages/connectors/src",
     "solutions/energy/src",
     "apps/api/src",
+    "apps/worker/src",
     "simulators/src",
 ]
 
@@ -154,6 +155,7 @@ depends_on = [
     "pubsub.domain",
     "pubsub.ports",
     "pubsub.registry",
+    "pubsub.stream_registry",
     "pubsub.adapters",
 ]
 
@@ -179,6 +181,15 @@ path = "temporal.discovery"
 depends_on = ["temporal.contracts", "temporal.registry"]
 
 [[modules]]
+path = "temporal.pools"
+depends_on = [
+    "temporal.contracts",
+    "temporal.registry",
+    "temporal.discovery",
+    "temporal.runtime",
+]
+
+[[modules]]
 path = "temporal.replayer"
 depends_on = ["seedwork", "security", "temporal.runtime"]
 
@@ -199,6 +210,7 @@ depends_on = [
     "temporal.errors",
     "temporal.registry",
     "temporal.discovery",
+    "temporal.pools",
     "temporal.runtime",
     "temporal.replayer",
     "temporal.schedules",
@@ -327,44 +339,30 @@ depends_on = [
 ]
 
 [[modules]]
-path = "energy.storm_worker"
+path = "energy"
+depends_on = []
+
+[[modules]]
+path = "worker"
 depends_on = [
     "seedwork",
-    "canonical",
     "config",
-    "database",
+    "secret_store",
     "security",
-    "connectors",
+    "database",
+    "observability",
     "pubsub",
     "temporal",
     "notification",
-    "energy.contracts",
-    "energy.activities",
-    "energy.workers",
-]
-
-[[modules]]
-path = "energy.workers"
-depends_on = [
-    "seedwork",
+    "notification.temporal.workflows",
     "canonical",
     "energy_store",
-    "config",
-    "database",
-    "secret_store",
-    "security",
+    "ami",
     "connectors",
-    "temporal",
-    "notification",
-    "notification.temporal.workflows",
     "energy.contracts",
     "energy.workflows",
     "energy.activities",
 ]
-
-[[modules]]
-path = "energy"
-depends_on = []
 
 [[modules]]
 path = "strace.domain"
@@ -632,8 +630,9 @@ depends_on = [
     "ami",
     "connectors",
     "pubsub",
+    "temporal",
     "energy.contracts",
-    "energy.storm_worker",
+    "energy.activities",
     "simulators.common",
     "simulators.landis_sim",
     "simulators.mdm_sap_sim",

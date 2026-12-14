@@ -4,9 +4,11 @@ from canonical.models.audit import (
     OperatorAuditAction,
     OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
+    OrphanCheckSummary,
 )
 from canonical.models.batch_manifest import BatchManifest
 from canonical.models.connections import ConnectionEntityConfig, ConnectionSpec, SyncRun
+from canonical.models.consumer import Consumer
 from canonical.models.extraction import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
     TERMINAL_EXTRACTION_JOB_STATUSES,
@@ -14,7 +16,13 @@ from canonical.models.extraction import (
     ExtractionSlice,
     MdmExtractCommand,
 )
-from canonical.models.meter_asset import MeterAsset
+from canonical.models.grid_topology import GridTopology
+from canonical.models.meter_asset import (
+    MeterAsset,
+    MeterAssetVeeSnapshot,
+    MeterTopologySnapshot,
+)
+from canonical.models.meter_hes_binding import MeterHesBinding
 from canonical.models.meter_reading import CanonicalMeterReading
 from canonical.models.outage import (
     FeederOutageGroup,
@@ -26,6 +34,8 @@ from canonical.models.pipeline_graph import (
     PipelineGraphSpec,
     PipelineStageNode,
 )
+from canonical.models.premise import Premise
+from canonical.models.service_point import ServicePoint
 from canonical.models.transactional import (
     ALLOWED_RAW_EVENT_TRANSITIONS,
     ALLOWED_SERVICE_ORDER_TRANSITIONS,
@@ -55,23 +65,31 @@ __all__ = [
     "CanonicalMeterReading",
     "ConnectionEntityConfig",
     "ConnectionSpec",
+    "Consumer",
     "DeliveryLedgerEntry",
     "ExtractionJob",
     "ExtractionSlice",
     "FeederOutageGroup",
     "GlobalEntityMapEntry",
+    "GridTopology",
     "MdmExtractCommand",
     "MeterAsset",
+    "MeterAssetVeeSnapshot",
+    "MeterHesBinding",
+    "MeterTopologySnapshot",
     "OperatorAuditAction",
     "OperatorAuditEntry",
     "OpsHealthMetricsSnapshot",
+    "OrphanCheckSummary",
     "OutageEvent",
     "OutageRecord",
     "PipelineEdge",
     "PipelineGraphSpec",
     "PipelineStageNode",
+    "Premise",
     "RawEventAudit",
     "ServiceOrder",
+    "ServicePoint",
     "SyncRun",
     "WorkOrder",
 ]

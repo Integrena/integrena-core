@@ -375,6 +375,7 @@ class TemporalOpsAdapter(
         correlation_id: str,
         sync_run_id: str | None = None,
         raw_event_audit_id: str | None = None,
+        sync_strategy: str | None = None,
     ) -> Result[str, DomainError]:
         client_res = await self._ensure_client()
         if client_res.is_err:
@@ -388,6 +389,7 @@ class TemporalOpsAdapter(
             "correlation_id": correlation_id,
             "sync_run_id": sync_run_id,
             "raw_event_audit_id": raw_event_audit_id,
+            "sync_strategy": sync_strategy,
         }
         try:
             await client.start_workflow(
@@ -422,6 +424,17 @@ class TemporalOpsAdapter(
             trigger_type=trigger_type,
         )
         return Result.ok(wf_id)
+
+    async def cancel_entity_sync(self, *, workflow_id: str) -> Result[None, DomainError]:
+        client_res = await self._ensure_client()
+        if client_res.is_err:
+            return Result.fail(client_res.unwrap_err())
+        res = await self._inspector.cancel_workflow(
+            client_res.unwrap(),
+            workflow_id=workflow_id,
+            reason="Stopped by operator",
+        )
+        return await self._invalidate_client_if_transient(res)
 
     async def _invalidate_client_if_transient[T](
         self, result: Result[T, DomainError]

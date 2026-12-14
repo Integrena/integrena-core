@@ -22,7 +22,7 @@ from ami.vee import (
 )
 from canonical import (
     HesVendor,
-    MeterAsset,
+    MeterAssetVeeSnapshot,
     OutageSeverity,
     ProfileType,
     QualityFlag,
@@ -99,24 +99,19 @@ def _make_asset(
     multiplier: Decimal = Decimal("1"),
     register_digits: int = 5,
     is_solar_bidirectional: bool = False,
-) -> MeterAsset:
-    asset = MeterAsset.create(
+) -> MeterAssetVeeSnapshot:
+    return MeterAssetVeeSnapshot(
         meter_serial=serial,
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_main",
-        hes_device_id=f"dev_{serial}",
-        iana_timezone=iana_timezone,
         effective_from_utc=effective_from,
-        service_point_id=service_point_id,
-        feeder_id=feeder_id,
-        transformer_id=transformer_id,
+        effective_to_utc=effective_to,
+        iana_timezone=iana_timezone,
         multiplier=multiplier,
         register_digits=register_digits,
         is_solar_bidirectional=is_solar_bidirectional,
-    ).unwrap()
-    if effective_to is not None:
-        return asset.close_at(effective_to).unwrap()
-    return asset
+        service_point_code=service_point_id,
+        feeder_id=feeder_id,
+        transformer_id=transformer_id,
+    )
 
 
 def _row(

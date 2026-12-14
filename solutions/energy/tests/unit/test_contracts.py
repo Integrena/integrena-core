@@ -19,8 +19,7 @@ from energy.contracts import (
     build_storm_outage_pipeline_graph,
     build_work_order_sync_pipeline_graph,
 )
-from energy.workers import DEFAULT_EGRESS_RATE_LIMIT_RPS
-from temporal import WorkflowTaskQueue, egress_task_queue
+from temporal import DEFAULT_EGRESS_RATE_LIMIT_RPS, WorkflowTaskQueue, egress_task_queue
 
 
 @pytest.mark.unit

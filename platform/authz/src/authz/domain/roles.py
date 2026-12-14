@@ -56,6 +56,14 @@ UTILITY_CAPABILITY_CATALOG: Mapping[str, CapabilityDescriptor] = MappingProxyTyp
             requires_mfa=False,
             machine_allowed=True,
         ),
+        UtilityCapability.PII_VIEWER.value: CapabilityDescriptor(
+            code=UtilityCapability.PII_VIEWER.value,
+            display_name="Utility Customer PII Viewer",
+            description="Authorized unmasked access to customer account PII (names, emails, phones, street coordinates) with mandatory audit logging.",
+            is_sensitive=True,
+            requires_mfa=False,
+            machine_allowed=False,
+        ),
     }
 )
 
@@ -98,6 +106,17 @@ BUILTIN_UTILITY_ROLES: Mapping[str, RoleDefinitionDTO] = MappingProxyType(
                 {
                     UtilityCapability.OPS_VIEWER.value,
                     UtilityCapability.SECURITY_AUDITOR.value,
+                }
+            ),
+            is_system=True,
+        ),
+        StandardUtilityRole.PII_VIEWER.value: RoleDefinitionDTO(
+            role_id=StandardUtilityRole.PII_VIEWER.value,
+            name="Customer PII Viewer",
+            capabilities=frozenset(
+                {
+                    UtilityCapability.OPS_VIEWER.value,
+                    UtilityCapability.PII_VIEWER.value,
                 }
             ),
             is_system=True,

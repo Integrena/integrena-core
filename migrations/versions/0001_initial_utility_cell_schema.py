@@ -8,6 +8,7 @@ Create Date: 2026-12-07 00:00:00+00:00
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 
 import sqlalchemy as sa
 from alembic import op
@@ -24,14 +25,9 @@ def upgrade() -> None:
         "meter_assets",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("meter_serial", sa.String(length=128), nullable=False),
-        sa.Column("hes_vendor", sa.String(length=64), nullable=False),
-        sa.Column("hes_endpoint_key", sa.String(length=128), nullable=False),
-        sa.Column("hes_device_id", sa.String(length=128), nullable=False),
-        sa.Column("service_point_id", sa.String(length=128), nullable=True),
-        sa.Column("premise_id", sa.String(length=128), nullable=True),
-        sa.Column("sap_equipment_id", sa.String(length=128), nullable=True),
-        sa.Column("transformer_id", sa.String(length=128), nullable=True),
-        sa.Column("feeder_id", sa.String(length=128), nullable=True),
+        sa.Column("service_point_code", sa.String(length=128), nullable=True),
+        sa.Column("manufacturer", sa.String(length=128), nullable=True),
+        sa.Column("model_code", sa.String(length=128), nullable=True),
         sa.Column("iana_timezone", sa.String(length=64), nullable=False),
         sa.Column(
             "multiplier",
@@ -46,22 +42,36 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("false"),
         ),
-        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column(
+            "lifecycle_status", sa.String(length=32), nullable=False, server_default="ENERGIZED"
+        ),
         sa.Column("effective_from_utc", sa.DateTime(timezone=True), nullable=False),
         sa.Column("effective_to_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("is_current", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("source_connection_id", sa.String(length=64), nullable=True),
+        sa.Column("source_event_id", sa.String(length=64), nullable=True),
         sa.Column(
-            "external_ids",
-            postgresql.JSONB(astext_type=sa.Text()),
-            nullable=False,
-            server_default=sa.text("'{}'::jsonb"),
-        ),
-        sa.Column(
-            "updated_at",
+            "updated_at_utc",
             sa.DateTime(timezone=True),
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.CheckConstraint(
+            "lifecycle_status IN ('IN_STOCK', 'INSTALLED', 'ENERGIZED', 'DISCONNECTED', 'REMOVED', 'RETIRED')",
+            name="ck_meter_assets_lifecycle",
+        ),
+        sa.CheckConstraint(
+            "(is_current = true AND effective_to_utc IS NULL) "
+            "OR (is_current = false AND effective_to_utc IS NOT NULL)",
+            name="ck_meter_assets_scd2_current",
+        ),
+        sa.CheckConstraint(
+            "effective_to_utc IS NULL OR effective_to_utc > effective_from_utc",
+            name="ck_meter_assets_scd2_window",
+        ),
+        sa.CheckConstraint("multiplier > 0", name="ck_meter_assets_multiplier_pos"),
+        sa.CheckConstraint("register_digits >= 4", name="ck_meter_assets_register_digits"),
+        sa.CheckConstraint("btrim(meter_serial) <> ''", name="ck_meter_assets_serial_non_blank"),
     )
     op.create_index(
         "uq_meter_assets_current_serial",
@@ -75,16 +85,13 @@ def upgrade() -> None:
         "meter_assets",
         ["meter_serial", "effective_from_utc", "effective_to_utc"],
     )
-    op.create_index(
-        "ix_meter_assets_hes_routing",
-        "meter_assets",
-        ["hes_vendor", "hes_endpoint_key"],
-    )
-    op.create_index("ix_meter_assets_service_point_id", "meter_assets", ["service_point_id"])
-    op.create_index("ix_meter_assets_sap_equipment_id", "meter_assets", ["sap_equipment_id"])
-    op.create_index("ix_meter_assets_transformer_id", "meter_assets", ["transformer_id"])
-    op.create_index("ix_meter_assets_feeder_id", "meter_assets", ["feeder_id"])
+    op.create_index("ix_meter_assets_service_point_code", "meter_assets", ["service_point_code"])
+    op.create_index("ix_meter_assets_lifecycle_status", "meter_assets", ["lifecycle_status"])
     op.create_index("ix_meter_assets_is_current", "meter_assets", ["is_current"])
+    op.create_index(
+        "ix_meter_assets_source_connection_id", "meter_assets", ["source_connection_id"]
+    )
+    op.create_index("ix_meter_assets_source_event_id", "meter_assets", ["source_event_id"])
 
     op.create_table(
         "batch_manifests",
@@ -104,6 +111,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("received_at_utc", sa.DateTime(timezone=True), nullable=False),
         sa.Column("normalized_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("source_connection_id", sa.String(length=64), nullable=True),
         sa.CheckConstraint(
             "status NOT IN ('NORMALIZED', 'DELIVERED') "
             "OR raw_row_count = (valid_row_count + quarantined_row_count + duplicate_row_count)",
@@ -111,6 +119,9 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_batch_manifests_hes_vendor", "batch_manifests", ["hes_vendor"])
+    op.create_index(
+        "ix_batch_manifests_source_connection_id", "batch_manifests", ["source_connection_id"]
+    )
     op.create_index("ix_batch_manifests_correlation_id", "batch_manifests", ["correlation_id"])
     op.create_index("ix_batch_manifests_status", "batch_manifests", ["status"])
     op.create_index(
@@ -264,6 +275,11 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "transport IN ('KAFKA', 'OBJECT_CLAIM_CHECK', 'SOAP', 'REST', 'SFTP')",
             name="ck_delivery_ledger_transport",
+        ),
+        sa.CheckConstraint(
+            "source_ref_type IN ('BATCH', 'METER_EVENT', 'OUTAGE', 'OUTAGE_CLUSTER', "
+            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', 'DEVICE_COMMAND')",
+            name="ck_delivery_ledger_source_ref_type",
         ),
         sa.CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
         sa.CheckConstraint("attempt_count >= 1", name="ck_delivery_ledger_attempt_count"),
@@ -572,7 +588,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "entity_type IN ('METER_ASSET', 'SERVICE_POINT', 'PREMISE', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
+            "entity_type IN ('CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
             name="ck_gem_entity_type",
         ),
     )
@@ -609,6 +625,7 @@ def upgrade() -> None:
             sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
             nullable=True,
         ),
+        sa.Column("source_connection_id", sa.String(length=64), nullable=True),
         sa.Column(
             "payload_json",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -644,6 +661,9 @@ def upgrade() -> None:
     op.create_index("ix_service_orders_meter_serial", "service_orders", ["meter_serial"])
     op.create_index("ix_service_orders_correlation_id", "service_orders", ["correlation_id"])
     op.create_index("ix_service_orders_source_event_id", "service_orders", ["source_event_id"])
+    op.create_index(
+        "ix_service_orders_source_connection_id", "service_orders", ["source_connection_id"]
+    )
     op.create_index("ix_service_orders_requested_at_utc", "service_orders", ["requested_at_utc"])
 
     op.create_table(
@@ -664,6 +684,7 @@ def upgrade() -> None:
             sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
             nullable=True,
         ),
+        sa.Column("source_connection_id", sa.String(length=64), nullable=True),
         sa.Column(
             "payload_json",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -694,6 +715,7 @@ def upgrade() -> None:
     op.create_index("ix_work_orders_meter_serial", "work_orders", ["meter_serial"])
     op.create_index("ix_work_orders_correlation_id", "work_orders", ["correlation_id"])
     op.create_index("ix_work_orders_source_event_id", "work_orders", ["source_event_id"])
+    op.create_index("ix_work_orders_source_connection_id", "work_orders", ["source_connection_id"])
     op.create_index("ix_work_orders_created_at_utc", "work_orders", ["created_at_utc"])
 
     op.create_table(
@@ -730,7 +752,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "category IN ('HES', 'MDM', 'ERP', 'OMS', 'GENERIC')",
+            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'GENERIC')",
             name="ck_connections_category",
         ),
         sa.CheckConstraint(
@@ -767,6 +789,11 @@ def upgrade() -> None:
         sa.Column("canonical_entity_type", sa.String(length=64), nullable=False),
         sa.Column("is_enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("sync_mode", sa.String(length=32), nullable=False, server_default="MANUAL"),
+        sa.Column(
+            "sync_strategy", sa.String(length=32), nullable=False, server_default="INCREMENTAL"
+        ),
+        sa.Column("sync_from", sa.String(length=32), nullable=False, server_default="ALL"),
+        sa.Column("sync_from_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("schedule_interval", sa.String(length=64), nullable=True),
         sa.Column("temporal_schedule_id", sa.String(length=256), nullable=True),
         sa.Column("webhook_secret_ref", sa.String(length=256), nullable=True),
@@ -786,12 +813,26 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "canonical_entity_type IN ('METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            "canonical_entity_type IN ("
+            "'CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', "
+            "'METER_HES_BINDING', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
             name="ck_connection_entities_canonical_type",
         ),
         sa.CheckConstraint(
             "sync_mode IN ('MANUAL', 'SCHEDULED', 'WEBHOOK')",
             name="ck_connection_entities_sync_mode",
+        ),
+        sa.CheckConstraint(
+            "sync_strategy IN ('INCREMENTAL', 'FULL_REFRESH')",
+            name="ck_connection_entities_sync_strategy",
+        ),
+        sa.CheckConstraint(
+            "sync_from IN ('ALL', 'LAST_30D', 'LAST_7D', 'LAST_24H', 'CUSTOM')",
+            name="ck_connection_entities_sync_from",
+        ),
+        sa.CheckConstraint(
+            "(sync_from = 'CUSTOM' AND sync_from_at_utc IS NOT NULL) OR sync_from <> 'CUSTOM'",
+            name="ck_connection_entities_sync_from_at",
         ),
         sa.CheckConstraint(
             "(sync_mode = 'SCHEDULED' AND schedule_interval IS NOT NULL) OR sync_mode <> 'SCHEDULED'",
@@ -826,6 +867,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("trigger_type", sa.String(length=32), nullable=False),
+        sa.Column(
+            "sync_strategy", sa.String(length=32), nullable=False, server_default="INCREMENTAL"
+        ),
         sa.Column("temporal_workflow_id", sa.String(length=256), nullable=True),
         sa.Column("correlation_id", sa.String(length=128), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
@@ -845,11 +889,15 @@ def upgrade() -> None:
             name="ck_sync_runs_trigger_type",
         ),
         sa.CheckConstraint(
-            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')",
+            "sync_strategy IN ('INCREMENTAL', 'FULL_REFRESH')",
+            name="ck_sync_runs_sync_strategy",
+        ),
+        sa.CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELED')",
             name="ck_sync_runs_status",
         ),
         sa.CheckConstraint(
-            "(status IN ('COMPLETED', 'FAILED') AND completed_at_utc IS NOT NULL) "
+            "(status IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELED') AND completed_at_utc IS NOT NULL) "
             "OR (status IN ('QUEUED', 'RUNNING') AND completed_at_utc IS NULL)",
             name="ck_sync_runs_completion",
         ),
@@ -1162,8 +1210,247 @@ def upgrade() -> None:
         ),
     )
 
+    _create_master_data_tables()
+    _create_lineage_foreign_keys()
+
+
+def _lineage_columns() -> list[sa.Column[str]]:
+    return [
+        sa.Column(
+            "source_connection_id",
+            sa.String(length=64),
+            sa.ForeignKey("connections.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "source_event_id",
+            sa.String(length=64),
+            sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+    ]
+
+
+def _updated_at_column() -> sa.Column[datetime]:
+    return sa.Column(
+        "updated_at_utc",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    )
+
+
+def _create_lineage_indexes(table: str) -> None:
+    op.create_index(f"ix_{table}_source_connection_id", table, ["source_connection_id"])
+    op.create_index(f"ix_{table}_source_event_id", table, ["source_event_id"])
+
+
+def _create_master_data_tables() -> None:
+    """IEC 61968 CIM master tables referencing each other by business keys (no cross-entity FKs)."""
+    op.create_table(
+        "consumers",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("account_number", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("full_name", sa.String(length=256), nullable=False),
+        sa.Column(
+            "consumer_type", sa.String(length=32), nullable=False, server_default="RESIDENTIAL"
+        ),
+        sa.Column("email", sa.String(length=256), nullable=True),
+        sa.Column("phone", sa.String(length=64), nullable=True),
+        sa.Column("billing_cycle", sa.String(length=32), nullable=True),
+        sa.Column(
+            "lifecycle_status", sa.String(length=32), nullable=False, server_default="ACTIVE"
+        ),
+        sa.Column("effective_from_utc", sa.DateTime(timezone=True), nullable=True),
+        *_lineage_columns(),
+        _updated_at_column(),
+        sa.CheckConstraint("btrim(account_number) <> ''", name="ck_consumers_account_non_blank"),
+        sa.CheckConstraint("btrim(full_name) <> ''", name="ck_consumers_name_non_blank"),
+        sa.CheckConstraint(
+            "consumer_type IN ('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'MUNICIPAL')",
+            name="ck_consumers_type",
+        ),
+        sa.CheckConstraint(
+            "lifecycle_status IN ('PENDING', 'ACTIVE', 'MOVE_OUT', 'SUSPENDED', 'CLOSED')",
+            name="ck_consumers_lifecycle",
+        ),
+    )
+    op.create_index("ix_consumers_lifecycle_status", "consumers", ["lifecycle_status"])
+    op.create_index(
+        "ix_consumers_updated_at", "consumers", [sa.text("updated_at_utc DESC"), "account_number"]
+    )
+    _create_lineage_indexes("consumers")
+
+    op.create_table(
+        "premises",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("premise_code", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("street_address", sa.String(length=512), nullable=True),
+        sa.Column("city", sa.String(length=128), nullable=True),
+        sa.Column("state_region", sa.String(length=64), nullable=True),
+        sa.Column("postal_code", sa.String(length=32), nullable=True),
+        sa.Column("country_code", sa.String(length=8), nullable=False, server_default="US"),
+        sa.Column("premise_type", sa.String(length=32), nullable=True),
+        sa.Column("latitude", sa.Numeric(precision=9, scale=6), nullable=True),
+        sa.Column("longitude", sa.Numeric(precision=9, scale=6), nullable=True),
+        *_lineage_columns(),
+        _updated_at_column(),
+        sa.CheckConstraint("btrim(premise_code) <> ''", name="ck_premises_code_non_blank"),
+        sa.CheckConstraint(
+            "premise_type IS NULL OR premise_type IN "
+            "('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'SUBSTATION')",
+            name="ck_premises_type",
+        ),
+        sa.CheckConstraint(
+            "latitude IS NULL OR (latitude >= -90 AND latitude <= 90)",
+            name="ck_premises_latitude_bounds",
+        ),
+        sa.CheckConstraint(
+            "longitude IS NULL OR (longitude >= -180 AND longitude <= 180)",
+            name="ck_premises_longitude_bounds",
+        ),
+    )
+    op.create_index(
+        "ix_premises_updated_at", "premises", [sa.text("updated_at_utc DESC"), "premise_code"]
+    )
+    _create_lineage_indexes("premises")
+
+    op.create_table(
+        "service_points",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("service_point_code", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("premise_code", sa.String(length=128), nullable=True),
+        sa.Column("account_number", sa.String(length=128), nullable=True),
+        sa.Column(
+            "commodity_type", sa.String(length=32), nullable=False, server_default="ELECTRIC"
+        ),
+        sa.Column("voltage_level", sa.String(length=64), nullable=True),
+        sa.Column("service_class", sa.String(length=64), nullable=True),
+        sa.Column(
+            "lifecycle_status", sa.String(length=32), nullable=False, server_default="ENERGIZED"
+        ),
+        *_lineage_columns(),
+        _updated_at_column(),
+        sa.CheckConstraint(
+            "btrim(service_point_code) <> ''", name="ck_service_points_code_non_blank"
+        ),
+        sa.CheckConstraint(
+            "commodity_type IN ('ELECTRIC', 'GAS', 'WATER')",
+            name="ck_service_points_commodity",
+        ),
+        sa.CheckConstraint(
+            "lifecycle_status IN ('PROVISIONED', 'ENERGIZED', 'DE_ENERGIZED', 'RETIRED')",
+            name="ck_service_points_lifecycle",
+        ),
+    )
+    op.create_index("ix_service_points_premise_code", "service_points", ["premise_code"])
+    op.create_index("ix_service_points_account_number", "service_points", ["account_number"])
+    op.create_index("ix_service_points_lifecycle_status", "service_points", ["lifecycle_status"])
+    op.create_index(
+        "ix_service_points_updated_at",
+        "service_points",
+        [sa.text("updated_at_utc DESC"), "service_point_code"],
+    )
+    _create_lineage_indexes("service_points")
+
+    op.create_table(
+        "meter_hes_bindings",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("meter_serial", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("hes_vendor", sa.String(length=64), nullable=False),
+        sa.Column("hes_endpoint_key", sa.String(length=128), nullable=False),
+        sa.Column("hes_device_id", sa.String(length=128), nullable=False),
+        sa.Column("protocol", sa.String(length=32), nullable=False, server_default="REST"),
+        *_lineage_columns(),
+        _updated_at_column(),
+        sa.CheckConstraint(
+            "btrim(meter_serial) <> ''", name="ck_meter_hes_bindings_serial_non_blank"
+        ),
+        sa.CheckConstraint(
+            "btrim(hes_vendor) <> ''", name="ck_meter_hes_bindings_vendor_non_blank"
+        ),
+        sa.CheckConstraint(
+            "btrim(hes_endpoint_key) <> ''", name="ck_meter_hes_bindings_endpoint_non_blank"
+        ),
+        sa.CheckConstraint(
+            "btrim(hes_device_id) <> ''", name="ck_meter_hes_bindings_device_non_blank"
+        ),
+    )
+    op.create_index(
+        "ix_meter_hes_bindings_routing",
+        "meter_hes_bindings",
+        ["hes_vendor", "hes_endpoint_key", "id"],
+    )
+    op.create_index(
+        "ix_meter_hes_bindings_updated_at",
+        "meter_hes_bindings",
+        [sa.text("updated_at_utc DESC"), "meter_serial"],
+    )
+    _create_lineage_indexes("meter_hes_bindings")
+
+    op.create_table(
+        "grid_topology",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("service_point_code", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("substation_id", sa.String(length=128), nullable=True),
+        sa.Column("feeder_id", sa.String(length=128), nullable=True),
+        sa.Column("transformer_id", sa.String(length=128), nullable=True),
+        sa.Column("phase_configuration", sa.String(length=16), nullable=True),
+        *_lineage_columns(),
+        _updated_at_column(),
+        sa.CheckConstraint(
+            "btrim(service_point_code) <> ''", name="ck_grid_topology_sp_code_non_blank"
+        ),
+        sa.CheckConstraint(
+            "phase_configuration IS NULL OR phase_configuration IN "
+            "('A', 'B', 'C', 'AB', 'BC', 'CA', 'ABC')",
+            name="ck_grid_topology_phase",
+        ),
+    )
+    op.create_index("ix_grid_topology_substation_id", "grid_topology", ["substation_id"])
+    op.create_index("ix_grid_topology_feeder_id", "grid_topology", ["feeder_id"])
+    op.create_index("ix_grid_topology_transformer_id", "grid_topology", ["transformer_id"])
+    op.create_index(
+        "ix_grid_topology_updated_at",
+        "grid_topology",
+        [sa.text("updated_at_utc DESC"), "service_point_code"],
+    )
+    _create_lineage_indexes("grid_topology")
+
+
+_LINEAGE_FOREIGN_KEYS: tuple[tuple[str, str, str, str], ...] = (
+    ("fk_meter_assets_source_connection", "meter_assets", "source_connection_id", "connections"),
+    ("fk_meter_assets_source_event", "meter_assets", "source_event_id", "raw_event_audit"),
+    (
+        "fk_batch_manifests_source_connection",
+        "batch_manifests",
+        "source_connection_id",
+        "connections",
+    ),
+    (
+        "fk_service_orders_source_connection",
+        "service_orders",
+        "source_connection_id",
+        "connections",
+    ),
+    ("fk_work_orders_source_connection", "work_orders", "source_connection_id", "connections"),
+)
+
+
+def _create_lineage_foreign_keys() -> None:
+    """Platform-owned lineage FKs added after referenced tables exist (ON DELETE SET NULL)."""
+    for name, table, column, referent in _LINEAGE_FOREIGN_KEYS:
+        op.create_foreign_key(name, table, referent, [column], ["id"], ondelete="SET NULL")
+
 
 def downgrade() -> None:
+    for name, table, _column, _referent in _LINEAGE_FOREIGN_KEYS:
+        op.drop_constraint(name, table, type_="foreignkey")
+    op.drop_table("grid_topology", if_exists=True)
+    op.drop_table("meter_hes_bindings", if_exists=True)
+    op.drop_table("service_points", if_exists=True)
+    op.drop_table("premises", if_exists=True)
+    op.drop_table("consumers", if_exists=True)
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON audit_log")
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
     op.execute("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()")

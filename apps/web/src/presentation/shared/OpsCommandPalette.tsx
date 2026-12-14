@@ -121,14 +121,14 @@ export function OpsCommandPalette({
 
         <CommandGroup heading="Energy Operations Cockpit">
           <CommandItem
-            value="grid health overview dashboard pipelines"
+            value="grid health overview dashboard"
             onSelect={() => closeAndNavigate({ to: '/' })}
           >
             <Activity aria-hidden="true" className="h-4 w-4" />
-            <span>Dashboard &amp; Grid Pipelines</span>
+            <span>Dashboard</span>
           </CommandItem>
           <CommandItem
-            value="workflows schedules temporal runs executions"
+            value="workflows schedules runs executions"
             onSelect={() => closeAndNavigate({ to: '/workflows' })}
           >
             <Workflow aria-hidden="true" className="h-4 w-4" />
@@ -149,7 +149,7 @@ export function OpsCommandPalette({
             <span>Data Records Explorer</span>
           </CommandItem>
           <CommandItem
-            value="ami batches bronze silver ingest manifests"
+            value="ami batches ingest manifests"
             onSelect={() => closeAndNavigate({ to: '/batches' })}
           >
             <Package aria-hidden="true" className="h-4 w-4" />
@@ -163,18 +163,18 @@ export function OpsCommandPalette({
             <span>Global Lineage &amp; Audit Search</span>
           </CommandItem>
           <CommandItem
-            value="extraction jobs hes slices temporal"
+            value="extraction jobs hes slices"
             onSelect={() => closeAndNavigate({ to: '/extractions' })}
           >
             <Layers aria-hidden="true" className="h-4 w-4" />
             <span>Extraction Jobs &amp; Live Slices</span>
           </CommandItem>
           <CommandItem
-            value="quarantine pre-vee ami batches bronze"
+            value="quarantine validation ami batches"
             onSelect={() => closeAndNavigate({ to: '/quarantine' })}
           >
             <AlertTriangle aria-hidden="true" className="h-4 w-4" />
-            <span>Quarantine &amp; Pre-VEE Workbench</span>
+            <span>Quarantine Workbench</span>
           </CommandItem>
           <CommandItem
             value="outbound deliveries mdm oms ledger"
@@ -191,11 +191,11 @@ export function OpsCommandPalette({
             <span>Storm Outages &amp; Escalations</span>
           </CommandItem>
           <CommandItem
-            value="connections mtls x509 certificates circuit breaker"
+            value="connections certificates catalog"
             onSelect={() => closeAndNavigate({ to: '/connections' })}
           >
             <Cable aria-hidden="true" className="h-4 w-4" />
-            <span>Connections &amp; mTLS Certificates</span>
+            <span>Connections</span>
           </CommandItem>
           {canAudit ? (
             <CommandItem

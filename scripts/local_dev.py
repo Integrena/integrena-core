@@ -1,15 +1,19 @@
-"""Enterprise local developer DX helper CLI (ensure-env, wait-infra, preflight, status, summary).
+"""Enterprise local developer DX helper CLI (ensure-env, infra-up, infra-restart, wait-infra, preflight, status, summary).
 
-Zero shell=True, zero stdlib logging, zero print(); derives local probe endpoints directly from
-``.env`` (Single Source of Truth) so ``pnpm infra:up`` blocks until every container and OIDC realm
-is live and ``pnpm dev`` fails fast in <1s with clear remediation when local prerequisites are down.
+Zero shell=True, zero stdlib logging, zero print(); derives local probe endpoints and required
+host ports directly from ``.env`` (Single Source of Truth) so ``pnpm infra:up`` is strictly
+idempotent (instant no-op when containers, probes, secrets, and DB schema are already ready,
+automatic orphan cleanup, clear foreign-container and local-host port-conflict diagnostics)
+and ``pnpm dev`` fails fast in <1s when local prerequisites are down.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -21,17 +25,45 @@ from urllib.parse import ParseResult, urlparse
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_COMPOSE_FILE = REPO_ROOT / "docker" / "docker-compose.local.yml"
 DEFAULT_ENV_PATH = REPO_ROOT / ".env"
 DEFAULT_ENV_EXAMPLE_PATH = REPO_ROOT / ".env.example"
 DEFAULT_VENV_PYTHON_PATH = REPO_ROOT / ".venv" / "bin" / "python"
 DEFAULT_SECRETS_DIR = "/tmp/integrena-secrets"
 _LOOPBACK_HOST = "127.0.0.1"
+_PROBE_TIMEOUT_SECONDS = 2.0
+_HOST_PORT_RE = re.compile(r"(?:[0-9a-fA-F.:*\[\]]+):(\d+)(?:-(\d+))?->")
+
+CORE_COMPOSE_SERVICES: frozenset[str] = frozenset(
+    {"postgres", "temporal", "redpanda", "rustfs", "sftpgo", "keycloak"}
+)
+FULL_COMPOSE_SERVICES: frozenset[str] = CORE_COMPOSE_SERVICES | frozenset(
+    {"temporal-ui", "polaris", "clickhouse", "openobserve", "otel-collector"}
+)
+_FULL_AUXILIARY_PORTS: tuple[int, ...] = (8233, 8181, 8182, 8123, 9009)
+REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
+    "alembic_version",
+    "connections",
+    "consumers",
+    "premises",
+    "service_points",
+    "meter_assets",
+    "meter_hes_bindings",
+    "grid_topology",
+    "batch_manifests",
+    "outages",
+    "notification_routes",
+    "notification_records",
+    "notification_deliveries",
+)
 
 
 class LocalDevCommand(StrEnum):
     """Supported subcommands for the Integrena local developer CLI."""
 
     ENSURE_ENV = "ensure-env"
+    INFRA_UP = "infra-up"
+    INFRA_RESTART = "infra-restart"
     WAIT_INFRA = "wait-infra"
     PREFLIGHT = "preflight"
     STATUS = "status"
@@ -45,6 +77,14 @@ class ProbeKind(StrEnum):
     HTTP_OK = "HTTP_OK"
 
 
+class ProbeTier(StrEnum):
+    """Declarative readiness tier determining when a probe is mandatory."""
+
+    CORE = "CORE"
+    FULL = "FULL"
+    OPTIONAL = "OPTIONAL"
+
+
 class EnvEnsureStatus(StrEnum):
     """First-class outcome of ensuring a local ``.env`` file exists."""
 
@@ -53,12 +93,21 @@ class EnvEnsureStatus(StrEnum):
     TEMPLATE_MISSING = "TEMPLATE_MISSING"
 
 
+class SchemaReadinessStatus(StrEnum):
+    """First-class outcome of checking whether local PostgreSQL matches required tables."""
+
+    READY = "READY"
+    STALE_SCHEMA = "STALE_SCHEMA"
+    UNREACHABLE = "UNREACHABLE"
+
+
 @dataclass(frozen=True)
 class LocalDevCliArgs:
     """Strictly typed parsed CLI arguments for ``local_dev.py``."""
 
     command: LocalDevCommand
     timeout_seconds: float
+    full: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,13 +118,263 @@ class LocalServiceProbe:
     kind: ProbeKind
     host: str
     port: int
+    tier: ProbeTier = ProbeTier.CORE
     scheme: str = "http"
     http_path: str | None = None
-    required_for_dev: bool = True
+    auxiliary_ports: tuple[int, ...] = ()
     display_url: str = ""
+
+    def is_required(self, *, full: bool = False) -> bool:
+        """Return True if this probe is required for the requested stack profile."""
+        if self.tier is ProbeTier.CORE:
+            return True
+        return full and self.tier is ProbeTier.FULL
+
+
+@dataclass(frozen=True)
+class DockerContainerRecord:
+    """Typed snapshot of a running Docker container inspected via ``docker ps``."""
+
+    name: str
+    compose_project: str
+    compose_service: str
+    compose_config_files: str
+    status: str
+    host_ports: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """Structured exit status and output for subprocess invocations."""
+
+    returncode: int
+    stdout: str
+    stderr: str
 
 
 type ProbeEvaluator = Callable[[LocalServiceProbe, float], bool]
+type CommandRunner = Callable[[Sequence[str], bool], CommandResult]
+type PortInUseChecker = Callable[[int], bool]
+type SchemaReadinessChecker = Callable[[Sequence[DockerContainerRecord]], SchemaReadinessStatus]
+
+
+def run_subprocess(argv: Sequence[str], capture: bool) -> CommandResult:
+    """Execute a command using an explicit argument vector (never ``shell=True``)."""
+    try:
+        completed = subprocess.run(
+            list(argv),
+            cwd=REPO_ROOT,
+            check=False,
+            capture_output=capture,
+            text=True,
+        )
+    except OSError as exc:
+        return CommandResult(returncode=127, stdout="", stderr=str(exc))
+    return CommandResult(
+        returncode=completed.returncode,
+        stdout=completed.stdout or "",
+        stderr=completed.stderr or "",
+    )
+
+
+def is_local_port_in_use(port: int, timeout_seconds: float = 0.25) -> bool:
+    """Return True if any process is actively listening on ``127.0.0.1:<port>``."""
+    try:
+        with socket.create_connection((_LOOPBACK_HOST, port), timeout=timeout_seconds):
+            return True
+    except OSError:
+        return False
+
+
+def parse_published_host_ports(ports_spec: str) -> tuple[int, ...]:
+    """Extract all published host TCP/UDP port numbers from a ``docker ps`` ``Ports`` column."""
+    ports: set[int] = set()
+    for match in _HOST_PORT_RE.finditer(ports_spec):
+        start_port = int(match.group(1))
+        end_port = int(match.group(2)) if match.group(2) is not None else start_port
+        if end_port >= start_port and (end_port - start_port) <= 100:
+            ports.update(range(start_port, end_port + 1))
+        else:
+            ports.add(start_port)
+    return tuple(sorted(ports))
+
+
+def list_running_docker_containers(
+    runner: CommandRunner = run_subprocess,
+) -> tuple[bool, tuple[DockerContainerRecord, ...], str]:
+    """Inspect currently running Docker containers without shell interpolation."""
+    fmt = (
+        "{{.Names}}\t"
+        '{{.Label "com.docker.compose.project"}}\t'
+        '{{.Label "com.docker.compose.service"}}\t'
+        '{{.Label "com.docker.compose.project.config_files"}}\t'
+        "{{.Status}}\t"
+        "{{.Ports}}"
+    )
+    res = runner(["docker", "ps", "--format", fmt], True)
+    if res.returncode != 0:
+        detail = res.stderr.strip() or "Docker daemon is not reachable."
+        return False, (), detail
+
+    records: list[DockerContainerRecord] = []
+    for raw_line in res.stdout.splitlines():
+        if not raw_line.strip():
+            continue
+        parts = raw_line.split("\t")
+        while len(parts) < 6:
+            parts.append("")
+        records.append(
+            DockerContainerRecord(
+                name=parts[0].strip(),
+                compose_project=parts[1].strip(),
+                compose_service=parts[2].strip(),
+                compose_config_files=parts[3].strip(),
+                status=parts[4].strip(),
+                host_ports=parse_published_host_ports(parts[5]),
+            )
+        )
+    return True, tuple(records), ""
+
+
+def _belongs_to_compose_file(container: DockerContainerRecord, compose_file: Path) -> bool:
+    if not container.compose_config_files:
+        return False
+    target = str(compose_file.resolve())
+    for raw_path in container.compose_config_files.split(","):
+        candidate = raw_path.strip()
+        if candidate and str(Path(candidate).resolve()) == target:
+            return True
+    return False
+
+
+def derive_required_host_ports(
+    infra_probes: Sequence[LocalServiceProbe],
+    *,
+    full: bool,
+) -> tuple[int, ...]:
+    """Derive all required Docker host ports from ``.env``-backed probes without duplicating constants."""
+    ports: set[int] = set()
+    for probe in infra_probes:
+        if probe.tier is ProbeTier.FULL and not full:
+            continue
+        ports.add(probe.port)
+        ports.update(probe.auxiliary_ports)
+    if full:
+        ports.update(_FULL_AUXILIARY_PORTS)
+    return tuple(sorted(ports))
+
+
+def detect_port_conflicts(
+    containers: Sequence[DockerContainerRecord],
+    *,
+    compose_file: Path,
+    required_ports: Sequence[int],
+    port_in_use_fn: PortInUseChecker = is_local_port_in_use,
+) -> tuple[str, ...]:
+    """Detect required host ports occupied by foreign Docker containers or native host processes."""
+    required_set = set(required_ports)
+    own_ports: set[int] = set()
+    foreign_port_owners: dict[int, str] = {}
+
+    for container in containers:
+        if _belongs_to_compose_file(container, compose_file):
+            own_ports.update(container.host_ports)
+            continue
+        for port in required_set.intersection(container.host_ports):
+            foreign_port_owners[port] = container.name
+
+    conflicts: list[str] = []
+    for port in sorted(required_set):
+        if port in foreign_port_owners:
+            conflicts.append(
+                f"Port {port} is already allocated by container '{foreign_port_owners[port]}'. "
+                "Stop that container before running pnpm infra:up."
+            )
+        elif port not in own_ports and port_in_use_fn(port):
+            conflicts.append(
+                f"Port {port} is already in use by a local host process (e.g., Homebrew service). "
+                "Stop that process before running pnpm infra:up."
+            )
+    return tuple(conflicts)
+
+
+def verify_db_schema_ready(
+    containers: Sequence[DockerContainerRecord],
+    *,
+    compose_file: Path = DEFAULT_COMPOSE_FILE,
+    env_vars: Mapping[str, str] | None = None,
+    runner: CommandRunner = run_subprocess,
+) -> SchemaReadinessStatus:
+    """Verify the running local PostgreSQL container has all required Utility Cell tables."""
+    db_url = (env_vars or {}).get("INTEGRENA_DATABASE_URL", "")
+    parsed = urlparse(db_url) if db_url else None
+    if parsed and parsed.hostname and _probe_host(parsed.hostname) != _LOOPBACK_HOST:
+        return SchemaReadinessStatus.READY
+
+    pg_container = next(
+        (
+            c
+            for c in containers
+            if _belongs_to_compose_file(c, compose_file) and c.compose_service == "postgres"
+        ),
+        None,
+    )
+    if pg_container is None:
+        return SchemaReadinessStatus.UNREACHABLE
+
+    pg_user = (parsed.username if parsed and parsed.username else None) or "integrena"
+    pg_db = (parsed.path.lstrip("/") if parsed and parsed.path else None) or "integrena"
+    table_list = ", ".join(f"'{t}'" for t in REQUIRED_SCHEMA_TABLES)
+    sql = f"SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ({table_list});"
+    res = runner(
+        ["docker", "exec", pg_container.name, "psql", "-U", pg_user, "-d", pg_db, "-tAc", sql],
+        True,
+    )
+    if res.returncode != 0:
+        return SchemaReadinessStatus.UNREACHABLE
+    try:
+        found = int(res.stdout.strip())
+    except ValueError:
+        return SchemaReadinessStatus.UNREACHABLE
+    if found < len(REQUIRED_SCHEMA_TABLES):
+        return SchemaReadinessStatus.STALE_SCHEMA
+    return SchemaReadinessStatus.READY
+
+
+def is_stack_already_healthy(
+    containers: Sequence[DockerContainerRecord],
+    *,
+    compose_file: Path,
+    full: bool,
+    probes: Sequence[LocalServiceProbe],
+    secrets_dir: Path,
+    evaluator: ProbeEvaluator,
+    schema_checker: SchemaReadinessChecker,
+) -> bool:
+    """Return True iff target services are running, healthy, seeded, schema-current, and orphan-free."""
+    own_containers = [c for c in containers if _belongs_to_compose_file(c, compose_file)]
+    expected_services = FULL_COMPOSE_SERVICES if full else CORE_COMPOSE_SERVICES
+
+    running_services: set[str] = set()
+    for container in own_containers:
+        service = container.compose_service
+        if not service or service not in FULL_COMPOSE_SERVICES:
+            return False
+        lowered = container.status.lower()
+        if "unhealthy" in lowered or "starting" in lowered or not lowered.startswith("up"):
+            return False
+        running_services.add(service)
+
+    if not expected_services.issubset(running_services):
+        return False
+    if not secrets_dir.is_dir():
+        return False
+    if schema_checker(containers) is not SchemaReadinessStatus.READY:
+        return False
+
+    return all(
+        evaluator(probe, _PROBE_TIMEOUT_SECONDS) for probe in probes if probe.is_required(full=full)
+    )
 
 
 def load_env_file(env_path: Path) -> dict[str, str]:
@@ -172,6 +471,14 @@ def build_local_probes(
     kafka_host, kafka_port = _parse_host_port(
         env_vars.get("INTEGRENA_KAFKA_BOOTSTRAP_SERVERS"), default_port=19092
     )
+    oo_scheme, oo_host, oo_port, oo_path, oo_base = _parse_http_endpoint(
+        env_vars.get("OPENOBSERVE_UI_URL"),
+        default_url="http://localhost:5080",
+        suffix_path="/healthz",
+    )
+    otlp_host, otlp_port = _parse_host_port(
+        env_vars.get("OTEL_EXPORTER_OTLP_ENDPOINT"), default_port=4317
+    )
     api_scheme, api_host, api_port, api_path, api_base = _parse_http_endpoint(
         env_vars.get("VITE_API_PROXY_TARGET"),
         default_url="http://127.0.0.1:8000",
@@ -186,7 +493,7 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=pg_host,
             port=pg_port,
-            required_for_dev=True,
+            tier=ProbeTier.CORE,
             display_url=_display_host_port(pg_host, pg_port),
         ),
         LocalServiceProbe(
@@ -194,7 +501,7 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=temporal_host,
             port=temporal_port,
-            required_for_dev=True,
+            tier=ProbeTier.CORE,
             display_url=_display_host_port(temporal_host, temporal_port),
         ),
         LocalServiceProbe(
@@ -204,7 +511,8 @@ def build_local_probes(
             host=rustfs_host,
             port=rustfs_port,
             http_path=rustfs_path,
-            required_for_dev=True,
+            tier=ProbeTier.CORE,
+            auxiliary_ports=(9001,),
             display_url=f"{rustfs_base} (console :9001)",
         ),
         LocalServiceProbe(
@@ -214,7 +522,7 @@ def build_local_probes(
             host=oidc_host,
             port=oidc_port,
             http_path=oidc_path,
-            required_for_dev=True,
+            tier=ProbeTier.CORE,
             display_url=oidc_base,
         ),
         LocalServiceProbe(
@@ -222,7 +530,8 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=kafka_host,
             port=kafka_port,
-            required_for_dev=False,
+            tier=ProbeTier.OPTIONAL,
+            auxiliary_ports=(18081,),
             display_url=_display_host_port(kafka_host, kafka_port),
         ),
         LocalServiceProbe(
@@ -230,8 +539,30 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=_LOOPBACK_HOST,
             port=2022,
-            required_for_dev=False,
+            tier=ProbeTier.OPTIONAL,
+            auxiliary_ports=(8085,),
             display_url="localhost:2022 (admin :8085)",
+        ),
+        LocalServiceProbe(
+            name="OpenObserve",
+            kind=ProbeKind.HTTP_OK,
+            scheme=oo_scheme,
+            host=oo_host,
+            port=oo_port,
+            http_path=oo_path,
+            tier=ProbeTier.FULL,
+            auxiliary_ports=(5081,),
+            display_url=f"{oo_base} (optional --full)",
+        ),
+        LocalServiceProbe(
+            name="OTel Collector",
+            kind=ProbeKind.HTTP_OK,
+            host=otlp_host,
+            port=13133,
+            http_path="/",
+            tier=ProbeTier.FULL,
+            auxiliary_ports=(otlp_port, 4318),
+            display_url=f"{_display_host_port(otlp_host, otlp_port)} (OTLP --full)",
         ),
     )
 
@@ -243,7 +574,7 @@ def build_local_probes(
             host=api_host,
             port=api_port,
             http_path=api_path,
-            required_for_dev=False,
+            tier=ProbeTier.OPTIONAL,
             display_url=f"{api_base}/docs",
         ),
         LocalServiceProbe(
@@ -252,7 +583,7 @@ def build_local_probes(
             host=_LOOPBACK_HOST,
             port=9100,
             http_path="/health",
-            required_for_dev=False,
+            tier=ProbeTier.OPTIONAL,
             display_url="http://127.0.0.1:9100",
         ),
         LocalServiceProbe(
@@ -260,7 +591,7 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=web_host,
             port=web_port,
-            required_for_dev=False,
+            tier=ProbeTier.OPTIONAL,
             display_url=web_display,
         ),
     )
@@ -315,7 +646,7 @@ def wait_for_probes(
     deadline = clock_fn() + timeout_seconds
     pending: list[LocalServiceProbe] = list(probes)
     while pending:
-        still_waiting = [p for p in pending if not evaluator(p, 1.5)]
+        still_waiting = [p for p in pending if not evaluator(p, _PROBE_TIMEOUT_SECONDS)]
         if not still_waiting:
             return True, ()
         if clock_fn() >= deadline:
@@ -350,11 +681,237 @@ def run_preflight(
 
     effective_probes = probes if probes is not None else build_local_probes(resolved_env)[0]
     for probe in effective_probes:
-        if not probe.required_for_dev:
+        if not probe.is_required(full=False):
             continue
-        if not evaluator(probe, 0.75):
+        if not evaluator(probe, _PROBE_TIMEOUT_SECONDS):
             issues.append(f"{probe.name} ({probe.display_url}) is not reachable")
     return len(issues) == 0, tuple(issues)
+
+
+def run_infra_up(
+    *,
+    full: bool,
+    timeout_seconds: float,
+    compose_file: Path = DEFAULT_COMPOSE_FILE,
+    env_path: Path = DEFAULT_ENV_PATH,
+    example_path: Path = DEFAULT_ENV_EXAMPLE_PATH,
+    venv_python_path: Path = DEFAULT_VENV_PYTHON_PATH,
+    evaluator: ProbeEvaluator = evaluate_probe,
+    runner: CommandRunner = run_subprocess,
+    port_in_use_fn: PortInUseChecker = is_local_port_in_use,
+    schema_checker: SchemaReadinessChecker | None = None,
+) -> int:
+    """Idempotently start local infra, reconcile orphans, migrate, verify schema, and seed."""
+    if not venv_python_path.is_file():
+        sys.stderr.write("Python virtual environment (.venv) is missing (run: pnpm setup)\n")
+        return 1
+
+    env_status = ensure_env_file(env_path=env_path, example_path=example_path)
+    if env_status is EnvEnsureStatus.TEMPLATE_MISSING:
+        sys.stderr.write(f"Missing template configuration file: {example_path}\n")
+        return 1
+    if env_status is EnvEnsureStatus.CREATED:
+        sys.stdout.write("Created .env from .env.example\n")
+
+    env_vars = load_env_file(env_path)
+    infra_probes, app_probes = build_local_probes(env_vars)
+    secrets_dir = Path(env_vars.get("INTEGRENA_SECRETS_DIR") or DEFAULT_SECRETS_DIR)
+    effective_schema_checker: SchemaReadinessChecker = (
+        schema_checker
+        if schema_checker is not None
+        else lambda cs: verify_db_schema_ready(
+            cs, compose_file=compose_file, env_vars=env_vars, runner=runner
+        )
+    )
+
+    docker_ok, containers, docker_err = list_running_docker_containers(runner=runner)
+    if not docker_ok:
+        sys.stderr.write(f"Unable to reach Docker daemon: {docker_err}\n")
+        return 1
+
+    if is_stack_already_healthy(
+        containers,
+        compose_file=compose_file,
+        full=full,
+        probes=infra_probes,
+        secrets_dir=secrets_dir,
+        evaluator=evaluator,
+        schema_checker=effective_schema_checker,
+    ):
+        sys.stdout.write(
+            "Integrena Local Utility Cell is already running and healthy. Nothing to do.\n\n"
+        )
+        sys.stdout.write(
+            format_status_table(
+                infra_probes=infra_probes,
+                app_probes=app_probes,
+                evaluator=evaluator,
+            )
+        )
+        return 0
+
+    required_ports = derive_required_host_ports(infra_probes, full=full)
+    conflicts = detect_port_conflicts(
+        containers,
+        compose_file=compose_file,
+        required_ports=required_ports,
+        port_in_use_fn=port_in_use_fn,
+    )
+    if conflicts:
+        sys.stderr.write("Cannot start Integrena local infrastructure due to port conflicts:\n")
+        for conflict in conflicts:
+            sys.stderr.write(f"  - {conflict}\n")
+        return 1
+
+    compose_cmd: list[str] = ["docker", "compose", "-f", str(compose_file)]
+    if full:
+        compose_cmd.extend(["--profile", "full"])
+    compose_cmd.extend(["up", "-d", "--wait", "--remove-orphans"])
+    if runner(compose_cmd, False).returncode != 0:
+        sys.stderr.write("Docker Compose failed to start local infrastructure.\n")
+        return 1
+
+    required_probes = tuple(p for p in infra_probes if p.is_required(full=full))
+    ok, missing = wait_for_probes(
+        required_probes,
+        timeout_seconds=timeout_seconds,
+        evaluator=evaluator,
+    )
+    if not ok:
+        sys.stderr.write(
+            f"Timed out waiting for local infrastructure: {', '.join(missing)}.\n"
+            "Inspect container logs with: pnpm infra:logs\n"
+        )
+        return 1
+
+    migrate_cmd = [
+        "uv",
+        "run",
+        "--no-sync",
+        "--env-file",
+        str(env_path),
+        "alembic",
+        "-c",
+        "migrations/alembic.ini",
+        "upgrade",
+        "head",
+    ]
+    if runner(migrate_cmd, False).returncode != 0:
+        sys.stderr.write("Database migration failed (pnpm db:migrate).\n")
+        return 1
+
+    _, updated_containers, _ = list_running_docker_containers(runner=runner)
+    if effective_schema_checker(updated_containers) is SchemaReadinessStatus.STALE_SCHEMA:
+        sys.stderr.write(
+            "Local PostgreSQL schema is behind the amended development migration.\n"
+            "Reset your local dev volume once to apply the latest schema cleanly:\n"
+            "  pnpm bootstrap\n"
+        )
+        return 1
+
+    seed_cmd = [
+        "uv",
+        "run",
+        "--no-sync",
+        "--env-file",
+        str(env_path),
+        "python",
+        "scripts/seed_local_cell.py",
+    ]
+    if runner(seed_cmd, False).returncode != 0:
+        sys.stderr.write("Local Utility Cell seeding failed (pnpm db:seed).\n")
+        return 1
+
+    sys.stdout.write(format_ready_summary(env_vars))
+    return 0
+
+
+def run_infra_restart(
+    *,
+    full: bool,
+    timeout_seconds: float,
+    compose_file: Path = DEFAULT_COMPOSE_FILE,
+    env_path: Path = DEFAULT_ENV_PATH,
+    example_path: Path = DEFAULT_ENV_EXAMPLE_PATH,
+    evaluator: ProbeEvaluator = evaluate_probe,
+    runner: CommandRunner = run_subprocess,
+    port_in_use_fn: PortInUseChecker = is_local_port_in_use,
+) -> int:
+    """Cleanly restart local Docker infrastructure (preserving volumes) and wait until healthy."""
+    env_status = ensure_env_file(env_path=env_path, example_path=example_path)
+    if env_status is EnvEnsureStatus.TEMPLATE_MISSING:
+        sys.stderr.write(f"Missing template configuration file: {example_path}\n")
+        return 1
+
+    docker_ok, _, docker_err = list_running_docker_containers(runner=runner)
+    if not docker_ok:
+        sys.stderr.write(f"Unable to reach Docker daemon: {docker_err}\n")
+        return 1
+
+    down_cmd = [
+        "docker",
+        "compose",
+        "-f",
+        str(compose_file),
+        "--profile",
+        "full",
+        "down",
+        "--remove-orphans",
+    ]
+    if runner(down_cmd, False).returncode != 0:
+        sys.stderr.write("Failed to stop existing local infrastructure containers.\n")
+        return 1
+
+    docker_ok, containers, docker_err = list_running_docker_containers(runner=runner)
+    if not docker_ok:
+        sys.stderr.write(f"Unable to reach Docker daemon: {docker_err}\n")
+        return 1
+
+    env_vars = load_env_file(env_path)
+    infra_probes, app_probes = build_local_probes(env_vars)
+    required_ports = derive_required_host_ports(infra_probes, full=full)
+    conflicts = detect_port_conflicts(
+        containers,
+        compose_file=compose_file,
+        required_ports=required_ports,
+        port_in_use_fn=port_in_use_fn,
+    )
+    if conflicts:
+        sys.stderr.write("Cannot restart Integrena local infrastructure due to port conflicts:\n")
+        for conflict in conflicts:
+            sys.stderr.write(f"  - {conflict}\n")
+        return 1
+
+    up_cmd: list[str] = ["docker", "compose", "-f", str(compose_file)]
+    if full:
+        up_cmd.extend(["--profile", "full"])
+    up_cmd.extend(["up", "-d", "--wait", "--remove-orphans"])
+    if runner(up_cmd, False).returncode != 0:
+        sys.stderr.write("Docker Compose failed to restart local infrastructure.\n")
+        return 1
+
+    required_probes = tuple(p for p in infra_probes if p.is_required(full=full))
+    ok, missing = wait_for_probes(
+        required_probes,
+        timeout_seconds=timeout_seconds,
+        evaluator=evaluator,
+    )
+    if not ok:
+        sys.stderr.write(
+            f"Timed out waiting for restarted infrastructure: {', '.join(missing)}.\n"
+            "Inspect container logs with: pnpm infra:logs\n"
+        )
+        return 1
+
+    sys.stdout.write("Integrena Local Utility Cell restarted and healthy.\n\n")
+    sys.stdout.write(
+        format_status_table(
+            infra_probes=infra_probes,
+            app_probes=app_probes,
+            evaluator=evaluator,
+        )
+    )
+    return 0
 
 
 def format_status_table(
@@ -368,7 +925,7 @@ def format_status_table(
     for section_label, probes in (("Infrastructure", infra_probes), ("Dev Services", app_probes)):
         lines.append(f"\n[{section_label}]")
         for probe in probes:
-            up = evaluator(probe, 0.5)
+            up = evaluator(probe, _PROBE_TIMEOUT_SECONDS)
             marker = "UP  " if up else "DOWN"
             lines.append(f"  {marker}  {probe.name:<20} {probe.display_url}")
     lines.append("")
@@ -381,6 +938,7 @@ def format_ready_summary(env_vars: Mapping[str, str] | None = None) -> str:
     web_url = (resolved.get("VITE_OIDC_REDIRECT_URI") or "http://localhost:5173").rstrip("/")
     api_url = (resolved.get("VITE_API_PROXY_TARGET") or "http://127.0.0.1:8000").rstrip("/")
     oidc_url = (resolved.get("INTEGRENA_OIDC_ISSUER_URL") or "http://localhost:8088").rstrip("/")
+    oo_url = (resolved.get("OPENOBSERVE_UI_URL") or "http://localhost:5080").rstrip("/")
     return "\n".join(
         [
             "",
@@ -389,6 +947,7 @@ def format_ready_summary(env_vars: Mapping[str, str] | None = None) -> str:
             "  Start all dev servers:  pnpm dev",
             "  Start Cockpit UI only:  pnpm ui",
             "  Check local ports:      pnpm status",
+            "  Restart local infra:    pnpm infra:restart",
             "  Debug Temporal Web UI:  pnpm debug:temporal  (http://localhost:8233)",
             "",
             f"  Cockpit Web UI:         {web_url}",
@@ -396,6 +955,7 @@ def format_ready_summary(env_vars: Mapping[str, str] | None = None) -> str:
             "  Utility Simulators:     http://127.0.0.1:9100",
             "  RustFS Console:         http://localhost:9001  (rustfsadmin / rustfsadmin)",
             f"  Keycloak OIDC (Local):  {oidc_url}  (admin / admin_local)",
+            f"  OpenObserve (--full):   {oo_url}  (root@integrena.local / integrena_local)",
             "",
             "  Dev Cockpit Accounts (password: integrena123):",
             "    - admin@utility.local     (Admin + Auditor + Operator + Viewer)",
@@ -418,6 +978,20 @@ def parse_cli_args(argv: Sequence[str] | None = None) -> LocalDevCliArgs:
         LocalDevCommand.ENSURE_ENV.value,
         help="Copy .env.example to .env if missing.",
     )
+    up_parser = sub.add_parser(
+        LocalDevCommand.INFRA_UP.value,
+        help="Idempotently start local infra, reconcile orphans, migrate, and seed.",
+    )
+    up_parser.add_argument("--full", action="store_true")
+    up_parser.add_argument("--timeout", type=float, default=90.0)
+
+    restart_parser = sub.add_parser(
+        LocalDevCommand.INFRA_RESTART.value,
+        help="Cleanly restart local Docker infrastructure without wiping volumes.",
+    )
+    restart_parser.add_argument("--full", action="store_true")
+    restart_parser.add_argument("--timeout", type=float, default=90.0)
+
     wait_parser = sub.add_parser(
         LocalDevCommand.WAIT_INFRA.value,
         help="Wait for Postgres, Temporal, RustFS, and Keycloak OIDC realm.",
@@ -437,17 +1011,28 @@ def parse_cli_args(argv: Sequence[str] | None = None) -> LocalDevCliArgs:
     )
     namespace = parser.parse_args(argv)
     command = LocalDevCommand(str(namespace.command))
-    timeout_raw = namespace.timeout if command is LocalDevCommand.WAIT_INFRA else 90.0
-    return LocalDevCliArgs(command=command, timeout_seconds=float(timeout_raw))
+    has_timeout = command in {
+        LocalDevCommand.WAIT_INFRA,
+        LocalDevCommand.INFRA_UP,
+        LocalDevCommand.INFRA_RESTART,
+    }
+    has_full = command in {LocalDevCommand.INFRA_UP, LocalDevCommand.INFRA_RESTART}
+    timeout_raw = namespace.timeout if has_timeout else 90.0
+    full_flag = bool(namespace.full) if has_full else False
+    return LocalDevCliArgs(command=command, timeout_seconds=float(timeout_raw), full=full_flag)
 
 
 def main(
     argv: Sequence[str] | None = None,
     *,
+    compose_file: Path = DEFAULT_COMPOSE_FILE,
     env_path: Path = DEFAULT_ENV_PATH,
     example_path: Path = DEFAULT_ENV_EXAMPLE_PATH,
     venv_python_path: Path = DEFAULT_VENV_PYTHON_PATH,
     evaluator: ProbeEvaluator = evaluate_probe,
+    runner: CommandRunner = run_subprocess,
+    port_in_use_fn: PortInUseChecker = is_local_port_in_use,
+    schema_checker: SchemaReadinessChecker | None = None,
 ) -> int:
     cli_args = parse_cli_args(argv)
     if cli_args.command is LocalDevCommand.ENSURE_ENV:
@@ -460,11 +1045,37 @@ def main(
         sys.stderr.write(f"Missing template configuration file: {example_path}\n")
         return 1
 
+    if cli_args.command is LocalDevCommand.INFRA_UP:
+        return run_infra_up(
+            full=cli_args.full,
+            timeout_seconds=cli_args.timeout_seconds,
+            compose_file=compose_file,
+            env_path=env_path,
+            example_path=example_path,
+            venv_python_path=venv_python_path,
+            evaluator=evaluator,
+            runner=runner,
+            port_in_use_fn=port_in_use_fn,
+            schema_checker=schema_checker,
+        )
+
+    if cli_args.command is LocalDevCommand.INFRA_RESTART:
+        return run_infra_restart(
+            full=cli_args.full,
+            timeout_seconds=cli_args.timeout_seconds,
+            compose_file=compose_file,
+            env_path=env_path,
+            example_path=example_path,
+            evaluator=evaluator,
+            runner=runner,
+            port_in_use_fn=port_in_use_fn,
+        )
+
     env_vars = load_env_file(env_path)
     infra_probes, app_probes = build_local_probes(env_vars)
 
     if cli_args.command is LocalDevCommand.WAIT_INFRA:
-        required = tuple(p for p in infra_probes if p.required_for_dev)
+        required = tuple(p for p in infra_probes if p.is_required(full=False))
         ok, missing = wait_for_probes(
             required,
             timeout_seconds=cli_args.timeout_seconds,

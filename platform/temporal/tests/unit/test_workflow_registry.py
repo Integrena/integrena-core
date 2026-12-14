@@ -22,9 +22,11 @@ from temporal import (
     discover_workflow_catalog,
     get_activity_tiers,
     get_workflow_required_activities,
+    get_workflow_stream_trigger,
     get_workflow_tier,
     resolve_activity_name,
     resolve_workflow_type_name,
+    stream_trigger,
     workflow_tier,
 )
 
@@ -508,3 +510,82 @@ def test_activity_tier_supports_multi_tier_collection() -> None:
 def test_activity_tier_rejects_empty_target_sequence() -> None:
     with pytest.raises(ValueError, match="at least one queue target"):
         activity_tier(())
+
+
+@stream_trigger(
+    trigger_name="meter_burst",
+    topic="utility.meter.burst.v1",
+    consumer_group="integrena-meter-burst-workers",
+    max_batch_size=500,
+    max_batch_wait_ms=150,
+)
+@workflow_tier(WorkflowTaskQueue.CRITICAL)
+@workflow.defn(name="test.MeterBurstWorkflow")
+class _MeterBurstWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@stream_trigger(
+    trigger_name="dup_trigger",
+    topic="utility.a.v1",
+    consumer_group="g1",
+)
+@workflow.defn(name="test.MissingTierStreamWorkflow")
+class _MissingTierStreamWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@stream_trigger(
+    trigger_name="dup_trigger",
+    topic="utility.b.v1",
+    consumer_group="g2",
+)
+@workflow_tier(WorkflowTaskQueue.CRITICAL)
+@workflow.defn(name="test.DupOneWorkflow")
+class _DupOneWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@stream_trigger(
+    trigger_name="dup_trigger",
+    topic="utility.c.v1",
+    consumer_group="g3",
+)
+@workflow_tier(WorkflowTaskQueue.CRITICAL)
+@workflow.defn(name="test.DupTwoWorkflow")
+class _DupTwoWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@pytest.mark.unit
+def test_stream_trigger_registers_and_validates_on_workflow_catalog() -> None:
+    spec = get_workflow_stream_trigger(_MeterBurstWorkflow)
+    assert spec is not None
+    assert spec.trigger_name == "meter_burst"
+    assert spec.topic == "utility.meter.burst.v1"
+    assert spec.consumer_group == "integrena-meter-burst-workers"
+    assert spec.workflow_type_name == "test.MeterBurstWorkflow"
+    assert spec.task_queue is WorkflowTaskQueue.CRITICAL
+    assert spec.max_batch_size == 500
+    assert spec.max_batch_wait_ms == 150
+
+    catalog = WorkflowCatalog.from_workflows((_MeterBurstWorkflow,))
+    assert catalog.stream_triggers() == (spec,)
+    assert catalog.stream_trigger("METER_BURST") == spec
+
+
+@pytest.mark.unit
+def test_stream_trigger_rejects_duplicate_and_missing_tier() -> None:
+    with pytest.raises(ValueError, match="@workflow_tier"):
+        get_workflow_stream_trigger(_MissingTierStreamWorkflow)
+
+    with pytest.raises(ValueError, match="Duplicate stream trigger_name"):
+        WorkflowCatalog.from_workflows((_DupOneWorkflow, _DupTwoWorkflow))

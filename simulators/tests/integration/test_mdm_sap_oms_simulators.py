@@ -235,23 +235,19 @@ async def test_sap_isu_simulator_lifecycle_post_skip_unchanged_patch() -> None:
 
         asset = MeterAsset.create(
             meter_serial="MTR-100",
-            hes_vendor=HesVendor.LANDIS_GYR.value,
-            hes_endpoint_key="hes-east",
-            hes_device_id="DEV-100",
+            model_code="E650",
             iana_timezone="America/Chicago",
             effective_from_utc=now,
-            service_point_id="SP-100",
+            service_point_code="SP-100",
         ).unwrap()
         assert (await sap.sync_meter_asset(asset, idempotency_key="sap:dev:1")).is_ok
         asset2 = MeterAsset.create(
             asset_id=asset.id,
             meter_serial="MTR-100",
-            hes_vendor=HesVendor.LANDIS_GYR.value,
-            hes_endpoint_key="hes-east",
-            hes_device_id="DEV-100-NEW",
+            model_code="E650-REV2",
             iana_timezone="America/Chicago",
             effective_from_utc=now,
-            service_point_id="SP-100",
+            service_point_code="SP-100",
         ).unwrap()
         assert (await sap.sync_meter_asset(asset2, idempotency_key="sap:dev:2")).is_ok
 

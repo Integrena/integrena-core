@@ -5,7 +5,7 @@ This guide walks through starting the Integrena Single-Tenant Utility Cell local
 All commands run from the repository root:
 
 ```bash
-cd /Users/apple/engineering/integrena/integrena-core
+cd <repo-root>/integrena-core
 ```
 
 ---
@@ -30,7 +30,10 @@ Key local service ports:
 | **Temporal Server (gRPC)** | `localhost:7233` | Durable workflow orchestration server |
 | **PostgreSQL 16** | `localhost:5432` | Operational DB (`integrena` / `integrena_local`) |
 | **RustFS (S3)** | `http://localhost:9000` (Console `9001`) | Bronze raw XML/CSV, Silver Parquet, Quarantine Parquet (`rustfsadmin` / `rustfsadmin`) |
-| **Local Dev Keycloak (OIDC)** | `http://localhost:8088` | Local-only OIDC identity provider (never deployed in customer cells) |
+| **Local Dev Keycloak (OIDC)** | `http://localhost:8088` | Local-only OIDC identity provider (`admin` / `admin_local`, never deployed in customer cells) |
+| **Redpanda (Kafka)** | `localhost:19092` (Schema Registry `18081`) | Local Kafka-protocol broker for storm outage & AMI streaming |
+| **SFTPGo (Local SFTP)** | `localhost:2022` (Admin UI `8085`) | Local SFTP drop server for HES file ingestion |
+| **OpenObserve (Optional `--full`)** | `http://localhost:5080` (OTLP `:4317` / `:4318`) | OTLP-first technical observability (`root@integrena.local` / `integrena_local`) |
 
 ---
 
@@ -42,12 +45,11 @@ Start core local Docker infrastructure (PostgreSQL 16, Temporal, RustFS, Keycloa
 pnpm infra:up
 ```
 
-*(Omits optional ClickHouse, Polaris, and Grafana to keep RAM/CPU usage low. Use `pnpm infra:up:full` when you need the full OLAP/monitoring stack.)*
+*(Idempotent: if the local Utility Cell is already running and healthy, `pnpm infra:up` prints status and exits immediately with zero restarts. Omits optional ClickHouse, Polaris, and OpenObserve to keep RAM/CPU usage low — use `pnpm infra:up:full` when you need the full OLAP + OpenObserve stack.)*
 
-> **Clean-slate reset (optional):** Wipe all Docker volumes and run a fresh bootstrap:
-> ```bash
-> pnpm bootstrap
-> ```
+> **Restart or clean-slate reset (optional):**
+> - Restart containers without wiping data: `pnpm infra:restart`
+> - Wipe all Docker volumes and run a fresh bootstrap: `pnpm bootstrap`
 
 `pnpm infra:up` (via `pnpm db:seed`) idempotently populates:
 - PostgreSQL operational tables (`meter_assets`, `batch_manifests`, `extraction_jobs`, `extraction_slices`, `delivery_ledger`, `outages`, `service_orders`, `work_orders`, `connections`, `connection_entities`, `sync_runs`, `trace_events`, `audit_log`, `notification_*`)
@@ -58,7 +60,7 @@ pnpm infra:up
 
 ## 3. Start All Application Processes (1 Command)
 
-Start all 4 local processes together under Turborepo's interactive TUI (with automatic `<1s` infra preflight and `@integrena/ui` build):
+Start all 4 local processes together under Turborepo's interactive TUI (runs a `<1s` preflight verifying `.venv`, `.env`, `INTEGRENA_SECRETS_DIR`, and all core infra ports, then builds `@integrena/ui` before starting Vite):
 
 ```bash
 pnpm dev
@@ -67,7 +69,7 @@ pnpm dev
 This launches:
 1. **Utility Simulators (`@integrena/sims`)** on `http://127.0.0.1:9100`
 2. **Operations Cockpit FastAPI API (`@integrena/api`)** on `http://127.0.0.1:8000`
-3. **Unified Temporal Worker (`@integrena/worker`)** covering `critical`, `default`, `batch`, and `egress.*` queues *(in production Kubernetes, run isolated pods per tier via `python -m energy.workers --tier critical|default|batch` or `--egress <connection_slug> --max-rps <rps>`)*
+3. **Unified Temporal Worker (`@integrena/worker`)** covering `critical`, `default`, `batch`, and `egress.*` queues *(in production Kubernetes, run isolated pods per tier via `python -m worker temporal --tier critical|default|batch`, `python -m worker temporal --egress <connection_slug> --max-rps <rps>`, or `python -m worker stream --trigger outage_telemetry`)*
 4. **Operations Cockpit Web UI (`@integrena/web`)** on `http://localhost:5173`
 
 Targeted workflows when working on a subset of the stack:
@@ -84,11 +86,11 @@ Open **`http://localhost:5173`** in your browser. You will be redirected to loca
 
 Use any of the 3 pre-configured dev accounts (password for all three: **`integrena123`**):
 
-| Role | Email / Username | Capabilities to Verify |
-| :--- | :--- | :--- |
-| **Full Admin** *(start here)* | `admin@utility.local` | All read screens, Connections CRUD, Discover & Sync, 4-Stage Replay execution, Reset Checkpoint, Audit Log |
-| **Operator** | `operator@utility.local` | Preview replays, reprocess quarantine, Connections create/test/sync; **cannot** execute admin replay or delete connections |
-| **Viewer** | `viewer@utility.local` | Read-only across all screens; mutation/replay/sync controls disabled or hidden |
+| Role | Email / Username | Org Scope | Capabilities to Verify |
+| :--- | :--- | :--- | :--- |
+| **Full Admin** *(start here)* | `admin@utility.local` | `opco_root` | All read screens, Connections CRUD, Discover & Sync, Workflows Cancel/Terminate & Schedule controls, 4-Stage Replay execution, Alert Rules, Audit Log |
+| **Operator** | `operator@utility.local` | `div_north` | Preview replays, reprocess quarantine, Connections create/test/sync, Workflows Cancel & Schedule Trigger/Pause/Resume, Retry failed notifications; **cannot** Terminate workflows, execute admin replay, or delete connections |
+| **Viewer** | `viewer@utility.local` | `div_south` | Read-only across all screens; mutation/replay/sync/workflow-control/alert-rule actions disabled or hidden; `/audit-log` restricted |
 
 ---
 
@@ -149,9 +151,32 @@ Use any of the 3 pre-configured dev accounts (password for all three: **`integre
    - **Alert Rules (Admin):** Verify Slack/Teams/PagerDuty enforce `secret_ref` (zero secrets in DB) and click **Send Test Alert**.
    - **My Preferences:** Confirm safety-critical mandatory alerts remain locked while optional alerts toggle cleanly.
 
+### Scenario H — Native Workflows & Schedules Operations (`/workflows`)
+1. Open **Workflows (`/workflows`)** from the left sidebar (verify sidebar follows the primary order: **Dashboard**, **Connections**, **Workflows**, **Data**, **Notifications**).
+2. In the **Executions** tab:
+   - Filter executions by status (`RUNNING`, `COMPLETED`, `FAILED`), workflow type (`energy.ConnectionEntitySyncWorkflow`, `energy.ReplayWorkflow`, `platform.NotificationDispatchWorkflow`), task queue (`critical`, `default`, `batch`), and workflow ID prefix.
+   - Click any execution to open **`/workflows/<workflowId>`** and verify the chronological step timeline (step kind, status, attempt count, duration, and scrubbed error messages with zero raw credentials).
+   - For an active workflow, verify **Cancel** (Operator/Admin) and **Terminate** (Admin only, requiring an incident reason recorded in `/audit-log`).
+3. In the **Schedules** tab:
+   - Verify active Temporal schedules appear with cadence, pause state, and next run timestamp.
+   - Test **Trigger Now**, **Pause** (with note), and **Resume**, then confirm every mutation appears in `/audit-log`.
+4. Sign in as `viewer@utility.local` and verify `/workflows` is strictly read-only (Cancel/Terminate/Pause/Resume/Trigger controls disabled or hidden).
+
 ---
 
-## 6. Shutting Down Cleanly
+## 6. Troubleshooting & Quick Checks
+
+| Symptom | Command / Fix |
+| :--- | :--- |
+| Check which local infra or app ports are UP/DOWN | `pnpm status` |
+| Restart Docker infra containers cleanly (keeps DB/RustFS data) | `pnpm infra:restart` |
+| Tail Docker container logs (Keycloak, Temporal, RustFS, Postgres) | `pnpm infra:logs` |
+| `pnpm dev` preflight fails on missing secrets or stale DB schema | `pnpm infra:up` (or `pnpm bootstrap` for a clean volume wipe) |
+| Need low-level Temporal protobuf history for developer debugging | `pnpm debug:temporal` → open `http://localhost:8233` |
+
+---
+
+## 7. Shutting Down Cleanly
 
 1. Stop `pnpm dev` with `Ctrl+C` (Turborepo cleanly terminates all 4 local processes).
 2. Stop all Docker containers to reclaim memory and CPU:

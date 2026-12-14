@@ -25,7 +25,9 @@ class OperatorAuditAction(StrEnum):
     CONNECTION_UPDATE = "CONNECTION_UPDATE"
     CONNECTION_DELETE = "CONNECTION_DELETE"
     CONNECTION_ENTITY_UPDATE = "CONNECTION_ENTITY_UPDATE"
+    CONNECTION_ENTITY_REMOVE = "CONNECTION_ENTITY_REMOVE"
     CONNECTION_SYNC_TRIGGER = "CONNECTION_SYNC_TRIGGER"
+    CONNECTION_SYNC_STOP = "CONNECTION_SYNC_STOP"
     CONNECTION_CHECKPOINT_RESET = "CONNECTION_CHECKPOINT_RESET"
     WORKFLOW_CANCEL = "WORKFLOW_CANCEL"
     WORKFLOW_TERMINATE = "WORKFLOW_TERMINATE"
@@ -37,6 +39,7 @@ class OperatorAuditAction(StrEnum):
     NOTIFICATION_ROUTE_DELETE = "NOTIFICATION_ROUTE_DELETE"
     NOTIFICATION_TEST_SEND = "NOTIFICATION_TEST_SEND"
     NOTIFICATION_PREFERENCE_UPDATE = "NOTIFICATION_PREFERENCE_UPDATE"
+    PII_RECORD_VIEW = "PII_RECORD_VIEW"
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,18 @@ class OpsHealthMetricsSnapshot:
     escalated_outages: int
     failed_deliveries_24h: int
     duplicate_rows_24h: int = 0
+
+
+@dataclass(frozen=True)
+class OrphanCheckSummary:
+    """Async cross-entity business-key referential integrity check result (zero DB FKs)."""
+
+    check_key: str
+    label: str
+    source_entity_key: str
+    target_entity_key: str
+    orphan_count: int
+    sample_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

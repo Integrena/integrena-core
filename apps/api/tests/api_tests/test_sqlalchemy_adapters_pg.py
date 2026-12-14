@@ -12,10 +12,7 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from api.adapters import (
-    DatabaseProviderConnectionStore,
-    DatabaseProviderRawEventStore,
     DatabaseProviderReplayLedgerAdapter,
-    DatabaseProviderSyncRunStore,
     SqlAlchemyOpsStore,
 )
 from canonical import (
@@ -34,10 +31,9 @@ from canonical import (
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    HesVendor,
     IdPrefix,
     MeterAsset,
-    MeterStatus,
+    MeterLifecycleStatus,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
@@ -54,6 +50,9 @@ from canonical import (
 )
 from database import DatabaseProvider
 from energy_store import (
+    DatabaseProviderConnectionRepository,
+    DatabaseProviderRawEventRepository,
+    DatabaseProviderSyncRunRepository,
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyDeliveryLedgerRepository,
     SqlAlchemyExtractionJobRepository,
@@ -84,9 +83,9 @@ async def db_provider() -> AsyncIterator[DatabaseProvider]:
 async def test_database_provider_connection_stores_pg(
     db_provider: DatabaseProvider,
 ) -> None:
-    conn_store = DatabaseProviderConnectionStore(db_provider)
-    run_store = DatabaseProviderSyncRunStore(db_provider)
-    raw_store = DatabaseProviderRawEventStore(db_provider)
+    conn_store = DatabaseProviderConnectionRepository(db_provider)
+    run_store = DatabaseProviderSyncRunRepository(db_provider)
+    raw_store = DatabaseProviderRawEventRepository(db_provider)
     tag = generate_id(IdPrefix.BATCH_MANIFEST)[-10:]
     now = datetime.now(UTC)
 
@@ -253,14 +252,11 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
     meter = MeterAsset(
         id=generate_id(IdPrefix.METER_ASSET),
         meter_serial=meter_serial,
-        hes_vendor=HesVendor.LANDIS_GYR,
-        hes_endpoint_key="lg-ops",
-        hes_device_id=f"dev-{tag}",
-        service_point_id=sp_id,
-        feeder_id=f"FDR-{tag}",
-        transformer_id=f"TX-{tag}",
+        service_point_code=sp_id,
+        manufacturer="Landis+Gyr",
+        model_code="E650",
         iana_timezone="UTC",
-        status=MeterStatus.ACTIVE,
+        lifecycle_status=MeterLifecycleStatus.ENERGIZED,
         effective_from_utc=now,
     )
     batch = BatchManifest.received(

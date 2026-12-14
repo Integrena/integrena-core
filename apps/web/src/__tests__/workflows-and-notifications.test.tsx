@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ExplorerEntityType, UtilityCapability } from '../domain';
+import { KnownDataEntityKey, UtilityCapability } from '../domain';
 import { CockpitShell } from '../presentation/layout/CockpitShell';
 import { NotificationsPage, WorkflowDetailPage, WorkflowsPage } from '../presentation/pages';
 import { parseCockpitDeepLink } from '../presentation/shared';
@@ -17,14 +17,14 @@ describe('parseCockpitDeepLink', () => {
       to: '/quarantine',
       batchId: 'ig_bat_001',
     });
-    expect(parseCockpitDeepLink('/explorer?entityType=meter_asset&q=MTR-1')).toEqual({
+    expect(parseCockpitDeepLink('/explorer?entityKey=meter_assets&q=MTR-1')).toEqual({
       to: '/explorer',
-      entityType: ExplorerEntityType.METER_ASSET,
+      entityKey: KnownDataEntityKey.METER_ASSETS,
       q: 'MTR-1',
     });
-    expect(parseCockpitDeepLink('/explorer/meter_asset/MTR-99')).toEqual({
-      to: '/explorer/$entityType/$recordId',
-      entityType: ExplorerEntityType.METER_ASSET,
+    expect(parseCockpitDeepLink('/explorer/meter_assets/MTR-99')).toEqual({
+      to: '/explorer/$entityKey/$recordId',
+      entityKey: KnownDataEntityKey.METER_ASSETS,
       recordId: 'MTR-99',
     });
     expect(parseCockpitDeepLink('/workflows/sync%2Fsap%2F001')).toEqual({
@@ -65,7 +65,9 @@ describe('CockpitShell', () => {
     expect(screen.getByText('Connections')).toBeInTheDocument();
     expect(screen.getByText('Workflows')).toBeInTheDocument();
     expect(screen.getByText('Data')).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Data workspace sections' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('navigation', { name: 'Data workspace sections' }),
+    ).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(
@@ -166,7 +168,7 @@ describe('NotificationsPage', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('[CRITICAL] Feeder FDR-NORTH-12 Outage Escalated to OMS'),
+        screen.getByText('Feeder FDR-NORTH-12 Outage Escalated to OMS'),
       ).toBeInTheDocument();
     });
     expect(screen.getByText('+42 coalesced during cooldown')).toBeInTheDocument();

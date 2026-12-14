@@ -16,9 +16,18 @@ from canonical.enums import (
 from canonical.models.audit import OperatorAuditEntry
 from canonical.models.batch_manifest import BatchManifest
 from canonical.models.connections import ConnectionEntityConfig, ConnectionSpec, SyncRun
+from canonical.models.consumer import Consumer
 from canonical.models.extraction import ExtractionJob, ExtractionSlice
-from canonical.models.meter_asset import MeterAsset
+from canonical.models.grid_topology import GridTopology
+from canonical.models.meter_asset import (
+    MeterAsset,
+    MeterAssetVeeSnapshot,
+    MeterTopologySnapshot,
+)
+from canonical.models.meter_hes_binding import MeterHesBinding
 from canonical.models.outage import OutageRecord
+from canonical.models.premise import Premise
+from canonical.models.service_point import ServicePoint
 from canonical.models.transactional import (
     DeliveryLedgerEntry,
     GlobalEntityMapEntry,
@@ -53,7 +62,7 @@ class DeliveryClaimResult:
 
 
 class MeterAssetRepositoryPort(Protocol):
-    """Port for SCD Type-2 Meter-to-HES Asset Directory persistence."""
+    """Port for pure SCD Type-2 MeterAsset persistence and AMI/Storm read projections."""
 
     async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None: ...
 
@@ -65,14 +74,72 @@ class MeterAssetRepositoryPort(Protocol):
 
     async def upsert_scd2(self, asset: MeterAsset) -> Result[MeterAsset, DomainError]: ...
 
-    async def list_current_by_hes(
+    async def list_vee_snapshots_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Sequence[MeterAssetVeeSnapshot]: ...
+
+    async def get_current_topology_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Mapping[str, MeterTopologySnapshot]: ...
+
+
+class ConsumerRepositoryPort(Protocol):
+    """Port for authoritative Consumer (Customer / Billing Account) persistence."""
+
+    async def get_by_id(self, consumer_id: str) -> Consumer | None: ...
+
+    async def get_by_account_number(self, account_number: str) -> Consumer | None: ...
+
+    async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]: ...
+
+
+class PremiseRepositoryPort(Protocol):
+    """Port for authoritative Premise persistence keyed by business ``premise_code``."""
+
+    async def get_by_id(self, premise_id: str) -> Premise | None: ...
+
+    async def get_by_code(self, premise_code: str) -> Premise | None: ...
+
+    async def upsert(self, premise: Premise) -> Result[Premise, DomainError]: ...
+
+
+class ServicePointRepositoryPort(Protocol):
+    """Port for authoritative ServicePoint persistence keyed by business ``service_point_code``."""
+
+    async def get_by_id(self, service_point_id: str) -> ServicePoint | None: ...
+
+    async def get_by_code(self, service_point_code: str) -> ServicePoint | None: ...
+
+    async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]: ...
+
+
+class MeterHesBindingRepositoryPort(Protocol):
+    """Port for operational Meter-to-HES routing bindings (AMI extraction, replay, commands)."""
+
+    async def get_by_serial(self, meter_serial: str) -> MeterHesBinding | None: ...
+
+    async def get_by_serials(
+        self, meter_serials: Sequence[str]
+    ) -> Mapping[str, MeterHesBinding]: ...
+
+    async def list_by_hes(
         self,
         hes_vendor: str,
         hes_endpoint_key: str | None = None,
         *,
         limit: int = 5000,
         after_id: str | None = None,
-    ) -> Sequence[MeterAsset]: ...
+    ) -> Sequence[MeterHesBinding]: ...
+
+    async def upsert(self, binding: MeterHesBinding) -> Result[MeterHesBinding, DomainError]: ...
+
+
+class GridTopologyRepositoryPort(Protocol):
+    """Port for GIS electrical network topology (Substation -> Feeder -> Transformer)."""
+
+    async def get_by_service_point_code(self, service_point_code: str) -> GridTopology | None: ...
+
+    async def upsert(self, topology: GridTopology) -> Result[GridTopology, DomainError]: ...
 
 
 class BatchManifestRepositoryPort(Protocol):
@@ -351,6 +418,14 @@ class SyncRunRepositoryPort(Protocol):
     async def list_runs_by_connection(
         self,
         connection_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SyncRun, ...]: ...
+
+    async def list_runs_by_entity(
+        self,
+        connection_entity_id: str,
         *,
         limit: int = 50,
         offset: int = 0,

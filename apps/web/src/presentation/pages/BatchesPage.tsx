@@ -1,9 +1,5 @@
 import {
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   CopyableIdPill,
   DataTable,
   formatUtcTimestamp,
@@ -33,7 +29,7 @@ import {
   BatchStatus,
   type BatchStatusValue,
   canOperateCockpit,
-  ExplorerEntityType,
+  KnownDataEntityKey,
   ReplayStage,
   ReplayTargetType,
 } from '../../domain';
@@ -200,13 +196,13 @@ export function BatchesPage({ onNavigate }: BatchesPageProps): React.JSX.Element
                   onClick={() =>
                     onNavigate({
                       to: '/explorer',
-                      entityType: ExplorerEntityType.SILVER_INTERVAL,
+                      entityKey: KnownDataEntityKey.INTERVAL_READINGS,
                       batchId: b.id,
                     })
                   }
                 >
                   <TableProperties aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>Silver</span>
+                  <span>Normalized</span>
                 </Button>
               ) : null}
               <Button
@@ -214,6 +210,11 @@ export function BatchesPage({ onNavigate }: BatchesPageProps): React.JSX.Element
                 size="sm"
                 variant="secondary"
                 disabled={!canReplay}
+                title={
+                  !canReplay
+                    ? 'Requires Operations Operator capability to trigger batch replay'
+                    : undefined
+                }
                 className="h-7 gap-1 px-2 text-xs"
                 onClick={() =>
                   setReplaySeed({
@@ -242,34 +243,55 @@ export function BatchesPage({ onNavigate }: BatchesPageProps): React.JSX.Element
     <div className="space-y-6">
       <PageHeader
         title="AMI Batches"
-        description="Every Bronze-to-Silver AMI batch with zero-loss row accounting, raw payload inspection, quarantine drill-down, and 1-click Replay."
         actions={
           <Button
             type="button"
             variant="outline"
             size="sm"
+            disabled={batchesQuery.isFetching}
             onClick={() => void batchesQuery.refetch()}
             className="gap-1.5"
           >
-            <RefreshCw aria-hidden="true" className="h-4 w-4" />
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 ${batchesQuery.isFetching ? 'animate-spin' : ''}`}
+            />
             <span>Refresh</span>
           </Button>
         }
       />
 
-      <ApiProblemBanner problem={batchesQuery.problem} titlePrefix="Unable to load batches" />
+      <ApiProblemBanner problem={batchesQuery.problem} onRetry={() => void batchesQuery.refetch()} />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Package aria-hidden="true" className="h-4 w-4 text-primary" />
-            <span>Batch Ledger ({formatInteger(batchesQuery.data?.totalCount ?? 0)})</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      <DataTable
+        variant="grid"
+        columns={columns}
+        data={batches}
+        getRowId={(b) => b.id}
+        ariaLabel="AMI Batches table"
+        manualPagination
+        pagination={pagination}
+        onPaginationChange={setPagination}
+        totalRowCount={batchesQuery.data?.totalCount ?? 0}
+        filterResetKey={`${orgUnitId}|${statusFilter}|${debouncedVendor}|${debouncedCorrelation}`}
+        searchValue={correlationInput}
+        onSearchChange={setCorrelationInput}
+        searchPlaceholder="Filter by correlation ID..."
+        searchAriaLabel="Filter by correlation ID"
+        hasActiveFilters={
+          statusFilter !== 'ALL' ||
+          hesVendorInput.trim().length > 0 ||
+          correlationInput.trim().length > 0
+        }
+        onClearFilters={() => {
+          setStatusFilter('ALL');
+          setHesVendorInput('');
+          setCorrelationInput('');
+        }}
+        filterSlot={
+          <div className="flex flex-wrap items-center gap-2">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger aria-label="Filter by batch status">
+              <SelectTrigger aria-label="Filter by batch status" className="h-9 w-40 text-xs">
                 <SelectValue placeholder="All Statuses" />
               </SelectTrigger>
               <SelectContent>
@@ -283,34 +305,17 @@ export function BatchesPage({ onNavigate }: BatchesPageProps): React.JSX.Element
             </Select>
             <Input
               aria-label="Filter by HES vendor"
-              placeholder="Filter HES vendor (e.g. landis_gyr, itron)..."
+              className="h-9 w-44 text-xs"
+              placeholder="HES vendor..."
               value={hesVendorInput}
               onChange={(event) => setHesVendorInput(event.target.value)}
             />
-            <Input
-              aria-label="Filter by correlation ID"
-              placeholder="Filter correlation ID..."
-              value={correlationInput}
-              onChange={(event) => setCorrelationInput(event.target.value)}
-            />
           </div>
-
-          <DataTable
-            columns={columns}
-            data={batches}
-            getRowId={(b) => b.id}
-            ariaLabel="AMI Batches table"
-            manualPagination
-            pagination={pagination}
-            onPaginationChange={setPagination}
-            totalRowCount={batchesQuery.data?.totalCount ?? 0}
-            filterResetKey={`${orgUnitId}|${statusFilter}|${debouncedVendor}|${debouncedCorrelation}`}
-            emptyTitle="No AMI batches matched"
-            emptyDescription="Clear filters or wait for an HES interval drop to land in Bronze storage."
-            isLoading={batchesQuery.isLoading}
-          />
-        </CardContent>
-      </Card>
+        }
+        emptyIcon={<Package aria-hidden="true" className="h-6 w-6" />}
+        emptyTitle="No AMI batches"
+        isLoading={batchesQuery.isLoading}
+      />
 
       <RawSnippetSheet target={snippetTarget} onClose={() => setSnippetTarget(null)} />
       <ReplaySheet seed={replaySeed} onClose={() => setReplaySeed(null)} />

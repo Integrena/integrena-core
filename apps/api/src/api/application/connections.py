@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -32,14 +33,18 @@ from canonical import (
     OAuth2TokenStorePort,
     OperatorAuditAction,
     OperatorAuditEntry,
+    SyncFromWindow,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
+    SyncRunStatus,
+    SyncStrategy,
     SyncTriggerType,
 )
 from connectors.discovery import (
     DiscoveredEntitySchema,
     EntityDiscoveryPort,
+    ResolvedConnectionAuth,
     resolve_connection_auth,
 )
 from connectors.transports import (
@@ -68,6 +73,19 @@ logger = structlog.get_logger(__name__)
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _require_aware_now(clock: Callable[[], datetime]) -> Result[datetime, DomainError]:
+    ts = clock()
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        return Result.fail(
+            ValidationError(
+                code="NAIVE_TIMESTAMP",
+                message="Clock timestamp must be timezone-aware UTC.",
+                remediation_hint="Configure a UTC-aware clock provider.",
+            )
+        )
+    return Result.ok(ts.astimezone(UTC))
 
 
 def _schedule_id_for(connection_id: str, entity_id: str) -> str:
@@ -140,7 +158,7 @@ CONNECTOR_DIRECTORY_CATALOG: tuple[ConnectorCatalogItemDto, ...] = (
         name="Oracle Utilities Meter Data Management",
         category=ConnectionCategory.MDM,
         protocol=ConnectionProtocol.REST,
-        description="Normalized Silver reading delivery, VEE sync, and master meter directory.",
+        description="Validated interval reading delivery and master meter directory.",
         default_auth_type=ConnectionAuthType.OAUTH2_CC,
         sample_endpoint_url="https://oracle-mdm.utility.internal/api",
     ),
@@ -252,9 +270,12 @@ class UpdateConnectionCommand:
 @dataclass(frozen=True)
 class UpsertConnectionEntityInput:
     source_entity_name: str
-    canonical_entity_type: CanonicalSyncEntityType
+    canonical_entity_type: CanonicalSyncEntityType | str | None = None
     is_enabled: bool = True
     sync_mode: SyncMode = SyncMode.MANUAL
+    sync_strategy: SyncStrategy | None = None
+    sync_from: SyncFromWindow | None = None
+    sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     webhook_secret_ref: str | None = None
     schema_json: JsonDict | None = None
@@ -270,6 +291,34 @@ class SaveConnectionEntitiesCommand:
 class TriggerEntitySyncCommand:
     connection_id: str
     entity_id: str
+    sync_strategy: SyncStrategy | None = None
+
+
+@dataclass(frozen=True)
+class RemoveConnectionEntityCommand:
+    connection_id: str
+    entity_id: str
+
+
+class EntityStopScope(StrEnum):
+    """Controls whether stopping an entity cancels runs only or clears its recurring schedule."""
+
+    RUNS_ONLY = "RUNS_ONLY"
+    RUNS_AND_SCHEDULE = "RUNS_AND_SCHEDULE"
+
+
+@dataclass(frozen=True)
+class StopEntitySyncCommand:
+    connection_id: str
+    entity_id: str
+    scope: EntityStopScope = EntityStopScope.RUNS_AND_SCHEDULE
+
+
+@dataclass(frozen=True)
+class StopEntitySyncResultDto:
+    entity: ConnectionEntityConfig
+    canceled_run_ids: tuple[str, ...]
+    schedule_cleared: bool
 
 
 @dataclass(frozen=True)
@@ -282,6 +331,14 @@ class ResetEntityCheckpointCommand:
 @dataclass(frozen=True)
 class ListConnectionRunsQuery:
     connection_id: str
+    limit: int = 50
+    offset: int = 0
+
+
+@dataclass(frozen=True)
+class ListEntityRunsQuery:
+    connection_id: str
+    entity_id: str
     limit: int = 50
     offset: int = 0
 
@@ -402,7 +459,17 @@ async def _append_audit(
         metadata={**operator.audit_context_metadata(), **(metadata or {})},
         created_at_utc=now,
     )
-    await ops_store.append_audit_log(entry)
+    audit_res = await ops_store.append_audit_log(entry)
+    if audit_res.is_err:
+        audit_err = audit_res.unwrap_err()
+        logger.error(
+            "connection_audit_append_failed",
+            action=action.value,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            error_code=audit_err.code,
+            error_message=scrub_string_value(audit_err.message),
+        )
 
 
 class ListConnectorCatalogUseCase:
@@ -543,7 +610,10 @@ class CreateConnectionUseCase:
                 )
             )
 
-        now = self._clock().astimezone(UTC)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
         spec_res = ConnectionSpec.create(
             slug=cmd.slug,
             name=cmd.name,
@@ -628,7 +698,10 @@ class UpdateConnectionUseCase:
                 return Result.fail(url_res.unwrap_err())
             next_url = url_res.unwrap()
 
-        now = self._clock().astimezone(UTC)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
         updated_res = existing.with_updates(
             name=cmd.name,
             endpoint_url=next_url,
@@ -725,10 +798,15 @@ class DeleteConnectionUseCase:
                             error_code=sched_err.code,
                             error_message=scrub_string_value(sched_err.message),
                         )
+                        if not isinstance(sched_err, NotFoundError):
+                            return Result.fail(sched_err)
         del_res = await self._repo.delete_connection(existing.id)
         if del_res.is_err:
             return Result.fail(del_res.unwrap_err())
 
+        del_now_res = _require_aware_now(self._clock)
+        if del_now_res.is_err:
+            return Result.fail(del_now_res.unwrap_err())
         await _append_audit(
             self._ops_store,
             operator=operator,
@@ -736,7 +814,7 @@ class DeleteConnectionUseCase:
             resource_type="connection",
             resource_id=existing.id,
             reason=f"Deleted connection '{existing.name}' ({existing.slug})",
-            now=self._clock().astimezone(UTC),
+            now=del_now_res.unwrap(),
         )
         return Result.ok(None)
 
@@ -756,8 +834,41 @@ def _translate_outbound_error(err: DomainError) -> DomainError:
     )
 
 
+async def _run_with_oauth2_retry[T](
+    *,
+    resolved_auth: ResolvedConnectionAuth,
+    oauth2_tokens: DistributedOAuth2TokenManager | None,
+    operation: Callable[[Mapping[str, str] | None], Awaitable[Result[T, DomainError]]],
+) -> Result[T, DomainError]:
+    """Execute a discovery/probe HTTP call with single-flight OAuth2 token refresh on expiry."""
+    headers = resolved_auth.headers or None
+    res = await operation(headers)
+    if (
+        res.is_err
+        and isinstance(res.unwrap_err(), HttpAuthExpiredError)
+        and resolved_auth.oauth2_config is not None
+        and oauth2_tokens is not None
+        and resolved_auth.access_token is not None
+    ):
+        rot_res = await oauth2_tokens.refresh_if_unchanged(
+            resolved_auth.oauth2_config,
+            stale_access_token=resolved_auth.access_token,
+        )
+        if rot_res.is_ok:
+            rotated = rot_res.unwrap()
+            refreshed_headers = {
+                **(headers or {}),
+                "Authorization": f"{rotated.token_type} {rotated.access_token}",
+            }
+            return await operation(refreshed_headers)
+        return Result.fail(rot_res.unwrap_err())
+    return res
+
+
 class TestConnectionUseCase:
     """Execute a live probe against a connection's endpoint and persist test status."""
+
+    __test__ = False
 
     def __init__(
         self,
@@ -804,35 +915,16 @@ class TestConnectionUseCase:
         if auth_res.is_err:
             return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
         resolved_auth = auth_res.unwrap()
-        headers = resolved_auth.headers or None
-
-        now = self._clock().astimezone(UTC)
-        probe_res = await self._discovery.test_connection(conn.endpoint_url, headers=headers)
-        if (
-            probe_res.is_err
-            and isinstance(probe_res.unwrap_err(), HttpAuthExpiredError)
-            and resolved_auth.oauth2_config is not None
-            and self._oauth2_tokens is not None
-            and resolved_auth.access_token is not None
-        ):
-            rot_res = await self._oauth2_tokens.refresh_if_unchanged(
-                resolved_auth.oauth2_config,
-                stale_access_token=resolved_auth.access_token,
-            )
-            if rot_res.is_ok:
-                rotated = rot_res.unwrap()
-                headers = {
-                    **(headers or {}),
-                    "Authorization": f"{rotated.token_type} {rotated.access_token}",
-                }
-                probe_res = await self._discovery.test_connection(
-                    conn.endpoint_url, headers=headers
-                )
-            else:
-                rot_err = rot_res.unwrap_err()
-                if isinstance(rot_err, InternalError):
-                    return Result.fail(rot_err)
-                probe_res = Result.fail(rot_err)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
+        discovery = self._discovery
+        probe_res = await _run_with_oauth2_retry(
+            resolved_auth=resolved_auth,
+            oauth2_tokens=self._oauth2_tokens,
+            operation=lambda h: discovery.test_connection(conn.endpoint_url, headers=h),
+        )
         if probe_res.is_ok:
             status = ConnectionTestStatus.HEALTHY
             detail = probe_res.unwrap()
@@ -850,7 +942,9 @@ class TestConnectionUseCase:
             updated_at_utc=now,
         )
         save_res = await self._repo.save_connection(updated)
-        saved = save_res.unwrap() if save_res.is_ok else updated
+        if save_res.is_err:
+            return Result.fail(save_res.unwrap_err())
+        saved = save_res.unwrap()
         return Result.ok(
             ConnectionTestResultDto(
                 connection=saved,
@@ -909,32 +1003,14 @@ class DiscoverConnectionEntitiesUseCase:
         if auth_res.is_err:
             return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
         resolved_auth = auth_res.unwrap()
-        headers = resolved_auth.headers or None
-        disc_res = await self._discovery.discover_entities(
-            conn.endpoint_url, vendor=conn.vendor, headers=headers
+        discovery = self._discovery
+        disc_res = await _run_with_oauth2_retry(
+            resolved_auth=resolved_auth,
+            oauth2_tokens=self._oauth2_tokens,
+            operation=lambda h: discovery.discover_entities(
+                conn.endpoint_url, vendor=conn.vendor, headers=h
+            ),
         )
-        if (
-            disc_res.is_err
-            and isinstance(disc_res.unwrap_err(), HttpAuthExpiredError)
-            and resolved_auth.oauth2_config is not None
-            and self._oauth2_tokens is not None
-            and resolved_auth.access_token is not None
-        ):
-            rot_res = await self._oauth2_tokens.refresh_if_unchanged(
-                resolved_auth.oauth2_config,
-                stale_access_token=resolved_auth.access_token,
-            )
-            if rot_res.is_ok:
-                rotated = rot_res.unwrap()
-                headers = {
-                    **(headers or {}),
-                    "Authorization": f"{rotated.token_type} {rotated.access_token}",
-                }
-                disc_res = await self._discovery.discover_entities(
-                    conn.endpoint_url, vendor=conn.vendor, headers=headers
-                )
-            else:
-                disc_res = Result.fail(rot_res.unwrap_err())
         if disc_res.is_err:
             return Result.fail(_translate_outbound_error(disc_res.unwrap_err()))
         existing = await self._repo.list_entities(conn.id)
@@ -983,7 +1059,10 @@ class SaveConnectionEntitiesUseCase:
                     remediation_hint="Verify the connection ID.",
                 )
             )
-        now = self._clock().astimezone(UTC)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
         existing_by_name = {
             e.source_entity_name.lower(): e for e in await self._repo.list_entities(conn.id)
         }
@@ -991,14 +1070,39 @@ class SaveConnectionEntitiesUseCase:
         # Phase 1: Validate ALL entity configurations BEFORE mutating DB or Temporal Schedules.
         validated_candidates: list[ConnectionEntityConfig] = []
         for item in cmd.entities:
+            resolved_type: CanonicalSyncEntityType | None = None
+            if isinstance(item.canonical_entity_type, CanonicalSyncEntityType):
+                resolved_type = item.canonical_entity_type
+            elif isinstance(item.canonical_entity_type, str) and item.canonical_entity_type.strip():
+                candidate_norm = item.canonical_entity_type.strip().upper()
+                for member in CanonicalSyncEntityType:
+                    if member.value == candidate_norm:
+                        resolved_type = member
+                        break
+            if resolved_type is None:
+                return Result.fail(
+                    ValidationError(
+                        code="UNSUPPORTED_ENTITY",
+                        message=(
+                            f"Entity '{item.source_entity_name}' does not have a supported "
+                            "canonical entity mapping."
+                        ),
+                        remediation_hint=(
+                            "Select only entities mapped to a supported CanonicalSyncEntityType."
+                        ),
+                    )
+                )
             prior = existing_by_name.get(item.source_entity_name.strip().lower())
             if prior is None:
                 candidate_res = ConnectionEntityConfig.create(
                     connection_id=conn.id,
                     source_entity_name=item.source_entity_name,
-                    canonical_entity_type=item.canonical_entity_type,
+                    canonical_entity_type=resolved_type,
                     is_enabled=item.is_enabled,
                     sync_mode=item.sync_mode,
+                    sync_strategy=item.sync_strategy or SyncStrategy.INCREMENTAL,
+                    sync_from=item.sync_from or SyncFromWindow.ALL,
+                    sync_from_at_utc=item.sync_from_at_utc,
                     schedule_interval=item.schedule_interval,
                     webhook_secret_ref=item.webhook_secret_ref,
                     schema_json=item.schema_json,
@@ -1006,9 +1110,12 @@ class SaveConnectionEntitiesUseCase:
                 )
             else:
                 candidate_res = prior.with_policy(
-                    canonical_entity_type=item.canonical_entity_type,
+                    canonical_entity_type=resolved_type,
                     is_enabled=item.is_enabled,
                     sync_mode=item.sync_mode,
+                    sync_strategy=item.sync_strategy,
+                    sync_from=item.sync_from,
+                    sync_from_at_utc=item.sync_from_at_utc,
                     schedule_interval=item.schedule_interval,
                     webhook_secret_ref=item.webhook_secret_ref,
                     schema_json=item.schema_json,
@@ -1150,11 +1257,16 @@ class TriggerEntitySyncUseCase:
                 )
             )
 
-        now = self._clock().astimezone(UTC)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
+        effective_strategy = cmd.sync_strategy or entity.sync_strategy
         correlation_id = f"sync:{conn.slug}:{generate_id(IdPrefix.SYNC_RUN)}"
         run = SyncRun.queued(
             connection_entity_id=entity.id,
             trigger_type=SyncTriggerType.MANUAL,
+            sync_strategy=effective_strategy,
             correlation_id=correlation_id,
             now_utc=now,
         )
@@ -1169,19 +1281,34 @@ class TriggerEntitySyncUseCase:
             trigger_type=SyncTriggerType.MANUAL.value,
             correlation_id=correlation_id,
             sync_run_id=saved_run.id,
+            sync_strategy=effective_strategy.value,
         )
         if wf_res.is_err:
             err = wf_res.unwrap_err()
+            fail_now_res = _require_aware_now(self._clock)
+            fail_now = fail_now_res.unwrap() if fail_now_res.is_ok else now
             failed = saved_run.mark_failed(
                 error_detail=f"{err.code}: {err.message}",
-                completed_at_utc=self._clock().astimezone(UTC),
+                completed_at_utc=fail_now,
             )
             await self._runs.save_run(failed)
             return Result.fail(err)
 
         updated_run = replace(saved_run, temporal_workflow_id=wf_res.unwrap())
         final_save = await self._runs.save_run(updated_run)
-        result_run = final_save.unwrap() if final_save.is_ok else updated_run
+        if final_save.is_err:
+            save_err = final_save.unwrap_err()
+            logger.error(
+                "connection_sync_run_workflow_id_persist_failed",
+                connection_id=conn.id,
+                entity_id=entity.id,
+                sync_run_id=saved_run.id,
+                workflow_id=updated_run.temporal_workflow_id,
+                error_code=save_err.code,
+                error_message=scrub_string_value(save_err.message),
+            )
+            return Result.fail(save_err)
+        result_run = final_save.unwrap()
 
         await _append_audit(
             self._ops_store,
@@ -1243,7 +1370,10 @@ class ResetEntityCheckpointUseCase:
                     remediation_hint="Provide a plain-English reason for resetting the checkpoint.",
                 )
             )
-        now = self._clock().astimezone(UTC)
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
         reset_entity = replace(entity, checkpoint_cursor=None, updated_at_utc=now)
         save_res = await self._repo.save_entity(reset_entity)
         if save_res.is_err:
@@ -1294,3 +1424,255 @@ class ListConnectionRunsUseCase:
             offset=max(0, query.offset),
         )
         return Result.ok(tuple(runs))
+
+
+class ListEntityRunsUseCase:
+    """List sync runs scoped strictly to a single configured entity on a connection."""
+
+    def __init__(
+        self,
+        *,
+        connection_repo: ConnectionRepositoryPort | None,
+        sync_run_repo: SyncRunRepositoryPort | None,
+    ) -> None:
+        self._repo = connection_repo
+        self._runs = sync_run_repo
+
+    async def execute(self, query: ListEntityRunsQuery) -> Result[tuple[SyncRun, ...], DomainError]:
+        if self._repo is None or self._runs is None:
+            return Result.fail(_store_unavailable())
+        entity = await self._repo.get_entity_by_id(query.entity_id)
+        if entity is None or entity.connection_id != query.connection_id:
+            return Result.fail(
+                NotFoundError(
+                    code="CONNECTION_ENTITY_NOT_FOUND",
+                    message=(
+                        f"Entity '{query.entity_id}' was not found on connection "
+                        f"'{query.connection_id}'."
+                    ),
+                    remediation_hint="Verify connection_id and entity_id.",
+                )
+            )
+        runs = await self._runs.list_runs_by_entity(
+            entity.id,
+            limit=max(1, min(query.limit, 200)),
+            offset=max(0, query.offset),
+        )
+        return Result.ok(tuple(runs))
+
+
+class RemoveConnectionEntityUseCase:
+    """Remove a configured entity from a connection while preserving synced canonical data."""
+
+    def __init__(
+        self,
+        *,
+        connection_repo: ConnectionRepositoryPort | None,
+        sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
+        ops_store: OpsStorePort | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._repo = connection_repo
+        self._orchestrator = sync_orchestrator
+        self._ops_store = ops_store
+        self._clock = clock
+
+    async def execute(
+        self,
+        cmd: RemoveConnectionEntityCommand,
+        *,
+        operator: AuthenticatedOperator,
+    ) -> Result[None, DomainError]:
+        if self._repo is None:
+            return Result.fail(_store_unavailable())
+        entity = await self._repo.get_entity_by_id(cmd.entity_id)
+        if entity is None or entity.connection_id != cmd.connection_id:
+            return Result.fail(
+                NotFoundError(
+                    code="CONNECTION_ENTITY_NOT_FOUND",
+                    message=(
+                        f"Entity '{cmd.entity_id}' was not found on connection "
+                        f"'{cmd.connection_id}'."
+                    ),
+                    remediation_hint="Verify connection_id and entity_id.",
+                )
+            )
+        if entity.temporal_schedule_id and self._orchestrator is not None:
+            sched_res = await self._orchestrator.delete_sync_schedule(
+                schedule_id=entity.temporal_schedule_id
+            )
+            if sched_res.is_err:
+                sched_err = sched_res.unwrap_err()
+                logger.error(
+                    "connection_entity_remove_schedule_cleanup_failed",
+                    connection_id=cmd.connection_id,
+                    entity_id=entity.id,
+                    schedule_id=entity.temporal_schedule_id,
+                    error_code=sched_err.code,
+                    error_message=scrub_string_value(sched_err.message),
+                )
+                if not isinstance(sched_err, NotFoundError):
+                    return Result.fail(sched_err)
+
+        del_res = await self._repo.delete_entity(entity.id)
+        if del_res.is_err:
+            return Result.fail(del_res.unwrap_err())
+
+        rm_now_res = _require_aware_now(self._clock)
+        if rm_now_res.is_err:
+            return Result.fail(rm_now_res.unwrap_err())
+        await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_ENTITY_REMOVE,
+            resource_type="connection_entity",
+            resource_id=entity.id,
+            reason=f"Removed entity '{entity.source_entity_name}' from connection '{cmd.connection_id}'",
+            metadata={
+                "connection_id": cmd.connection_id,
+                "source_entity_name": entity.source_entity_name,
+            },
+            now=rm_now_res.unwrap(),
+        )
+        return Result.ok(None)
+
+
+class StopEntitySyncUseCase:
+    """Cancel active sync runs for an entity and optionally clear its recurring schedule."""
+
+    def __init__(
+        self,
+        *,
+        connection_repo: ConnectionRepositoryPort | None,
+        sync_run_repo: SyncRunRepositoryPort | None,
+        sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
+        ops_store: OpsStorePort | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._repo = connection_repo
+        self._runs = sync_run_repo
+        self._orchestrator = sync_orchestrator
+        self._ops_store = ops_store
+        self._clock = clock
+
+    async def execute(
+        self,
+        cmd: StopEntitySyncCommand,
+        *,
+        operator: AuthenticatedOperator,
+    ) -> Result[StopEntitySyncResultDto, DomainError]:
+        if self._repo is None or self._runs is None:
+            return Result.fail(_store_unavailable())
+        entity = await self._repo.get_entity_by_id(cmd.entity_id)
+        if entity is None or entity.connection_id != cmd.connection_id:
+            return Result.fail(
+                NotFoundError(
+                    code="CONNECTION_ENTITY_NOT_FOUND",
+                    message=(
+                        f"Entity '{cmd.entity_id}' was not found on connection "
+                        f"'{cmd.connection_id}'."
+                    ),
+                    remediation_hint="Verify connection_id and entity_id.",
+                )
+            )
+
+        now_res = _require_aware_now(self._clock)
+        if now_res.is_err:
+            return Result.fail(now_res.unwrap_err())
+        now = now_res.unwrap()
+        active_runs: list[SyncRun] = []
+        page_size = 100
+        page_offset = 0
+        while True:
+            batch = await self._runs.list_runs_by_entity(
+                entity.id, limit=page_size, offset=page_offset
+            )
+            active_runs.extend(
+                run for run in batch if run.status in {SyncRunStatus.QUEUED, SyncRunStatus.RUNNING}
+            )
+            if len(batch) < page_size:
+                break
+            page_offset += page_size
+        canceled_ids: list[str] = []
+        for run in active_runs:
+            if run.temporal_workflow_id and self._orchestrator is not None:
+                cancel_res = await self._orchestrator.cancel_entity_sync(
+                    workflow_id=run.temporal_workflow_id
+                )
+                if cancel_res.is_err:
+                    cancel_err = cancel_res.unwrap_err()
+                    logger.error(
+                        "connection_entity_stop_workflow_cancel_failed",
+                        connection_id=cmd.connection_id,
+                        entity_id=entity.id,
+                        sync_run_id=run.id,
+                        workflow_id=run.temporal_workflow_id,
+                        error_code=cancel_err.code,
+                        error_message=scrub_string_value(cancel_err.message),
+                    )
+                    if not isinstance(cancel_err, NotFoundError):
+                        return Result.fail(cancel_err)
+            canceled = run.mark_canceled(
+                reason=f"Stopped by operator '{operator.subject}'",
+                completed_at_utc=now,
+            )
+            save_run_res = await self._runs.save_run(canceled)
+            if save_run_res.is_err:
+                return Result.fail(save_run_res.unwrap_err())
+            canceled_ids.append(run.id)
+
+        updated_entity = entity
+        schedule_cleared = False
+        if cmd.scope is EntityStopScope.RUNS_AND_SCHEDULE and (
+            entity.sync_mode is SyncMode.SCHEDULED or entity.temporal_schedule_id is not None
+        ):
+            if entity.temporal_schedule_id and self._orchestrator is not None:
+                sched_res = await self._orchestrator.delete_sync_schedule(
+                    schedule_id=entity.temporal_schedule_id
+                )
+                if sched_res.is_err:
+                    sched_err = sched_res.unwrap_err()
+                    logger.error(
+                        "connection_entity_stop_schedule_delete_failed",
+                        connection_id=cmd.connection_id,
+                        entity_id=entity.id,
+                        schedule_id=entity.temporal_schedule_id,
+                        error_code=sched_err.code,
+                        error_message=scrub_string_value(sched_err.message),
+                    )
+                    if not isinstance(sched_err, NotFoundError):
+                        return Result.fail(sched_err)
+            cleared_entity = replace(
+                entity,
+                sync_mode=SyncMode.MANUAL,
+                schedule_interval=None,
+                temporal_schedule_id=None,
+                updated_at_utc=now,
+            )
+            save_entity_res = await self._repo.save_entity(cleared_entity)
+            if save_entity_res.is_err:
+                return Result.fail(save_entity_res.unwrap_err())
+            updated_entity = save_entity_res.unwrap()
+            schedule_cleared = True
+
+        await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_SYNC_STOP,
+            resource_type="connection_entity",
+            resource_id=entity.id,
+            reason=f"Stopped sync for entity '{entity.source_entity_name}'",
+            metadata={
+                "connection_id": cmd.connection_id,
+                "canceled_run_count": str(len(canceled_ids)),
+                "schedule_cleared": str(schedule_cleared).lower(),
+            },
+            now=now,
+        )
+        return Result.ok(
+            StopEntitySyncResultDto(
+                entity=updated_entity,
+                canceled_run_ids=tuple(canceled_ids),
+                schedule_cleared=schedule_cleared,
+            )
+        )

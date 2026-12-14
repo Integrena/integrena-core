@@ -26,14 +26,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ami import CompressionCodec
 from ami.codecs import StorageCodec
+from ami.schemas.arrow_schemas import QUARANTINE_READINGS_SCHEMA, SILVER_READINGS_SCHEMA
 from canonical import (
     BatchStatus,
     CanonicalSyncEntityType,
+    CommodityType,
     ConnectionAuthType,
     ConnectionCategory,
     ConnectionProtocol,
     ConnectionStatus,
     ConnectionTestStatus,
+    ConsumerLifecycleStatus,
+    ConsumerType,
     DeliveryMode,
     DeliverySourceRefType,
     DeliveryStatus,
@@ -41,14 +45,26 @@ from canonical import (
     ExtractionJobStatus,
     ExtractionSliceStatus,
     HesVendor,
-    MeterStatus,
+    MeterLifecycleStatus,
     OperatorAuditAction,
     OutageSeverity,
     OutageStatus,
+    PhaseConfiguration,
+    PremiseType,
+    ProfileType,
+    QualityFlag,
     QuarantineReasonCode,
+    ReadingKind,
+    ServiceOrderStatus,
+    ServiceOrderType,
+    ServicePointLifecycleStatus,
+    SyncFromWindow,
     SyncMode,
     SyncRunStatus,
+    SyncStrategy,
     SyncTriggerType,
+    WorkOrderPriority,
+    WorkOrderStatus,
 )
 from config import CellSettings
 from connectors.storage import ObstoreObjectStorage
@@ -58,12 +74,19 @@ from energy_store.models import (
     BatchManifestRecord,
     ConnectionEntityRecord,
     ConnectionRecord,
+    ConsumerRecord,
     DeliveryLedgerRecord,
     ExtractionJobRecord,
     ExtractionSliceRecord,
+    GridTopologyRecord,
     MeterAssetRecord,
+    MeterHesBindingRecord,
     OutageRecordOrm,
+    PremiseRecord,
+    ServiceOrderRecord,
+    ServicePointRecord,
     SyncRunRecord,
+    WorkOrderRecord,
 )
 from notification.domain import AlertCategory, NotificationChannel, NotificationSeverity
 from notification.domain import DeliveryStatus as NotificationDeliveryStatus
@@ -141,14 +164,44 @@ def _find_xml_span(raw_xml: bytes, needle: bytes) -> tuple[int, int]:
 
 
 def build_sample_quarantine_parquet_bytes(raw_bronze_xml: bytes = _BRONZE_LANDIS_XML) -> bytes:
-    """Build valid Pre-VEE Quarantine Parquet aligned with ParquetQuarantineQueryAdapter."""
+    """Build valid 27-column QUARANTINE_READINGS_SCHEMA Parquet for local Cockpit & Reprocess."""
     span_unknown = _find_xml_span(raw_bronze_xml, b"MTR-UNKNOWN-999")
     span_dst = _find_xml_span(raw_bronze_xml, b"MTR-DST-404")
     span_neg = _find_xml_span(raw_bronze_xml, b"MTR-LG-10002")
+    quarantined_at = datetime(2026, 12, 9, 0, 35, tzinfo=UTC)
+    bronze_uri = "bronze/landis_gyr/2026/12/09/ig_bat_local_001.xml"
 
-    table = pa.table(
+    table = pa.Table.from_pydict(
         {
+            "batch_id": ["ig_bat_local_001"] * 3,
+            "original_batch_id": ["ig_bat_local_001"] * 3,
+            "hes_vendor": [HesVendor.LANDIS_GYR.value] * 3,
+            "hes_endpoint_key": ["lg-north-hes"] * 3,
+            "bronze_uri": [bronze_uri] * 3,
+            "row_index": [1, 2, 3],
             "meter_serial": ["MTR-UNKNOWN-999", "MTR-DST-404", "MTR-LG-10002"],
+            "service_point_id": [None, None, "SP-SOUTH-2001"],
+            "profile_type": [ProfileType.INTERVAL_LOAD.value] * 3,
+            "obis_code": ["1-0:1.8.0"] * 3,
+            "raw_captured_at": [
+                "2026-12-09T00:16:00Z",
+                "2026-12-09T00:16:05Z",
+                "2026-12-09T00:31:00Z",
+            ],
+            "raw_measured_at": [
+                "2026-12-09T00:15:00Z",
+                "2026-11-01T01:30:00",
+                "2026-12-09T00:30:00Z",
+            ],
+            "interval_minutes": [15, 15, 15],
+            "raw_value": ["19.40", "8.25", "-4.10"],
+            "unit": ["kWh", "kWh", "kWh"],
+            "revision": [0, 0, 0],
+            "status_word": [0, 0, 0],
+            "reading_reason": [0, 0, 0],
+            "data_source": [1, 1, 1],
+            "voltage_v": [240.0, 240.0, 240.0],
+            "vendor_quality_flag": ["VALID", "VALID", "VALID"],
             "reason_code": [
                 QuarantineReasonCode.UNKNOWN_METER_ASSET.value,
                 QuarantineReasonCode.AMBIGUOUS_DST_MISSING_OFFSET.value,
@@ -164,37 +217,64 @@ def build_sample_quarantine_parquet_bytes(raw_bronze_xml: bytes = _BRONZE_LANDIS
                 QuarantineReasonCode.AMBIGUOUS_DST_MISSING_OFFSET.remediation_hint,
                 QuarantineReasonCode.NEGATIVE_CONSUMPTION_VALUE.remediation_hint,
             ],
-            "raw_measured_at": [
-                "2026-12-09T00:15:00Z",
-                "2026-11-01T01:30:00",
-                "2026-12-09T00:30:00Z",
-            ],
-            "raw_captured_at": [
-                "2026-12-09T00:16:00Z",
-                "2026-12-09T00:16:05Z",
-                "2026-12-09T00:31:00Z",
-            ],
-            "obis_code": ["1-0:1.8.0", "1-0:1.8.0", "1-0:1.8.0"],
-            "raw_value": ["19.40", "8.25", "-4.10"],
+            "quarantined_at_utc": [quarantined_at] * 3,
             "raw_byte_offset": [span_unknown[0], span_dst[0], span_neg[0]],
             "raw_byte_length": [span_unknown[1], span_dst[1], span_neg[1]],
-        }
+        },
+        schema=QUARANTINE_READINGS_SCHEMA,
     )
     buf = io.BytesIO()
     pq.write_table(table, buf)
     return buf.getvalue()
 
 
-def build_sample_silver_parquet_bytes() -> bytes:
-    """Build valid Silver Parquet sample matching seed batch manifests."""
-    table = pa.table(
-        {
-            "meter_serial": ["MTR-LG-10001", "MTR-IT-20001"],
-            "obis_code": ["1-0:1.8.0", "1-0:1.8.0"],
-            "interval_start_utc": ["2026-12-09T00:00:00Z", "2026-12-09T01:00:00Z"],
-            "value_kwh": [142.85, 310.12],
-        }
-    )
+def build_sample_silver_parquet_bytes(
+    *,
+    batch_id: str,
+    hes_vendor: str,
+    rows: list[tuple[str, str, str, str, str, datetime, Decimal]],
+) -> bytes:
+    """Build valid 29-column SILVER_READINGS_SCHEMA Parquet sample matching seed batches."""
+    records: list[dict[str, object]] = []
+    for idx, (serial, sp_code, premise_code, feeder_id, transformer_id, ts_utc, val) in enumerate(
+        rows
+    ):
+        captured = ts_utc + timedelta(minutes=1)
+        records.append(
+            {
+                "meter_serial": serial,
+                "service_point_id": sp_code,
+                "premise_id": premise_code,
+                "feeder_id": feeder_id,
+                "transformer_id": transformer_id,
+                "profile_type": ProfileType.INTERVAL_LOAD.value,
+                "obis_code": "1-0:1.8.0",
+                "reading_kind": ReadingKind.ACTIVE_ENERGY_IMPORT.value,
+                "tariff_tier": 0,
+                "captured_at_utc": captured,
+                "measured_at_utc": ts_utc,
+                "interval_start_utc": ts_utc - timedelta(minutes=15),
+                "local_timestamp": ts_utc.isoformat(),
+                "is_dst_transition": False,
+                "value": val,
+                "raw_value": val,
+                "consumption_delta": val,
+                "multiplier": Decimal("1.000000"),
+                "unit": "kWh",
+                "revision": 0,
+                "status_word": 0,
+                "reading_reason": 0,
+                "data_source": 1,
+                "voltage_v": 240.0,
+                "quality_flag": QualityFlag.VALIDATED.value,
+                "source_hes": hes_vendor,
+                "source_batch_id": batch_id,
+                "original_batch_id": None,
+                "raw_byte_offset": idx * 96,
+                "raw_byte_length": 92,
+            }
+        )
+    table = pa.Table.from_pylist(records, schema=SILVER_READINGS_SCHEMA)
     buf = io.BytesIO()
     pq.write_table(table, buf)
     return buf.getvalue()
@@ -272,7 +352,45 @@ async def _seed_object_storage(settings: CellSettings) -> dict[str, tuple[str, i
     )
     gz_itron = StorageCodec.compress(_BRONZE_ITRON_XML, CompressionCodec.GZIP).unwrap()
     quarantine_parquet = build_sample_quarantine_parquet_bytes(_BRONZE_LANDIS_XML)
-    silver_parquet = build_sample_silver_parquet_bytes()
+    silver_landis_parquet = build_sample_silver_parquet_bytes(
+        batch_id="ig_bat_local_001",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        rows=[
+            (
+                "MTR-LG-10001",
+                "SP-NORTH-1001",
+                "PRM-NORTH-1001",
+                "FDR-NORTH-12",
+                "TX-401",
+                datetime(2026, 12, 9, 0, 0, tzinfo=UTC),
+                Decimal("142.850000"),
+            ),
+            (
+                "MTR-LG-10002",
+                "SP-SOUTH-2001",
+                "PRM-SOUTH-2001",
+                "FDR-SOUTH-04",
+                "TX-402",
+                datetime(2026, 12, 9, 0, 15, tzinfo=UTC),
+                Decimal("18.420000"),
+            ),
+        ],
+    )
+    silver_itron_parquet = build_sample_silver_parquet_bytes(
+        batch_id="ig_bat_local_002",
+        hes_vendor=HesVendor.ITRON.value,
+        rows=[
+            (
+                "MTR-IT-20001",
+                "SP-NORTH-3001",
+                "PRM-NORTH-3001",
+                "FDR-NORTH-12",
+                "TX-401",
+                datetime(2026, 12, 9, 1, 0, tzinfo=UTC),
+                Decimal("310.120000"),
+            ),
+        ],
+    )
 
     artifacts: tuple[tuple[str, bytes, str], ...] = (
         (
@@ -288,12 +406,12 @@ async def _seed_object_storage(settings: CellSettings) -> dict[str, tuple[str, i
         ),
         (
             "silver/landis_gyr/2026/12/09/ig_bat_local_001.parquet",
-            silver_parquet,
+            silver_landis_parquet,
             "application/vnd.apache.parquet",
         ),
         (
             "silver/itron/2026/12/09/ig_bat_local_002.parquet",
-            silver_parquet,
+            silver_itron_parquet,
             "application/vnd.apache.parquet",
         ),
     )
@@ -315,69 +433,409 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
     b1_sha, b1_bytes = digests[b1_uri]
     b2_sha, b2_bytes = digests[b2_uri]
 
+    # Insert connections FIRST so nullable lineage FKs resolve cleanly.
+    connection_rows = [
+        {
+            "id": "ig_con_local_sap_isu",
+            "slug": "sap-isu-local",
+            "name": "SAP IS-U CIS / ERP",
+            "category": ConnectionCategory.ERP.value,
+            "vendor": "sap_isu",
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/enterprise",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "system_of_record"},
+            "last_tested_at_utc": now - timedelta(minutes=15),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=15),
+        },
+        {
+            "id": "ig_con_local_esri_gis",
+            "slug": "esri-gis-local",
+            "name": "Esri ArcGIS Utility Network",
+            "category": ConnectionCategory.GIS.value,
+            "vendor": "esri_gis",
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/enterprise",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "grid_topology"},
+            "last_tested_at_utc": now - timedelta(minutes=18),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=18),
+        },
+        {
+            "id": "ig_con_local_landis_gyr",
+            "slug": "landis-gyr-hes-local",
+            "name": "Landis+Gyr Gridstream HES",
+            "category": ConnectionCategory.HES.value,
+            "vendor": HesVendor.LANDIS_GYR.value,
+            "protocol": ConnectionProtocol.SFTP.value,
+            "endpoint_url": "http://localhost:9100/hes/landis-gyr",
+            "auth_type": ConnectionAuthType.MTLS.value,
+            "secret_ref": None,
+            "mtls_cert_path": "client.crt",
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "region": "north-south"},
+            "last_tested_at_utc": now - timedelta(minutes=12),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=12),
+        },
+        {
+            "id": "ig_con_local_itron",
+            "slug": "itron-openway-hes-local",
+            "name": "Itron OpenWay HES",
+            "category": ConnectionCategory.HES.value,
+            "vendor": HesVendor.ITRON.value,
+            "protocol": ConnectionProtocol.SOAP.value,
+            "endpoint_url": "http://localhost:9100/hes/itron",
+            "auth_type": ConnectionAuthType.MTLS.value,
+            "secret_ref": None,
+            "mtls_cert_path": "client.crt",
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "region": "west"},
+            "last_tested_at_utc": now - timedelta(minutes=14),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=14),
+        },
+        {
+            "id": "ig_con_local_oracle_mdm",
+            "slug": "oracle-mdm-local",
+            "name": "Oracle Utilities MDM (Delivery Target)",
+            "category": ConnectionCategory.MDM.value,
+            "vendor": "oracle_mdm",
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/enterprise",
+            "auth_type": ConnectionAuthType.MTLS.value,
+            "secret_ref": None,
+            "mtls_cert_path": "client.crt",
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "delivery_consumer"},
+            "last_tested_at_utc": now - timedelta(minutes=20),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=20),
+        },
+    ]
+    await session.execute(
+        pg_insert(ConnectionRecord).values(connection_rows).on_conflict_do_nothing()
+    )
+
+    consumer_rows = [
+        {
+            "id": "ig_csm_local_001",
+            "account_number": "ACCT-10001",
+            "full_name": "Elena Rostova",
+            "consumer_type": ConsumerType.RESIDENTIAL.value,
+            "email": "elena.rostova@example-utility.test",
+            "phone": "+1-512-555-0101",
+            "billing_cycle": "CYCLE-01",
+            "lifecycle_status": ConsumerLifecycleStatus.ACTIVE.value,
+            "effective_from_utc": now - timedelta(days=90),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_csm_local_002",
+            "account_number": "ACCT-10002",
+            "full_name": "Marcus Vance",
+            "consumer_type": ConsumerType.RESIDENTIAL.value,
+            "email": "marcus.vance@example-utility.test",
+            "phone": "+1-512-555-0102",
+            "billing_cycle": "CYCLE-02",
+            "lifecycle_status": ConsumerLifecycleStatus.ACTIVE.value,
+            "effective_from_utc": now - timedelta(days=90),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_csm_local_003",
+            "account_number": "ACCT-20001",
+            "full_name": "Apex Solar Logistics Corp",
+            "consumer_type": ConsumerType.COMMERCIAL.value,
+            "email": "metering@apex-logistics.test",
+            "phone": "+1-512-555-0200",
+            "billing_cycle": "CYCLE-04",
+            "lifecycle_status": ConsumerLifecycleStatus.ACTIVE.value,
+            "effective_from_utc": now - timedelta(days=60),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(pg_insert(ConsumerRecord).values(consumer_rows).on_conflict_do_nothing())
+
+    premise_rows = [
+        {
+            "id": "ig_prm_local_001",
+            "premise_code": "PRM-NORTH-1001",
+            "street_address": "1042 Maple Ridge Dr",
+            "city": "Austin",
+            "state_region": "TX",
+            "postal_code": "78758",
+            "country_code": "US",
+            "premise_type": PremiseType.RESIDENTIAL.value,
+            "latitude": Decimal("30.382100"),
+            "longitude": Decimal("-97.705200"),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_prm_local_002",
+            "premise_code": "PRM-SOUTH-2001",
+            "street_address": "512 Barton Creek Ln",
+            "city": "Austin",
+            "state_region": "TX",
+            "postal_code": "78704",
+            "country_code": "US",
+            "premise_type": PremiseType.RESIDENTIAL.value,
+            "latitude": Decimal("30.249800"),
+            "longitude": Decimal("-97.768900"),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_prm_local_003",
+            "premise_code": "PRM-NORTH-3001",
+            "street_address": "8800 Burnet Tech Pkwy",
+            "city": "Austin",
+            "state_region": "TX",
+            "postal_code": "78757",
+            "country_code": "US",
+            "premise_type": PremiseType.COMMERCIAL.value,
+            "latitude": Decimal("30.371500"),
+            "longitude": Decimal("-97.728100"),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(pg_insert(PremiseRecord).values(premise_rows).on_conflict_do_nothing())
+
+    service_point_rows = [
+        {
+            "id": "ig_svp_local_001",
+            "service_point_code": "SP-NORTH-1001",
+            "premise_code": "PRM-NORTH-1001",
+            "account_number": "ACCT-10001",
+            "commodity_type": CommodityType.ELECTRIC.value,
+            "voltage_level": "240V",
+            "service_class": "RES-STD",
+            "lifecycle_status": ServicePointLifecycleStatus.ENERGIZED.value,
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_svp_local_002",
+            "service_point_code": "SP-SOUTH-2001",
+            "premise_code": "PRM-SOUTH-2001",
+            "account_number": "ACCT-10002",
+            "commodity_type": CommodityType.ELECTRIC.value,
+            "voltage_level": "240V",
+            "service_class": "RES-STD",
+            "lifecycle_status": ServicePointLifecycleStatus.ENERGIZED.value,
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_svp_local_003",
+            "service_point_code": "SP-NORTH-3001",
+            "premise_code": "PRM-NORTH-3001",
+            "account_number": "ACCT-20001",
+            "commodity_type": CommodityType.ELECTRIC.value,
+            "voltage_level": "480V",
+            "service_class": "COM-SOLAR-NEM",
+            "lifecycle_status": ServicePointLifecycleStatus.ENERGIZED.value,
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(
+        pg_insert(ServicePointRecord).values(service_point_rows).on_conflict_do_nothing()
+    )
+
     meter_rows = [
         {
             "id": "ig_mtr_local_001",
             "meter_serial": "MTR-LG-10001",
-            "hes_vendor": HesVendor.LANDIS_GYR.value,
-            "hes_endpoint_key": "lg-north-hes",
-            "hes_device_id": "DEV-LG-10001",
-            "service_point_id": "SP-NORTH-1001",
-            "premise_id": "PRM-NORTH-1001",
-            "sap_equipment_id": "SAP-EQ-10001",
-            "transformer_id": "TX-401",
-            "feeder_id": "FDR-NORTH-12",
+            "service_point_code": "SP-NORTH-1001",
+            "manufacturer": "Landis+Gyr",
+            "model_code": "E650-S4x",
             "iana_timezone": "America/New_York",
             "multiplier": Decimal("1.000000"),
             "register_digits": 6,
             "is_solar_bidirectional": False,
-            "status": MeterStatus.ACTIVE.value,
+            "lifecycle_status": MeterLifecycleStatus.ENERGIZED.value,
             "effective_from_utc": now - timedelta(days=90),
             "is_current": True,
-            "external_ids": {"oracle_mdm": "MDM-SP-1001", "sap_isu": "SAP-EQ-10001"},
+            "source_connection_id": "ig_con_local_sap_isu",
         },
         {
             "id": "ig_mtr_local_002",
             "meter_serial": "MTR-LG-10002",
-            "hes_vendor": HesVendor.LANDIS_GYR.value,
-            "hes_endpoint_key": "lg-south-hes",
-            "hes_device_id": "DEV-LG-10002",
-            "service_point_id": "SP-SOUTH-2001",
-            "premise_id": "PRM-SOUTH-2001",
-            "sap_equipment_id": "SAP-EQ-10002",
-            "transformer_id": "TX-402",
-            "feeder_id": "FDR-SOUTH-04",
+            "service_point_code": "SP-SOUTH-2001",
+            "manufacturer": "Landis+Gyr",
+            "model_code": "E650-S4x",
             "iana_timezone": "America/New_York",
             "multiplier": Decimal("1.000000"),
             "register_digits": 6,
             "is_solar_bidirectional": False,
-            "status": MeterStatus.ACTIVE.value,
+            "lifecycle_status": MeterLifecycleStatus.ENERGIZED.value,
             "effective_from_utc": now - timedelta(days=90),
             "is_current": True,
-            "external_ids": {"oracle_mdm": "MDM-SP-2001"},
+            "source_connection_id": "ig_con_local_sap_isu",
         },
         {
             "id": "ig_mtr_local_003",
             "meter_serial": "MTR-IT-20001",
-            "hes_vendor": HesVendor.ITRON.value,
-            "hes_endpoint_key": "itron-west-hes",
-            "hes_device_id": "DEV-IT-20001",
-            "service_point_id": "SP-NORTH-3001",
-            "premise_id": "PRM-NORTH-3001",
-            "sap_equipment_id": "SAP-EQ-20001",
-            "transformer_id": "TX-401",
-            "feeder_id": "FDR-NORTH-12",
+            "service_point_code": "SP-NORTH-3001",
+            "manufacturer": "Itron",
+            "model_code": "OpenWay-Riva",
             "iana_timezone": "America/Chicago",
             "multiplier": Decimal("1.000000"),
             "register_digits": 5,
             "is_solar_bidirectional": True,
-            "status": MeterStatus.ACTIVE.value,
+            "lifecycle_status": MeterLifecycleStatus.ENERGIZED.value,
             "effective_from_utc": now - timedelta(days=60),
             "is_current": True,
-            "external_ids": {"oracle_mdm": "MDM-SP-3001"},
+            "source_connection_id": "ig_con_local_sap_isu",
         },
     ]
     await session.execute(pg_insert(MeterAssetRecord).values(meter_rows).on_conflict_do_nothing())
+
+    hes_binding_rows = [
+        {
+            "id": "ig_mhb_local_001",
+            "meter_serial": "MTR-LG-10001",
+            "hes_vendor": HesVendor.LANDIS_GYR.value,
+            "hes_endpoint_key": "lg-north-hes",
+            "hes_device_id": "DEV-LG-10001",
+            "protocol": ConnectionProtocol.SFTP.value,
+            "source_connection_id": "ig_con_local_landis_gyr",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_mhb_local_002",
+            "meter_serial": "MTR-LG-10002",
+            "hes_vendor": HesVendor.LANDIS_GYR.value,
+            "hes_endpoint_key": "lg-south-hes",
+            "hes_device_id": "DEV-LG-10002",
+            "protocol": ConnectionProtocol.SFTP.value,
+            "source_connection_id": "ig_con_local_landis_gyr",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_mhb_local_003",
+            "meter_serial": "MTR-IT-20001",
+            "hes_vendor": HesVendor.ITRON.value,
+            "hes_endpoint_key": "itron-west-hes",
+            "hes_device_id": "DEV-IT-20001",
+            "protocol": ConnectionProtocol.SOAP.value,
+            "source_connection_id": "ig_con_local_itron",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(
+        pg_insert(MeterHesBindingRecord).values(hes_binding_rows).on_conflict_do_nothing()
+    )
+
+    grid_topology_rows = [
+        {
+            "id": "ig_gtp_local_001",
+            "service_point_code": "SP-NORTH-1001",
+            "substation_id": "SUB-NORTH-01",
+            "feeder_id": "FDR-NORTH-12",
+            "transformer_id": "TX-401",
+            "phase_configuration": PhaseConfiguration.A.value,
+            "source_connection_id": "ig_con_local_esri_gis",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_gtp_local_002",
+            "service_point_code": "SP-SOUTH-2001",
+            "substation_id": "SUB-SOUTH-01",
+            "feeder_id": "FDR-SOUTH-04",
+            "transformer_id": "TX-402",
+            "phase_configuration": PhaseConfiguration.B.value,
+            "source_connection_id": "ig_con_local_esri_gis",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_gtp_local_003",
+            "service_point_code": "SP-NORTH-3001",
+            "substation_id": "SUB-NORTH-01",
+            "feeder_id": "FDR-NORTH-12",
+            "transformer_id": "TX-401",
+            "phase_configuration": PhaseConfiguration.ABC.value,
+            "source_connection_id": "ig_con_local_esri_gis",
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(
+        pg_insert(GridTopologyRecord).values(grid_topology_rows).on_conflict_do_nothing()
+    )
+
+    service_order_rows = [
+        {
+            "id": "ig_sro_local_001",
+            "external_order_id": "SAP-SO-9001",
+            "service_point_id": "SP-NORTH-1001",
+            "order_type": ServiceOrderType.REMOTE_CONNECT.value,
+            "status": ServiceOrderStatus.DISPATCHED.value,
+            "meter_serial": "MTR-LG-10001",
+            "premise_id": "PRM-NORTH-1001",
+            "correlation_id": "corr-sro-local-001",
+            "source_connection_id": "ig_con_local_sap_isu",
+            "requested_at_utc": now - timedelta(hours=2),
+            "completed_at_utc": None,
+            "updated_at_utc": now - timedelta(hours=2),
+        },
+        {
+            "id": "ig_sro_local_002",
+            "external_order_id": "SAP-SO-9002",
+            "service_point_id": "SP-SOUTH-2001",
+            "order_type": ServiceOrderType.METER_INSTALL.value,
+            "status": ServiceOrderStatus.COMPLETED.value,
+            "meter_serial": "MTR-IT-20001",
+            "premise_id": "PRM-SOUTH-2001",
+            "correlation_id": "corr-sro-local-002",
+            "source_connection_id": "ig_con_local_sap_isu",
+            "requested_at_utc": now - timedelta(hours=3),
+            "completed_at_utc": now - timedelta(hours=2),
+            "updated_at_utc": now - timedelta(hours=2),
+        },
+    ]
+    await session.execute(
+        pg_insert(ServiceOrderRecord).values(service_order_rows).on_conflict_do_nothing()
+    )
+
+    work_order_rows = [
+        {
+            "id": "ig_wko_local_001",
+            "external_work_order_id": "SAP-WO-4101",
+            "service_point_id": "SP-NORTH-3001",
+            "work_type": "METER_EXCHANGE",
+            "status": WorkOrderStatus.ASSIGNED.value,
+            "priority": int(WorkOrderPriority.URGENT),
+            "meter_serial": "MTR-LG-10002",
+            "premise_id": "PRM-NORTH-3001",
+            "assigned_crew": "CREW-NORTH-04",
+            "correlation_id": "corr-wko-local-001",
+            "source_connection_id": "ig_con_local_sap_isu",
+            "created_at_utc": now - timedelta(hours=2),
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+    ]
+    await session.execute(
+        pg_insert(WorkOrderRecord).values(work_order_rows).on_conflict_do_nothing()
+    )
 
     batch_rows = [
         {
@@ -663,49 +1121,95 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
     ]
     await session.execute(pg_insert(AuditLogRecord).values(audit_rows).on_conflict_do_nothing())
 
-    connection_rows = [
-        {
-            "id": "ig_con_local_sap_isu",
-            "slug": "sap-isu-local",
-            "name": "SAP IS-U Local Simulator",
-            "category": ConnectionCategory.ERP.value,
-            "vendor": "sap_isu",
-            "protocol": ConnectionProtocol.REST.value,
-            "endpoint_url": "http://localhost:9100/enterprise",
-            "auth_type": ConnectionAuthType.NONE.value,
-            "secret_ref": None,
-            "mtls_cert_path": None,
-            "status": ConnectionStatus.ACTIVE.value,
-            "public_config_json": {"environment": "local"},
-            "last_tested_at_utc": now - timedelta(minutes=15),
-            "last_test_status": ConnectionTestStatus.HEALTHY.value,
-            "created_at_utc": now - timedelta(days=7),
-            "updated_at_utc": now - timedelta(minutes=15),
-        },
-        {
-            "id": "ig_con_local_oracle_mdm",
-            "slug": "oracle-mdm-local",
-            "name": "Oracle Utilities MDM Local",
-            "category": ConnectionCategory.MDM.value,
-            "vendor": "oracle_mdm",
-            "protocol": ConnectionProtocol.REST.value,
-            "endpoint_url": "http://localhost:9100/enterprise",
-            "auth_type": ConnectionAuthType.MTLS.value,
-            "secret_ref": None,
-            "mtls_cert_path": "client.crt",
-            "status": ConnectionStatus.ACTIVE.value,
-            "public_config_json": {"environment": "local"},
-            "last_tested_at_utc": now - timedelta(minutes=20),
-            "last_test_status": ConnectionTestStatus.HEALTHY.value,
-            "created_at_utc": now - timedelta(days=7),
-            "updated_at_utc": now - timedelta(minutes=20),
-        },
-    ]
-    await session.execute(
-        pg_insert(ConnectionRecord).values(connection_rows).on_conflict_do_nothing()
-    )
-
     entity_rows = [
+        {
+            "id": "ig_ent_local_consumers",
+            "connection_id": "ig_con_local_sap_isu",
+            "source_entity_name": "Consumers",
+            "canonical_entity_type": CanonicalSyncEntityType.CONSUMER.value,
+            "is_enabled": True,
+            "sync_mode": SyncMode.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.ALL.value,
+            "sync_from_at_utc": None,
+            "schedule_interval": None,
+            "temporal_schedule_id": None,
+            "webhook_secret_ref": None,
+            "schema_json": {
+                "primary_key": "account_number",
+                "fields": [
+                    {"name": "account_number", "field_type": "string", "nullable": False},
+                    {"name": "full_name", "field_type": "string", "nullable": False},
+                    {"name": "consumer_type", "field_type": "string", "nullable": False},
+                    {"name": "email", "field_type": "string", "nullable": True},
+                    {"name": "phone", "field_type": "string", "nullable": True},
+                    {"name": "billing_cycle", "field_type": "string", "nullable": True},
+                    {"name": "lifecycle_status", "field_type": "string", "nullable": False},
+                ],
+            },
+            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "total_records_synced": 3,
+            "last_synced_at_utc": now - timedelta(hours=1),
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_ent_local_premises",
+            "connection_id": "ig_con_local_sap_isu",
+            "source_entity_name": "Premises",
+            "canonical_entity_type": CanonicalSyncEntityType.PREMISE.value,
+            "is_enabled": True,
+            "sync_mode": SyncMode.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.ALL.value,
+            "sync_from_at_utc": None,
+            "schedule_interval": None,
+            "temporal_schedule_id": None,
+            "webhook_secret_ref": None,
+            "schema_json": {
+                "primary_key": "premise_code",
+                "fields": [
+                    {"name": "premise_code", "field_type": "string", "nullable": False},
+                    {"name": "street_address", "field_type": "string", "nullable": True},
+                    {"name": "city", "field_type": "string", "nullable": True},
+                    {"name": "state_region", "field_type": "string", "nullable": True},
+                    {"name": "postal_code", "field_type": "string", "nullable": True},
+                    {"name": "premise_type", "field_type": "string", "nullable": True},
+                ],
+            },
+            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "total_records_synced": 3,
+            "last_synced_at_utc": now - timedelta(hours=1),
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_ent_local_service_points",
+            "connection_id": "ig_con_local_sap_isu",
+            "source_entity_name": "ServicePoints",
+            "canonical_entity_type": CanonicalSyncEntityType.SERVICE_POINT.value,
+            "is_enabled": True,
+            "sync_mode": SyncMode.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.ALL.value,
+            "sync_from_at_utc": None,
+            "schedule_interval": None,
+            "temporal_schedule_id": None,
+            "webhook_secret_ref": None,
+            "schema_json": {
+                "primary_key": "service_point_code",
+                "fields": [
+                    {"name": "service_point_code", "field_type": "string", "nullable": False},
+                    {"name": "premise_code", "field_type": "string", "nullable": True},
+                    {"name": "account_number", "field_type": "string", "nullable": True},
+                    {"name": "commodity_type", "field_type": "string", "nullable": False},
+                    {"name": "voltage_level", "field_type": "string", "nullable": True},
+                    {"name": "lifecycle_status", "field_type": "string", "nullable": False},
+                ],
+            },
+            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "total_records_synced": 3,
+            "last_synced_at_utc": now - timedelta(hours=1),
+            "updated_at_utc": now - timedelta(hours=1),
+        },
         {
             "id": "ig_ent_local_meter_assets",
             "connection_id": "ig_con_local_sap_isu",
@@ -713,10 +1217,25 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "canonical_entity_type": CanonicalSyncEntityType.METER_ASSET.value,
             "is_enabled": True,
             "sync_mode": SyncMode.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.ALL.value,
+            "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
             "webhook_secret_ref": None,
-            "schema_json": {"primary_key": "meter_serial"},
+            "schema_json": {
+                "primary_key": "meter_serial",
+                "cursor_field": "updated_at_utc",
+                "fields": [
+                    {"name": "meter_serial", "field_type": "string", "nullable": False},
+                    {"name": "service_point_code", "field_type": "string", "nullable": True},
+                    {"name": "manufacturer", "field_type": "string", "nullable": True},
+                    {"name": "model_code", "field_type": "string", "nullable": True},
+                    {"name": "iana_timezone", "field_type": "string", "nullable": False},
+                    {"name": "multiplier", "field_type": "number", "nullable": False},
+                    {"name": "lifecycle_status", "field_type": "string", "nullable": False},
+                ],
+            },
             "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
             "total_records_synced": 3,
             "last_synced_at_utc": now - timedelta(hours=1),
@@ -729,14 +1248,56 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "canonical_entity_type": CanonicalSyncEntityType.SERVICE_ORDER.value,
             "is_enabled": True,
             "sync_mode": SyncMode.WEBHOOK.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.LAST_30D.value,
+            "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
             "webhook_secret_ref": "sap_isu_webhook_hmac",
-            "schema_json": {"primary_key": "external_order_id"},
+            "schema_json": {
+                "primary_key": "external_order_id",
+                "cursor_field": "requested_at_utc",
+                "fields": [
+                    {"name": "external_order_id", "field_type": "string", "nullable": False},
+                    {"name": "order_type", "field_type": "string", "nullable": False},
+                    {"name": "service_point_id", "field_type": "string", "nullable": False},
+                    {"name": "meter_serial", "field_type": "string", "nullable": True},
+                    {"name": "status", "field_type": "string", "nullable": False},
+                    {"name": "requested_at_utc", "field_type": "timestamp", "nullable": False},
+                ],
+            },
             "checkpoint_cursor": None,
             "total_records_synced": 2,
             "last_synced_at_utc": now - timedelta(hours=2),
             "updated_at_utc": now - timedelta(hours=2),
+        },
+        {
+            "id": "ig_ent_local_grid_topology",
+            "connection_id": "ig_con_local_esri_gis",
+            "source_entity_name": "GridTopology",
+            "canonical_entity_type": CanonicalSyncEntityType.GRID_TOPOLOGY.value,
+            "is_enabled": True,
+            "sync_mode": SyncMode.SCHEDULED.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.ALL.value,
+            "sync_from_at_utc": None,
+            "schedule_interval": "1h",
+            "temporal_schedule_id": None,
+            "webhook_secret_ref": None,
+            "schema_json": {
+                "primary_key": "service_point_code",
+                "fields": [
+                    {"name": "service_point_code", "field_type": "string", "nullable": False},
+                    {"name": "substation_id", "field_type": "string", "nullable": True},
+                    {"name": "feeder_id", "field_type": "string", "nullable": True},
+                    {"name": "transformer_id", "field_type": "string", "nullable": True},
+                    {"name": "phase_configuration", "field_type": "string", "nullable": True},
+                ],
+            },
+            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "total_records_synced": 3,
+            "last_synced_at_utc": now - timedelta(hours=1),
+            "updated_at_utc": now - timedelta(hours=1),
         },
     ]
     await session.execute(
@@ -748,6 +1309,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "id": "ig_run_local_001",
             "connection_entity_id": "ig_ent_local_meter_assets",
             "trigger_type": SyncTriggerType.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
             "status": SyncRunStatus.COMPLETED.value,
             "temporal_workflow_id": "sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed",
             "correlation_id": "sync:sap-isu-local:seed001",
@@ -796,7 +1358,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
         },
         {
             "id": "nrt_local_quarantine_inapp",
-            "name": "Pre-VEE Quarantine Threshold Breach (In-App)",
+            "name": "Quarantine Threshold Breach (In-App)",
             "event_type": "energy.quarantine.threshold_breached",
             "channel": NotificationChannel.IN_APP.value,
             "min_severity": NotificationSeverity.WARNING.value,
@@ -873,7 +1435,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "category": AlertCategory.DATA_QUALITY.value,
             "severity": NotificationSeverity.HIGH.value,
             "title": "[HIGH] Batch ig_bat_local_001 Quarantined 3 Intervals",
-            "body": "Landis+Gyr AMI batch ig_bat_local_001 flagged 3 intervals for negative consumption / clock drift during Pre-VEE validation.",
+            "body": "Landis+Gyr AMI batch ig_bat_local_001 flagged 3 intervals for negative consumption / clock drift during interval validation.",
             "dedup_key": "quarantine:ig_bat_local_001",
             "idempotency_key": "seed-ntf-quar-001",
             "source_service": "energy.MdmHesExtractWorkflow",
@@ -1042,7 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
         "- Extraction Jobs: ig_job_local_001 (PARTIAL_SLA, failed slice ig_slc_local_003), ig_job_local_002 (COMPLETED)\n"
         "- Deliveries: ig_dlv_local_001 (FAILED 503 - replayable), ig_dlv_local_002 (DELIVERED)\n"
         "- Outages: ig_out_local_001 (ESCALATED FDR-NORTH-12), ig_out_local_002 (OPEN SINGLE_METER)\n"
-        "- Local Keycloak Logins (password: integrena123): admin@utility.local, operator@utility.local, viewer@utility.local\n"
+        "- Local Keycloak OIDC Logins (password: integrena123): admin@utility.local, operator@utility.local, viewer@utility.local\n"
     )
     return 0
 

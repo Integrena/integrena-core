@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Never
 
 import structlog
 from temporalio import activity
 
+from ami import ObjectStoragePort, StorageLayer
 from canonical import (
+    INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES,
     ConnectionRepositoryPort,
+    RawEventAudit,
     RawEventAuditRepositoryPort,
+    RawEventStatus,
     SyncRun,
     SyncRunRepositoryPort,
     SyncRunStatus,
+    SyncStrategy,
     SyncTriggerType,
 )
 from connectors.discovery import EntityDiscoveryPort, resolve_connection_auth
@@ -43,6 +52,16 @@ def _parse_trigger_type(raw: str) -> SyncTriggerType:
     return SyncTriggerType.MANUAL
 
 
+def _parse_sync_strategy(raw: str | None, fallback: SyncStrategy) -> SyncStrategy:
+    if raw is None or not raw.strip():
+        return fallback
+    norm = raw.strip().upper()
+    for member in SyncStrategy:
+        if member.value == norm:
+            return member
+    return fallback
+
+
 class ConnectionEntitySyncActivities:
     """Dependency-injected Temporal activity handler for ``energy.ConnectionEntitySyncWorkflow``.
 
@@ -59,6 +78,7 @@ class ConnectionEntitySyncActivities:
         discovery_connector: EntityDiscoveryPort,
         ingestor_registry: EntityRecordIngestorRegistry,
         raw_event_repo: RawEventAuditRepositoryPort | None = None,
+        object_storage: ObjectStoragePort | None = None,
         secret_provider: SecretProviderPort | None = None,
         oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
         max_pages_per_run: int = MAX_SYNC_PAGES_PER_RUN,
@@ -69,6 +89,7 @@ class ConnectionEntitySyncActivities:
         self._discovery = discovery_connector
         self._ingestors = ingestor_registry
         self._raw_events = raw_event_repo
+        self._object_storage = object_storage
         self._secrets = secret_provider
         self._oauth2_tokens = oauth2_token_manager
         self._max_pages_per_run = max(1, max_pages_per_run)
@@ -84,6 +105,41 @@ class ConnectionEntitySyncActivities:
                 error_code=err.code,
                 error_message=err.message,
             )
+
+    async def _fail_run_and_raise(
+        self,
+        run: SyncRun,
+        *,
+        code: str,
+        message: str,
+        records_fetched: int = 0,
+        records_synced: int = 0,
+        records_failed: int = 0,
+    ) -> Never:
+        failed_run = run.mark_failed(
+            error_detail=f"{code}: {scrub_string_value(message)}",
+            records_fetched=records_fetched,
+            records_synced=records_synced,
+            records_failed=records_failed,
+            completed_at_utc=self._clock().astimezone(UTC),
+        )
+        await self._save_failed_run_best_effort(failed_run)
+        raise_temporal_non_retryable_error(code=code, message=message)
+
+    async def _mark_raw_event_normalized(self, raw_event: RawEventAudit) -> None:
+        if self._raw_events is None or not raw_event.can_transition_to(RawEventStatus.NORMALIZED):
+            return
+        norm_res = raw_event.mark_normalized(processed_at_utc=self._clock().astimezone(UTC))
+        if norm_res.is_ok:
+            save_raw_res = await self._raw_events.save(norm_res.unwrap())
+            if save_raw_res.is_err:
+                raw_err = save_raw_res.unwrap_err()
+                logger.error(
+                    "connection_entity_raw_event_status_save_failed",
+                    raw_event_id=raw_event.id,
+                    error_code=raw_err.code,
+                    error_message=scrub_string_value(raw_err.message),
+                )
 
     async def _fail_queued_run_if_present(
         self,
@@ -154,35 +210,49 @@ class ConnectionEntitySyncActivities:
                 message=msg,
             )
 
-        existing_run = (
-            await self._sync_runs.get_run_by_id(cmd.sync_run_id) if cmd.sync_run_id else None
-        )
         wf_id: str | None = None
         if activity.in_activity():
             wf_id = activity.info().workflow_id
-        run = (
-            existing_run.mark_running(temporal_workflow_id=wf_id)
-            if existing_run is not None
-            else SyncRun.queued(
+        lookup_run_id = cmd.sync_run_id
+        deterministic_run_id: str | None = None
+        if lookup_run_id is None and wf_id is not None:
+            stable_suffix = hashlib.sha256(f"{wf_id}:{entity.id}".encode()).hexdigest()[:20]
+            deterministic_run_id = f"ig_run_{stable_suffix}"
+            lookup_run_id = deterministic_run_id
+        existing_run = await self._sync_runs.get_run_by_id(lookup_run_id) if lookup_run_id else None
+        effective_strategy = _parse_sync_strategy(cmd.sync_strategy, entity.sync_strategy)
+        if existing_run is not None:
+            run = existing_run.mark_running(temporal_workflow_id=wf_id)
+        else:
+            queued = SyncRun.queued(
                 connection_entity_id=entity.id,
                 trigger_type=_parse_trigger_type(cmd.trigger_type),
                 correlation_id=cmd.correlation_id,
+                sync_strategy=effective_strategy,
                 temporal_workflow_id=wf_id,
                 now_utc=now,
-            ).mark_running(temporal_workflow_id=wf_id)
-        )
+            )
+            if deterministic_run_id is not None:
+                queued = replace(queued, id=deterministic_run_id)
+            run = queued.mark_running(temporal_workflow_id=wf_id)
         run_save_res = await self._sync_runs.save_run(run)
         if run_save_res.is_err:
             raise_for_domain_error(run_save_res.unwrap_err())
         run = run_save_res.unwrap()
 
-        next_cursor = entity.checkpoint_cursor
+        next_cursor = (
+            None if effective_strategy is SyncStrategy.FULL_REFRESH else entity.checkpoint_cursor
+        )
         records_fetched = 0
         records_synced = 0
         records_failed = 0
         first_error: str | None = None
 
-        async def _ingest_records(batch_records: tuple[JsonDict, ...]) -> tuple[int, int, int]:
+        async def _ingest_records(
+            batch_records: tuple[JsonDict, ...],
+            *,
+            source_event_id: str | None = None,
+        ) -> tuple[int, int, int]:
             nonlocal first_error
             fetched_n = len(batch_records)
             synced_n = 0
@@ -192,6 +262,8 @@ class ConnectionEntitySyncActivities:
                     record=rec,
                     correlation_id=cmd.correlation_id,
                     now_utc=now,
+                    source_connection_id=connection.id,
+                    source_event_id=source_event_id,
                 )
                 if res.is_ok:
                     synced_n += 1
@@ -225,7 +297,9 @@ class ConnectionEntitySyncActivities:
                     message="RawEventAuditRepositoryPort is required to load webhook Claim-Check payloads.",
                 )
             raw_event = await self._raw_events.get_by_id(cmd.raw_event_audit_id)
-            if raw_event is None or raw_event.request_payload_json is None:
+            if raw_event is None or (
+                raw_event.request_payload_json is None and raw_event.bronze_uri is None
+            ):
                 failed_run = run.mark_failed(
                     error_detail=f"RAW_EVENT_NOT_FOUND: RawEventAudit '{cmd.raw_event_audit_id}' not found.",
                     completed_at_utc=self._clock().astimezone(UTC),
@@ -235,13 +309,80 @@ class ConnectionEntitySyncActivities:
                     code="RAW_EVENT_NOT_FOUND",
                     message=f"Webhook Claim-Check payload '{cmd.raw_event_audit_id}' was not found.",
                 )
-            raw_list = raw_event.request_payload_json.get("records")
-            webhook_records: tuple[JsonDict, ...] = (
-                tuple(item for item in raw_list if isinstance(item, dict))
-                if isinstance(raw_list, list)
-                else (raw_event.request_payload_json,)
+            raw_payload = raw_event.request_payload_json
+            if raw_payload is None and raw_event.bronze_uri is not None:
+                if self._object_storage is None:
+                    await self._fail_run_and_raise(
+                        run,
+                        code="OBJECT_STORAGE_UNAVAILABLE",
+                        message="ObjectStoragePort is required to load spilled Claim-Check payloads.",
+                    )
+                bytes_res = await self._object_storage.get_bytes(raw_event.bronze_uri)
+                if bytes_res.is_err:
+                    err = bytes_res.unwrap_err()
+                    if not err.retryable:
+                        await self._fail_run_and_raise(run, code=err.code, message=err.message)
+                    raise_for_domain_error(err)
+                try:
+                    decoded = json.loads(bytes_res.unwrap().decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    await self._fail_run_and_raise(
+                        run,
+                        code="CORRUPT_RAW_EVENT_PAYLOAD",
+                        message=(
+                            f"Spilled RawEventAudit '{raw_event.id}' contains invalid UTF-8 or JSON: "
+                            f"{exc}"
+                        ),
+                    )
+                if isinstance(decoded, dict):
+                    raw_payload = decoded
+                elif isinstance(decoded, list):
+                    raw_payload = {"records": decoded}
+                else:
+                    await self._fail_run_and_raise(
+                        run,
+                        code="CORRUPT_RAW_EVENT_PAYLOAD",
+                        message=(
+                            f"Spilled RawEventAudit '{raw_event.id}' must decode to a JSON "
+                            f"object or array, got {type(decoded).__name__}."
+                        ),
+                    )
+            if raw_payload is None:
+                await self._fail_run_and_raise(
+                    run,
+                    code="RAW_EVENT_NOT_FOUND",
+                    message=f"Webhook Claim-Check payload '{cmd.raw_event_audit_id}' is empty.",
+                )
+            raw_list = raw_payload.get("records")
+            malformed_count = 0
+            if isinstance(raw_list, list):
+                valid_items: list[JsonDict] = []
+                for idx, item in enumerate(raw_list):
+                    if isinstance(item, dict):
+                        valid_items.append(item)
+                    else:
+                        malformed_count += 1
+                        if first_error is None:
+                            first_error = f"INVALID_WEBHOOK_RECORD: Item at index {idx} must be a JSON object."
+                        logger.error(
+                            "connection_entity_sync_malformed_webhook_record",
+                            connection_id=connection.id,
+                            connection_entity_id=entity.id,
+                            raw_event_id=raw_event.id,
+                            record_index=idx,
+                            actual_type=type(item).__name__,
+                        )
+                webhook_records: tuple[JsonDict, ...] = tuple(valid_items)
+            else:
+                webhook_records = (raw_payload,)
+            f_n, s_n, err_n = await _ingest_records(
+                webhook_records,
+                source_event_id=raw_event.id,
             )
-            f_n, s_n, err_n = await _ingest_records(webhook_records)
+            f_n += malformed_count
+            err_n += malformed_count
+            if err_n == 0:
+                await self._mark_raw_event_normalized(raw_event)
             records_fetched += f_n
             records_synced += s_n
             records_failed += err_n
@@ -291,7 +432,7 @@ class ConnectionEntitySyncActivities:
                     error_detail=failed_run.error_detail,
                 )
             resolved_auth = auth_res.unwrap()
-            auth_headers: dict[str, str] | None = resolved_auth.headers or None
+            auth_headers: Mapping[str, str] | None = resolved_auth.headers or None
             oauth2_cfg = resolved_auth.oauth2_config
             active_access_token = resolved_auth.access_token
 
@@ -365,11 +506,116 @@ class ConnectionEntitySyncActivities:
                         error_detail=failed_run.error_detail,
                     )
                 page = batch_res.unwrap()
-                f_n, s_n, err_n = await _ingest_records(page.records)
+                prior_cursor = next_cursor
+                page_event: RawEventAudit | None = None
+                if self._raw_events is not None and page.records:
+                    envelope: JsonDict = {
+                        "connection_id": connection.id,
+                        "entity_name": entity.source_entity_name,
+                        "canonical_entity_type": entity.canonical_entity_type.value,
+                        "cursor": prior_cursor,
+                        "records": list(page.records),
+                    }
+                    encoded_bytes = json.dumps(
+                        envelope, sort_keys=True, separators=(",", ":")
+                    ).encode("utf-8")
+                    byte_len = len(encoded_bytes)
+                    sha256_hex = hashlib.sha256(encoded_bytes).hexdigest()
+                    cursor_token = hashlib.sha256(
+                        f"{prior_cursor or 'start'}:{sha256_hex}".encode()
+                    ).hexdigest()[:16]
+                    dedup_key = f"{run.id}:{cursor_token}"
+                    existing_audit = await self._raw_events.get_by_dedup_key(
+                        source_system=connection.slug,
+                        event_type=entity.canonical_entity_type.value,
+                        external_dedup_key=dedup_key,
+                    )
+                    if existing_audit is not None:
+                        page_event = existing_audit
+                    else:
+                        inline_json: JsonDict | None = envelope
+                        spilled_uri: str | None = None
+                        if byte_len > INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES:
+                            if self._object_storage is None:
+                                await self._fail_run_and_raise(
+                                    run,
+                                    code="OBJECT_STORAGE_UNAVAILABLE",
+                                    message=(
+                                        f"Sync page payload ({byte_len} bytes) exceeds inline limit "
+                                        "and ObjectStoragePort is not configured."
+                                    ),
+                                    records_fetched=records_fetched,
+                                    records_synced=records_synced,
+                                    records_failed=records_failed,
+                                )
+                            put_res = await self._object_storage.put_partitioned(
+                                layer=StorageLayer.CLAIM_CHECK,
+                                stream_name=f"conn-{connection.slug}",
+                                batch_id=f"{run.id}-{cursor_token}",
+                                data=encoded_bytes,
+                                extension="json",
+                                content_type="application/json",
+                                partition_date_utc=now,
+                            )
+                            if put_res.is_err:
+                                put_err = put_res.unwrap_err()
+                                if not put_err.retryable:
+                                    await self._fail_run_and_raise(
+                                        run,
+                                        code=put_err.code,
+                                        message=put_err.message,
+                                        records_fetched=records_fetched,
+                                        records_synced=records_synced,
+                                        records_failed=records_failed,
+                                    )
+                                raise_for_domain_error(put_err)
+                            spilled_uri = put_res.unwrap()
+                            inline_json = None
+                        raw_res = RawEventAudit.received(
+                            source_system=connection.slug,
+                            event_type=entity.canonical_entity_type.value,
+                            payload_sha256=sha256_hex,
+                            payload_bytes=byte_len,
+                            received_at_utc=self._clock().astimezone(UTC),
+                            external_dedup_key=dedup_key,
+                            correlation_id=cmd.correlation_id,
+                            http_status_code=200,
+                            request_payload_json=inline_json,
+                            bronze_uri=spilled_uri,
+                        )
+                        if raw_res.is_err:
+                            raw_err = raw_res.unwrap_err()
+                            await self._fail_run_and_raise(
+                                run,
+                                code=raw_err.code,
+                                message=raw_err.message,
+                                records_fetched=records_fetched,
+                                records_synced=records_synced,
+                                records_failed=records_failed,
+                            )
+                        save_raw = await self._raw_events.save(raw_res.unwrap())
+                        if save_raw.is_err:
+                            save_err = save_raw.unwrap_err()
+                            if not save_err.retryable:
+                                await self._fail_run_and_raise(
+                                    run,
+                                    code=save_err.code,
+                                    message=save_err.message,
+                                    records_fetched=records_fetched,
+                                    records_synced=records_synced,
+                                    records_failed=records_failed,
+                                )
+                            raise_for_domain_error(save_err)
+                        page_event = save_raw.unwrap()
+                f_n, s_n, err_n = await _ingest_records(
+                    page.records,
+                    source_event_id=page_event.id if page_event is not None else None,
+                )
+                if page_event is not None and err_n == 0:
+                    await self._mark_raw_event_normalized(page_event)
                 records_fetched += f_n
                 records_synced += s_n
                 records_failed += err_n
-                prior_cursor = next_cursor
                 # Zero-Loss invariant: never advance checkpoint_cursor past a page with failed records.
                 if err_n == 0 and page.next_cursor is not None:
                     next_cursor = page.next_cursor
@@ -391,7 +637,7 @@ class ConnectionEntitySyncActivities:
 
         finished_at = self._clock().astimezone(UTC)
 
-        if records_fetched > 0 and records_synced == 0 and records_failed > 0:
+        if records_failed > 0 and records_synced == 0:
             final_run = run.mark_failed(
                 error_detail=first_error or "All fetched records failed validation.",
                 records_fetched=records_fetched,
@@ -399,11 +645,20 @@ class ConnectionEntitySyncActivities:
                 records_failed=records_failed,
                 completed_at_utc=finished_at,
             )
+        elif records_failed > 0:
+            final_run = run.mark_partial(
+                error_detail=first_error
+                or "One or more records failed ingestion; pagination halted.",
+                records_fetched=records_fetched,
+                records_synced=records_synced,
+                records_failed=records_failed,
+                completed_at_utc=finished_at,
+            )
         else:
             final_run = run.mark_completed(
                 records_fetched=records_fetched,
                 records_synced=records_synced,
-                records_failed=records_failed,
+                records_failed=0,
                 completed_at_utc=finished_at,
             )
         final_save_res = await self._sync_runs.save_run(final_run)

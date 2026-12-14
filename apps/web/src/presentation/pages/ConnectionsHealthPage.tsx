@@ -1,11 +1,7 @@
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  formatUtcTimestamp,
+  ConfirmActionDialog,
+  Input,
   PageHeader,
   Skeleton,
   StatusBadge,
@@ -15,38 +11,30 @@ import {
   TabsList,
   TabsTrigger,
 } from '@integrena/ui';
-import {
-  ArrowRight,
-  Cable,
-  CheckCircle2,
-  Database,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { ArrowUpRight, Cable, LayoutGrid, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   useConnections,
   useConnectorCatalog,
+  useDeleteConnection,
   useOperatorSession,
-  useTestConnection,
 } from '../../application';
 import {
+  canExecuteReplay,
   canOperateCockpit,
-  CertExpiryStatus,
   ConnectionCategory,
   type ConnectionCategoryValue,
-  ConnectionTestStatus,
+  type ConnectionSpec,
 } from '../../domain';
 import {
   ApiProblemBanner,
   type CockpitNavigateFn,
-  mapCircuitBreakerTone,
-  mapOpsStatusTone,
+  ConnectorIcon,
+  resolveConnectionStatusBadge,
 } from '../shared';
 
 export interface ConnectionsHealthPageProps {
+  readonly initialTab?: 'catalog' | 'active';
   readonly onNavigate?: CockpitNavigateFn;
 }
 
@@ -55,357 +43,404 @@ const CATEGORY_ORDER: readonly ConnectionCategoryValue[] = [
   ConnectionCategory.MDM,
   ConnectionCategory.ERP,
   ConnectionCategory.OMS,
+  ConnectionCategory.GIS,
+  ConnectionCategory.EAM,
   ConnectionCategory.GENERIC,
 ];
 
 const CATEGORY_LABELS: Record<ConnectionCategoryValue, string> = {
-  HES: 'Head-End Systems (HES)',
-  MDM: 'Meter Data Management (MDM)',
-  ERP: 'Enterprise ERP & CIS',
-  OMS: 'Outage Management (OMS)',
-  GENERIC: 'Generic REST & Webhook',
+  HES: 'HES',
+  MDM: 'MDM',
+  ERP: 'ERP',
+  OMS: 'OMS',
+  GIS: 'GIS',
+  EAM: 'EAM',
+  GENERIC: 'API & REST',
 };
 
 export function ConnectionsHealthPage({
+  initialTab = 'catalog',
   onNavigate,
 }: ConnectionsHealthPageProps = {}): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<'active' | 'directory'>('active');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'active'>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const handleTabChange = (nextTab: 'catalog' | 'active'): void => {
+    setActiveTab(nextTab);
+    onNavigate?.({ to: '/connections', tab: nextTab });
+  };
+  const [activeSearch, setActiveSearch] = useState('');
+  const [catalogSearch, setCatalogSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | ConnectionCategoryValue>('ALL');
+  const [connectionToDelete, setConnectionToDelete] = useState<ConnectionSpec | null>(null);
+  const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null);
+
   const connectionsQuery = useConnections();
   const catalogQuery = useConnectorCatalog();
-  const testMutation = useTestConnection();
+  const deleteMutation = useDeleteConnection();
   const session = useOperatorSession();
   const canOperate = canOperateCockpit(session.capabilities);
+  const canAdmin = canExecuteReplay(session.capabilities);
 
   const activeConnections = connectionsQuery.data ?? [];
   const catalogItems = catalogQuery.data ?? [];
 
-  const filteredCatalog = useMemo(() => {
-    if (categoryFilter === 'ALL') {
-      return catalogItems;
+  const connectedCountsByVendor = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const card of activeConnections) {
+      const vendor = card.connection.vendor.toLowerCase();
+      counts.set(vendor, (counts.get(vendor) ?? 0) + 1);
     }
-    return catalogItems.filter((item) => item.category === categoryFilter);
-  }, [catalogItems, categoryFilter]);
+    return counts;
+  }, [activeConnections]);
 
-  const testProblem = testMutation.data && !testMutation.data.ok ? testMutation.data.error : null;
-  const primaryProblem = connectionsQuery.problem ?? catalogQuery.problem ?? testProblem;
-  const isFetchingAny = connectionsQuery.isFetching || catalogQuery.isFetching;
+  const filteredActiveConnections = useMemo(() => {
+    const q = activeSearch.trim().toLowerCase();
+    if (!q) return activeConnections;
+    return activeConnections.filter((card) => {
+      const c = card.connection;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.vendor.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.status.toLowerCase().includes(q)
+      );
+    });
+  }, [activeConnections, activeSearch]);
 
-  const handleRefreshAll = (): void => {
-    void connectionsQuery.refetch();
-    void catalogQuery.refetch();
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return catalogItems.filter((item) => {
+      if (categoryFilter !== 'ALL' && item.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.vendor.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.protocol.toLowerCase().includes(q)
+      );
+    });
+  }, [catalogItems, categoryFilter, catalogSearch]);
+
+  const handleConfirmDelete = async (): Promise<void> => {
+    if (!connectionToDelete) return;
+    setDeleteErrorMessage(null);
+    const res = await deleteMutation.mutateAsync(connectionToDelete.id);
+    if (res.ok) {
+      setConnectionToDelete(null);
+    } else {
+      setDeleteErrorMessage(res.error.message || 'Failed to delete connection.');
+    }
   };
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Connections & Master Data Sync"
-        description="Connect utility HES, MDM, SAP IS-U, and OMS endpoints, discover syncable entities, schedule Temporal syncs, and monitor mTLS certificate health."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isFetchingAny}
-              onClick={handleRefreshAll}
-              className="gap-1.5"
-            >
-              <RefreshCw
-                aria-hidden="true"
-                className={`h-3.5 w-3.5 ${isFetchingAny ? 'animate-spin' : ''}`}
-              />
-              <span>Refresh</span>
-            </Button>
-            {canOperate ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => onNavigate?.({ to: '/connections/new' })}
-                className="gap-1.5"
-              >
-                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>New Connection</span>
-              </Button>
-            ) : null}
-          </div>
-        }
-      />
-
-      <ApiProblemBanner
-        problem={primaryProblem}
-        onRetry={handleRefreshAll}
-        titlePrefix="Connection Health Probe Failed"
-      />
+      <PageHeader title="Connections" />
 
       <Tabs
         value={activeTab}
-        onValueChange={(value) => setActiveTab(value === 'directory' ? 'directory' : 'active')}
+        onValueChange={(value) => handleTabChange(value === 'active' ? 'active' : 'catalog')}
+        className="space-y-6"
       >
-        <TabsList>
-          <TabsTrigger value="active">
-            Active Connections ({activeConnections.length})
+        <TabsList variant="underline">
+          <TabsTrigger value="catalog" variant="underline" className="gap-1.5">
+            <LayoutGrid aria-hidden="true" className="h-4 w-4" />
+            <span>Catalog ({filteredCatalog.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="directory">
-            Connector Directory ({catalogItems.length})
+          <TabsTrigger value="active" variant="underline" className="gap-1.5">
+            <Cable aria-hidden="true" className="h-4 w-4" />
+            <span>Active Connections ({activeConnections.length})</span>
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="active" className="mt-4 space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                Configured Utility Connections
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                Click Manage to discover entities, configure schedules/webhooks, or run Sync Now.
-              </span>
+        <TabsContent value="catalog" className="m-0 space-y-5 outline-none">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full max-w-md">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                aria-label="Search catalog connectors"
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder="Search connectors by name, category, or protocol..."
+                className="pl-9"
+              />
             </div>
 
-            {connectionsQuery.isLoading ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {Array.from({ length: 2 }, (_, idx) => (
-                  <Skeleton key={idx} className="h-44 rounded-xl" />
-                ))}
-              </div>
-            ) : activeConnections.length === 0 ? (
-              <Card>
-                <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-                  <Database aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
-                  <p className="text-sm font-medium text-foreground">
-                    No self-service connections configured yet
-                  </p>
-                  <p className="max-w-md text-xs text-muted-foreground">
-                    Browse the Connector Directory tab to connect SAP IS-U, Oracle MDM, Landis+Gyr,
-                    Itron, or any REST/Webhook utility endpoint.
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setActiveTab('directory')}
-                  >
-                    Browse Connector Directory
-                  </Button>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {activeConnections.map((card) => {
-                  const conn = card.connection;
-                  const testTone =
-                    conn.lastTestStatus === ConnectionTestStatus.HEALTHY
-                      ? StatusTone.HEALTHY
-                      : conn.lastTestStatus === ConnectionTestStatus.UNREACHABLE ||
-                          conn.lastTestStatus === ConnectionTestStatus.CERT_ERROR
-                        ? StatusTone.CRITICAL
-                        : StatusTone.NEUTRAL;
-                  return (
-                    <Card key={conn.id} className="flex flex-col justify-between">
-                      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pb-3">
-                        <div className="space-y-1">
-                          <CardTitle className="flex items-center gap-2 text-base">
-                            <Cable aria-hidden="true" className="h-4 w-4 text-primary" />
-                            <span>{conn.name}</span>
-                          </CardTitle>
-                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-muted-foreground">
-                            <Badge variant="outline">{conn.category}</Badge>
-                            <span>{conn.vendor}</span>
-                            <span>·</span>
-                            <span>{conn.protocol}</span>
-                            <span>·</span>
-                            <span>{conn.authType}</span>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge
-                            label={conn.lastTestStatus ?? conn.status}
-                            tone={testTone}
-                          />
-                        </div>
-                      </CardHeader>
-                      <CardContent className="space-y-3 text-xs">
-                        <div className="rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-[11px] break-all text-foreground">
-                          {conn.endpointUrl}
-                        </div>
-
-                        {card.health ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-2.5">
-                            <div className="flex items-center gap-2">
-                              <ShieldCheck
-                                aria-hidden="true"
-                                className="h-4 w-4 text-muted-foreground"
-                              />
-                              <div>
-                                <div className="font-medium text-foreground">
-                                  mTLS & Circuit Health
-                                </div>
-                                <div className="font-mono text-[11px] text-muted-foreground">
-                                  {card.health.certSubject ??
-                                    (conn.mtlsCertPath
-                                      ? conn.mtlsCertPath
-                                      : 'No client certificate configured')}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
-                              <StatusBadge
-                                label={`CB: ${card.health.circuitState}`}
-                                tone={mapCircuitBreakerTone(card.health.circuitState)}
-                              />
-                              <StatusBadge
-                                label={
-                                  card.health.certStatus === CertExpiryStatus.NOT_CONFIGURED
-                                    ? 'NO CERT'
-                                    : card.health.certDaysRemaining !== null
-                                      ? `${card.health.certStatus} (${card.health.certDaysRemaining}d)`
-                                      : card.health.certStatus
-                                }
-                                tone={mapOpsStatusTone(card.health.certStatus)}
-                              />
-                            </div>
-                          </div>
-                        ) : null}
-
-                        <div className="grid grid-cols-3 gap-2 rounded-md border border-border bg-card p-2.5 text-center">
-                          <div>
-                            <div className="text-[11px] text-muted-foreground">Entities</div>
-                            <div className="font-mono text-sm font-semibold text-foreground">
-                              {card.enabledEntityCount}/{card.entityCount}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[11px] text-muted-foreground">Records Synced</div>
-                            <div className="font-mono text-sm font-semibold text-foreground">
-                              {card.totalRecordsSynced.toLocaleString()}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[11px] text-muted-foreground">Last Sync</div>
-                            <div className="truncate font-mono text-[11px] text-foreground">
-                              {card.lastSyncedAtUtc
-                                ? formatUtcTimestamp(card.lastSyncedAtUtc)
-                                : 'Never'}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                          {canOperate ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={testMutation.isPending}
-                              onClick={() => testMutation.mutate(conn.id)}
-                              className="gap-1.5"
-                            >
-                              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
-                              <span>Test</span>
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() =>
-                              onNavigate?.({
-                                to: '/connections/$connectionId',
-                                connectionId: conn.id,
-                              })
-                            }
-                            className="gap-1.5"
-                          >
-                            <span>Manage</span>
-                            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="directory" className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={categoryFilter === 'ALL' ? 'default' : 'outline'}
-              onClick={() => setCategoryFilter('ALL')}
-            >
-              All ({catalogItems.length})
-            </Button>
-            {CATEGORY_ORDER.map((category) => (
+            <div className="flex flex-wrap gap-1.5">
               <Button
-                key={category}
                 type="button"
                 size="sm"
-                variant={categoryFilter === category ? 'default' : 'outline'}
-                onClick={() => setCategoryFilter(category)}
+                variant={categoryFilter === 'ALL' ? 'default' : 'outline'}
+                aria-pressed={categoryFilter === 'ALL'}
+                onClick={() => setCategoryFilter('ALL')}
+                className="h-8 rounded-lg text-xs"
               >
-                {CATEGORY_LABELS[category]}
+                All
               </Button>
-            ))}
+              {CATEGORY_ORDER.map((category) => {
+                const isSelected = categoryFilter === category;
+                return (
+                  <Button
+                    key={category}
+                    type="button"
+                    size="sm"
+                    variant={isSelected ? 'default' : 'outline'}
+                    aria-pressed={isSelected}
+                    onClick={() => setCategoryFilter(category)}
+                    className="h-8 rounded-lg text-xs"
+                  >
+                    {CATEGORY_LABELS[category]}
+                  </Button>
+                );
+              })}
+            </div>
           </div>
 
+          <ApiProblemBanner
+            problem={catalogQuery.problem ?? connectionsQuery.problem}
+            onRetry={() => {
+              void catalogQuery.refetch();
+              void connectionsQuery.refetch();
+            }}
+          />
+
           {catalogQuery.isLoading ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }, (_, idx) => (
-                <Skeleton key={idx} className="h-48 rounded-xl" />
+                <Skeleton key={idx} className="h-44 w-full rounded-2xl" />
               ))}
+            </div>
+          ) : filteredCatalog.length === 0 ? (
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/15 p-8 text-center">
+              <h3 className="text-sm font-semibold text-foreground">No Connectors Found</h3>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCatalogSearch('');
+                  setCategoryFilter('ALL');
+                }}
+                className="mt-4"
+              >
+                Clear Filters
+              </Button>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {filteredCatalog.map((item) => (
-                <Card key={item.vendor} className="flex flex-col justify-between">
-                  <CardHeader className="pb-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <CardTitle className="text-base">{item.name}</CardTitle>
-                      <Badge variant="secondary">{item.category}</Badge>
+              {filteredCatalog.map((item) => {
+                const connectedCount = connectedCountsByVendor.get(item.vendor.toLowerCase()) ?? 0;
+                const isConnected = connectedCount > 0;
+                return (
+                  <div
+                    key={item.vendor}
+                    className="flex flex-col justify-between rounded-2xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-md"
+                  >
+                    <div>
+                      <div className="flex items-start gap-3">
+                        <ConnectorIcon connectorType={item.vendor} label={item.name} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-semibold leading-snug text-foreground">
+                            {item.name}
+                          </h3>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {CATEGORY_LABELS[item.category]} · {item.vendor}
+                            </span>
+                            {isConnected ? (
+                              <StatusBadge
+                                label={`${connectedCount} Connected`}
+                                tone={StatusTone.HEALTHY}
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                      <span>{item.protocol}</span>
-                      <span>·</span>
-                      <span>{item.defaultAuthType}</span>
+
+                    <div className="mt-5 flex items-center justify-between border-t border-border/60 pt-3">
+                      <StatusBadge label={item.defaultAuthType} tone={StatusTone.NEUTRAL} />
+                      {canOperate ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isConnected ? 'outline' : 'default'}
+                          onClick={() =>
+                            onNavigate?.({ to: '/connections/new', vendor: item.vendor })
+                          }
+                          className="gap-1.5 font-medium"
+                        >
+                          <Plus aria-hidden="true" className="h-4 w-4" />
+                          <span>{isConnected ? 'Add Another' : 'Connect'}</span>
+                        </Button>
+                      ) : null}
                     </div>
-                  </CardHeader>
-                  <CardContent className="flex flex-1 flex-col justify-between space-y-4 text-xs">
-                    <p className="text-muted-foreground">{item.description}</p>
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.supportsDiscovery ? (
-                          <Badge variant="outline" className="gap-1">
-                            <Sparkles aria-hidden="true" className="h-3 w-3" />
-                            <span>Auto-Discovery</span>
-                          </Badge>
-                        ) : null}
-                        {item.supportsWebhooks ? (
-                          <Badge variant="outline">Webhooks</Badge>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="active" className="m-0 space-y-5 outline-none">
+          <ApiProblemBanner
+            problem={connectionsQuery.problem}
+            onRetry={() => void connectionsQuery.refetch()}
+          />
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full max-w-md">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                aria-label="Search active connections"
+                value={activeSearch}
+                onChange={(e) => setActiveSearch(e.target.value)}
+                placeholder="Search active connections by name, vendor, or status..."
+                className="pl-9"
+              />
+            </div>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {filteredActiveConnections.length} configured
+            </span>
+          </div>
+
+          {connectionsQuery.isLoading ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 3 }, (_, idx) => (
+                <Skeleton key={idx} className="h-40 w-full rounded-2xl" />
+              ))}
+            </div>
+          ) : filteredActiveConnections.length === 0 ? (
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/15 p-8 text-center">
+              <h3 className="text-sm font-semibold text-foreground">No Active Connections</h3>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleTabChange('catalog')}
+                className="mt-4"
+              >
+                Browse Catalog
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {filteredActiveConnections.map((card) => {
+                const conn = card.connection;
+                const { label: statusLabel, tone: statusTone } = resolveConnectionStatusBadge(
+                  conn.status,
+                  conn.lastTestStatus,
+                );
+
+                return (
+                  <article
+                    key={conn.id}
+                    className="relative flex flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left shadow-xs transition-all hover:border-primary/50 hover:shadow-md has-[.card-primary-action:focus-visible]:ring-2 has-[.card-primary-action:focus-visible]:ring-ring"
+                  >
+                    <header className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <ConnectorIcon connectorType={conn.vendor} label={conn.name} size="md" />
+                        <div className="min-w-0">
+                          <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-foreground">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate?.({
+                                  to: '/connections/$connectionId',
+                                  connectionId: conn.id,
+                                })
+                              }
+                              className="card-primary-action cursor-pointer text-left text-sm font-semibold leading-snug text-foreground after:absolute after:inset-0 focus-visible:outline-none"
+                            >
+                              {conn.name}
+                            </button>
+                          </h3>
+                          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
+                            {CATEGORY_LABELS[conn.category]} · {conn.vendor}
+                          </span>
+                        </div>
+                      </div>
+                      <StatusBadge label={statusLabel} tone={statusTone} />
+                    </header>
+
+                    <footer className="mt-5 flex items-center justify-between border-t border-border/60 pt-3">
+                      <StatusBadge label={conn.authType} tone={StatusTone.NEUTRAL} />
+
+                      <div className="relative z-10 flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            onNavigate?.({
+                              to: '/connections/$connectionId',
+                              connectionId: conn.id,
+                              tab: 'entities',
+                            })
+                          }
+                          className="h-8 gap-1.5 text-xs font-medium"
+                        >
+                          <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+                          <span>Manage Entities</span>
+                        </Button>
+                        {canAdmin ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete ${conn.name}`}
+                            onClick={() => {
+                              setDeleteErrorMessage(null);
+                              setConnectionToDelete(conn);
+                            }}
+                            className="h-8 w-8 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 aria-hidden="true" className="h-4 w-4" />
+                          </Button>
                         ) : null}
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="w-full gap-1.5"
-                        disabled={!canOperate}
-                        onClick={() =>
-                          onNavigate?.({ to: '/connections/new', vendor: item.vendor })
-                        }
-                      >
-                        <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Connect</span>
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+                    </footer>
+                  </article>
+                );
+              })}
             </div>
           )}
         </TabsContent>
       </Tabs>
+
+      <ConfirmActionDialog
+        open={connectionToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteErrorMessage(null);
+            setConnectionToDelete(null);
+          }
+        }}
+        title="Delete Connection"
+        description={
+          <>
+            Are you sure you want to delete{' '}
+            <span className="font-semibold text-foreground">{connectionToDelete?.name}</span>?
+            Historical entities and synced data remain preserved.
+          </>
+        }
+        confirmLabel="Delete Connection"
+        pendingLabel="Deleting..."
+        isPending={deleteMutation.isPending}
+        errorMessage={deleteErrorMessage}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

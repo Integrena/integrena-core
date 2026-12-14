@@ -1,4 +1,4 @@
-"""Flow 2 contracts: Storm Outages micro-batch stats and scheduled escalation sweep DTOs."""
+"""Flow 2 contracts: outage telemetry micro-batch stats and scheduled escalation sweep DTOs."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ from dataclasses import dataclass
 
 MAX_SWEEP_BATCH_LIMIT = 2000
 MAX_SWEEP_CHUNKS_PER_RUN = 200
+OUTAGE_TELEMETRY_TRIGGER_NAME = "outage_telemetry"
+DEFAULT_OUTAGE_CONSUMER_GROUP = "integrena-outage-telemetry-workers"
+ACTIVITY_PROCESS_OUTAGE_BATCH = "energy.process_outage_batch"
 
 
 @dataclass(frozen=True)
-class StormMicroBatchStats:
-    """Metrics produced by one StormOutageMicroBatchProcessor execution."""
+class OutageTelemetryBatchStats:
+    """Metrics produced by one OutageBatchActivities micro-batch execution."""
 
     received_count: int
     upserted_count: int

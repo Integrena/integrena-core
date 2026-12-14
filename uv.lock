@@ -30,6 +30,7 @@ members = [
     "simulators",
     "strace",
     "temporal",
+    "worker",
 ]
 
 [[package]]
@@ -793,12 +794,9 @@ source = { editable = "solutions/energy" }
 dependencies = [
     { name = "ami" },
     { name = "canonical" },
-    { name = "config" },
     { name = "connectors" },
-    { name = "database", extra = ["migrations"] },
-    { name = "energy-store" },
     { name = "notification" },
-    { name = "pubsub" },
+    { name = "secret-store" },
     { name = "security" },
     { name = "seedwork" },
     { name = "structlog" },
@@ -810,12 +808,9 @@ dependencies = [
 requires-dist = [
     { name = "ami", editable = "packages/ami" },
     { name = "canonical", editable = "packages/canonical" },
-    { name = "config", editable = "platform/config" },
     { name = "connectors", editable = "packages/connectors" },
-    { name = "database", extras = ["migrations"], editable = "platform/database" },
-    { name = "energy-store", editable = "packages/energy_store" },
     { name = "notification", editable = "platform/notification" },
-    { name = "pubsub", editable = "platform/pubsub" },
+    { name = "secret-store", editable = "platform/secret_store" },
     { name = "security", editable = "platform/security" },
     { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
@@ -2790,6 +2785,51 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/76/51/24f5c0587fcf736826a8cfc2a9f0e419d55a5aee647e1f2e7316f18bf04c/wcwidth-0.9.6-cp315-cp315t-win_amd64.whl", hash = "sha256:ace2d1ec80464ae5bd0e4413da13e2abc8ed170dbc0fc1c08455bfc6be12d6e4", size = 626592, upload-time = "2026-12-03T15:41:26.738Z" },
     { url = "https://files.pythonhosted.org/packages/30/66/0ce6bba4510e5306ebcef710bfa1d2a47064edd54c3ebf215f83ba0a5a7f/wcwidth-0.9.6-cp315-cp315t-win_arm64.whl", hash = "sha256:0b5a38cef327b072e608a27f2bbe6a5110c3ebe5e9afc353122dc8129d788b93", size = 625207, upload-time = "2026-12-03T15:41:28.293Z" },
     { url = "https://files.pythonhosted.org/packages/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl", hash = "sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c", size = 329650, upload-time = "2026-12-03T15:41:29.774Z" },
+]
+
+[[package]]
+name = "worker"
+version = "0.1.0"
+source = { editable = "apps/worker" }
+dependencies = [
+    { name = "ami" },
+    { name = "canonical" },
+    { name = "config" },
+    { name = "connectors" },
+    { name = "database", extra = ["migrations"] },
+    { name = "energy" },
+    { name = "energy-store" },
+    { name = "httpx" },
+    { name = "notification" },
+    { name = "observability" },
+    { name = "pubsub" },
+    { name = "secret-store" },
+    { name = "security" },
+    { name = "seedwork" },
+    { name = "structlog" },
+    { name = "temporal" },
+    { name = "temporalio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ami", editable = "packages/ami" },
+    { name = "canonical", editable = "packages/canonical" },
+    { name = "config", editable = "platform/config" },
+    { name = "connectors", editable = "packages/connectors" },
+    { name = "database", extras = ["migrations"], editable = "platform/database" },
+    { name = "energy", editable = "solutions/energy" },
+    { name = "energy-store", editable = "packages/energy_store" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "notification", editable = "platform/notification" },
+    { name = "observability", editable = "platform/observability" },
+    { name = "pubsub", editable = "platform/pubsub" },
+    { name = "secret-store", editable = "platform/secret_store" },
+    { name = "security", editable = "platform/security" },
+    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "structlog", specifier = ">=24.4.0" },
+    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporalio", specifier = ">=1.9.0" },
 ]
 
 [[package]]

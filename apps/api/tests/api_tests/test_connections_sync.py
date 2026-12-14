@@ -32,9 +32,14 @@ from canonical import (
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionTestStatus,
+    Consumer,
+    ConsumerType,
+    MeterAsset,
     OAuth2TokenRecord,
     OAuth2TokenStorePort,
+    OperatorAuditAction,
     RawEventAudit,
+    SyncMode,
     SyncRun,
 )
 from connectors.discovery import DiscoveredEntityField, DiscoveredEntitySchema, EntityBatchPage
@@ -50,7 +55,7 @@ from seedwork import (
 )
 from temporal import TemporalConnectionConfig
 
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
 
 
 class _InMemoryConnectionRepo:
@@ -140,6 +145,12 @@ class _InMemorySyncRunRepo:
         _ = connection_id
         return tuple(list(self.runs.values())[offset : offset + limit])
 
+    async def list_runs_by_entity(
+        self, connection_entity_id: str, *, limit: int = 50, offset: int = 0
+    ) -> tuple[SyncRun, ...]:
+        matched = [r for r in self.runs.values() if r.connection_entity_id == connection_entity_id]
+        return tuple(matched[offset : offset + limit])
+
     async def count_runs_by_connection(self, connection_id: str) -> int:
         _ = connection_id
         return len(self.runs)
@@ -224,6 +235,8 @@ class _FakeSyncOrchestrator:
     def __init__(self) -> None:
         self.schedules: dict[str, str] = {}
         self.triggered: list[tuple[str, str, str, str | None]] = []
+        self.triggered_strategies: list[str | None] = []
+        self.canceled_workflows: list[str] = []
 
     async def upsert_sync_schedule(
         self,
@@ -250,12 +263,18 @@ class _FakeSyncOrchestrator:
         correlation_id: str,
         sync_run_id: str | None = None,
         raw_event_audit_id: str | None = None,
+        sync_strategy: str | None = None,
     ) -> Result[str, DomainError]:
         _ = (correlation_id, sync_run_id)
         self.triggered.append(
             (connection_id, connection_entity_id, trigger_type, raw_event_audit_id)
         )
+        self.triggered_strategies.append(sync_strategy)
         return Result.ok(f"wf-sync-{connection_entity_id}")
+
+    async def cancel_entity_sync(self, *, workflow_id: str) -> Result[None, DomainError]:
+        self.canceled_workflows.append(workflow_id)
+        return Result.ok(None)
 
 
 class _FakeSecretProvider:
@@ -1009,3 +1028,484 @@ async def test_discover_connection_preserves_internal_error_without_downgrading(
     err = res.unwrap_err()
     assert err.category is ErrorCategory.INTERNAL
     assert err.code == "TOKEN_CIPHER_MISCONFIGURED"
+
+
+@pytest.mark.unit
+def test_entity_sync_override_stop_clears_schedule() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    run_repo = _InMemorySyncRunRepo()
+    orchestrator = _FakeSyncOrchestrator()
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+            sync_run_repo=run_repo,
+            sync_orchestrator=orchestrator,
+            allow_http_endpoints=True,
+        )
+    )
+    client = TestClient(app)
+    op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}
+
+    created = client.post(
+        "/api/v1/connections",
+        headers=op_headers,
+        json={
+            "slug": "sap-isu-ops",
+            "name": "SAP IS-U Ops",
+            "category": "ERP",
+            "vendor": "sap_isu",
+            "protocol": "REST",
+            "endpoint_url": "http://localhost:9100/enterprise",
+            "auth_type": "NONE",
+        },
+    )
+    assert created.status_code == 201
+    conn_id = created.json()["id"]
+
+    saved = client.put(
+        f"/api/v1/connections/{conn_id}/entities",
+        headers=op_headers,
+        json={
+            "entities": [
+                {
+                    "source_entity_name": "MeterAssets",
+                    "canonical_entity_type": "METER_ASSET",
+                    "is_enabled": True,
+                    "sync_mode": "SCHEDULED",
+                    "sync_strategy": "FULL_REFRESH",
+                    "sync_from": "LAST_30D",
+                    "schedule_interval": "15m",
+                    "entity_schema": {
+                        "primary_key": "meter_serial",
+                        "fields": [
+                            {"name": "meter_serial", "field_type": "string", "nullable": False}
+                        ],
+                    },
+                },
+            ]
+        },
+    )
+    assert saved.status_code == 200
+    meter_ent = saved.json()["items"][0]
+    assert meter_ent["sync_strategy"] == "FULL_REFRESH"
+    assert meter_ent["sync_from"] == "LAST_30D"
+
+    run1 = client.post(
+        f"/api/v1/connections/{conn_id}/entities/{meter_ent['id']}/sync",
+        headers=op_headers,
+        json={"sync_strategy": "INCREMENTAL"},
+    )
+    assert run1.status_code == 202
+    assert run1.json()["sync_strategy"] == "INCREMENTAL"
+    assert orchestrator.triggered_strategies[-1] == "INCREMENTAL"
+
+    stop_resp = client.post(
+        f"/api/v1/connections/{conn_id}/entities/{meter_ent['id']}/stop",
+        headers=op_headers,
+        json={"clear_schedule": True},
+    )
+    assert stop_resp.status_code == 200
+    stop_data = stop_resp.json()
+    assert stop_data["canceled_run_ids"] == [run1.json()["id"]]
+    assert stop_data["schedule_cleared"] is True
+    assert stop_data["entity"]["sync_mode"] == "MANUAL"
+    assert orchestrator.canceled_workflows == [f"wf-sync-{meter_ent['id']}"]
+
+    after_runs = client.get(
+        f"/api/v1/connections/{conn_id}/entities/{meter_ent['id']}/runs",
+        headers=op_headers,
+    )
+    assert after_runs.json()["items"][0]["status"] == "CANCELED"
+
+
+@pytest.mark.unit
+def test_entity_remove_endpoint_deletes_subscription() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    run_repo = _InMemorySyncRunRepo()
+    orchestrator = _FakeSyncOrchestrator()
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+            sync_run_repo=run_repo,
+            sync_orchestrator=orchestrator,
+            allow_http_endpoints=True,
+        )
+    )
+    client = TestClient(app)
+    op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}
+
+    created = client.post(
+        "/api/v1/connections",
+        headers=op_headers,
+        json={
+            "slug": "sap-isu-rm",
+            "name": "SAP IS-U Remove",
+            "category": "ERP",
+            "vendor": "sap_isu",
+            "protocol": "REST",
+            "endpoint_url": "http://localhost:9100/enterprise",
+            "auth_type": "NONE",
+        },
+    )
+    assert created.status_code == 201
+    conn_id = created.json()["id"]
+
+    saved = client.put(
+        f"/api/v1/connections/{conn_id}/entities",
+        headers=op_headers,
+        json={
+            "entities": [
+                {
+                    "source_entity_name": "MeterAssets",
+                    "canonical_entity_type": "METER_ASSET",
+                    "is_enabled": True,
+                    "sync_mode": "MANUAL",
+                },
+                {
+                    "source_entity_name": "ServiceOrders",
+                    "canonical_entity_type": "SERVICE_ORDER",
+                    "is_enabled": True,
+                    "sync_mode": "MANUAL",
+                },
+            ]
+        },
+    )
+    assert saved.status_code == 200
+    entities = saved.json()["items"]
+    meter_ent = next(e for e in entities if e["source_entity_name"] == "MeterAssets")
+    order_ent = next(e for e in entities if e["source_entity_name"] == "ServiceOrders")
+
+    del_resp = client.delete(
+        f"/api/v1/connections/{conn_id}/entities/{order_ent['id']}",
+        headers=op_headers,
+    )
+    assert del_resp.status_code == 204
+    detail = client.get(f"/api/v1/connections/{conn_id}", headers=op_headers)
+    assert [e["id"] for e in detail.json()["entities"]] == [meter_ent["id"]]
+
+
+@pytest.mark.unit
+def test_data_endpoint_scopes_meter_assets_by_connection_id() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    m_sap = MeterAsset.create(
+        meter_serial="MTR-SAP-001",
+        iana_timezone="America/New_York",
+        effective_from_utc=now,
+        source_connection_id="ig_con_sap_1",
+    ).unwrap()
+    m_itron = MeterAsset.create(
+        meter_serial="MTR-ITR-002",
+        iana_timezone="America/Chicago",
+        effective_from_utc=now,
+        source_connection_id="ig_con_itron_2",
+    ).unwrap()
+    ops_store.meters[m_sap.meter_serial] = m_sap
+    ops_store.meters[m_itron.meter_serial] = m_itron
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+        )
+    )
+    client = TestClient(app)
+    viewer_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_viewer')}"}
+
+    all_resp = client.get(
+        "/api/v1/data/entities/meter_assets/records",
+        headers=viewer_headers,
+    )
+    assert all_resp.status_code == 200
+    assert all_resp.json()["total_count"] == 2
+
+    scoped_resp = client.get(
+        "/api/v1/data/entities/meter_assets/records",
+        params={"connection_id": "ig_con_sap_1"},
+        headers=viewer_headers,
+    )
+    assert scoped_resp.status_code == 200
+    assert scoped_resp.json()["total_count"] == 1
+    assert scoped_resp.json()["rows"][0]["meter_serial"] == "MTR-SAP-001"
+
+
+@pytest.mark.unit
+def test_webhook_spills_large_payload_to_claim_check() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    run_repo = _InMemorySyncRunRepo()
+    raw_repo = _InMemoryRawEventRepo()
+    orchestrator = _FakeSyncOrchestrator()
+    storage = FakeObjectStorage()
+
+    class _WebhookSecretProvider:
+        def get_secret(self, secret_ref: str) -> Result[str, DomainError]:
+            if secret_ref == "wh_secret_ref":
+                return Result.ok("test-webhook-signing-secret")
+            return Result.fail(NotFoundError(code="SECRET_NOT_FOUND", message="missing"))
+
+    conn = ConnectionSpec.create(
+        slug="wh-large-conn",
+        name="Large Webhook Conn",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.WEBHOOK,
+        endpoint_url="http://localhost:9100/enterprise",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    conn_repo.connections[conn.id] = conn
+    entity = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="Consumers",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        sync_mode=SyncMode.WEBHOOK,
+        webhook_secret_ref="wh_secret_ref",
+    ).unwrap()
+    conn_repo.entities[entity.id] = entity
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+            sync_run_repo=run_repo,
+            sync_orchestrator=orchestrator,
+            raw_event_repo=raw_repo,
+            object_storage=storage,
+            secret_provider=_WebhookSecretProvider(),
+            allow_http_endpoints=True,
+        )
+    )
+    client = TestClient(app)
+
+    large_body = json.dumps(
+        {
+            "records": [
+                {
+                    "account_number": "ACCT-WH-LARGE",
+                    "full_name": "Ada Byron",
+                    "notes": "z" * 115_000,
+                }
+            ]
+        }
+    ).encode("utf-8")
+    ts = int(time.time())
+    sig = (
+        HmacSha256Signer()
+        .sign(
+            secret=b"test-webhook-signing-secret",
+            payload=large_body,
+            timestamp_unix=ts,
+        )
+        .unwrap()
+    )
+    resp = client.post(
+        f"/api/v1/webhooks/connections/{conn.id}/{entity.id}",
+        content=large_body,
+        headers={
+            "X-Integrena-Signature": sig,
+            "X-Integrena-Timestamp": str(ts),
+        },
+    )
+    assert resp.status_code == 202
+    assert len(storage.blobs) == 1
+    spilled_uri = next(iter(storage.blobs.keys()))
+    assert spilled_uri.startswith("claim-check/webhook-wh-large-conn/")
+    assert len(raw_repo.events) == 1
+    saved_raw = raw_repo.events[0]
+    assert saved_raw.request_payload_json is None
+    assert saved_raw.bronze_uri == spilled_uri
+
+
+@pytest.mark.unit
+def test_connection_entity_records_endpoint_scopes_records_and_masks_pii() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    sap_conn = ConnectionSpec.create(
+        slug="sap-conn-rec",
+        name="SAP IS-U",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://localhost:9100/sap",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    conn_repo.connections[sap_conn.id] = sap_conn
+    consumer_ent = ConnectionEntityConfig.create(
+        connection_id=sap_conn.id,
+        source_entity_name="Consumers",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+    ).unwrap()
+    conn_repo.entities[consumer_ent.id] = consumer_ent
+
+    c_sap = Consumer.create(
+        account_number="ACCT-CONN-1",
+        full_name="Elena Rostova",
+        consumer_type=ConsumerType.RESIDENTIAL,
+        email="elena@utility.test",
+        source_connection_id=sap_conn.id,
+    ).unwrap()
+    c_other = Consumer.create(
+        account_number="ACCT-OTHER-2",
+        full_name="Marcus Vance",
+        consumer_type=ConsumerType.COMMERCIAL,
+        source_connection_id="ig_con_foreign",
+    ).unwrap()
+    ops_store.consumers[c_sap.account_number] = c_sap
+    ops_store.consumers[c_other.account_number] = c_other
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+        )
+    )
+    client = TestClient(app)
+
+    masked_resp = client.get(
+        f"/api/v1/connections/{sap_conn.id}/entities/{consumer_ent.id}/records",
+        headers={"Authorization": f"Bearer {oidc.mint_token('usr_viewer')}"},
+    )
+    assert masked_resp.status_code == 200
+    masked_body = masked_resp.json()
+    assert masked_body["entity_key"] == "consumers"
+    assert masked_body["total_count"] == 1
+    assert masked_body["pii_masked"] is True
+    assert masked_body["rows"][0]["account_number"] == "ACCT-CONN-1"
+    assert masked_body["rows"][0]["full_name"] == "E*** R***"
+
+    unmasked_resp = client.get(
+        f"/api/v1/connections/{sap_conn.id}/entities/{consumer_ent.id}/records",
+        headers={"Authorization": f"Bearer {oidc.mint_token('usr_replay_admin')}"},
+    )
+    assert unmasked_resp.status_code == 200
+    unmasked_body = unmasked_resp.json()
+    assert unmasked_body["pii_masked"] is False
+    assert unmasked_body["rows"][0]["full_name"] == "Elena Rostova"
+    assert ops_store.audit_entries[-1].action == OperatorAuditAction.PII_RECORD_VIEW.value
+
+
+@pytest.mark.unit
+def test_connection_entity_record_detail_enforces_connection_ownership_and_audits_pii() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    sap_conn = ConnectionSpec.create(
+        slug="sap-detail-rec",
+        name="SAP IS-U Detail",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://localhost:9100/sap",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    conn_repo.connections[sap_conn.id] = sap_conn
+    consumer_ent = ConnectionEntityConfig.create(
+        connection_id=sap_conn.id,
+        source_entity_name="Consumers",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+    ).unwrap()
+    conn_repo.entities[consumer_ent.id] = consumer_ent
+
+    c_sap = Consumer.create(
+        account_number="ACCT-OWNED",
+        full_name="Elena Rostova",
+        consumer_type=ConsumerType.RESIDENTIAL,
+        source_connection_id=sap_conn.id,
+    ).unwrap()
+    c_foreign = Consumer.create(
+        account_number="ACCT-FOREIGN",
+        full_name="Foreign User",
+        consumer_type=ConsumerType.RESIDENTIAL,
+        source_connection_id="ig_con_foreign",
+    ).unwrap()
+    ops_store.consumers[c_sap.account_number] = c_sap
+    ops_store.consumers[c_foreign.account_number] = c_foreign
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+        )
+    )
+    client = TestClient(app)
+    admin_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_replay_admin')}"}
+
+    own_resp = client.get(
+        f"/api/v1/connections/{sap_conn.id}/entities/{consumer_ent.id}/records/ACCT-OWNED",
+        headers=admin_headers,
+    )
+    assert own_resp.status_code == 200
+    assert own_resp.json()["pii_masked"] is False
+    assert own_resp.json()["data"]["full_name"] == "Elena Rostova"
+    assert ops_store.audit_entries[-1].action == OperatorAuditAction.PII_RECORD_VIEW.value
+
+    foreign_resp = client.get(
+        f"/api/v1/connections/{sap_conn.id}/entities/{consumer_ent.id}/records/ACCT-FOREIGN",
+        headers=admin_headers,
+    )
+    assert foreign_resp.status_code == 404
+    assert foreign_resp.json()["detail"]["code"] == "RECORD_NOT_FOUND"
+
+
+@pytest.mark.unit
+def test_connection_entity_records_rejects_mismatched_entity_ownership() -> None:
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    conn_repo = _InMemoryConnectionRepo()
+    conn_a = ConnectionSpec.create(
+        slug="conn-a",
+        name="Conn A",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://localhost:9100/a",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    conn_b = ConnectionSpec.create(
+        slug="conn-b",
+        name="Conn B",
+        category=ConnectionCategory.GIS,
+        vendor="esri_gis",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://localhost:9100/b",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    conn_repo.connections[conn_a.id] = conn_a
+    conn_repo.connections[conn_b.id] = conn_b
+    ent_b = ConnectionEntityConfig.create(
+        connection_id=conn_b.id,
+        source_entity_name="GridTopology",
+        canonical_entity_type=CanonicalSyncEntityType.GRID_TOPOLOGY,
+    ).unwrap()
+    conn_repo.entities[ent_b.id] = ent_b
+
+    app = create_app(
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=conn_repo,
+        )
+    )
+    client = TestClient(app)
+    resp = client.get(
+        f"/api/v1/connections/{conn_a.id}/entities/{ent_b.id}/records",
+        headers={"Authorization": f"Bearer {oidc.mint_token('usr_viewer')}"},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "CONNECTION_ENTITY_NOT_FOUND"

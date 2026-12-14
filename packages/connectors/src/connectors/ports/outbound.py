@@ -14,6 +14,7 @@ from canonical import (
     DeviceCommandType,
     HesVendor,
     MeterAsset,
+    MeterHesBinding,
     OutageRecord,
     ServiceOrder,
     WorkOrder,
@@ -378,6 +379,7 @@ class ErpConnectorPort(Protocol):
         idempotency_key: str,
         external_service_point_id: str | None = None,
         correlation_id: str | None = None,
+        hes_binding: MeterHesBinding | None = None,
     ) -> Result[ErpSyncResult, DomainError]: ...
 
 

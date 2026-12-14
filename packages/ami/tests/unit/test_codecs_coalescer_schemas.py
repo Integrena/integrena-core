@@ -27,7 +27,7 @@ from ami.schemas import (
     table_to_arrow_ipc_stream,
     table_to_parquet_bytes,
 )
-from canonical import HesVendor, MeterAsset
+from canonical import HesVendor, MeterAssetVeeSnapshot
 from seedwork import DomainError, Result
 
 
@@ -317,15 +317,15 @@ def test_parquet_bomb_guard_rejects_oversized_uncompressed_row_groups() -> None:
 def test_meter_asset_snapshot_schema_uses_decimal128_18_6_multiplier() -> None:
     field = METER_ASSET_SNAPSHOT_SCHEMA.field("multiplier")
     assert field.type == pa.decimal128(18, 6)
-    asset = MeterAsset.create(
+    asset = MeterAssetVeeSnapshot(
         meter_serial="MTR-MULT",
-        hes_vendor=HesVendor.ZONOS.value,
-        hes_endpoint_key="zonos_main",
-        hes_device_id="dev_mult",
-        iana_timezone="UTC",
         effective_from_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        effective_to_utc=None,
+        iana_timezone="UTC",
         multiplier=Decimal("123456789012.123456"),
-    ).unwrap()
+        register_digits=5,
+        is_solar_bidirectional=False,
+    )
     table = meter_assets_to_arrow_table([asset])
     assert table.to_pylist()[0]["multiplier"] == Decimal("123456789012.123456")
 

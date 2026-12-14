@@ -2,38 +2,49 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
+  Badge,
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
   CopyableIdPill,
+  DataTable,
+  DataTableColumnHeader,
   formatUtcTimestamp,
+  FormSection,
   Input,
   LineageTree,
   type LineageTreeNode,
   PageHeader,
   Skeleton,
+  StatCard,
   StatusBadge,
   StatusTone,
   TraceEventTimeline,
   type TraceEventTimelineItem,
 } from '@integrena/ui';
+import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   FileCode2,
+  FileSearch,
+  GitBranch,
   Info,
+  Package,
+  RefreshCw,
   RotateCcw,
   Search,
+  Send,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLineageSearch, useOperatorSession } from '../../application';
 import {
   canOperateCockpit,
   DiagnosisSeverity,
+  type LineageBatchSummary,
+  type LineageDeliverySummary,
   ReplayStage,
   ReplayTargetType,
   UtilityCapability,
@@ -115,7 +126,6 @@ export function LineageSearchPage({
 
   const result = lineageQuery.data;
 
-  // Resolve verified correlation ID from matched trace metadata (never pass raw query string)
   const verifiedCorrelationId = useMemo<string | null>(() => {
     if (!result) {
       return null;
@@ -173,37 +183,250 @@ export function LineageSearchPage({
     }));
   }, [result]);
 
+  const batchColumns = useMemo<ColumnDef<LineageBatchSummary>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Batch ID" />,
+        cell: ({ row }) => <CopyableIdPill value={row.original.id} truncateLength={22} />,
+      },
+      {
+        accessorKey: 'hesVendor',
+        header: 'HES Vendor',
+        cell: ({ row }) => <span className="font-mono text-xs">{row.original.hesVendor}</span>,
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => (
+          <StatusBadge label={row.original.status} tone={mapOpsStatusTone(row.original.status)} />
+        ),
+      },
+      {
+        id: 'counts',
+        header: 'Raw / Valid / Quarantined',
+        meta: { cellClassName: 'font-mono text-xs tabular-nums' },
+        cell: ({ row }) => (
+          <span>
+            {formatInteger(row.original.rawRowCount)} / {formatInteger(row.original.validRowCount)}{' '}
+            /{' '}
+            <strong
+              className={
+                row.original.quarantinedRowCount > 0
+                  ? 'text-status-warning-fg'
+                  : 'text-foreground'
+              }
+            >
+              {formatInteger(row.original.quarantinedRowCount)}
+            </strong>
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'bronzeSha256',
+        header: 'Payload SHA-256',
+        cell: ({ row }) => (
+          <CopyableIdPill value={row.original.bronzeSha256} truncateLength={14} />
+        ),
+      },
+      {
+        id: 'actions',
+        header: () => <span className="sr-only">Actions</span>,
+        meta: { stopRowClick: true, cellClassName: 'text-right' },
+        cell: ({ row }) => {
+          const batch = row.original;
+          return (
+            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+              {onNavigate && batch.quarantinedRowCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onNavigate({ to: '/quarantine', batchId: batch.id })}
+                  className="gap-1"
+                >
+                  <span>Quarantine</span>
+                  <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() =>
+                  setSnippetTarget({
+                    batchId: batch.id,
+                    label: `Raw payload for ${batch.id}`,
+                  })
+                }
+                className="gap-1"
+              >
+                <FileCode2 aria-hidden="true" className="h-3 w-3" />
+                <span>Raw Snippet</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!canOperate}
+                title={
+                  !canOperate
+                    ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
+                    : undefined
+                }
+                onClick={() =>
+                  setReplaySeed({
+                    targetId: batch.id,
+                    targetType: ReplayTargetType.BATCH,
+                    targetStage:
+                      batch.quarantinedRowCount > 0
+                        ? ReplayStage.STAGE_2_QUARANTINE
+                        : ReplayStage.STAGE_1_BRONZE_RAW,
+                    correlationId: verifiedCorrelationId,
+                    originalTraceId: primaryTraceId,
+                  })
+                }
+                className="gap-1"
+              >
+                <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                <span>Surgical Replay</span>
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [canOperate, onNavigate, primaryTraceId, verifiedCorrelationId],
+  );
+
+  const deliveryColumns = useMemo<ColumnDef<LineageDeliverySummary>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Delivery ID" />,
+        cell: ({ row }) => <CopyableIdPill value={row.original.id} truncateLength={20} />,
+      },
+      {
+        accessorKey: 'targetSystem',
+        header: 'Target / Transport',
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs font-medium">{row.original.targetSystem}</span>
+            <Badge variant="outline" className="font-mono text-xs">
+              {row.original.transport}
+            </Badge>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => (
+          <StatusBadge label={row.original.status} tone={mapOpsStatusTone(row.original.status)} />
+        ),
+      },
+      {
+        accessorKey: 'httpStatusCode',
+        header: 'HTTP',
+        meta: { cellClassName: 'font-mono text-xs tabular-nums' },
+        cell: ({ row }) => row.original.httpStatusCode ?? '—',
+      },
+      {
+        id: 'ackOrError',
+        header: 'ACK / Error',
+        cell: ({ row }) =>
+          row.original.externalAckId ? (
+            <CopyableIdPill value={row.original.externalAckId} prefixLabel="ACK" />
+          ) : row.original.errorCode ? (
+            <span className="font-mono text-xs font-semibold text-status-critical-fg">
+              {row.original.errorCode}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: 'action',
+        header: () => <span className="sr-only">Action</span>,
+        meta: { stopRowClick: true, cellClassName: 'text-right' },
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={!canOperate}
+            title={
+              !canOperate ? `Requires ${UtilityCapability.OPS_OPERATOR} capability` : undefined
+            }
+            onClick={() =>
+              setReplaySeed({
+                targetId: row.original.id,
+                targetType: ReplayTargetType.RECORD,
+                targetStage: ReplayStage.STAGE_3_SILVER_EGRESS,
+                correlationId: verifiedCorrelationId,
+                originalTraceId: primaryTraceId,
+              })
+            }
+            className="gap-1"
+          >
+            <RotateCcw aria-hidden="true" className="h-3 w-3" />
+            <span>Replay Egress</span>
+          </Button>
+        ),
+      },
+    ],
+    [canOperate, primaryTraceId, verifiedCorrelationId],
+  );
+
   const extractionJobId = result?.extractionJobId ?? null;
+  const totalQuarantined =
+    result?.batches.reduce((acc, b) => acc + b.quarantinedRowCount, 0) ?? 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Global Lineage & Support Diagnosis"
-        description="Sub-2-second cross-stage lookup by Meter Serial, Batch ID, Correlation ID, External ACK, Service Order, or Work Order."
+        title="Lineage"
+        actions={
+          submittedQuery.trim().length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={lineageQuery.isFetching}
+              onClick={() => void lineageQuery.refetch()}
+              className="gap-1.5"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 ${lineageQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </Button>
+          ) : undefined
+        }
       />
 
-      <Card>
-        <CardContent className="p-4">
-          <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative flex-1">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                aria-label="Search lineage identifier"
-                className="pl-9 font-mono text-sm"
-                placeholder="Enter Meter Serial (M-100), Batch ID (ig_bat_...), Correlation ID, or Outage ID..."
-                value={inputValue}
-                onChange={(event) => setInputValue(event.target.value)}
-              />
-            </div>
-            <Button type="submit" disabled={!inputValue.trim()}>
-              Search Lineage
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+      <form
+        onSubmit={handleSubmit}
+        className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-2xs sm:flex-row sm:items-center"
+      >
+        <div className="relative flex-1">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            aria-label="Search lineage identifier"
+            className="border-0 bg-transparent pl-9 font-mono text-sm shadow-none focus-visible:ring-0"
+            placeholder="Enter Meter Serial (M-100), Batch ID (ig_bat_...), Correlation ID, or Outage ID…"
+            value={inputValue}
+            onChange={(event) => setInputValue(event.target.value)}
+          />
+        </div>
+        <Button type="submit" size="sm" disabled={!inputValue.trim()} className="shrink-0">
+          Search Lineage
+        </Button>
+      </form>
 
       <ApiProblemBanner
         problem={lineageQuery.problem}
@@ -212,24 +435,33 @@ export function LineageSearchPage({
       />
 
       {submittedQuery.trim().length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            Enter a utility identifier above (or press{' '}
-            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
-              Cmd+K
-            </kbd>
-            ) to resolve the 4-stage Bronze → Silver → Quarantine → Outbound lineage waterfall.
+        <Card className="rounded-xl border-dashed">
+          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <FileSearch aria-hidden="true" className="h-5 w-5" />
+            </div>
+            <p className="max-w-lg text-sm text-muted-foreground">
+              Enter a utility identifier above (or press{' '}
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                Cmd+K
+              </kbd>
+              ) to inspect end-to-end record lineage across ingestion, validation, quarantine, and outbound delivery.
+            </p>
           </CardContent>
         </Card>
       ) : lineageQuery.isLoading ? (
         <div className="space-y-4">
           <Skeleton className="h-24 rounded-xl" />
-          <Skeleton className="h-44 rounded-xl" />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <Skeleton key={idx} className="h-20 rounded-xl" />
+            ))}
+          </div>
           <Skeleton className="h-44 rounded-xl" />
         </div>
       ) : result ? (
-        <div className="space-y-5">
-          {/* Unified Plain-English Diagnosis Card */}
+        <div className="space-y-6">
+          {/* Plain-English Diagnosis Banner */}
           <Alert className={`rounded-xl ${diagnosisBoxClasses(result.diagnosis.severity)}`}>
             <DiagnosisIcon severity={result.diagnosis.severity} />
             <AlertTitle className="flex flex-wrap items-center justify-between gap-2 font-semibold">
@@ -244,15 +476,39 @@ export function LineageSearchPage({
             </AlertDescription>
           </Alert>
 
-          {/* Meter Asset & Grid Hierarchy */}
+          {/* 4-Stage Summary KPI Strip */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard
+              title="Linked AMI Batches"
+              value={formatInteger(result.batches.length)}
+              icon={<Package aria-hidden="true" />}
+            />
+            <StatCard
+              title="Quarantined Rows"
+              value={formatInteger(totalQuarantined)}
+              tone={totalQuarantined > 0 ? 'warning' : 'healthy'}
+              icon={<AlertTriangle aria-hidden="true" />}
+            />
+            <StatCard
+              title="Outbound Deliveries"
+              value={formatInteger(result.deliveries.length)}
+              icon={<Send aria-hidden="true" />}
+            />
+            <StatCard
+              title="Trace Events"
+              value={formatInteger(result.traces.length)}
+              icon={<GitBranch aria-hidden="true" />}
+            />
+          </div>
+
           {result.meterAsset ? (
-            <Card>
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-                <CardTitle className="text-base">Meter Asset &amp; Grid Hierarchy</CardTitle>
+            <FormSection
+              title="Meter Asset & Grid Hierarchy"
+              actions={
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   disabled={!canOperate}
                   title={
                     !canOperate
@@ -270,67 +526,69 @@ export function LineageSearchPage({
                       originalTraceId: primaryTraceId,
                     });
                   }}
-                  className="h-7 gap-1.5 text-xs"
+                  className="gap-1.5"
                 >
                   <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
                   <span>Refetch Meter</span>
                 </Button>
-              </CardHeader>
-              <CardContent>
-                <ReadOnlyFieldGrid
-                  items={[
-                    {
-                      key: 'meterSerial',
-                      label: 'Meter Serial',
-                      value: <CopyableIdPill value={result.meterAsset.meterSerial} />,
-                    },
-                    {
-                      key: 'hesVendor',
-                      label: 'HES Vendor / Endpoint',
-                      value: (
-                        <span className="font-mono text-xs">
-                          {result.meterAsset.hesVendor} ({result.meterAsset.hesEndpointKey})
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'status',
-                      label: 'Asset Status',
-                      value: formatRecordValueNode(result.meterAsset.status),
-                    },
-                    {
-                      key: 'servicePoint',
-                      label: 'Service Point',
-                      value: formatRecordValueNode(result.meterAsset.servicePointId),
-                    },
-                    {
-                      key: 'transformer',
-                      label: 'Transformer',
-                      value: formatRecordValueNode(result.meterAsset.transformerId),
-                    },
-                    {
-                      key: 'feeder',
-                      label: 'Feeder',
-                      value: formatRecordValueNode(result.meterAsset.feederId),
-                    },
-                  ]}
-                />
-              </CardContent>
-            </Card>
+              }
+            >
+              <ReadOnlyFieldGrid
+                items={[
+                  {
+                    key: 'meterSerial',
+                    label: 'Meter Serial',
+                    value: <CopyableIdPill value={result.meterAsset.meterSerial} />,
+                  },
+                  {
+                    key: 'hesVendor',
+                    label: 'HES Vendor / Endpoint',
+                    value: result.meterAsset.hesVendor ? (
+                      <span className="font-mono text-xs">
+                        {result.meterAsset.hesVendor}
+                        {result.meterAsset.hesEndpointKey
+                          ? ` (${result.meterAsset.hesEndpointKey})`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Not bound</span>
+                    ),
+                  },
+                  {
+                    key: 'status',
+                    label: 'Asset Status',
+                    value: formatRecordValueNode(result.meterAsset.status),
+                  },
+                  {
+                    key: 'servicePoint',
+                    label: 'Service Point',
+                    value: formatRecordValueNode(result.meterAsset.servicePointId),
+                  },
+                  {
+                    key: 'transformer',
+                    label: 'Transformer',
+                    value: formatRecordValueNode(result.meterAsset.transformerId),
+                  },
+                  {
+                    key: 'feeder',
+                    label: 'Feeder',
+                    value: formatRecordValueNode(result.meterAsset.feederId),
+                  },
+                ]}
+              />
+            </FormSection>
           ) : null}
 
-          {/* Extraction Job & Cross-Reference Banner */}
           {extractionJobId ||
           result.outageIds.length > 0 ||
           result.serviceOrderId ||
           result.workOrderId ? (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">Correlated Orchestration &amp; Orders</CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-wrap items-center gap-4 text-xs">
+            <FormSection
+              title="Correlated Orchestration & Orders"
+            >
+              <div className="flex flex-wrap items-center gap-3 text-xs">
                 {extractionJobId ? (
-                  <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+                  <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5">
                     <span className="text-muted-foreground">Extraction Job:</span>
                     <CopyableIdPill value={extractionJobId} />
                     {result.extractionJobStatus ? (
@@ -342,9 +600,9 @@ export function LineageSearchPage({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={() => onOpenJob(extractionJobId)}
-                      className="h-6 gap-1 px-2 text-xs"
+                      className="h-6 gap-1 px-2"
                     >
                       <span>Open</span>
                       <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
@@ -358,256 +616,106 @@ export function LineageSearchPage({
                   <CopyableIdPill value={result.workOrderId} prefixLabel="Work Order" />
                 ) : null}
                 {result.outageIds.map((outageId) => (
-                  <CopyableIdPill key={outageId} value={outageId} prefixLabel="Outage" />
+                  <div key={outageId} className="inline-flex items-center gap-1">
+                    <CopyableIdPill value={outageId} prefixLabel="Outage" />
+                    {onNavigate ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Open outages for ${outageId}`}
+                        onClick={() =>
+                          onNavigate({
+                            to: '/outages',
+                            ...(result.meterAsset?.feederId
+                              ? { feederId: result.meterAsset.feederId }
+                              : {}),
+                          })
+                        }
+                      >
+                        <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
+                      </Button>
+                    ) : null}
+                  </div>
                 ))}
-              </CardContent>
-            </Card>
+              </div>
+            </FormSection>
           ) : null}
 
-          {/* Stage 1 & 2: Bronze / Silver Batches */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-3">
-              <CardTitle className="text-base">
-                Stage 1 &amp; 2 — Bronze / Silver Batches ({result.batches.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {result.batches.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No linked AMI batches found.</p>
-              ) : (
-                result.batches.map((batch) => (
-                  <div
-                    key={batch.id}
-                    className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <CopyableIdPill value={batch.id} truncateLength={22} />
-                        <StatusBadge label={batch.status} tone={mapOpsStatusTone(batch.status)} />
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {batch.hesVendor}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                        <span>
-                          Raw:{' '}
-                          <strong className="font-mono text-foreground">
-                            {formatInteger(batch.rawRowCount)}
-                          </strong>
-                        </span>
-                        <span>
-                          Valid:{' '}
-                          <strong className="font-mono text-foreground">
-                            {formatInteger(batch.validRowCount)}
-                          </strong>
-                        </span>
-                        <span>
-                          Quarantined:{' '}
-                          <strong
-                            className={`font-mono ${
-                              batch.quarantinedRowCount > 0
-                                ? 'text-status-warning-fg'
-                                : 'text-foreground'
-                            }`}
-                          >
-                            {formatInteger(batch.quarantinedRowCount)}
-                          </strong>
-                        </span>
-                        <CopyableIdPill
-                          value={batch.bronzeSha256}
-                          prefixLabel="SHA-256"
-                          truncateLength={14}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {onNavigate && batch.quarantinedRowCount > 0 ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onNavigate({ to: '/quarantine', batchId: batch.id })}
-                          className="h-8 gap-1 text-xs"
-                        >
-                          <span>Quarantine</span>
-                          <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setSnippetTarget({
-                            batchId: batch.id,
-                            label: `Immutable Bronze payload for ${batch.id}`,
-                          })
-                        }
-                        className="h-8 gap-1.5 text-xs"
-                      >
-                        <FileCode2 aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Raw Snippet</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!canOperate}
-                        title={
-                          !canOperate
-                            ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
-                            : undefined
-                        }
-                        onClick={() =>
-                          setReplaySeed({
-                            targetId: batch.id,
-                            targetType: ReplayTargetType.BATCH,
-                            targetStage:
-                              batch.quarantinedRowCount > 0
-                                ? ReplayStage.STAGE_2_QUARANTINE
-                                : ReplayStage.STAGE_1_BRONZE_RAW,
-                            correlationId: verifiedCorrelationId,
-                            originalTraceId: primaryTraceId,
-                          })
-                        }
-                        className="h-8 gap-1.5 text-xs"
-                      >
-                        <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Surgical Replay</span>
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
+          <FormSection
+            title={`Linked Batches (${result.batches.length})`}
+          >
+            <DataTable
+              variant="grid"
+              maxHeight="none"
+              columns={batchColumns}
+              data={result.batches}
+              getRowId={(b) => b.id}
+              ariaLabel="Lineage linked AMI batches"
+              emptyIcon={<Package aria-hidden="true" className="h-5 w-5" />}
+              emptyTitle="No linked AMI batches found"
+            />
+          </FormSection>
 
-          {/* Stage 3: Outbound Deliveries */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-3">
-              <CardTitle className="text-base">
-                Stage 3 — Outbound Deliveries ({result.deliveries.length})
-              </CardTitle>
-              {onNavigate && verifiedCorrelationId ? (
+          <FormSection
+            title={`Stage 3 — Outbound Deliveries (${result.deliveries.length})`}
+            actions={
+              onNavigate && verifiedCorrelationId ? (
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() =>
                     onNavigate({ to: '/deliveries', correlationId: verifiedCorrelationId })
                   }
-                  className="h-7 gap-1 text-xs"
+                  className="gap-1"
                 >
                   <span>Open Delivery Ledger</span>
                   <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
                 </Button>
-              ) : null}
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {result.deliveries.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No outbound deliveries linked yet.</p>
-              ) : (
-                result.deliveries.map((dlv) => (
-                  <div
-                    key={dlv.id}
-                    className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <CopyableIdPill value={dlv.id} truncateLength={22} />
-                        <StatusBadge label={dlv.status} tone={mapOpsStatusTone(dlv.status)} />
-                        <span className="font-mono text-xs font-medium">{dlv.targetSystem}</span>
-                        <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                          {dlv.transport}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        {dlv.httpStatusCode !== null ? (
-                          <span>
-                            HTTP{' '}
-                            <strong className="font-mono text-foreground">
-                              {dlv.httpStatusCode}
-                            </strong>
-                          </span>
-                        ) : null}
-                        {dlv.externalAckId ? (
-                          <CopyableIdPill value={dlv.externalAckId} prefixLabel="ACK" />
-                        ) : null}
-                        {dlv.errorCode ? (
-                          <span className="font-mono font-semibold text-status-critical-fg">
-                            {dlv.errorCode}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={!canOperate}
-                      title={
-                        !canOperate
-                          ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
-                          : undefined
-                      }
-                      onClick={() =>
-                        setReplaySeed({
-                          targetId: dlv.id,
-                          targetType: ReplayTargetType.RECORD,
-                          targetStage: ReplayStage.STAGE_3_SILVER_EGRESS,
-                          correlationId: verifiedCorrelationId,
-                          originalTraceId: primaryTraceId,
-                        })
-                      }
-                      className="h-8 gap-1.5 text-xs"
-                    >
-                      <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>Replay Egress</span>
-                    </Button>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
+              ) : undefined
+            }
+          >
+            <DataTable
+              variant="grid"
+              maxHeight="none"
+              columns={deliveryColumns}
+              data={result.deliveries}
+              getRowId={(d) => d.id}
+              ariaLabel="Lineage outbound deliveries"
+              emptyIcon={<Send aria-hidden="true" className="h-5 w-5" />}
+              emptyTitle="No outbound deliveries linked yet"
+            />
+          </FormSection>
 
-          {/* Replay Ancestry Tree when replays exist */}
           {replayTreeNodes.length > 0 ? (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">Replay Trace Ancestry</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <LineageTree
-                  nodes={replayTreeNodes}
-                  activeNodeId={
-                    result.traces.find((t) => t.traceId === submittedQuery)?.traceId ??
-                    primaryTraceId ??
-                    replayTreeNodes[0]?.id ??
-                    ''
-                  }
-                  onSelectNode={(traceId) => {
-                    setInputValue(traceId);
-                    setSubmittedQuery(traceId);
-                    onQueryChange?.(traceId);
-                  }}
-                />
-              </CardContent>
-            </Card>
+            <FormSection
+              title="Replay Trace Ancestry"
+            >
+              <LineageTree
+                nodes={replayTreeNodes}
+                activeNodeId={
+                  result.traces.find((t) => t.traceId === submittedQuery)?.traceId ??
+                  primaryTraceId ??
+                  replayTreeNodes[0]?.id ??
+                  ''
+                }
+                onSelectNode={(traceId) => {
+                  setInputValue(traceId);
+                  setSubmittedQuery(traceId);
+                  onQueryChange?.(traceId);
+                }}
+              />
+            </FormSection>
           ) : null}
 
-          {/* Distributed Trace Ledger */}
           {traceTimelineItems.length > 0 ? (
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-3">
-                <CardTitle className="text-base">
-                  Distributed Trace Ledger ({traceTimelineItems.length})
-                </CardTitle>
-                <StatusBadge label="STRACE" tone={StatusTone.REPLAY} />
-              </CardHeader>
-              <CardContent>
-                <TraceEventTimeline events={traceTimelineItems} />
-              </CardContent>
-            </Card>
+            <FormSection
+              title={`Distributed Trace Ledger (${traceTimelineItems.length})`}
+              actions={<StatusBadge label="STRACE" tone={StatusTone.REPLAY} />}
+            >
+              <TraceEventTimeline events={traceTimelineItems} />
+            </FormSection>
           ) : null}
         </div>
       ) : null}

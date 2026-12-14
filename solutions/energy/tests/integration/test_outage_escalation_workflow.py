@@ -10,9 +10,13 @@ from temporalio.testing import WorkflowEnvironment
 from canonical import OutageEvent, OutageRecord, OutageSeverity
 from energy.activities import StormEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
-from energy.workers import ENERGY_PASSTHROUGH_MODULES, build_critical_worker
-from energy.workflows import OutageEscalationSweepWorkflow
-from temporal import WorkflowCatalog, WorkflowTaskQueue, replay_workflow_history_json
+from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageEscalationSweepWorkflow
+from temporal import (
+    WorkflowCatalog,
+    WorkflowTaskQueue,
+    build_critical_worker,
+    replay_workflow_history_json,
+)
 
 from .._fakes import FakeOmsPublisher, InMemoryOutageRepo
 
@@ -62,6 +66,7 @@ async def test_outage_escalation_sweep_workflow_processes_multiple_chunks() -> N
             client=env.client,
             activity_handlers=(storm_acts,),
             workflow_catalog=WorkflowCatalog.from_workflows((OutageEscalationSweepWorkflow,)),
+            passthrough_modules=ENERGY_PASSTHROUGH_MODULES,
         )
         async with worker:
             handle = await env.client.start_workflow(
