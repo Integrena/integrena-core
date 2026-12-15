@@ -1,10 +1,10 @@
 """Itron OpenWay MultiSpeak SOAP 1.1/1.2 + streaming XML simulator."""
 
-from simulators.itron_sim.generator import (
+from simulators.hes.itron.generator import (
     generate_multispeak_xml_bytes,
     iter_multispeak_xml_chunks,
 )
-from simulators.itron_sim.server import (
+from simulators.hes.itron.server import (
     ItronSimulatorState,
     ItronSoapOperationRecord,
     create_itron_simulator_app,

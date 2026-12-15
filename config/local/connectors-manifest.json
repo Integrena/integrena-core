@@ -8,6 +8,10 @@
       "endpoint_url": "http://localhost:9100/hes/itron/multispeak/mr",
       "max_rps": 10
     },
+    "siemens": {
+      "base_url": "http://localhost:9100/hes/siemens",
+      "max_rps": 50
+    },
     "zonos": {
       "base_url": "http://localhost:9100/hes/zonos",
       "max_rps": 50
@@ -15,15 +19,15 @@
   },
   "mdm": {
     "oracle_mdm": {
-      "endpoint_url": "http://localhost:9100/enterprise/mdm/v1/batches"
+      "endpoint_url": "http://localhost:9100/mdm/oracle/mdm/v1/batches"
     },
     "itron_ee": {
-      "endpoint_url": "http://localhost:9100/enterprise/mdm/itron-ee/soap"
+      "endpoint_url": "http://localhost:9100/mdm/itron-ee/soap"
     }
   },
   "erp": {
     "sap_isu": {
-      "base_url": "http://localhost:9100/enterprise"
+      "base_url": "http://localhost:9100/cis/sap-isu"
     }
   }
 }

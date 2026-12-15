@@ -5,6 +5,8 @@ description = "Zero-external-dependency utility HES/MDM/SAP/OMS simulators, Temp
 requires-python = ">=3.13"
 dependencies = [
     "seedwork",
+    "config",
+    "security",
     "canonical",
     "ami",
     "connectors",
@@ -28,6 +30,8 @@ packages = ["src/simulators"]
 
 [tool.uv.sources]
 seedwork = { workspace = true }
+config = { workspace = true }
+security = { workspace = true }
 canonical = { workspace = true }
 ami = { workspace = true }
 connectors = { workspace = true }

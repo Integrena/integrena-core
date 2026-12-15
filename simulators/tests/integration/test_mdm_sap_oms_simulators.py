@@ -1,4 +1,4 @@
-"""Round-trip integration tests for Oracle MDM, SAP IS-U OData, and OMS simulators."""
+"""Round-trip integration tests for Oracle MDM, SAP IS-U CIS/OData, Itron EE, and OMS simulators."""
 
 from __future__ import annotations
 
@@ -26,8 +26,11 @@ from connectors.ports.outbound import BatchDeliveryMetadata
 from connectors.storage.filesystem import FileSystemObjectStorage
 from connectors.transports.claim_check import ClaimCheckRouter
 from seedwork import JsonDict
+from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import AsgiHttpClientAdapter, ChaosPolicy, FaultMode
-from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
+from simulators.mdm.itron_ee import create_itron_ee_mdm_simulator_app
+from simulators.mdm.oracle import create_oracle_mdm_simulator_app
+from simulators.oms.core import create_oms_core_simulator_app
 from simulators.outage_burst_bench import (
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
@@ -35,28 +38,33 @@ from simulators.outage_burst_bench import (
 
 
 @pytest.mark.integration
-async def test_oracle_mdm_target_isolation_prevents_chaos_idempotency_bleed(
+async def test_oracle_mdm_sap_isu_isolated_apps_prevent_chaos_idempotency_bleed(
     tmp_path: Path,
 ) -> None:
     storage = FileSystemObjectStorage(tmp_path / "iso_store")
-    app, state = create_mdm_sap_oms_simulator_app(
-        mdm_chaos_policy=ChaosPolicy(
+    mdm_app, mdm_state = create_oracle_mdm_simulator_app(
+        chaos_policy=ChaosPolicy(
             retry_after_seconds=45,
             scripted_sequence=(FaultMode.RATE_LIMIT_429, FaultMode.ALLOW),
         ),
         claim_storage=storage,
     )
-    async with AsgiHttpClientAdapter(app) as http_client:
+    sap_app, _sap_state = create_sap_isu_simulator_app()
+
+    async with (
+        AsgiHttpClientAdapter(mdm_app) as mdm_http,
+        AsgiHttpClientAdapter(sap_app) as sap_http,
+    ):
         adapter = OracleMdmEgressAdapter(
             endpoint_url="http://simulator.local/mdm/v1/batches",
-            http_client=http_client,
+            http_client=mdm_http,
             claim_check_router=ClaimCheckRouter(storage=storage, threshold_bytes=128),
             delivery_executor=TwoPhaseDeliveryExecutor(ledger_repo=InMemoryDeliveryLedgerStore()),
         )
 
         # SAP succeeds immediately even while MDM has a scripted 429 pending on the same key
         sap_check = (
-            await http_client.request(
+            await sap_http.request(
                 "POST",
                 "http://simulator.local/sap/opu/odata/sap/ISU_SERVICE_ORDER_SRV/ServiceOrders",
                 headers={"Idempotency-Key": "shared-key-001"},
@@ -88,7 +96,7 @@ async def test_oracle_mdm_target_isolation_prevents_chaos_idempotency_bleed(
         )
         assert r2.is_ok
         assert r2.unwrap().external_ack_id == "mdm-ack-000001"
-        assert state.mdm_batches[0].delivery_mode == "INLINE"
+        assert mdm_state.mdm_batches[0].delivery_mode == "INLINE"
 
         r3 = await adapter.deliver_silver_batch(
             payload_bytes=small_payload,
@@ -96,8 +104,8 @@ async def test_oracle_mdm_target_isolation_prevents_chaos_idempotency_bleed(
             metadata=small_meta,
         )
         assert r3.is_ok and r3.unwrap().was_idempotent_replay is True
-        assert len(state.mdm_batches) == 1
-        assert state.mdm.duplicate_delivery_attempts == 0
+        assert len(mdm_state.mdm_batches) == 1
+        assert mdm_state.duplicate_delivery_attempts == 0
 
 
 @pytest.mark.integration
@@ -105,7 +113,7 @@ async def test_oracle_mdm_verifies_claim_check_zstd_sha256_blocks_traversal(
     tmp_path: Path,
 ) -> None:
     storage = FileSystemObjectStorage(tmp_path / "claim_store")
-    app, state = create_mdm_sap_oms_simulator_app(claim_storage=storage)
+    app, state = create_oracle_mdm_simulator_app(claim_storage=storage)
     async with AsgiHttpClientAdapter(app) as http_client:
         adapter = OracleMdmEgressAdapter(
             endpoint_url="http://simulator.local/mdm/v1/batches",
@@ -130,7 +138,6 @@ async def test_oracle_mdm_verifies_claim_check_zstd_sha256_blocks_traversal(
         assert state.mdm_batches[0].delivery_mode == "OBJECT_STORAGE_CLAIM_CHECK"
         assert state.mdm_batches[0].claim_check_verified is True
 
-        # Missing claim-check object, CWE-22 traversal, empty SHA-256, and unknown deliveryMode all return 400
         bad_payloads: tuple[JsonDict, ...] = (
             {
                 "batchId": "bat_missing",
@@ -170,8 +177,37 @@ async def test_oracle_mdm_verifies_claim_check_zstd_sha256_blocks_traversal(
 
 
 @pytest.mark.integration
+async def test_itron_ee_mdm_soap_simulator_enforces_idempotency() -> None:
+    app, state = create_itron_ee_mdm_simulator_app()
+    async with AsgiHttpClientAdapter(app) as http_client:
+        first = (
+            await http_client.request(
+                "POST",
+                "http://simulator.local/soap",
+                headers={"Idempotency-Key": "itron-ee-001"},
+                content=b"<soap/>",
+            )
+        ).unwrap()
+        assert first.status_code == 200
+        assert "ITRON-EE-ACK-000001" in first.text
+        assert state.soap_receipts.total_count == 1
+
+        dup = (
+            await http_client.request(
+                "POST",
+                "http://simulator.local/soap",
+                headers={"Idempotency-Key": "itron-ee-001"},
+                content=b"<soap/>",
+            )
+        ).unwrap()
+        assert dup.status_code == 200
+        assert "ITRON-EE-ACK-000001" in dup.text
+        assert state.duplicate_delivery_attempts == 1
+
+
+@pytest.mark.integration
 async def test_sap_isu_simulator_lifecycle_post_skip_unchanged_patch() -> None:
-    app, state = create_mdm_sap_oms_simulator_app()
+    app, state = create_sap_isu_simulator_app()
     async with AsgiHttpClientAdapter(app) as http_client:
         sap = SapIsuErpConnector(
             base_url="http://simulator.local",
@@ -254,7 +290,7 @@ async def test_sap_isu_simulator_lifecycle_post_skip_unchanged_patch() -> None:
 
 @pytest.mark.integration
 async def test_sap_isu_patch_decodes_odata_keys_blocks_crlf_injection() -> None:
-    app, state = create_mdm_sap_oms_simulator_app()
+    app, state = create_sap_isu_simulator_app()
     async with AsgiHttpClientAdapter(app) as http_client:
         first = (
             await http_client.request(
@@ -276,9 +312,8 @@ async def test_sap_isu_patch_decodes_odata_keys_blocks_crlf_injection() -> None:
             )
         ).unwrap()
         assert dup.status_code == 204
-        assert state.sap.duplicate_delivery_attempts == 1
+        assert state.duplicate_delivery_attempts == 1
 
-        # Escaped single-quote OData key is safely re-escaped in OData-EntityId header
         quoted = (
             await http_client.request(
                 "PATCH",
@@ -291,7 +326,6 @@ async def test_sap_isu_patch_decodes_odata_keys_blocks_crlf_injection() -> None:
         assert "ServiceOrders:O'Brien" in state.sap_entities
         assert "O%27%27Brien" in quoted.headers["odata-entityid"]
 
-        # CWE-113 CRLF / control-char header injection MUST be rejected with 400
         crlf = (
             await http_client.request(
                 "PATCH",
@@ -305,7 +339,7 @@ async def test_sap_isu_patch_decodes_odata_keys_blocks_crlf_injection() -> None:
 
 @pytest.mark.integration
 async def test_oms_simulator_publishes_outage_cluster_reports_stats() -> None:
-    app, state = create_mdm_sap_oms_simulator_app()
+    app, state = create_oms_core_simulator_app()
     async with AsgiHttpClientAdapter(app) as http_client:
         oms = OmsHttpPublisher(
             endpoint_url="http://simulator.local/oms/v1/outages",
@@ -341,7 +375,7 @@ async def test_oms_simulator_publishes_outage_cluster_reports_stats() -> None:
 
 @pytest.mark.integration
 async def test_oms_simulator_rejects_malformed_outages_payload() -> None:
-    app, _state = create_mdm_sap_oms_simulator_app()
+    app, _state = create_oms_core_simulator_app()
     async with AsgiHttpClientAdapter(app) as http_client:
         missing_array = (
             await http_client.request(

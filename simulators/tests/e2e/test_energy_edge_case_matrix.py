@@ -44,6 +44,7 @@ from connectors.storage.filesystem import FileSystemObjectStorage
 from energy.activities import OutageEscalationActivities
 from energy.contracts import OutageEscalationSweepInput
 from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageEscalationSweepWorkflow
+from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import (
     AsgiHttpClientAdapter,
     ChaosPolicy,
@@ -52,15 +53,15 @@ from simulators.common import (
     IntervalGenerationSpec,
     iter_local_dst_day_timestamps,
 )
-from simulators.itron_sim import generate_multispeak_xml_bytes
-from simulators.mdm_sap_sim import create_mdm_sap_oms_simulator_app
+from simulators.hes.itron import generate_multispeak_xml_bytes
+from simulators.hes.zonos import ZonosBillingProfileSpec, generate_zonos_profile_bytes
+from simulators.oms.core import create_oms_core_simulator_app
 from simulators.outage_burst_bench import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
     InMemoryOutageStore,
 )
-from simulators.zonos_sim import ZonosBillingProfileSpec, generate_zonos_profile_bytes
 from temporal import WorkflowCatalog, WorkflowTaskQueue, build_critical_worker
 
 
@@ -374,8 +375,8 @@ async def test_edge_case_4_solar_export_accepted_non_solar_negative_quarantined(
 
 @pytest.mark.e2e
 async def test_edge_case_7_temporal_reschedules_sap_429_retry_after_45_seconds() -> None:
-    app, state = create_mdm_sap_oms_simulator_app(
-        sap_chaos_policy=ChaosPolicy(
+    app, state = create_sap_isu_simulator_app(
+        chaos_policy=ChaosPolicy(
             retry_after_seconds=45,
             scripted_sequence=(FaultMode.RATE_LIMIT_429, FaultMode.ALLOW),
         )
@@ -677,7 +678,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
         )
     ).unwrap()
 
-    oms_app, oms_state = create_mdm_sap_oms_simulator_app()
+    oms_app, oms_state = create_oms_core_simulator_app()
     async with AsgiHttpClientAdapter(oms_app) as oms_http:
         oms_pub = OmsHttpPublisher(
             endpoint_url="http://simulator.local/oms/v1/outages",

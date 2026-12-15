@@ -1,7 +1,7 @@
 """Landis+Gyr Gridstream REST + CMEP CSV simulator."""
 
-from simulators.landis_sim.generator import generate_cmep_csv_bytes, iter_cmep_csv_chunks
-from simulators.landis_sim.server import (
+from simulators.hes.landis_gyr.generator import generate_cmep_csv_bytes, iter_cmep_csv_chunks
+from simulators.hes.landis_gyr.server import (
     LandisCommandRecord,
     LandisExtractDispatchRecord,
     LandisSimulatorState,

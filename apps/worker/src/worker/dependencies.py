@@ -95,7 +95,7 @@ from temporal import TemporalConnectionConfig, TemporalTlsConfig
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_LOCAL_OMS_ENDPOINT = "http://localhost:9100/enterprise/oms/v1/outages"
+DEFAULT_LOCAL_OMS_ENDPOINT = "http://localhost:9100/oms/core/oms/v1/outages"
 
 
 def resolve_mtls_config_from_dir(mtls_dir: Path | None) -> MtlsConfig | None:

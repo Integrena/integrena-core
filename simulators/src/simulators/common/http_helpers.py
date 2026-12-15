@@ -1,10 +1,12 @@
-"""Shared DRY HTTP helpers, single-flight IdempotencyTracker, and strict input parsers."""
+"""Shared DRY HTTP helpers, LRU-bounded single-flight IdempotencyTracker, and strict input parsers."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,6 +19,7 @@ from simulators.common.chaos import ChaosEngine, FaultMode
 
 IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 DEFAULT_MAX_JSON_REQUEST_BYTES = 16 * 1024 * 1024  # 16 MiB
+DEFAULT_MAX_IDEMPOTENCY_KEYS = 50_000
 _SAFE_KEY_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9._-]{1,128}\Z")
 
 
@@ -53,51 +56,75 @@ class IdempotencyReservation:
 
     ack_id: str
     is_duplicate: bool
+    generation: int = 0
 
 
 @dataclass
 class _InFlightEntry:
     ack_id: str
+    generation: int
+    loop: asyncio.AbstractEventLoop
     done: asyncio.Event
 
 
 class IdempotencyTracker:
-    """Concurrency-safe single-flight idempotency tracker with commit/rollback semantics.
+    """Thread- & concurrency-safe LRU-bounded single-flight idempotency tracker with generation fencing.
 
-    Concurrent requests arriving with the same ``Idempotency-Key`` while the first owner is
-    still executing async side effects (e.g., Bronze object writes) wait on the owner's
-    ``asyncio.Event`` rather than receiving a phantom ``202 ACCEPTED`` for an uncommitted write.
-    Callers MUST invoke ``await commit(...)`` on success and ``await release_on_failure(...)``
-    in ``except``/error branches so waiting callers are always unblocked cleanly.
+    Bounded to ``max_entries`` committed keys (evicting oldest entries via LRU ``OrderedDict``)
+    so long-running soak tests maintain strictly $O(1)$ memory while tracking exact duplicates.
+    A monotonic ``_generation`` counter incremented on ``reset()`` prevents ABA ``ack_id``
+    collisions from stale pre-reset in-flight requests, and ``threading.Lock`` +
+    ``loop.call_soon_threadsafe`` keeps cross-thread ``reset()`` safe.
     """
 
-    def __init__(self) -> None:
-        self._lock = asyncio.Lock()
-        self._seen: dict[str, str] = {}
+    def __init__(self, *, max_entries: int = DEFAULT_MAX_IDEMPOTENCY_KEYS) -> None:
+        if isinstance(max_entries, bool) or max_entries < 1:
+            raise ValueError(f"max_entries must be >= 1, got {max_entries!r}")
+        self._max_entries = max_entries
+        self._lock = threading.Lock()
+        self._seen: OrderedDict[str, str] = OrderedDict()
         self._in_flight: dict[str, _InFlightEntry] = {}
         self._counters: dict[str, int] = {}
         self._duplicate_attempts = 0
+        self._generation = 0
 
     @property
     def duplicate_attempts(self) -> int:
-        return self._duplicate_attempts
+        with self._lock:
+            return self._duplicate_attempts
+
+    @property
+    def committed_count(self) -> int:
+        with self._lock:
+            return len(self._seen)
 
     @property
     def seen_keys(self) -> dict[str, str]:
-        return dict(self._seen)
+        with self._lock:
+            return dict(self._seen)
+
+    def _record_seen_lru(self, clean_key: str, ack_id: str) -> None:
+        self._seen[clean_key] = ack_id
+        self._seen.move_to_end(clean_key)
+        while len(self._seen) > self._max_entries:
+            self._seen.popitem(last=False)
 
     async def reserve(self, *, idempotency_key: str, prefix: str) -> IdempotencyReservation:
         """Await any in-flight owner, return committed duplicate, or claim a new ack_id."""
         clean_key = idempotency_key.strip()
+        running_loop = asyncio.get_running_loop()
         while True:
             wait_event: asyncio.Event | None = None
-            async with self._lock:
+            with self._lock:
+                gen = self._generation
                 if clean_key:
                     if clean_key in self._seen:
+                        self._seen.move_to_end(clean_key)
                         self._duplicate_attempts += 1
                         return IdempotencyReservation(
                             ack_id=self._seen[clean_key],
                             is_duplicate=True,
+                            generation=gen,
                         )
                     in_flight = self._in_flight.get(clean_key)
                     if in_flight is not None:
@@ -108,15 +135,22 @@ class IdempotencyTracker:
                         ack_id = f"{prefix}-{next_seq:06d}"
                         self._in_flight[clean_key] = _InFlightEntry(
                             ack_id=ack_id,
+                            generation=gen,
+                            loop=running_loop,
                             done=asyncio.Event(),
                         )
-                        return IdempotencyReservation(ack_id=ack_id, is_duplicate=False)
+                        return IdempotencyReservation(
+                            ack_id=ack_id,
+                            is_duplicate=False,
+                            generation=gen,
+                        )
                 else:
                     next_seq = self._counters.get(prefix, 0) + 1
                     self._counters[prefix] = next_seq
                     return IdempotencyReservation(
                         ack_id=f"{prefix}-{next_seq:06d}",
                         is_duplicate=False,
+                        generation=gen,
                     )
             await wait_event.wait()
 
@@ -128,15 +162,19 @@ class IdempotencyTracker:
     ) -> IdempotencyReservation:
         """Atomically record a caller-supplied entity ID (e.g. SAP PATCH key) under single-flight control."""
         clean_key = idempotency_key.strip()
+        running_loop = asyncio.get_running_loop()
         while True:
             wait_event: asyncio.Event | None = None
-            async with self._lock:
+            with self._lock:
+                gen = self._generation
                 if clean_key:
                     if clean_key in self._seen:
+                        self._seen.move_to_end(clean_key)
                         self._duplicate_attempts += 1
                         return IdempotencyReservation(
                             ack_id=self._seen[clean_key],
                             is_duplicate=True,
+                            generation=gen,
                         )
                     in_flight = self._in_flight.get(clean_key)
                     if in_flight is not None:
@@ -144,40 +182,96 @@ class IdempotencyTracker:
                     else:
                         self._in_flight[clean_key] = _InFlightEntry(
                             ack_id=value,
+                            generation=gen,
+                            loop=running_loop,
                             done=asyncio.Event(),
                         )
-                        return IdempotencyReservation(ack_id=value, is_duplicate=False)
+                        return IdempotencyReservation(
+                            ack_id=value,
+                            is_duplicate=False,
+                            generation=gen,
+                        )
                 else:
-                    return IdempotencyReservation(ack_id=value, is_duplicate=False)
+                    return IdempotencyReservation(
+                        ack_id=value,
+                        is_duplicate=False,
+                        generation=gen,
+                    )
             await wait_event.wait()
 
-    async def commit(self, *, idempotency_key: str, ack_id: str) -> None:
+    async def commit(
+        self,
+        *,
+        idempotency_key: str,
+        ack_id: str,
+        generation: int | None = None,
+    ) -> None:
         """Promote an owned in-flight reservation to committed and wake any waiting callers."""
         clean_key = idempotency_key.strip()
         if not clean_key:
             return
-        async with self._lock:
+        entry_to_wake: _InFlightEntry | None = None
+        with self._lock:
             entry = self._in_flight.get(clean_key)
-            if entry is not None and entry.ack_id == ack_id:
+            if (
+                entry is not None
+                and entry.ack_id == ack_id
+                and (generation is None or entry.generation == generation)
+            ):
                 self._in_flight.pop(clean_key)
-                self._seen[clean_key] = ack_id
-                entry.done.set()
+                self._record_seen_lru(clean_key, ack_id)
+                entry_to_wake = entry
+        if entry_to_wake is not None:
+            _wake_in_flight_entry(entry_to_wake)
 
     async def release_on_failure(
         self,
         *,
         idempotency_key: str,
         ack_id: str | None = None,
+        generation: int | None = None,
     ) -> None:
         """Abort an owned in-flight reservation on failure and wake waiting callers to retry."""
         clean_key = idempotency_key.strip()
         if not clean_key:
             return
-        async with self._lock:
+        entry_to_wake: _InFlightEntry | None = None
+        with self._lock:
             entry = self._in_flight.get(clean_key)
-            if entry is not None and (ack_id is None or entry.ack_id == ack_id):
+            if (
+                entry is not None
+                and (ack_id is None or entry.ack_id == ack_id)
+                and (generation is None or entry.generation == generation)
+            ):
                 self._in_flight.pop(clean_key)
-                entry.done.set()
+                entry_to_wake = entry
+        if entry_to_wake is not None:
+            _wake_in_flight_entry(entry_to_wake)
+
+    def reset(self) -> None:
+        """Thread-safely increment generation, clear state, and wake any in-flight waiters."""
+        with self._lock:
+            self._generation += 1
+            in_flight_entries = list(self._in_flight.values())
+            self._in_flight.clear()
+            self._seen.clear()
+            self._counters.clear()
+            self._duplicate_attempts = 0
+        for entry in in_flight_entries:
+            _wake_in_flight_entry(entry)
+
+
+def _wake_in_flight_entry(entry: _InFlightEntry) -> None:
+    if entry.loop.is_closed():
+        return
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is entry.loop:
+        entry.done.set()
+    else:
+        entry.loop.call_soon_threadsafe(entry.done.set)
 
 
 def evaluate_rest_chaos_response(
@@ -215,6 +309,57 @@ def evaluate_rest_chaos_response(
         "message": decision.reason,
     }
     return JSONResponse(status_code=422, content=err_body)
+
+
+def parse_optional_str(
+    raw: object,
+    *,
+    field_name: str,
+    default: str = "",
+    extra_error_fields: Mapping[str, object] | None = None,
+) -> Result[str, JSONResponse]:
+    """Strictly parse an optional string field, returning HTTP 400 on non-string values."""
+    if raw is None:
+        return Result.ok(default)
+    if not isinstance(raw, str):
+        extra = dict(extra_error_fields) if extra_error_fields is not None else {}
+        return Result.fail(
+            JSONResponse(
+                status_code=400,
+                content={
+                    **extra,
+                    "error": f"INVALID_{field_name.upper()}",
+                    "message": f"Field '{field_name}' must be a string.",
+                },
+            )
+        )
+    return Result.ok(raw.strip())
+
+
+def parse_optional_str_list(
+    raw: object,
+    *,
+    field_name: str,
+    extra_error_fields: Mapping[str, object] | None = None,
+) -> Result[tuple[str, ...], JSONResponse]:
+    """Strictly parse an optional list of non-empty strings, returning HTTP 400 on bad types."""
+    if raw is None:
+        return Result.ok(())
+    if not isinstance(raw, list) or any(
+        not isinstance(item, str) or not item.strip() for item in raw
+    ):
+        extra = dict(extra_error_fields) if extra_error_fields is not None else {}
+        return Result.fail(
+            JSONResponse(
+                status_code=400,
+                content={
+                    **extra,
+                    "error": f"INVALID_{field_name.upper()}",
+                    "message": f"Field '{field_name}' must be a list of non-empty strings.",
+                },
+            )
+        )
+    return Result.ok(tuple(item.strip() for item in raw))
 
 
 async def parse_json_object(
@@ -264,15 +409,18 @@ def parse_iso_utc(
     *,
     field_name: str,
     default: datetime | None = None,
+    extra_error_fields: Mapping[str, object] | None = None,
 ) -> Result[datetime, JSONResponse]:
     """Strictly parse a timezone-aware ISO-8601 timestamp into UTC, returning HTTP 400 on failure."""
     if raw is None and default is not None:
         return Result.ok(default.astimezone(UTC))
+    extra = dict(extra_error_fields) if extra_error_fields is not None else {}
     if not isinstance(raw, str) or not raw.strip():
         return Result.fail(
             JSONResponse(
                 status_code=400,
                 content={
+                    **extra,
                     "error": "INVALID_TIMESTAMP",
                     "message": f"Field '{field_name}' must be a non-empty ISO-8601 timestamp string.",
                 },
@@ -285,6 +433,7 @@ def parse_iso_utc(
             JSONResponse(
                 status_code=400,
                 content={
+                    **extra,
                     "error": "INVALID_TIMESTAMP",
                     "message": f"Field '{field_name}' is not a valid ISO-8601 timestamp.",
                 },
@@ -295,6 +444,7 @@ def parse_iso_utc(
             JSONResponse(
                 status_code=400,
                 content={
+                    **extra,
                     "error": "NAIVE_TIMESTAMP",
                     "message": f"Field '{field_name}' must include an explicit UTC timezone offset.",
                 },

@@ -2441,6 +2441,7 @@ source = { editable = "simulators" }
 dependencies = [
     { name = "ami" },
     { name = "canonical" },
+    { name = "config" },
     { name = "connectors" },
     { name = "energy" },
     { name = "fastapi" },
@@ -2449,6 +2450,7 @@ dependencies = [
     { name = "notification" },
     { name = "pubsub" },
     { name = "pyarrow" },
+    { name = "security" },
     { name = "seedwork" },
     { name = "structlog" },
     { name = "temporal" },
@@ -2458,6 +2460,7 @@ dependencies = [
 requires-dist = [
     { name = "ami", editable = "packages/ami" },
     { name = "canonical", editable = "packages/canonical" },
+    { name = "config", editable = "platform/config" },
     { name = "connectors", editable = "packages/connectors" },
     { name = "energy", editable = "solutions/energy" },
     { name = "fastapi", specifier = ">=0.115.0" },
@@ -2466,6 +2469,7 @@ requires-dist = [
     { name = "notification", editable = "platform/notification" },
     { name = "pubsub", editable = "platform/pubsub" },
     { name = "pyarrow", specifier = ">=18.1.0" },
+    { name = "security", editable = "platform/security" },
     { name = "seedwork", editable = "platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "platform/temporal" },

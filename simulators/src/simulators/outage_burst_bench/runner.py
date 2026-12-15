@@ -60,8 +60,8 @@ from simulators.common.payload_spec import (
     MeterFleetSpec,
     build_meter_fleet,
 )
-from simulators.landis_sim.generator import iter_cmep_csv_chunks
-from simulators.mdm_sap_sim.server import create_mdm_sap_oms_simulator_app
+from simulators.hes.landis_gyr.generator import iter_cmep_csv_chunks
+from simulators.oms.core.server import create_oms_core_simulator_app
 from simulators.outage_burst_bench.in_memory_stores import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
@@ -376,7 +376,7 @@ class OutageBurstBenchmarkRunner:
         publisher = InMemoryMessagePublisher(bus)
         await publisher.start()
 
-        oms_app, oms_state = create_mdm_sap_oms_simulator_app()
+        oms_app, oms_state = create_oms_core_simulator_app()
         ledger_store = InMemoryDeliveryLedgerStore(retain_request_payload_json=False)
         delivery_executor = TwoPhaseDeliveryExecutor(ledger_repo=ledger_store)
         meter_store = InMemoryMeterAssetStore(assets)
@@ -610,7 +610,7 @@ class OutageBurstBenchmarkRunner:
         publisher = InMemoryMessagePublisher(bus)
         await publisher.start()
 
-        oms_app, oms_state = create_mdm_sap_oms_simulator_app()
+        oms_app, oms_state = create_oms_core_simulator_app()
         ledger_store = InMemoryDeliveryLedgerStore()
         delivery_executor = TwoPhaseDeliveryExecutor(ledger_repo=ledger_store)
         outage_store = InMemoryOutageStore()
@@ -656,7 +656,7 @@ class OutageBurstBenchmarkRunner:
                 )
                 pre_replay_outages = oms_state.total_oms_outages_received
                 pre_replay_batches = len(oms_state.oms_batches)
-                pre_replay_http_calls = oms_state.oms.chaos.total_calls
+                pre_replay_http_calls = oms_state.chaos.total_calls
 
                 recovered_total = 0
                 recovery_failed = False
@@ -682,7 +682,7 @@ class OutageBurstBenchmarkRunner:
             and outage_store.total_records == 20
             and oms_state.total_oms_outages_received == 20
             and len(oms_state.oms_batches) == pre_replay_batches
-            and oms_state.oms.chaos.total_calls == pre_replay_http_calls
+            and oms_state.chaos.total_calls == pre_replay_http_calls
             and oms_state.duplicate_delivery_attempts == 0
         )
 
