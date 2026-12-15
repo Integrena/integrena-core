@@ -95,6 +95,11 @@ from notification.models import (
     NotificationRecordOrm,
     NotificationRouteRecord,
 )
+from simulators.common.world import (
+    DEFAULT_LOCAL_SIMULATOR_SCALE,
+    DEFAULT_LOCAL_SIMULATOR_SEED,
+    UtilityAssetRegistry,
+)
 from strace.models import TraceEventRecord
 
 logger = structlog.get_logger(__name__)
@@ -442,7 +447,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "category": ConnectionCategory.ERP.value,
             "vendor": "sap_isu",
             "protocol": ConnectionProtocol.REST.value,
-            "endpoint_url": "http://localhost:9100/enterprise",
+            "endpoint_url": "http://localhost:9100/cis/sap-isu",
             "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
             "mtls_cert_path": None,
@@ -460,7 +465,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "category": ConnectionCategory.GIS.value,
             "vendor": "esri_gis",
             "protocol": ConnectionProtocol.REST.value,
-            "endpoint_url": "http://localhost:9100/enterprise",
+            "endpoint_url": "http://localhost:9100/gis/esri",
             "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
             "mtls_cert_path": None,
@@ -479,9 +484,9 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "vendor": HesVendor.LANDIS_GYR.value,
             "protocol": ConnectionProtocol.SFTP.value,
             "endpoint_url": "http://localhost:9100/hes/landis-gyr",
-            "auth_type": ConnectionAuthType.MTLS.value,
+            "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
-            "mtls_cert_path": "client.crt",
+            "mtls_cert_path": None,
             "status": ConnectionStatus.ACTIVE.value,
             "public_config_json": {"environment": "local", "region": "north-south"},
             "last_tested_at_utc": now - timedelta(minutes=12),
@@ -497,9 +502,9 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "vendor": HesVendor.ITRON.value,
             "protocol": ConnectionProtocol.SOAP.value,
             "endpoint_url": "http://localhost:9100/hes/itron",
-            "auth_type": ConnectionAuthType.MTLS.value,
+            "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
-            "mtls_cert_path": "client.crt",
+            "mtls_cert_path": None,
             "status": ConnectionStatus.ACTIVE.value,
             "public_config_json": {"environment": "local", "region": "west"},
             "last_tested_at_utc": now - timedelta(minutes=14),
@@ -514,16 +519,106 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "category": ConnectionCategory.MDM.value,
             "vendor": "oracle_mdm",
             "protocol": ConnectionProtocol.REST.value,
-            "endpoint_url": "http://localhost:9100/enterprise",
-            "auth_type": ConnectionAuthType.MTLS.value,
+            "endpoint_url": "http://localhost:9100/mdm/oracle",
+            "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
-            "mtls_cert_path": "client.crt",
+            "mtls_cert_path": None,
             "status": ConnectionStatus.ACTIVE.value,
             "public_config_json": {"environment": "local", "role": "delivery_consumer"},
             "last_tested_at_utc": now - timedelta(minutes=20),
             "last_test_status": ConnectionTestStatus.HEALTHY.value,
             "created_at_utc": now - timedelta(days=7),
             "updated_at_utc": now - timedelta(minutes=20),
+        },
+        {
+            "id": "ig_con_local_maximo_eam",
+            "slug": "maximo-eam-local",
+            "name": "IBM Maximo EAM / WMS",
+            "category": ConnectionCategory.EAM.value,
+            "vendor": "maximo_eam",
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/eam/maximo",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "asset_work_management"},
+            "last_tested_at_utc": now - timedelta(minutes=16),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=16),
+        },
+        {
+            "id": "ig_con_local_siemens",
+            "slug": "siemens-energyip-hes-local",
+            "name": "Siemens EnergyIP HES",
+            "category": ConnectionCategory.HES.value,
+            "vendor": HesVendor.SIEMENS.value,
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/hes/siemens",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "region": "east"},
+            "last_tested_at_utc": now - timedelta(minutes=13),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=13),
+        },
+        {
+            "id": "ig_con_local_zonos",
+            "slug": "zonos-dlms-hes-local",
+            "name": "ZONOS DLMS HES",
+            "category": ConnectionCategory.HES.value,
+            "vendor": HesVendor.ZONOS.value,
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/hes/zonos",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "region": "south"},
+            "last_tested_at_utc": now - timedelta(minutes=13),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=13),
+        },
+        {
+            "id": "ig_con_local_itron_ee",
+            "slug": "itron-ee-mdm-local",
+            "name": "Itron EE MDM (SOAP Delivery Target)",
+            "category": ConnectionCategory.MDM.value,
+            "vendor": "itron_ee",
+            "protocol": ConnectionProtocol.SOAP.value,
+            "endpoint_url": "http://localhost:9100/mdm/itron-ee",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "delivery_consumer"},
+            "last_tested_at_utc": now - timedelta(minutes=19),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=19),
+        },
+        {
+            "id": "ig_con_local_oms_core",
+            "slug": "oms-core-local",
+            "name": "OMS Core (Outage Receiver)",
+            "category": ConnectionCategory.OMS.value,
+            "vendor": "oms_core",
+            "protocol": ConnectionProtocol.REST.value,
+            "endpoint_url": "http://localhost:9100/oms/core",
+            "auth_type": ConnectionAuthType.NONE.value,
+            "secret_ref": None,
+            "mtls_cert_path": None,
+            "status": ConnectionStatus.ACTIVE.value,
+            "public_config_json": {"environment": "local", "role": "outage_management"},
+            "last_tested_at_utc": now - timedelta(minutes=11),
+            "last_test_status": ConnectionTestStatus.HEALTHY.value,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(minutes=11),
         },
     ]
     await session.execute(
@@ -782,6 +877,128 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
         pg_insert(GridTopologyRecord).values(grid_topology_rows).on_conflict_do_nothing()
     )
 
+    # Seed deterministic simulator-aligned utility graph using the shared dev_server scale & seed
+    # so local dev simulator Bronze drops and outage bursts match Postgres master data 100%.
+    sim_world = UtilityAssetRegistry(
+        scale=DEFAULT_LOCAL_SIMULATOR_SCALE,
+        seed=DEFAULT_LOCAL_SIMULATOR_SEED,
+    ).seed_alignment_records(count=DEFAULT_LOCAL_SIMULATOR_SCALE.meter_count)
+    hes_conn_by_vendor = {
+        HesVendor.LANDIS_GYR.value: "ig_con_local_landis_gyr",
+        HesVendor.ITRON.value: "ig_con_local_itron",
+        HesVendor.SIEMENS.value: "ig_con_local_siemens",
+        HesVendor.ZONOS.value: "ig_con_local_zonos",
+    }
+    sim_consumers = [
+        {
+            "id": f"ig_csm_sim_{idx:03d}",
+            "account_number": str(rec["account_number"]),
+            "full_name": str(rec["full_name"]),
+            "consumer_type": str(rec["consumer_type"]),
+            "email": str(rec["email"]),
+            "phone": str(rec["phone"]),
+            "billing_cycle": str(rec["billing_cycle"]),
+            "lifecycle_status": str(rec["lifecycle_status"]),
+            "effective_from_utc": now - timedelta(days=90),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        }
+        for idx, rec in enumerate(sim_world["Consumers"], start=1)
+    ]
+    await session.execute(pg_insert(ConsumerRecord).values(sim_consumers).on_conflict_do_nothing())
+
+    sim_premises = [
+        {
+            "id": f"ig_prm_sim_{idx:03d}",
+            "premise_code": str(rec["premise_code"]),
+            "street_address": str(rec["street_address"]),
+            "city": str(rec["city"]),
+            "state_region": str(rec["state_region"]),
+            "postal_code": str(rec["postal_code"]),
+            "country_code": "US",
+            "premise_type": str(rec["premise_type"]),
+            "latitude": Decimal("30.300000"),
+            "longitude": Decimal("-97.740000"),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        }
+        for idx, rec in enumerate(sim_world["Premises"], start=1)
+    ]
+    await session.execute(pg_insert(PremiseRecord).values(sim_premises).on_conflict_do_nothing())
+
+    sim_service_points = [
+        {
+            "id": f"ig_svp_sim_{idx:03d}",
+            "service_point_code": str(rec["service_point_code"]),
+            "premise_code": str(rec["premise_code"]),
+            "account_number": str(rec["account_number"]),
+            "commodity_type": str(rec["commodity_type"]),
+            "voltage_level": str(rec["voltage_level"]),
+            "service_class": "COM-STD" if rec["voltage_level"] == "480V" else "RES-STD",
+            "lifecycle_status": str(rec["lifecycle_status"]),
+            "source_connection_id": "ig_con_local_sap_isu",
+            "updated_at_utc": now - timedelta(hours=1),
+        }
+        for idx, rec in enumerate(sim_world["ServicePoints"], start=1)
+    ]
+    await session.execute(
+        pg_insert(ServicePointRecord).values(sim_service_points).on_conflict_do_nothing()
+    )
+
+    sim_meters = [
+        {
+            "id": f"ig_mtr_sim_{idx:03d}",
+            "meter_serial": str(rec["meter_serial"]),
+            "service_point_code": str(rec["service_point_code"]),
+            "manufacturer": str(rec["manufacturer"]),
+            "model_code": str(rec["model_code"]),
+            "iana_timezone": str(rec["iana_timezone"]),
+            "multiplier": Decimal(str(rec["multiplier"])),
+            "register_digits": 6,
+            "is_solar_bidirectional": bool(rec["is_solar_bidirectional"]),
+            "lifecycle_status": str(rec["lifecycle_status"]),
+            "effective_from_utc": now - timedelta(days=90),
+            "is_current": True,
+            "source_connection_id": "ig_con_local_maximo_eam",
+        }
+        for idx, rec in enumerate(sim_world["MeterAssets"], start=1)
+    ]
+    await session.execute(pg_insert(MeterAssetRecord).values(sim_meters).on_conflict_do_nothing())
+
+    sim_bindings = [
+        {
+            "id": f"ig_mhb_sim_{idx:03d}",
+            "meter_serial": str(rec["meter_serial"]),
+            "hes_vendor": str(rec["hes_vendor"]),
+            "hes_endpoint_key": str(rec["hes_endpoint_key"]),
+            "hes_device_id": str(rec["hes_device_id"]),
+            "protocol": str(rec["protocol"]),
+            "source_connection_id": hes_conn_by_vendor[str(rec["hes_vendor"])],
+            "updated_at_utc": now - timedelta(hours=1),
+        }
+        for idx, rec in enumerate(sim_world["MeterHesBindings"], start=1)
+    ]
+    await session.execute(
+        pg_insert(MeterHesBindingRecord).values(sim_bindings).on_conflict_do_nothing()
+    )
+
+    sim_topology = [
+        {
+            "id": f"ig_gtp_sim_{idx:03d}",
+            "service_point_code": str(rec["service_point_code"]),
+            "substation_id": str(rec["substation_id"]),
+            "feeder_id": str(rec["feeder_id"]),
+            "transformer_id": str(rec["transformer_id"]),
+            "phase_configuration": str(rec["phase_configuration"]),
+            "source_connection_id": "ig_con_local_esri_gis",
+            "updated_at_utc": now - timedelta(hours=1),
+        }
+        for idx, rec in enumerate(sim_world["GridTopology"], start=1)
+    ]
+    await session.execute(
+        pg_insert(GridTopologyRecord).values(sim_topology).on_conflict_do_nothing()
+    )
+
     service_order_rows = [
         {
             "id": "ig_sro_local_001",
@@ -828,7 +1045,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "premise_id": "PRM-NORTH-3001",
             "assigned_crew": "CREW-NORTH-04",
             "correlation_id": "corr-wko-local-001",
-            "source_connection_id": "ig_con_local_sap_isu",
+            "source_connection_id": "ig_con_local_maximo_eam",
             "created_at_utc": now - timedelta(hours=2),
             "updated_at_utc": now - timedelta(hours=1),
         },
@@ -1147,7 +1364,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
                     {"name": "lifecycle_status", "field_type": "string", "nullable": False},
                 ],
             },
-            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "checkpoint_cursor": None,
             "total_records_synced": 3,
             "last_synced_at_utc": now - timedelta(hours=1),
             "updated_at_utc": now - timedelta(hours=1),
@@ -1176,7 +1393,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
                     {"name": "premise_type", "field_type": "string", "nullable": True},
                 ],
             },
-            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "checkpoint_cursor": None,
             "total_records_synced": 3,
             "last_synced_at_utc": now - timedelta(hours=1),
             "updated_at_utc": now - timedelta(hours=1),
@@ -1205,14 +1422,14 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
                     {"name": "lifecycle_status", "field_type": "string", "nullable": False},
                 ],
             },
-            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "checkpoint_cursor": None,
             "total_records_synced": 3,
             "last_synced_at_utc": now - timedelta(hours=1),
             "updated_at_utc": now - timedelta(hours=1),
         },
         {
             "id": "ig_ent_local_meter_assets",
-            "connection_id": "ig_con_local_sap_isu",
+            "connection_id": "ig_con_local_maximo_eam",
             "source_entity_name": "MeterAssets",
             "canonical_entity_type": CanonicalSyncEntityType.METER_ASSET.value,
             "is_enabled": True,
@@ -1236,8 +1453,41 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
                     {"name": "lifecycle_status", "field_type": "string", "nullable": False},
                 ],
             },
-            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "checkpoint_cursor": None,
             "total_records_synced": 3,
+            "last_synced_at_utc": now - timedelta(hours=1),
+            "updated_at_utc": now - timedelta(hours=1),
+        },
+        {
+            "id": "ig_ent_local_work_orders",
+            "connection_id": "ig_con_local_maximo_eam",
+            "source_entity_name": "WorkOrders",
+            "canonical_entity_type": CanonicalSyncEntityType.WORK_ORDER.value,
+            "is_enabled": True,
+            "sync_mode": SyncMode.MANUAL.value,
+            "sync_strategy": SyncStrategy.INCREMENTAL.value,
+            "sync_from": SyncFromWindow.LAST_30D.value,
+            "sync_from_at_utc": None,
+            "schedule_interval": None,
+            "temporal_schedule_id": None,
+            "webhook_secret_ref": None,
+            "schema_json": {
+                "primary_key": "external_work_order_id",
+                "cursor_field": "updated_at_utc",
+                "fields": [
+                    {"name": "external_work_order_id", "field_type": "string", "nullable": False},
+                    {"name": "service_point_id", "field_type": "string", "nullable": False},
+                    {"name": "work_type", "field_type": "string", "nullable": False},
+                    {"name": "status", "field_type": "string", "nullable": False},
+                    {"name": "priority", "field_type": "integer", "nullable": False},
+                    {"name": "meter_serial", "field_type": "string", "nullable": True},
+                    {"name": "assigned_crew", "field_type": "string", "nullable": True},
+                    {"name": "created_at_utc", "field_type": "timestamp", "nullable": False},
+                    {"name": "updated_at_utc", "field_type": "timestamp", "nullable": False},
+                ],
+            },
+            "checkpoint_cursor": None,
+            "total_records_synced": 1,
             "last_synced_at_utc": now - timedelta(hours=1),
             "updated_at_utc": now - timedelta(hours=1),
         },
@@ -1294,7 +1544,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
                     {"name": "phase_configuration", "field_type": "string", "nullable": True},
                 ],
             },
-            "checkpoint_cursor": (now - timedelta(hours=1)).isoformat(),
+            "checkpoint_cursor": None,
             "total_records_synced": 3,
             "last_synced_at_utc": now - timedelta(hours=1),
             "updated_at_utc": now - timedelta(hours=1),
@@ -1311,8 +1561,8 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "trigger_type": SyncTriggerType.MANUAL.value,
             "sync_strategy": SyncStrategy.INCREMENTAL.value,
             "status": SyncRunStatus.COMPLETED.value,
-            "temporal_workflow_id": "sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed",
-            "correlation_id": "sync:sap-isu-local:seed001",
+            "temporal_workflow_id": "sync:ig_con_local_maximo_eam:ig_ent_local_meter_assets:seed",
+            "correlation_id": "sync:maximo-eam-local:seed001",
             "records_fetched": 3,
             "records_synced": 3,
             "records_failed": 0,

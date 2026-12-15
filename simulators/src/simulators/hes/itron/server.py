@@ -9,6 +9,8 @@ import hashlib
 import hmac
 import re
 import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -22,6 +24,10 @@ from canonical import HesVendor
 from connectors.transports.soap_mtls import WsSecurityPasswordMode, WsSecurityUsernameToken
 from seedwork import Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy, FaultMode
+from simulators.common.discovery_routes import (
+    BoundedRingBuffer,
+    attach_component_health_route,
+)
 from simulators.common.http_helpers import (
     IDEMPOTENCY_KEY_HEADER,
     IdempotencyTracker,
@@ -29,7 +35,7 @@ from simulators.common.http_helpers import (
     validate_safe_key_segment,
 )
 from simulators.common.payload_spec import IntervalGenerationSpec
-from simulators.itron_sim.generator import generate_multispeak_xml_bytes
+from simulators.hes.itron.generator import generate_multispeak_xml_bytes
 
 logger = structlog.get_logger(__name__)
 
@@ -41,6 +47,7 @@ _WSU_NS = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-ut
 _PASSWORD_DIGEST_TYPE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest"
 _XML_NCNAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_.-]*\Z")
 DEFAULT_MAX_SOAP_REQUEST_BYTES = 4 * 1024 * 1024  # 4 MiB
+DEFAULT_MAX_WSSE_NONCES = 20_000
 
 
 @dataclass(frozen=True)
@@ -58,17 +65,20 @@ class ItronSoapOperationRecord:
 
 @dataclass
 class ItronSimulatorState:
-    """Inspectable per-instance Itron SOAP simulator state."""
+    """Inspectable per-instance Itron SOAP simulator state with bounded O(1) memory."""
 
     chaos: ChaosEngine = field(default_factory=ChaosEngine)
     idempotency: IdempotencyTracker = field(default_factory=IdempotencyTracker)
     require_ws_security: bool = False
     expected_ws_security: WsSecurityUsernameToken | None = None
-    seen_wsse_nonces: set[str] = field(default_factory=set)
+    seen_wsse_nonces: OrderedDict[str, float] = field(default_factory=OrderedDict)
     wsse_nonce_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    operations: list[ItronSoapOperationRecord] = field(default_factory=list)
+    operations: BoundedRingBuffer[ItronSoapOperationRecord] = field(
+        default_factory=BoundedRingBuffer
+    )
     max_request_bytes: int = DEFAULT_MAX_SOAP_REQUEST_BYTES
     max_drop_intervals: int = 96
+    max_wsse_nonces: int = DEFAULT_MAX_WSSE_NONCES
 
     @property
     def duplicate_delivery_attempts(self) -> int:
@@ -133,8 +143,9 @@ def _validate_ws_security(
     root: etree._Element,
     *,
     expected: WsSecurityUsernameToken | None,
-    seen_nonces: set[str],
+    seen_nonces: OrderedDict[str, float],
     nonce_lock: threading.Lock,
+    max_nonces: int = DEFAULT_MAX_WSSE_NONCES,
 ) -> tuple[bool, str | None]:
     """Validate OASIS WS-Security header UsernameToken (Digest/Text), Timestamp TTL, and nonce replay."""
     header_el = next(
@@ -212,10 +223,21 @@ def _validate_ws_security(
         ).decode("ascii")
         if not hmac.compare_digest(password_val, expected_digest):
             return False, "Invalid WS-Security PasswordDigest"
+        now_mono = time.monotonic()
         with nonce_lock:
+            expired_cutoff = now_mono - float(expected.ttl_seconds)
+            while seen_nonces:
+                oldest_key, oldest_ts = next(iter(seen_nonces.items()))
+                if oldest_ts < expired_cutoff:
+                    seen_nonces.pop(oldest_key)
+                else:
+                    break
             if canonical_nonce in seen_nonces:
                 return False, "WS-Security Nonce replay detected"
-            seen_nonces.add(canonical_nonce)
+            seen_nonces[canonical_nonce] = now_mono
+            seen_nonces.move_to_end(canonical_nonce)
+            while len(seen_nonces) > max_nonces:
+                seen_nonces.popitem(last=False)
     elif not hmac.compare_digest(password_val, expected.password):
         return False, "Invalid WS-Security PasswordText"
 
@@ -247,6 +269,7 @@ def create_itron_simulator_app(
         max_drop_intervals=max_drop_intervals,
     )
     app = FastAPI(title="Integrena Itron MultiSpeak SOAP Simulator")
+    attach_component_health_route(app, component_id="hes_itron", chaos=state.chaos)
 
     @app.post("/multispeak/mr")
     async def multispeak_soap(
@@ -349,6 +372,7 @@ def create_itron_simulator_app(
             expected=state.expected_ws_security,
             seen_nonces=state.seen_wsse_nonces,
             nonce_lock=state.wsse_nonce_lock,
+            max_nonces=state.max_wsse_nonces,
         )
         if state.require_ws_security and not wsse_ok:
             return Response(
@@ -479,6 +503,7 @@ def create_itron_simulator_app(
                         await state.idempotency.release_on_failure(
                             idempotency_key=idempotency_key,
                             ack_id=ack_id,
+                            generation=reservation.generation,
                         )
                         logger.error(
                             "itron_sim_bronze_drop_failed",
@@ -510,11 +535,13 @@ def create_itron_simulator_app(
                 await state.idempotency.commit(
                     idempotency_key=idempotency_key,
                     ack_id=ack_id,
+                    generation=reservation.generation,
                 )
             except BaseException:
                 await state.idempotency.release_on_failure(
                     idempotency_key=idempotency_key,
                     ack_id=ack_id,
+                    generation=reservation.generation,
                 )
                 raise
 
@@ -543,7 +570,7 @@ def create_itron_simulator_app(
             status_code=200,
             content={
                 "vendor": HesVendor.ITRON.value,
-                "operations": len(state.operations),
+                "operations": state.operations.total_count,
                 "duplicate_delivery_attempts": state.duplicate_delivery_attempts,
                 "chaos": state.chaos.snapshot_counts(),
             },

@@ -586,31 +586,63 @@ depends_on = [
     "connectors",
 ]
 
-# Non-production simulator & chaos harness with strict intra-package submodule boundaries:
+# Non-production modular utility component simulator suite with strict intra-package boundaries:
 # NO production module may ever depend on simulators (strict test/prod separation).
 [[modules]]
 path = "simulators.common"
-depends_on = ["seedwork", "canonical", "connectors.ports", "connectors.transports.http_retry"]
+depends_on = [
+    "seedwork",
+    "security",
+    "canonical",
+    "connectors.ports",
+    "connectors.transports.http_retry",
+]
 
 [[modules]]
-path = "simulators.landis_sim"
-depends_on = ["seedwork", "canonical", "ami", "simulators.common"]
+path = "simulators.hes"
+depends_on = [
+    "seedwork",
+    "canonical",
+    "ami",
+    "connectors.transports",
+    "energy.contracts",
+    "simulators.common",
+]
 
 [[modules]]
-path = "simulators.itron_sim"
-depends_on = ["seedwork", "canonical", "ami", "connectors.transports", "simulators.common"]
-
-[[modules]]
-path = "simulators.zonos_sim"
+path = "simulators.cis"
 depends_on = ["seedwork", "canonical", "simulators.common"]
 
 [[modules]]
-path = "simulators.siemens_sim"
-depends_on = ["seedwork", "canonical", "simulators.common"]
+path = "simulators.gis"
+depends_on = ["seedwork", "simulators.common"]
 
 [[modules]]
-path = "simulators.mdm_sap_sim"
+path = "simulators.eam"
+depends_on = ["seedwork", "simulators.common"]
+
+[[modules]]
+path = "simulators.mdm"
 depends_on = ["seedwork", "canonical", "ami", "connectors.ports", "simulators.common"]
+
+[[modules]]
+path = "simulators.oms"
+depends_on = ["seedwork", "canonical", "simulators.common"]
+
+[[modules]]
+path = "simulators.control"
+depends_on = [
+    "seedwork",
+    "ami",
+    "pubsub",
+    "simulators.common",
+    "simulators.hes",
+    "simulators.cis",
+    "simulators.gis",
+    "simulators.eam",
+    "simulators.mdm",
+    "simulators.oms",
+]
 
 [[modules]]
 path = "simulators.replay_gate"
@@ -634,19 +666,24 @@ depends_on = [
     "energy.contracts",
     "energy.activities",
     "simulators.common",
-    "simulators.landis_sim",
-    "simulators.mdm_sap_sim",
+    "simulators.hes",
+    "simulators.oms",
 ]
 
 [[modules]]
 path = "simulators"
 depends_on = [
+    "ami",
+    "config",
+    "connectors",
     "simulators.common",
-    "simulators.landis_sim",
-    "simulators.itron_sim",
-    "simulators.zonos_sim",
-    "simulators.siemens_sim",
-    "simulators.mdm_sap_sim",
+    "simulators.hes",
+    "simulators.cis",
+    "simulators.gis",
+    "simulators.eam",
+    "simulators.mdm",
+    "simulators.oms",
+    "simulators.control",
     "simulators.replay_gate",
     "simulators.outage_burst_bench",
 ]

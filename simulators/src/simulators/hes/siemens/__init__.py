@@ -1,10 +1,10 @@
 """Siemens EnergyIP NDJSON generator and ASGI simulator."""
 
-from simulators.siemens_sim.generator import (
+from simulators.hes.siemens.generator import (
     generate_energyip_ndjson_bytes,
     iter_energyip_ndjson_chunks,
 )
-from simulators.siemens_sim.server import (
+from simulators.hes.siemens.server import (
     SiemensCommandRecord,
     SiemensExtractRecord,
     SiemensSimulatorState,

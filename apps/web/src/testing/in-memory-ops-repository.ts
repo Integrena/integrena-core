@@ -914,7 +914,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         defaultAuthType: ConnectionAuthType.OAUTH2_CC,
         supportsDiscovery: true,
         supportsWebhooks: true,
-        sampleEndpointUrl: 'http://localhost:9100/enterprise',
+        sampleEndpointUrl: 'http://localhost:9100/cis/sap-isu',
       },
       {
         vendor: 'oracle_mdm',
@@ -925,7 +925,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         defaultAuthType: ConnectionAuthType.OAUTH2_CC,
         supportsDiscovery: true,
         supportsWebhooks: true,
-        sampleEndpointUrl: 'http://localhost:9100/enterprise',
+        sampleEndpointUrl: 'http://localhost:9100/mdm/oracle',
       },
     ]);
   }

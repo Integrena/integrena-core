@@ -13,59 +13,26 @@ from fastapi.responses import JSONResponse, Response
 
 from ami.ports.storage import ObjectStoragePort
 from canonical import HesVendor
-from seedwork import Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
+from simulators.common.discovery_routes import (
+    BoundedRingBuffer,
+    attach_component_health_route,
+)
 from simulators.common.http_helpers import (
     IDEMPOTENCY_KEY_HEADER,
     IdempotencyTracker,
     evaluate_rest_chaos_response,
     parse_iso_utc,
     parse_json_object,
+    parse_optional_str,
+    parse_optional_str_list,
     validate_bronze_prefix,
     validate_safe_key_segment,
 )
 from simulators.common.payload_spec import IntervalGenerationSpec
-from simulators.landis_sim.generator import generate_cmep_csv_bytes
+from simulators.hes.landis_gyr.generator import generate_cmep_csv_bytes
 
 logger = structlog.get_logger(__name__)
-
-
-def _parse_optional_str(
-    raw: object, *, field_name: str, default: str = ""
-) -> Result[str, JSONResponse]:
-    if raw is None:
-        return Result.ok(default)
-    if not isinstance(raw, str):
-        return Result.fail(
-            JSONResponse(
-                status_code=400,
-                content={
-                    "error": f"INVALID_{field_name.upper()}",
-                    "message": f"Field '{field_name}' must be a string.",
-                },
-            )
-        )
-    return Result.ok(raw.strip())
-
-
-def _parse_optional_str_list(
-    raw: object, *, field_name: str
-) -> Result[tuple[str, ...], JSONResponse]:
-    if raw is None:
-        return Result.ok(())
-    if not isinstance(raw, list) or any(
-        not isinstance(item, str) or not item.strip() for item in raw
-    ):
-        return Result.fail(
-            JSONResponse(
-                status_code=400,
-                content={
-                    "error": f"INVALID_{field_name.upper()}",
-                    "message": f"Field '{field_name}' must be a list of non-empty strings.",
-                },
-            )
-        )
-    return Result.ok(tuple(item.strip() for item in raw))
 
 
 @dataclass(frozen=True)
@@ -95,12 +62,16 @@ class LandisCommandRecord:
 
 @dataclass
 class LandisSimulatorState:
-    """Inspectable, per-instance simulator state (zero global mutable singletons)."""
+    """Inspectable, per-instance simulator state with O(1) bounded memory."""
 
     chaos: ChaosEngine = field(default_factory=ChaosEngine)
     idempotency: IdempotencyTracker = field(default_factory=IdempotencyTracker)
-    extract_requests: list[LandisExtractDispatchRecord] = field(default_factory=list)
-    command_requests: list[LandisCommandRecord] = field(default_factory=list)
+    extract_requests: BoundedRingBuffer[LandisExtractDispatchRecord] = field(
+        default_factory=BoundedRingBuffer
+    )
+    command_requests: BoundedRingBuffer[LandisCommandRecord] = field(
+        default_factory=BoundedRingBuffer
+    )
     sftp_drop_delay_seconds: float = 0.0
     max_drop_intervals: int = 96
 
@@ -136,6 +107,7 @@ def create_landis_simulator_app(
         max_drop_intervals=max_drop_intervals,
     )
     app = FastAPI(title="Integrena Landis+Gyr Gridstream Simulator")
+    attach_component_health_route(app, component_id="hes_landis_gyr", chaos=state.chaos)
 
     @app.post("/api/v1/intervals/extract")
     async def dispatch_extract(
@@ -197,12 +169,12 @@ def create_landis_simulator_app(
                 )
             slice_id = seg_res.unwrap()
 
-        corr_res = _parse_optional_str(raw_body.get("correlationId"), field_name="correlationId")
+        corr_res = parse_optional_str(raw_body.get("correlationId"), field_name="correlationId")
         if corr_res.is_err:
             return corr_res.unwrap_err()
         correlation_id = corr_res.unwrap()
 
-        meters_res = _parse_optional_str_list(raw_body.get("meters"), field_name="meters")
+        meters_res = parse_optional_str_list(raw_body.get("meters"), field_name="meters")
         if meters_res.is_err:
             return meters_res.unwrap_err()
         meters = meters_res.unwrap()
@@ -240,6 +212,7 @@ def create_landis_simulator_app(
                     await state.idempotency.release_on_failure(
                         idempotency_key=idempotency_key,
                         ack_id=reservation.ack_id,
+                        generation=reservation.generation,
                     )
                     logger.error(
                         "landis_sim_bronze_drop_failed",
@@ -267,11 +240,13 @@ def create_landis_simulator_app(
             await state.idempotency.commit(
                 idempotency_key=idempotency_key,
                 ack_id=reservation.ack_id,
+                generation=reservation.generation,
             )
         except BaseException:
             await state.idempotency.release_on_failure(
                 idempotency_key=idempotency_key,
                 ack_id=reservation.ack_id,
+                generation=reservation.generation,
             )
             raise
 
@@ -305,13 +280,13 @@ def create_landis_simulator_app(
             return body_res.unwrap_err()
         raw_body = body_res.unwrap()
 
-        cmd_id_res = _parse_optional_str(raw_body.get("commandId"), field_name="commandId")
+        cmd_id_res = parse_optional_str(raw_body.get("commandId"), field_name="commandId")
         if cmd_id_res.is_err:
             return cmd_id_res.unwrap_err()
-        meter_res = _parse_optional_str(raw_body.get("meterSerial"), field_name="meterSerial")
+        meter_res = parse_optional_str(raw_body.get("meterSerial"), field_name="meterSerial")
         if meter_res.is_err:
             return meter_res.unwrap_err()
-        action_res = _parse_optional_str(raw_body.get("action"), field_name="action")
+        action_res = parse_optional_str(raw_body.get("action"), field_name="action")
         if action_res.is_err:
             return action_res.unwrap_err()
 
@@ -338,11 +313,13 @@ def create_landis_simulator_app(
             await state.idempotency.commit(
                 idempotency_key=idempotency_key,
                 ack_id=reservation.ack_id,
+                generation=reservation.generation,
             )
         except BaseException:
             await state.idempotency.release_on_failure(
                 idempotency_key=idempotency_key,
                 ack_id=reservation.ack_id,
+                generation=reservation.generation,
             )
             raise
 
@@ -357,8 +334,8 @@ def create_landis_simulator_app(
             status_code=200,
             content={
                 "vendor": HesVendor.LANDIS_GYR.value,
-                "extract_requests": len(state.extract_requests),
-                "command_requests": len(state.command_requests),
+                "extract_requests": state.extract_requests.total_count,
+                "command_requests": state.command_requests.total_count,
                 "duplicate_delivery_attempts": state.duplicate_delivery_attempts,
                 "chaos": state.chaos.snapshot_counts(),
             },

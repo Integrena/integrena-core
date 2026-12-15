@@ -54,7 +54,7 @@
    - Add client-side `secretRef` / `mtlsCertPath` required validation on `ConnectionDetailPage.tsx` edit form to match `CreateConnectionPage.tsx`.
 3. **Architecture Documentation Sync**
    - `docs/01_repo_topology_and_packaging.md:70-71`: update directory tree to document `apps/worker/` and remove deleted legacy worker directory references.
-   - `docs/00_*.md`–`docs/11_*.md`: replace legacy `storm` / `hurricane` terminology and `storm_chaos_bench` references with cause-agnostic `outage_burst` / `outage_burst_bench` naming.
+   - `docs/00_*.md`–`docs/12_*.md`: replace legacy `storm` / `hurricane` terminology and `storm_chaos_bench` references with cause-agnostic `outage_burst` / `outage_burst_bench` naming.
    - `docs/07_infrastructure_security_and_utility_cells.md:59`: fix dangling Mermaid node `GRAF` -> `OO`.
    - `scripts/seed_local_cell.py:217`: update docstring from `29-column` to `30-column`.
 
