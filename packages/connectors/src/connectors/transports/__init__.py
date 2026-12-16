@@ -14,6 +14,11 @@ from connectors.transports.claim_check import (
     DEFAULT_CLAIM_CHECK_THRESHOLD_BYTES,
     ClaimCheckRouter,
 )
+from connectors.transports.connection_auth import (
+    ConnectionSecretLookupPort,
+    ResolvedConnectionAuth,
+    resolve_connection_auth,
+)
 from connectors.transports.http_circuit_breaker import (
     CircuitBreakerConfig,
     CircuitPermit,
@@ -46,6 +51,7 @@ from connectors.transports.http_oauth2 import (
     OAuth2ClientCredentialsConfig,
     OAuth2GrantType,
     OAuth2SingleFlightTokenManager,
+    OAuth2TokenManagerPort,
     parse_oauth2_secret_config,
 )
 from connectors.transports.http_rest import ResilientHttpClient
@@ -105,6 +111,7 @@ __all__ = [
     "CircuitState",
     "ClaimCheckRouter",
     "ConflictStrategy",
+    "ConnectionSecretLookupPort",
     "DistributedOAuth2Config",
     "DistributedOAuth2TokenManager",
     "EndpointCircuitBreaker",
@@ -124,8 +131,10 @@ __all__ = [
     "OAuth2ClientCredentialsConfig",
     "OAuth2GrantType",
     "OAuth2SingleFlightTokenManager",
+    "OAuth2TokenManagerPort",
     "OutboundFailureCategory",
     "ResilientHttpClient",
+    "ResolvedConnectionAuth",
     "SftpDeliveryPolicy",
     "SftpOutboundClient",
     "SftpTransferError",
@@ -153,6 +162,7 @@ __all__ = [
     "parse_rate_limit_headers",
     "parse_retry_after_seconds",
     "parse_soap_response_bytes",
+    "resolve_connection_auth",
     "safe_xml_parser",
     "to_domain_error",
     "try_parse_json_dict",

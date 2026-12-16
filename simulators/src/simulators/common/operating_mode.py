@@ -146,7 +146,7 @@ def _validate_webhook_url(raw_url: str) -> Result[str, DomainError]:
             ValidationError(
                 code="INVALID_WEBHOOK_URL",
                 message=f"target_webhook_url must use http or https with a valid host, got '{cleaned}'.",
-                remediation_hint="Provide a full URL such as 'http://127.0.0.1:8000/api/v1/webhooks/...'.",
+                remediation_hint="Provide a full URL such as 'http://127.0.0.1:8000/api/v1/ingress/sap-isu'.",
             )
         )
     return Result.ok(cleaned)
@@ -256,7 +256,7 @@ class ComponentModeUpdate:
     auth_expire_every_n: int | None = None
     chaos_policy: ChaosPolicy | None = None
     target_webhook_url: str | None = None
-    webhook_secret: str | None = None
+    webhook_secret: str | None = field(default=None, repr=False)
 
     def resolve_modes(
         self,

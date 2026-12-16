@@ -54,6 +54,7 @@ from api.routers._data_projection import (
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
 from canonical import (
+    CONNECTION_UNSET,
     ConnectionAuthType,
     ConnectionCategory,
     ConnectionEntityConfig,
@@ -149,8 +150,6 @@ class ConnectionEntityResponse(BaseModel):
     sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     temporal_schedule_id: str | None = None
-    webhook_secret_ref: str | None = None
-    webhook_url: str
     entity_schema: JsonDict
     checkpoint_cursor: str | None = None
     total_records_synced: int
@@ -240,7 +239,6 @@ class EntityConfigInputRequest(BaseModel):
     sync_from: SyncFromWindow | None = None
     sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
-    webhook_secret_ref: str | None = None
     entity_schema: JsonDict | None = None
 
 
@@ -325,8 +323,6 @@ def _entity_to_response(entity: ConnectionEntityConfig) -> ConnectionEntityRespo
         sync_from_at_utc=entity.sync_from_at_utc,
         schedule_interval=entity.schedule_interval,
         temporal_schedule_id=entity.temporal_schedule_id,
-        webhook_secret_ref=entity.webhook_secret_ref,
-        webhook_url=f"/api/v1/webhooks/connections/{entity.connection_id}/{entity.id}",
         entity_schema=dict(entity.schema_json),
         checkpoint_cursor=entity.checkpoint_cursor,
         total_records_synced=entity.total_records_synced,
@@ -520,8 +516,14 @@ async def update_connection(
             name=body.name,
             endpoint_url=body.endpoint_url,
             auth_type=body.auth_type,
-            secret_ref=body.secret_ref,
-            mtls_cert_path=body.mtls_cert_path,
+            secret_ref=(
+                body.secret_ref if "secret_ref" in body.model_fields_set else CONNECTION_UNSET
+            ),
+            mtls_cert_path=(
+                body.mtls_cert_path
+                if "mtls_cert_path" in body.model_fields_set
+                else CONNECTION_UNSET
+            ),
             status=body.status,
             public_config_json=body.public_config_json,
         ),
@@ -579,6 +581,7 @@ async def test_connection(
         discovery_connector=runtime.discovery_connector,
         secret_provider=runtime.secret_provider,
         oauth2_token_manager=runtime.oauth2_token_manager,
+        allow_http_endpoints=runtime.allow_http_endpoints,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
@@ -676,7 +679,6 @@ async def save_connection_entities(
                     sync_from=e.sync_from,
                     sync_from_at_utc=e.sync_from_at_utc,
                     schedule_interval=e.schedule_interval,
-                    webhook_secret_ref=e.webhook_secret_ref,
                     schema_json=e.entity_schema,
                 )
                 for e in body.entities

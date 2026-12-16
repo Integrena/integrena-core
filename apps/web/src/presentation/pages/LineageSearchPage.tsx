@@ -9,6 +9,7 @@ import {
   CopyableIdPill,
   DataTable,
   DataTableColumnHeader,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   FormSection,
   Input,
@@ -43,6 +44,7 @@ import { useLineageSearch, useOperatorSession } from '../../application';
 import {
   canOperateCockpit,
   DiagnosisSeverity,
+  KnownDataEntityKey,
   type LineageBatchSummary,
   type LineageDeliverySummary,
   ReplayStage,
@@ -148,8 +150,8 @@ export function LineageSearchPage({
       id: trace.traceId,
       label: trace.status,
       actor: formatLayerLabel(trace.primaryLayer),
-      timestamp: trace.createdAt ? formatUtcTimestamp(trace.createdAt) : '—',
-      timestampTitle: trace.createdAt ?? undefined,
+      timestamp: trace.createdAt ? formatLocalTimestamp(trace.createdAt) : '—',
+      timestampTitle: trace.createdAt ? formatUtcTimestamp(trace.createdAt) : undefined,
       badgeText: trace.primaryLayer,
       tone: mapOpsStatusTone(trace.status),
       metadataChips: [
@@ -179,7 +181,7 @@ export function LineageSearchPage({
       statusLabel: trace.status,
       statusTone: mapOpsStatusTone(trace.status),
       replayCount: trace.replayCount > 0 ? trace.replayCount : undefined,
-      timestamp: trace.createdAt ? formatUtcTimestamp(trace.createdAt) : undefined,
+      timestamp: trace.createdAt ? formatLocalTimestamp(trace.createdAt) : undefined,
     }));
   }, [result]);
 
@@ -408,7 +410,7 @@ export function LineageSearchPage({
 
       <form
         onSubmit={handleSubmit}
-        className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-2xs sm:flex-row sm:items-center"
+        className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3 shadow-2xs focus-within:ring-2 focus-within:ring-ring sm:flex-row sm:items-center"
       >
         <div className="relative flex-1">
           <Search
@@ -435,9 +437,9 @@ export function LineageSearchPage({
       />
 
       {submittedQuery.trim().length === 0 ? (
-        <Card className="rounded-xl border-dashed">
+        <Card className="rounded-lg border-dashed">
           <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-muted text-muted-foreground">
               <FileSearch aria-hidden="true" className="h-5 w-5" />
             </div>
             <p className="max-w-lg text-sm text-muted-foreground">
@@ -451,18 +453,18 @@ export function LineageSearchPage({
         </Card>
       ) : lineageQuery.isLoading ? (
         <div className="space-y-4">
-          <Skeleton className="h-24 rounded-xl" />
+          <Skeleton className="h-24 rounded-lg" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 4 }, (_, idx) => (
-              <Skeleton key={idx} className="h-20 rounded-xl" />
+              <Skeleton key={idx} className="h-20 rounded-lg" />
             ))}
           </div>
-          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-44 rounded-lg" />
         </div>
       ) : result ? (
         <div className="space-y-6">
           {/* Plain-English Diagnosis Banner */}
-          <Alert className={`rounded-xl ${diagnosisBoxClasses(result.diagnosis.severity)}`}>
+          <Alert className={`rounded-lg ${diagnosisBoxClasses(result.diagnosis.severity)}`}>
             <DiagnosisIcon severity={result.diagnosis.severity} />
             <AlertTitle className="flex flex-wrap items-center justify-between gap-2 font-semibold">
               <span>{result.diagnosis.headline}</span>
@@ -626,10 +628,9 @@ export function LineageSearchPage({
                         aria-label={`Open outages for ${outageId}`}
                         onClick={() =>
                           onNavigate({
-                            to: '/outages',
-                            ...(result.meterAsset?.feederId
-                              ? { feederId: result.meterAsset.feederId }
-                              : {}),
+                            to: '/explorer/$entityKey/$recordId',
+                            entityKey: KnownDataEntityKey.OUTAGES,
+                            recordId: outageId,
                           })
                         }
                       >

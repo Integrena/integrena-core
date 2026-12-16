@@ -219,6 +219,7 @@ class DeliverySourceRefType(StrEnum):
     WORK_ORDER = "WORK_ORDER"
     EXTRACTION_SLICE = "EXTRACTION_SLICE"
     DEVICE_COMMAND = "DEVICE_COMMAND"
+    DEVICE_COMMAND_BATCH = "DEVICE_COMMAND_BATCH"
 
 
 class DeliveryStatus(StrEnum):
@@ -247,6 +248,7 @@ class RawEventStatus(StrEnum):
     NORMALIZED = "NORMALIZED"
     QUARANTINED = "QUARANTINED"
     FAILED = "FAILED"
+    REJECTED_UNMAPPED_ROUTE = "REJECTED_UNMAPPED_ROUTE"
 
 
 class GemEntityType(StrEnum):
@@ -358,6 +360,8 @@ class ConnectionCategory(StrEnum):
     GIS = "GIS"
     EAM = "EAM"
     OMS = "OMS"
+    MESSAGING = "MESSAGING"
+    GATEWAY = "GATEWAY"
     GENERIC = "GENERIC"
 
 
@@ -368,16 +372,21 @@ class ConnectionProtocol(StrEnum):
     SOAP = "SOAP"
     SFTP = "SFTP"
     WEBHOOK = "WEBHOOK"
+    KAFKA = "KAFKA"
 
 
 class ConnectionAuthType(StrEnum):
     """Authentication mechanism for a configured utility endpoint (secret refs only, zero plaintext)."""
 
     NONE = "NONE"
+    BASIC = "BASIC"
+    BEARER_TOKEN = "BEARER_TOKEN"
     MTLS = "MTLS"
     OAUTH2_CC = "OAUTH2_CC"
     API_KEY = "API_KEY"
     HMAC = "HMAC"
+    SASL_PLAINTEXT = "SASL_PLAINTEXT"
+    SASL_SSL = "SASL_SSL"
 
 
 class ConnectionStatus(StrEnum):
@@ -452,3 +461,114 @@ class SyncRunStatus(StrEnum):
     PARTIAL = "PARTIAL"
     FAILED = "FAILED"
     CANCELED = "CANCELED"
+
+
+class VerificationStrategy(StrEnum):
+    """Perimeter cryptographic verification strategy for inbound webhook endpoints."""
+
+    HMAC_SHA256 = "HMAC_SHA256"
+    BEARER_TOKEN = "BEARER_TOKEN"
+    SHARED_HEADER_SECRET = "SHARED_HEADER_SECRET"
+    MUTUAL_TLS = "MUTUAL_TLS"
+
+
+class PayloadSemantic(StrEnum):
+    """Semantic classification routing inbound ingress traffic to DATA sync vs COMMAND orchestration."""
+
+    DATA = "DATA"
+    COMMAND = "COMMAND"
+
+
+class WebhookDispatchMode(StrEnum):
+    """Target execution mode for a matched inbound webhook or stream event route."""
+
+    SYNC_ENTITY = "SYNC_ENTITY"
+    START_WORKFLOW = "START_WORKFLOW"
+    SIGNAL_WORKFLOW = "SIGNAL_WORKFLOW"
+
+
+class CalendarEventKind(StrEnum):
+    """Utility regulatory calendar event category governing remote disconnect windows."""
+
+    PUBLIC_HOLIDAY = "PUBLIC_HOLIDAY"
+    FESTIVAL = "FESTIVAL"
+    WEATHER_MORATORIUM = "WEATHER_MORATORIUM"
+    UTILITY_BLACKOUT = "UTILITY_BLACKOUT"
+
+
+class CommandResponseMode(StrEnum):
+    """MDM callback delivery contract for bulk remote meter command execution."""
+
+    AGGREGATED_FINAL = "AGGREGATED_FINAL"
+    STREAMING = "STREAMING"
+
+
+class CommandTransport(StrEnum):
+    """Wire transport carrying inbound or outbound device command traffic."""
+
+    WEBHOOK = "WEBHOOK"
+    REST = "REST"
+    KAFKA = "KAFKA"
+
+
+class HesDispatchMode(StrEnum):
+    """Whether an HES command invocation returned a synchronous terminal result or async ack."""
+
+    SYNC_TERMINAL = "SYNC_TERMINAL"
+    ASYNC_ACCEPTED = "ASYNC_ACCEPTED"
+
+
+class DeviceCommandBatchStatus(StrEnum):
+    """Lifecycle status of a multi-meter remote device command batch."""
+
+    RECEIVED = "RECEIVED"
+    WAITING_WINDOW = "WAITING_WINDOW"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    PARTIAL = "PARTIAL"
+    EXPIRED = "EXPIRED"
+    CANCELLED = "CANCELLED"
+
+
+class DeviceCommandStatus(StrEnum):
+    """Lifecycle status of an individual smart-meter remote device command."""
+
+    PENDING = "PENDING"
+    WAITING_WINDOW = "WAITING_WINDOW"
+    DISPATCHED_ASYNC = "DISPATCHED_ASYNC"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    SKIPPED = "SKIPPED"
+    BLOCKED = "BLOCKED"
+    EXPIRED = "EXPIRED"
+    CANCELLED = "CANCELLED"
+
+
+class DisconnectReasonCode(StrEnum):
+    """Deterministic regulatory, safety, billing, and HES outcome codes for remote disconnect."""
+
+    ALLOWED_NOW = "ALLOWED_NOW"
+    OUTSIDE_ALLOWED_WINDOW = "OUTSIDE_ALLOWED_WINDOW"
+    WEEKEND_BLOCKED = "WEEKEND_BLOCKED"
+    HAPPY_HOUR_BLACKOUT = "HAPPY_HOUR_BLACKOUT"
+    PUBLIC_HOLIDAY_BLOCKED = "PUBLIC_HOLIDAY_BLOCKED"
+    DAY_BEFORE_HOLIDAY_BLOCKED = "DAY_BEFORE_HOLIDAY_BLOCKED"
+    MORATORIUM_BLOCKED = "MORATORIUM_BLOCKED"
+    EXPIRED_BEFORE_WINDOW = "EXPIRED_BEFORE_WINDOW"
+    ELIGIBLE = "ELIGIBLE"
+    BLOCKED_LIFE_SUPPORT = "BLOCKED_LIFE_SUPPORT"
+    BLOCKED_CRITICAL_CONSUMER = "BLOCKED_CRITICAL_CONSUMER"
+    BLOCKED_FEEDER_MORATORIUM = "BLOCKED_FEEDER_MORATORIUM"
+    BLOCKED_ACTIVE_DISPUTE = "BLOCKED_ACTIVE_DISPUTE"
+    SKIPPED_PAYMENT_RECEIVED = "SKIPPED_PAYMENT_RECEIVED"
+    SKIPPED_ALREADY_DISCONNECTED = "SKIPPED_ALREADY_DISCONNECTED"
+    SKIPPED_METER_NOT_ENERGIZED = "SKIPPED_METER_NOT_ENERGIZED"
+    BLOCKED_ACTIVE_OUTAGE = "BLOCKED_ACTIVE_OUTAGE"
+    FAILED_CIS_UNAVAILABLE = "FAILED_CIS_UNAVAILABLE"
+    FAILED_NO_HES_BINDING = "FAILED_NO_HES_BINDING"
+    REJECTED_NO_DISCONNECT_RELAY = "REJECTED_NO_DISCONNECT_RELAY"
+    HES_DISCONNECTED = "HES_DISCONNECTED"
+    FAILED_RELAY_FAULT = "FAILED_RELAY_FAULT"
+    FAILED_COMM_ERROR = "FAILED_COMM_ERROR"
+    EXPIRED_AWAITING_HES = "EXPIRED_AWAITING_HES"
+    CANCELLED_BY_OPERATOR = "CANCELLED_BY_OPERATOR"

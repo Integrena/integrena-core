@@ -10,7 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
-from api.ports import ApiRuntime, AuthenticatedOperator, OpsStorePort
+from api.ports import (
+    ApiRuntime,
+    AuthenticatedOperator,
+    OpsStorePort,
+    WorkflowPipelineBatchRecord,
+    WorkflowPipelineContext,
+)
 from authz import (
     ActorType,
     AuthzDecision,
@@ -32,7 +38,24 @@ from authz import (
     UserStatus,
     UtilityCapability,
 )
-from canonical import OperatorAuditAction, OperatorAuditEntry
+from canonical import (
+    CanonicalSyncEntityType,
+    ConnectionAuthType,
+    ConnectionCategory,
+    ConnectionEntityConfig,
+    ConnectionProtocol,
+    ConnectionRepositoryPort,
+    ConnectionSpec,
+    DeliveryLedgerEntry,
+    DeliverySourceRefType,
+    DeliveryStatus,
+    DeliveryTransport,
+    OperatorAuditAction,
+    OperatorAuditEntry,
+    RawEventAudit,
+    RawEventStatus,
+    SyncMode,
+)
 from config import CellSettings
 from notification import (
     AcknowledgeNotificationCommand,
@@ -70,6 +93,8 @@ from temporal import (
     WorkflowTimelineStepKind,
     WorkflowTimelineStepStatus,
 )
+
+from ._fakes import InMemoryOpsStore, OidcTestHarness
 
 
 class _StubAuthzRuntime:
@@ -117,9 +142,15 @@ class _StubAuthzRuntime:
 
 
 class _StubOpsStore:
-    def __init__(self, *, fail_audit: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fail_audit: bool = False,
+        pipeline_context: WorkflowPipelineContext | None = None,
+    ) -> None:
         self.audits: list[OperatorAuditEntry] = []
         self._fail_audit = fail_audit
+        self._pipeline_context = pipeline_context or WorkflowPipelineContext()
 
     async def append_audit_log(
         self, entry: OperatorAuditEntry
@@ -131,9 +162,16 @@ class _StubOpsStore:
         self.audits.append(entry)
         return Result.ok(entry)
 
+    async def get_workflow_pipeline_context(
+        self, *, workflow_id: str, workflow_type: str
+    ) -> WorkflowPipelineContext:
+        _ = (workflow_id, workflow_type)
+        return self._pipeline_context
+
 
 class _StubWorkflowOps:
-    def __init__(self) -> None:
+    def __init__(self, *, detail_workflow_type: str = "energy.ReplayWorkflow") -> None:
+        self._detail_workflow_type = detail_workflow_type
         self.canceled: list[tuple[str, str]] = []
         self.terminated: list[tuple[str, str]] = []
         self.paused: list[tuple[str, str]] = []
@@ -145,12 +183,21 @@ class _StubWorkflowOps:
         *,
         status: WorkflowExecutionStatus | None = None,
         workflow_type: str | None = None,
+        workflow_types: Sequence[str] | None = None,
         task_queue: str | None = None,
         workflow_id_prefix: str | None = None,
         page_size: int = 25,
         next_page_token: str | None = None,
     ) -> Result[WorkflowExecutionPage, DomainError]:
-        _ = (status, workflow_type, task_queue, workflow_id_prefix, page_size, next_page_token)
+        _ = (
+            status,
+            workflow_type,
+            workflow_types,
+            task_queue,
+            workflow_id_prefix,
+            page_size,
+            next_page_token,
+        )
         now = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
         return Result.ok(
             WorkflowExecutionPage(
@@ -181,7 +228,7 @@ class _StubWorkflowOps:
                 summary=WorkflowExecutionSummary(
                     workflow_id=workflow_id,
                     run_id="run-1",
-                    workflow_type="energy.ReplayWorkflow",
+                    workflow_type=self._detail_workflow_type,
                     status=WorkflowExecutionStatus.RUNNING,
                     task_queue="default",
                     start_time_utc=now,
@@ -193,7 +240,7 @@ class _StubWorkflowOps:
                     WorkflowTimelineStep(
                         event_id=1,
                         step_kind=WorkflowTimelineStepKind.WORKFLOW,
-                        name="energy.ReplayWorkflow",
+                        name=self._detail_workflow_type,
                         status=WorkflowTimelineStepStatus.STARTED,
                         attempt=1,
                         timestamp_utc=now,
@@ -464,6 +511,254 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
     assert term_resp.status_code == 200
     assert wf_ops.terminated == [("sync/sap/meter:001", "INC-101: emergency terminate")]
     assert ops_store.audits[-1].action == OperatorAuditAction.WORKFLOW_TERMINATE.value
+
+
+@pytest.mark.unit
+def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
+    now = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+    raw = RawEventAudit.received(
+        source_system="landis_gyr",
+        event_type="stream:utility.outages.realtime",
+        external_dedup_key="batch-xyz",
+        payload_sha256="a" * 64,
+        payload_bytes=120,
+        received_at_utc=now,
+        correlation_id="batch-xyz",
+        http_status_code=200,
+        request_payload_json={"batchId": "batch-xyz", "receivedCount": 1},
+        response_payload_json={"processedCount": 1, "status": "NORMALIZED"},
+    ).unwrap()
+    raw = RawEventAudit(
+        id=raw.id,
+        source_system=raw.source_system,
+        event_type=raw.event_type,
+        external_dedup_key=raw.external_dedup_key,
+        payload_sha256=raw.payload_sha256,
+        payload_bytes=raw.payload_bytes,
+        status=RawEventStatus.NORMALIZED,
+        received_at_utc=now,
+        correlation_id="batch-xyz",
+        http_status_code=200,
+        request_payload_json=raw.request_payload_json,
+        response_payload_json=raw.response_payload_json,
+        processed_at_utc=now,
+    )
+    dlv = DeliveryLedgerEntry(
+        id="ig_dlv_wf_1",
+        idempotency_key="oms:rt:feeder:FDR-1:xyz",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_id="FDR-1",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=2,
+        payload_sha256="b" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+        correlation_id="batch-xyz",
+        http_status_code=202,
+        external_ack_id="oms-ack-xyz",
+        request_payload_json={"clusterRefId": "FDR-1", "count": 1},
+        response_payload_json={"ackId": "oms-ack-xyz", "accepted": 1},
+    )
+    ctx = WorkflowPipelineContext(
+        correlation_id="batch-xyz",
+        raw_event=raw,
+        deliveries=(dlv,),
+        batch_records=(
+            WorkflowPipelineBatchRecord(
+                entity_key="outages",
+                record_id="ig_out_1",
+                display_key="HES-OUT-1",
+                meter_serial="LG-100001",
+                summary="FEEDER · FDR-1",
+                status="OPEN",
+                delivery_status="DELIVERED",
+            ),
+        ),
+    )
+    app = create_app(
+        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            ops_store=cast("OpsStorePort", _StubOpsStore(pipeline_context=ctx)),
+            workflow_ops=_StubWorkflowOps(detail_workflow_type="energy.OutageBatchWorkflow"),
+        ),
+    )
+    client = TestClient(app)
+    resp = client.get(
+        "/api/v1/workflows/stream-outage_telemetry-batch-xyz",
+        headers={"Authorization": "Bearer tok"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["correlation_id"] == "batch-xyz"
+    assert body["raw_event"]["request_payload_json"]["batchId"] == "batch-xyz"
+    assert body["raw_event"]["response_payload_json"]["processedCount"] == 1
+    assert len(body["deliveries"]) == 1
+    assert body["deliveries"][0]["request_payload_json"]["clusterRefId"] == "FDR-1"
+    assert body["deliveries"][0]["response_payload_json"]["ackId"] == "oms-ack-xyz"
+    assert body["batch_records"][0]["record_id"] == "ig_out_1"
+    assert body["batch_records"][0]["delivery_status"] == "DELIVERED"
+
+    # Fail-closed PII check: non-allowlisted workflow (e.g. ReplayWorkflow) redacts payloads without PII_VIEWER
+    pii_app = create_app(
+        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            ops_store=cast("OpsStorePort", _StubOpsStore(pipeline_context=ctx)),
+            workflow_ops=_StubWorkflowOps(detail_workflow_type="energy.ReplayWorkflow"),
+        ),
+    )
+    redacted_resp = TestClient(pii_app).get(
+        "/api/v1/workflows/replay-sensitive-1",
+        headers={"Authorization": "Bearer tok"},
+    )
+    assert redacted_resp.status_code == 200
+    redacted_body = redacted_resp.json()
+    assert redacted_body["raw_event"]["request_payload_json"] is None
+    assert redacted_body["deliveries"][0]["request_payload_json"] is None
+
+
+@pytest.mark.unit
+def test_workflow_catalog_and_enriched_sync_names_and_schedules() -> None:
+    now = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
+    conn = ConnectionSpec.create(
+        slug="sap-isu-prod",
+        name="SAP IS-U",
+        category=ConnectionCategory.ERP,
+        vendor="sap_isu",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://localhost:9100/sap",
+        auth_type=ConnectionAuthType.NONE,
+        now_utc=now,
+    ).unwrap()
+    ent = ConnectionEntityConfig.create(
+        connection_id=conn.id,
+        source_entity_name="Consumer",
+        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        sync_mode=SyncMode.SCHEDULED,
+        schedule_interval="15m",
+        now_utc=now,
+    ).unwrap()
+    sched_id = f"sync-sched-{conn.id}-{ent.id}"
+
+    class _StubConnRepo:
+        async def list_connections(self) -> tuple[ConnectionSpec, ...]:
+            return (conn,)
+
+        async def list_all_entities(self) -> tuple[ConnectionEntityConfig, ...]:
+            return (ent,)
+
+    class _RichWorkflowOps(_StubWorkflowOps):
+        async def list_workflows(
+            self,
+            *,
+            status: WorkflowExecutionStatus | None = None,
+            workflow_type: str | None = None,
+            workflow_types: Sequence[str] | None = None,
+            task_queue: str | None = None,
+            workflow_id_prefix: str | None = None,
+            page_size: int = 25,
+            next_page_token: str | None = None,
+        ) -> Result[WorkflowExecutionPage, DomainError]:
+            _ = (status, task_queue, workflow_id_prefix, page_size, next_page_token)
+            all_items = (
+                WorkflowExecutionSummary(
+                    workflow_id=f"sync:{conn.id}:{ent.id}:ig_run_0001",
+                    run_id="run-sync-1",
+                    workflow_type="energy.ConnectionEntitySyncWorkflow",
+                    status=WorkflowExecutionStatus.COMPLETED,
+                    task_queue="default",
+                    start_time_utc=now,
+                    close_time_utc=now,
+                    execution_duration_ms=220,
+                    history_length=12,
+                ),
+                WorkflowExecutionSummary(
+                    workflow_id="stream-outage_telemetry-4f2ade5042",
+                    run_id="run-out-1",
+                    workflow_type="energy.OutageBatchWorkflow",
+                    status=WorkflowExecutionStatus.COMPLETED,
+                    task_queue="critical",
+                    start_time_utc=now,
+                    close_time_utc=now,
+                    execution_duration_ms=600,
+                    history_length=11,
+                ),
+            )
+            allowed_types = set(workflow_types) if workflow_types else None
+            filtered = tuple(
+                i
+                for i in all_items
+                if (workflow_type is None or i.workflow_type == workflow_type)
+                and (allowed_types is None or i.workflow_type in allowed_types)
+            )
+            return Result.ok(WorkflowExecutionPage(items=filtered, next_page_token=None))
+
+        async def list_schedules(
+            self, *, page_size: int = 25, next_page_token: str | None = None
+        ) -> Result[WorkflowSchedulePage, DomainError]:
+            _ = (page_size, next_page_token)
+            return Result.ok(
+                WorkflowSchedulePage(
+                    items=(
+                        WorkflowScheduleSummary(
+                            schedule_id=sched_id,
+                            workflow_type="energy.ConnectionEntitySyncWorkflow",
+                            paused=False,
+                            notes=None,
+                            cadence_label="Every 15m",
+                            next_action_utc=now,
+                            recent_action_count=4,
+                        ),
+                    ),
+                    next_page_token=None,
+                )
+            )
+
+    app = create_app(
+        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            ops_store=cast("OpsStorePort", _StubOpsStore()),
+            workflow_ops=_RichWorkflowOps(),
+            connection_repo=cast("ConnectionRepositoryPort", _StubConnRepo()),
+        ),
+    )
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer tok"}
+
+    catalog = client.get("/api/v1/workflows/catalog", headers=headers)
+    assert catalog.status_code == 200
+    catalog_by_type = {item["workflow_type"]: item for item in catalog.json()["items"]}
+    assert catalog_by_type["energy.OutageBatchWorkflow"]["display_name"] == (
+        "Real-Time Outage Processing"
+    )
+    assert catalog_by_type["energy.OutageBatchWorkflow"]["latest_run_status"] == "COMPLETED"
+
+    runs = client.get("/api/v1/workflows", headers=headers)
+    assert runs.status_code == 200
+    items = runs.json()["items"]
+    assert items[0]["display_name"] == "SAP IS-U → Consumer"
+    assert items[0]["category"] == "CONNECTION_SYNC"
+    assert items[0]["trigger_label"] == "Manual"
+    assert items[1]["display_name"] == "Real-Time Outage Processing"
+    assert items[1]["category"] == "BUSINESS"
+    assert items[1]["trigger_label"] == "Stream"
+
+    business_only = client.get("/api/v1/workflows?category=BUSINESS", headers=headers)
+    assert business_only.status_code == 200
+    assert [i["workflow_type"] for i in business_only.json()["items"]] == [
+        "energy.OutageBatchWorkflow"
+    ]
+
+    schedules = client.get("/api/v1/workflows/schedules", headers=headers)
+    assert schedules.status_code == 200
+    assert schedules.json()["items"][0]["display_name"] == "SAP IS-U → Consumer"
+    assert schedules.json()["items"][0]["category"] == "CONNECTION_SYNC"
 
 
 @pytest.mark.unit
@@ -903,3 +1198,87 @@ async def test_m2m_service_account_honors_role_targeted_explicit_deny() -> None:
     assert decision.is_allowed is False
     assert decision.reason_code is AuthzReasonCode.DENIED_EXPLICIT_POLICY
     assert "role_svc_restricted" in decision.effective_role_ids
+
+
+@pytest.mark.unit
+def test_delivery_detail_enforces_fail_closed_pii_visibility_and_audit() -> None:
+    now = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
+    oidc = OidcTestHarness()
+    ops_store = InMemoryOpsStore()
+    service_order_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_so_pii_1",
+        idempotency_key="sap:so:pii-1",
+        target_system="sap_isu",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.SERVICE_ORDER,
+        source_ref_id="SO-1",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="c" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+        correlation_id="corr-so-1",
+        http_status_code=200,
+        external_ack_id="sap-ack-1",
+        request_payload_json={"customerName": "Jane Doe", "orderId": "SO-1"},
+        response_payload_json={"status": "ACCEPTED"},
+    )
+    outage_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_out_tel_1",
+        idempotency_key="oms:out:tel-1",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.OUTAGE,
+        source_ref_id="ig_out_1",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="d" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+        correlation_id="corr-out-1",
+        http_status_code=202,
+        external_ack_id="oms-ack-1",
+        request_payload_json={"outages": [{"outageId": "ig_out_1"}]},
+        response_payload_json={"ackId": "oms-ack-1"},
+    )
+    ops_store.deliveries[service_order_dlv.id] = service_order_dlv
+    ops_store.deliveries[outage_dlv.id] = outage_dlv
+
+    app = create_app(
+        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=oidc.authz_runtime,
+            ops_store=ops_store,
+        ),
+    )
+    client = TestClient(app)
+    viewer_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_viewer')}"}
+    pii_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_replay_admin')}"}
+
+    # 404 on unknown delivery
+    assert (
+        client.get("/api/v1/deliveries/ig_dlv_missing", headers=viewer_headers).status_code == 404
+    )
+
+    # Non-telemetry SERVICE_ORDER delivery redacted for OPS_VIEWER without PII_VIEWER
+    redacted = client.get(f"/api/v1/deliveries/{service_order_dlv.id}", headers=viewer_headers)
+    assert redacted.status_code == 200
+    assert redacted.json()["request_payload_json"] is None
+    assert redacted.json()["response_payload_json"] is None
+
+    # Unredacted for PII_VIEWER with mandatory PII_RECORD_VIEW audit entry
+    unredacted = client.get(f"/api/v1/deliveries/{service_order_dlv.id}", headers=pii_headers)
+    assert unredacted.status_code == 200
+    assert unredacted.json()["request_payload_json"]["orderId"] == "SO-1"
+    assert any(
+        a.action == OperatorAuditAction.PII_RECORD_VIEW.value for a in ops_store.audit_entries
+    )
+
+    # Telemetry OUTAGE delivery remains visible to OPS_VIEWER
+    tel_resp = client.get(f"/api/v1/deliveries/{outage_dlv.id}", headers=viewer_headers)
+    assert tel_resp.status_code == 200
+    assert tel_resp.json()["request_payload_json"]["outages"][0]["outageId"] == "ig_out_1"

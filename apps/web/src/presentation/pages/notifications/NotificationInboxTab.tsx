@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   CardContent,
+  formatLocalTimestamp,
   formatRelativeTime,
   formatUtcTimestamp,
   Input,
@@ -223,11 +224,11 @@ export function NotificationInboxTab({
       <div className="space-y-2.5">
         {isLoading ? (
           <div className="space-y-2.5">
-            <Skeleton className="h-24 w-full rounded-xl" />
-            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-lg" />
+            <Skeleton className="h-24 w-full rounded-lg" />
           </div>
         ) : items.length === 0 ? (
-          <Card className="rounded-xl border-dashed">
+          <Card className="rounded-lg border-dashed">
             <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
               <Bell aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
               <p className="text-sm font-medium text-foreground">
@@ -277,10 +278,13 @@ export function NotificationInboxTab({
                       title={formatUtcTimestamp(item.createdAt)}
                       className="text-xs text-muted-foreground"
                     >
-                      {formatRelativeTime(item.createdAt)} · Source:{' '}
+                      <span className="font-mono tabular-nums text-foreground">
+                        {formatLocalTimestamp(item.createdAt)}
+                      </span>{' '}
+                      ({formatRelativeTime(item.createdAt)}) · Source:{' '}
                       <span className="font-mono">{item.sourceService}</span>
                       {item.acknowledgedAt
-                        ? ` · Acknowledged ${formatRelativeTime(item.acknowledgedAt)}`
+                        ? ` · Acknowledged ${formatLocalTimestamp(item.acknowledgedAt)}`
                         : ''}
                     </p>
                   </div>

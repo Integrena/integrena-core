@@ -23,6 +23,8 @@ class Consumer:
     phone: str | None = None
     billing_cycle: str | None = None
     lifecycle_status: ConsumerLifecycleStatus = ConsumerLifecycleStatus.ACTIVE
+    is_life_support: bool = False
+    is_critical_infrastructure: bool = False
     effective_from_utc: datetime | None = None
     source_connection_id: str | None = None
     source_event_id: str | None = None
@@ -39,6 +41,8 @@ class Consumer:
         phone: str | None = None,
         billing_cycle: str | None = None,
         lifecycle_status: ConsumerLifecycleStatus = ConsumerLifecycleStatus.ACTIVE,
+        is_life_support: bool = False,
+        is_critical_infrastructure: bool = False,
         effective_from_utc: datetime | None = None,
         source_connection_id: str | None = None,
         source_event_id: str | None = None,
@@ -107,6 +111,8 @@ class Consumer:
                     billing_cycle.strip() if billing_cycle and billing_cycle.strip() else None
                 ),
                 lifecycle_status=lifecycle_status,
+                is_life_support=is_life_support,
+                is_critical_infrastructure=is_critical_infrastructure,
                 effective_from_utc=utc_eff,
                 source_connection_id=(
                     source_connection_id.strip()

@@ -19,8 +19,6 @@ import {
   NotificationChannel,
   NotificationDeliveryStatus,
   NotificationSeverity,
-  OutageSeverity,
-  OutageStatus,
   ReplayStage,
   ReplayStatus,
   ReplayTargetType,
@@ -29,7 +27,9 @@ import {
   SyncRunStatus,
   SyncStrategy,
   SyncTriggerType,
+  WorkflowCategory,
   WorkflowExecutionStatus,
+  WorkflowTriggerKind,
 } from '../../domain';
 
 const BatchStatusSchema = z.enum([
@@ -60,19 +60,6 @@ const DeliveryStatusSchema = z.enum([
   DeliveryStatus.DELIVERED,
   DeliveryStatus.RETRYING,
   DeliveryStatus.FAILED,
-]);
-
-const OutageSeveritySchema = z.enum([
-  OutageSeverity.SINGLE_METER,
-  OutageSeverity.TRANSFORMER,
-  OutageSeverity.FEEDER,
-]);
-
-const OutageStatusSchema = z.enum([
-  OutageStatus.OPEN,
-  OutageStatus.ESCALATING,
-  OutageStatus.ESCALATED,
-  OutageStatus.RESTORED,
 ]);
 
 const ReplayStageSchema = z.enum([
@@ -275,6 +262,13 @@ export const DeliveryLedgerWireSchema = z.object({
   delivered_at_utc: z.string().nullable(),
 });
 
+export const DeliveryDetailWireSchema = DeliveryLedgerWireSchema.extend({
+  updated_at_utc: z.string().nullable().optional(),
+  request_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  response_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  workflow_id: z.string().nullable().optional(),
+});
+
 export const DeliveriesListWireSchema = z.object({
   items: z.array(DeliveryLedgerWireSchema),
   total_count: z.number(),
@@ -286,27 +280,6 @@ export const DeliveryReplayWireSchema = z.object({
   new_trace_id: z.string(),
   audit_log_id: z.string(),
   was_idempotency_hit: z.boolean(),
-});
-
-export const OutageItemWireSchema = z.object({
-  id: z.string(),
-  external_outage_id: z.string(),
-  meter_serial: z.string(),
-  hes_vendor: z.string(),
-  severity: OutageSeveritySchema,
-  status: OutageStatusSchema,
-  service_point_id: z.string().nullable(),
-  transformer_id: z.string().nullable(),
-  feeder_id: z.string().nullable(),
-  escalation_group_workflow_id: z.string().nullable(),
-  detected_at_utc: z.string(),
-  escalated_at_utc: z.string().nullable(),
-  restored_at_utc: z.string().nullable(),
-});
-
-export const OutagesListWireSchema = z.object({
-  items: z.array(OutageItemWireSchema),
-  total_count: z.number(),
 });
 
 export const DiagnosisCardWireSchema = z.object({
@@ -351,6 +324,19 @@ export const LineageDeliverySummaryWireSchema = z.object({
   external_ack_id: z.string().nullable(),
   http_status_code: z.number().nullable(),
   error_code: z.string().nullable(),
+  idempotency_key: z.string().nullable().optional(),
+  source_ref_type: z.string().nullable().optional(),
+  source_ref_id: z.string().nullable().optional(),
+  correlation_id: z.string().nullable().optional(),
+  attempt_count: z.number().nullable().optional(),
+  record_count: z.number().nullable().optional(),
+  payload_sha256: z.string().nullable().optional(),
+  error_detail: z.string().nullable().optional(),
+  outbound_payload_uri: z.string().nullable().optional(),
+  request_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  response_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  created_at_utc: z.string().nullable().optional(),
+  delivered_at_utc: z.string().nullable().optional(),
 });
 
 export const LineageTraceItemWireSchema = z.object({
@@ -402,10 +388,6 @@ export const ConnectionHealthItemWireSchema = z.object({
   cert_days_remaining: z.number().nullable(),
   cert_subject: z.string().nullable(),
   detail: z.string().nullable(),
-});
-
-export const ConnectionsHealthWireSchema = z.object({
-  items: z.array(ConnectionHealthItemWireSchema),
 });
 
 export const AuditLogItemWireSchema = z.object({
@@ -490,7 +472,7 @@ export const CanonicalSyncEntityTypeSchema = z.enum([
 export const DataEntityCatalogItemWireSchema = z.object({
   entity_key: z.string(),
   label: z.string(),
-  canonical_entity_type: CanonicalSyncEntityTypeSchema,
+  canonical_entity_type: z.string(),
   primary_key: z.string(),
   storage_tier: DataEntityStorageTierSchema,
   pii_protected: z.boolean(),
@@ -513,6 +495,22 @@ export const DataEntityRecordsWireSchema = z.object({
   rows: z.array(z.record(z.string(), z.unknown())),
 });
 
+export const RecordRawEventLineageWireSchema = z.object({
+  id: z.string(),
+  source_system: z.string(),
+  event_type: z.string(),
+  status: z.string(),
+  payload_sha256: z.string(),
+  payload_bytes: z.number(),
+  bronze_uri: z.string().nullable(),
+  correlation_id: z.string().nullable().optional(),
+  http_status_code: z.number().nullable().optional(),
+  request_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  response_payload_json: z.record(z.string(), z.unknown()).nullable().optional(),
+  received_at_utc: z.string(),
+  processed_at_utc: z.string().nullable().optional(),
+});
+
 export const DataEntityRecordDetailWireSchema = z.object({
   entity_key: z.string(),
   record_id: z.string(),
@@ -520,6 +518,7 @@ export const DataEntityRecordDetailWireSchema = z.object({
   columns: z.array(EntityColumnSchemaWireSchema),
   data: z.record(z.string(), z.unknown()),
   lineage: z.object({
+    meter_serial: z.string().nullable().optional(),
     service_point_code: z.string().nullable(),
     account_number: z.string().nullable(),
     premise_code: z.string().nullable(),
@@ -529,18 +528,7 @@ export const DataEntityRecordDetailWireSchema = z.object({
     substation_id: z.string().nullable(),
     feeder_id: z.string().nullable(),
     transformer_id: z.string().nullable(),
-    raw_event: z
-      .object({
-        id: z.string(),
-        source_system: z.string(),
-        event_type: z.string(),
-        status: z.string(),
-        payload_sha256: z.string(),
-        payload_bytes: z.number(),
-        bronze_uri: z.string().nullable(),
-        received_at_utc: z.string(),
-      })
-      .nullable(),
+    raw_event: RecordRawEventLineageWireSchema.nullable(),
     batches: z.array(LineageBatchSummaryWireSchema),
     deliveries: z.array(LineageDeliverySummaryWireSchema),
     gem_entries: z.array(
@@ -551,6 +539,7 @@ export const DataEntityRecordDetailWireSchema = z.object({
       }),
     ),
     traces: z.array(LineageTraceItemWireSchema),
+    workflow_id: z.string().nullable().optional(),
   }),
 });
 
@@ -575,6 +564,8 @@ const ConnectionCategorySchema = z.enum([
   ConnectionCategory.OMS,
   ConnectionCategory.GIS,
   ConnectionCategory.EAM,
+  ConnectionCategory.MESSAGING,
+  ConnectionCategory.GATEWAY,
   ConnectionCategory.GENERIC,
 ]);
 
@@ -583,14 +574,19 @@ const ConnectionProtocolSchema = z.enum([
   ConnectionProtocol.SOAP,
   ConnectionProtocol.SFTP,
   ConnectionProtocol.WEBHOOK,
+  ConnectionProtocol.KAFKA,
 ]);
 
 const ConnectionAuthTypeSchema = z.enum([
   ConnectionAuthType.NONE,
+  ConnectionAuthType.BASIC,
+  ConnectionAuthType.BEARER_TOKEN,
   ConnectionAuthType.MTLS,
   ConnectionAuthType.OAUTH2_CC,
   ConnectionAuthType.API_KEY,
   ConnectionAuthType.HMAC,
+  ConnectionAuthType.SASL_PLAINTEXT,
+  ConnectionAuthType.SASL_SSL,
 ]);
 
 const ConnectionStatusSchema = z.enum([
@@ -692,8 +688,6 @@ export const ConnectionEntityWireSchema = z.object({
   sync_from_at_utc: z.string().nullable(),
   schedule_interval: z.string().nullable(),
   temporal_schedule_id: z.string().nullable(),
-  webhook_secret_ref: z.string().nullable(),
-  webhook_url: z.string(),
   entity_schema: z.record(z.string(), z.unknown()),
   checkpoint_cursor: z.string().nullable(),
   total_records_synced: z.number(),
@@ -776,10 +770,28 @@ const WorkflowStatusSchema = z.enum([
   WorkflowExecutionStatus.UNKNOWN,
 ]);
 
+const WorkflowCategorySchema = z.enum([
+  WorkflowCategory.BUSINESS,
+  WorkflowCategory.CONNECTION_SYNC,
+  WorkflowCategory.SYSTEM,
+]);
+
+const WorkflowTriggerKindSchema = z.enum([
+  WorkflowTriggerKind.STREAM,
+  WorkflowTriggerKind.SCHEDULED,
+  WorkflowTriggerKind.MANUAL,
+  WorkflowTriggerKind.WEBHOOK,
+  WorkflowTriggerKind.EVENT,
+]);
+
 export const WorkflowSummaryWireSchema = z.object({
   workflow_id: z.string(),
   run_id: z.string(),
   workflow_type: z.string(),
+  display_name: z.string().optional(),
+  category: WorkflowCategorySchema.optional(),
+  trigger_label: z.string().optional(),
+  target_summary: z.string().nullable().optional(),
   status: WorkflowStatusSchema,
   task_queue: z.string(),
   start_time_utc: z.string().nullable(),
@@ -788,9 +800,35 @@ export const WorkflowSummaryWireSchema = z.object({
   history_length: z.number(),
 });
 
+export const WorkflowCatalogItemWireSchema = z.object({
+  workflow_type: z.string(),
+  display_name: z.string(),
+  category: WorkflowCategorySchema,
+  trigger_kind: WorkflowTriggerKindSchema,
+  task_queue: z.string(),
+  description: z.string(),
+  latest_run_id: z.string().nullable().optional(),
+  latest_run_status: WorkflowStatusSchema.nullable().optional(),
+  latest_run_started_at_utc: z.string().nullable().optional(),
+});
+
+export const WorkflowCatalogListWireSchema = z.object({
+  items: z.array(WorkflowCatalogItemWireSchema),
+});
+
 export const WorkflowListWireSchema = z.object({
   items: z.array(WorkflowSummaryWireSchema),
   next_page_token: z.string().nullable(),
+});
+
+export const WorkflowBatchRecordWireSchema = z.object({
+  entity_key: z.string(),
+  record_id: z.string(),
+  display_key: z.string(),
+  meter_serial: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+  delivery_status: z.string().nullable().optional(),
 });
 
 export const WorkflowDetailWireSchema = z.object({
@@ -809,6 +847,10 @@ export const WorkflowDetailWireSchema = z.object({
   ),
   history_truncated: z.boolean(),
   total_history_length: z.number(),
+  correlation_id: z.string().nullable().optional(),
+  raw_event: RecordRawEventLineageWireSchema.nullable().optional(),
+  deliveries: z.array(LineageDeliverySummaryWireSchema).optional(),
+  batch_records: z.array(WorkflowBatchRecordWireSchema).optional(),
 });
 
 export const ScheduleListWireSchema = z.object({
@@ -816,6 +858,9 @@ export const ScheduleListWireSchema = z.object({
     z.object({
       schedule_id: z.string(),
       workflow_type: z.string(),
+      display_name: z.string().optional(),
+      category: WorkflowCategorySchema.optional(),
+      target_summary: z.string().nullable().optional(),
       paused: z.boolean(),
       notes: z.string().nullable(),
       cadence_label: z.string(),

@@ -34,6 +34,8 @@ from canonical import (
     IdPrefix,
     MeterAsset,
     MeterLifecycleStatus,
+    OperatorAuditAction,
+    OperatorAuditEntry,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
@@ -318,6 +320,28 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         detected_at_utc=now,
     )
     outage = OutageRecord.open_from_event(outage_event)
+    oms_dlv = DeliveryLedgerEntry.in_flight(
+        idempotency_key=f"idem-ops-oms-{tag}",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_id=f"FDR-{tag}",
+        payload_sha256=sha,
+        request_payload_json={
+            "clusterRefId": f"FDR-{tag}",
+            "count": 1,
+            "outages": [
+                {
+                    "outageId": outage.id,
+                    "externalOutageId": outage.external_outage_id,
+                    "meterSerial": meter_serial,
+                }
+            ],
+        },
+        record_count=1,
+        correlation_id=f"batch-{tag}",
+        created_at_utc=now,
+    ).unwrap()
     so = ServiceOrder.create(
         external_order_id=f"CIS-SO-{tag}",
         service_point_id=sp_id,
@@ -350,6 +374,11 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
                     dlv, now_utc=now
                 )
             ).is_ok
+            assert (
+                await SqlAlchemyDeliveryLedgerRepository(seed_session).claim_in_flight(
+                    oms_dlv, now_utc=now
+                )
+            ).is_ok
             assert (await SqlAlchemyOutageRepository(seed_session).bulk_upsert([outage])).is_ok
             assert (await SqlAlchemyServiceOrderRepository(seed_session).upsert(so)).is_ok
             assert (await SqlAlchemyWorkOrderRepository(seed_session).upsert(wo)).is_ok
@@ -380,8 +409,17 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         outage_page = await store.list_outages(meter_serial=meter_serial)
         assert outage_page.total_count == 1
 
-        audit_page = await store.list_audit_log(limit=5)
-        assert audit_page.total_count >= 0
+        audit_entry = OperatorAuditEntry.create(
+            actor_subject=f"ops-pg-{tag}",
+            action=OperatorAuditAction.DELIVERY_REPLAY.value,
+            resource_type="delivery_ledger",
+            resource_id=dlv.id,
+            reason=f"PG adapter audit verification {tag}",
+        )
+        assert (await store.append_audit_log(audit_entry)).is_ok
+        audit_page = await store.list_audit_log(resource_id=dlv.id, limit=5)
+        assert audit_page.total_count == 1
+        assert audit_page.items[0].id == audit_entry.id
 
         meters_page = await store.list_meter_assets(query=meter_serial)
         assert meters_page.total_count == 1
@@ -399,6 +437,7 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         assert sp_lineage.service_order is not None
         assert sp_lineage.work_order is not None
         assert len(sp_lineage.outages) == 1
+        assert any(d.id == oms_dlv.id for d in sp_lineage.deliveries)
 
         batch_lineage = await store.search_lineage_snapshot(batch.id)
         assert batch_lineage.extraction_job is not None
@@ -419,6 +458,13 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         )
         assert wo_detail is not None
         assert wo_detail.work_order is not None
+        outage_detail = await store.get_record_detail_snapshot(
+            entity_type="outages", record_id=outage.external_outage_id
+        )
+        assert outage_detail is not None
+        assert outage_detail.outage is not None
+        assert outage_detail.outage.id == outage.id
+        assert any(d.id == oms_dlv.id for d in outage_detail.deliveries)
 
         assert (
             await store.get_record_detail_snapshot(entity_type="meter_asset", record_id=" ") is None
@@ -439,6 +485,9 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         async with db_provider.session() as cleanup:
             await cleanup.execute(
                 text("DELETE FROM delivery_ledger WHERE id = :id"), {"id": dlv.id}
+            )
+            await cleanup.execute(
+                text("DELETE FROM delivery_ledger WHERE id = :id"), {"id": oms_dlv.id}
             )
             await cleanup.execute(
                 text("DELETE FROM extraction_slices WHERE id = :id"), {"id": slc.id}

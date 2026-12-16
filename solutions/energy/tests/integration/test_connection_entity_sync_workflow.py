@@ -146,6 +146,18 @@ class _InMemoryRawEventRepo:
         _ = (source_system, event_type, external_dedup_key)
         return None
 
+    async def get_by_source_and_dedup_key(
+        self, *, source_system: str, external_dedup_key: str
+    ) -> RawEventAudit | None:
+        return next(
+            (
+                e
+                for e in self._events.values()
+                if e.source_system == source_system and e.external_dedup_key == external_dedup_key
+            ),
+            None,
+        )
+
     async def save(self, event: RawEventAudit) -> Result[RawEventAudit, DomainError]:
         self._events[event.id] = event
         return Result.ok(event)
@@ -203,6 +215,14 @@ class _InMemorySyncRunRepo:
     ) -> tuple[SyncRun, ...]:
         matched = [r for r in self.runs.values() if r.connection_entity_id == connection_entity_id]
         return tuple(matched[offset : offset + limit])
+
+    async def list_active_runs_by_entity(self, connection_entity_id: str) -> tuple[SyncRun, ...]:
+        return tuple(
+            r
+            for r in self.runs.values()
+            if r.connection_entity_id == connection_entity_id
+            and r.status in {SyncRunStatus.QUEUED, SyncRunStatus.RUNNING}
+        )
 
     async def count_runs_by_connection(self, connection_id: str) -> int:
         _ = connection_id
@@ -348,14 +368,12 @@ async def test_connection_entity_sync_ingests_claim_check_webhook_orders() -> No
         source_entity_name="ServiceOrders",
         canonical_entity_type=CanonicalSyncEntityType.SERVICE_ORDER,
         sync_mode=SyncMode.WEBHOOK,
-        webhook_secret_ref="wh_secret_key",
     ).unwrap()
     wo_entity = ConnectionEntityConfig.create(
         connection_id=conn.id,
         source_entity_name="WorkOrders",
         canonical_entity_type=CanonicalSyncEntityType.WORK_ORDER,
         sync_mode=SyncMode.WEBHOOK,
-        webhook_secret_ref="wh_secret_key",
     ).unwrap()
     await conn_repo.save_entity(so_entity)
     await conn_repo.save_entity(wo_entity)

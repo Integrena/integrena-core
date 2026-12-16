@@ -18,6 +18,8 @@ from canonical import (
     Consumer,
     DeliveryLedgerEntry,
     DeliveryStatus,
+    DeviceCommandRepositoryPort,
+    DisconnectPolicyRepositoryPort,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -38,10 +40,11 @@ from canonical import (
     ServiceOrder,
     ServicePoint,
     SyncRunRepositoryPort,
+    WebhookEndpointRepositoryPort,
     WorkOrder,
 )
 from connectors.discovery import EntityDiscoveryPort
-from connectors.transports import DistributedOAuth2TokenManager
+from connectors.transports import OAuth2TokenManagerPort
 from notification import (
     AcknowledgeNotificationCommand,
     DeliveriesPageDto,
@@ -99,6 +102,7 @@ class DataExplorerEntityKey(StrEnum):
     GRID_TOPOLOGY = "grid_topology"
     SERVICE_ORDERS = "service_orders"
     WORK_ORDERS = "work_orders"
+    OUTAGES = "outages"
     INTERVAL_READINGS = "interval_readings"
 
 
@@ -148,11 +152,36 @@ class RecordDetailSnapshot:
     grid_topology: GridTopology | None = None
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
+    outage: OutageRecord | None = None
     raw_event: RawEventAudit | None = None
     batches: tuple[BatchManifest, ...] = ()
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
     gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
     traces: tuple[TraceLineageItemDTO, ...] = ()
+    workflow_id: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkflowPipelineBatchRecord:
+    """Normalized record summary processed inside one batch/workflow execution."""
+
+    entity_key: str
+    record_id: str
+    display_key: str
+    meter_serial: str | None = None
+    summary: str | None = None
+    status: str | None = None
+    delivery_status: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkflowPipelineContext:
+    """Single-session batch inbound, outbound delivery, and record context for a workflow run."""
+
+    correlation_id: str | None = None
+    raw_event: RawEventAudit | None = None
+    deliveries: tuple[DeliveryLedgerEntry, ...] = ()
+    batch_records: tuple[WorkflowPipelineBatchRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -209,6 +238,27 @@ class LiveExtractionProgressDto:
     timed_out_slices: int
 
 
+class IngressTemporalDispatcherPort(Protocol):
+    """Domain-agnostic Temporal dispatcher for unified COMMAND ingress routes (zero api->energy coupling)."""
+
+    async def start_command_workflow(
+        self,
+        *,
+        workflow_type: str,
+        workflow_id: str,
+        payload: JsonDict,
+        task_queue: str | None = None,
+    ) -> Result[str, DomainError]: ...
+
+    async def signal_command_workflow(
+        self,
+        *,
+        workflow_id: str,
+        signal_name: str,
+        payload: JsonDict,
+    ) -> Result[bool, DomainError]: ...
+
+
 class TemporalOpsPort(Protocol):
     """Outbound port querying live Temporal extraction workflows & triggering audited replays."""
 
@@ -246,6 +296,7 @@ class WorkflowOperationsPort(Protocol):
         *,
         status: WorkflowExecutionStatus | None = None,
         workflow_type: str | None = None,
+        workflow_types: Sequence[str] | None = None,
         task_queue: str | None = None,
         workflow_id_prefix: str | None = None,
         page_size: int = 25,
@@ -566,7 +617,9 @@ class OpsStorePort(Protocol):
     async def list_outages(
         self,
         *,
+        query: str | None = None,
         status: OutageStatus | str | None = None,
+        hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
         meter_serial: str | None = None,
@@ -663,6 +716,10 @@ class OpsStorePort(Protocol):
         self, *, entity_type: str, record_id: str
     ) -> RecordDetailSnapshot | None: ...
 
+    async def get_workflow_pipeline_context(
+        self, *, workflow_id: str, workflow_type: str
+    ) -> WorkflowPipelineContext: ...
+
     async def append_audit_log(
         self, entry: OperatorAuditEntry
     ) -> Result[OperatorAuditEntry, DomainError]: ...
@@ -701,11 +758,15 @@ class ApiRuntime:
     connection_repo: ConnectionRepositoryPort | None = None
     sync_run_repo: SyncRunRepositoryPort | None = None
     raw_event_repo: RawEventAuditRepositoryPort | None = None
+    webhook_endpoint_repo: WebhookEndpointRepositoryPort | None = None
+    disconnect_policy_repo: DisconnectPolicyRepositoryPort | None = None
+    device_command_repo: DeviceCommandRepositoryPort | None = None
     discovery_connector: EntityDiscoveryPort | None = None
     sync_orchestrator: ConnectionSyncOrchestratorPort | None = None
+    ingress_dispatcher: IngressTemporalDispatcherPort | None = None
     secret_provider: SecretProviderPort | None = None
     oauth2_token_store: OAuth2TokenStorePort | None = None
-    oauth2_token_manager: DistributedOAuth2TokenManager | None = None
+    oauth2_token_manager: OAuth2TokenManagerPort | None = None
     allowed_cert_root: Path | None = None
     allow_http_endpoints: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ()

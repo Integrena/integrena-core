@@ -7,8 +7,24 @@ from canonical.models.audit import (
     OrphanCheckSummary,
 )
 from canonical.models.batch_manifest import BatchManifest
-from canonical.models.connections import ConnectionEntityConfig, ConnectionSpec, SyncRun
+from canonical.models.connections import (
+    CONNECTION_UNSET,
+    ConnectionEntityConfig,
+    ConnectionSpec,
+    ConnectionUnsetType,
+    SyncRun,
+    validate_connection_endpoint_format,
+)
 from canonical.models.consumer import Consumer
+from canonical.models.disconnect import (
+    TERMINAL_DEVICE_COMMAND_BATCH_STATUSES,
+    TERMINAL_DEVICE_COMMAND_STATUSES,
+    DeviceCommand,
+    DeviceCommandBatch,
+    DisconnectPolicy,
+    HappyHourBlackout,
+    UtilityCalendarEvent,
+)
 from canonical.models.extraction import (
     ALLOWED_EXTRACTION_SLICE_TRANSITIONS,
     TERMINAL_EXTRACTION_JOB_STATUSES,
@@ -50,14 +66,28 @@ from canonical.models.transactional import (
     ServiceOrder,
     WorkOrder,
 )
+from canonical.models.webhook import (
+    BODY_EVENT_CANDIDATES,
+    HEADER_EVENT_CANDIDATES,
+    QUERY_EVENT_CANDIDATES,
+    WebhookEndpoint,
+    WebhookEventRoute,
+    resolve_event_discriminator,
+)
 
 __all__ = [
     "ALLOWED_EXTRACTION_SLICE_TRANSITIONS",
     "ALLOWED_RAW_EVENT_TRANSITIONS",
     "ALLOWED_SERVICE_ORDER_TRANSITIONS",
     "ALLOWED_WORK_ORDER_TRANSITIONS",
+    "BODY_EVENT_CANDIDATES",
+    "CONNECTION_UNSET",
     "DEFAULT_DELIVERY_LEASE_SECONDS",
+    "HEADER_EVENT_CANDIDATES",
     "INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES",
+    "QUERY_EVENT_CANDIDATES",
+    "TERMINAL_DEVICE_COMMAND_BATCH_STATUSES",
+    "TERMINAL_DEVICE_COMMAND_STATUSES",
     "TERMINAL_EXTRACTION_JOB_STATUSES",
     "TERMINAL_SERVICE_ORDER_STATUSES",
     "TERMINAL_WORK_ORDER_STATUSES",
@@ -65,13 +95,18 @@ __all__ = [
     "CanonicalMeterReading",
     "ConnectionEntityConfig",
     "ConnectionSpec",
+    "ConnectionUnsetType",
     "Consumer",
     "DeliveryLedgerEntry",
+    "DeviceCommand",
+    "DeviceCommandBatch",
+    "DisconnectPolicy",
     "ExtractionJob",
     "ExtractionSlice",
     "FeederOutageGroup",
     "GlobalEntityMapEntry",
     "GridTopology",
+    "HappyHourBlackout",
     "MdmExtractCommand",
     "MeterAsset",
     "MeterAssetVeeSnapshot",
@@ -91,5 +126,10 @@ __all__ = [
     "ServiceOrder",
     "ServicePoint",
     "SyncRun",
+    "UtilityCalendarEvent",
+    "WebhookEndpoint",
+    "WebhookEventRoute",
     "WorkOrder",
+    "resolve_event_discriminator",
+    "validate_connection_endpoint_format",
 ]

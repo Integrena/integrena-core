@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useOperatorSession } from '../../application';
-import { canViewAuditLog } from '../../domain';
+import { canViewAuditLog, KnownDataEntityKey } from '../../domain';
 import type { CockpitNavigateFn, CockpitNavTarget } from './navigation';
 
 export interface OpsCommandPaletteProps {
@@ -185,7 +185,9 @@ export function OpsCommandPalette({
           </CommandItem>
           <CommandItem
             value="grid outages feeder escalations"
-            onSelect={() => closeAndNavigate({ to: '/outages' })}
+            onSelect={() =>
+              closeAndNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES })
+            }
           >
             <Zap aria-hidden="true" className="h-4 w-4" />
             <span>Outages &amp; Escalations</span>

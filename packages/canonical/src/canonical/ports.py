@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Protocol
 
 from canonical.enums import (
@@ -17,6 +17,12 @@ from canonical.models.audit import OperatorAuditEntry
 from canonical.models.batch_manifest import BatchManifest
 from canonical.models.connections import ConnectionEntityConfig, ConnectionSpec, SyncRun
 from canonical.models.consumer import Consumer
+from canonical.models.disconnect import (
+    DeviceCommand,
+    DeviceCommandBatch,
+    DisconnectPolicy,
+    UtilityCalendarEvent,
+)
 from canonical.models.extraction import ExtractionJob, ExtractionSlice
 from canonical.models.grid_topology import GridTopology
 from canonical.models.meter_asset import (
@@ -35,6 +41,7 @@ from canonical.models.transactional import (
     ServiceOrder,
     WorkOrder,
 )
+from canonical.models.webhook import WebhookEndpoint, WebhookEventRoute
 from seedwork import ConflictError, DomainError, Result
 
 
@@ -164,6 +171,13 @@ class RawEventAuditRepositoryPort(Protocol):
         *,
         source_system: str,
         event_type: str,
+        external_dedup_key: str,
+    ) -> RawEventAudit | None: ...
+
+    async def get_by_source_and_dedup_key(
+        self,
+        *,
+        source_system: str,
         external_dedup_key: str,
     ) -> RawEventAudit | None: ...
 
@@ -431,6 +445,11 @@ class SyncRunRepositoryPort(Protocol):
         offset: int = 0,
     ) -> tuple[SyncRun, ...]: ...
 
+    async def list_active_runs_by_entity(
+        self,
+        connection_entity_id: str,
+    ) -> tuple[SyncRun, ...]: ...
+
     async def count_runs_by_connection(self, connection_id: str) -> int: ...
 
 
@@ -475,3 +494,101 @@ class OAuth2TokenStorePort(Protocol):
     ) -> Result[OAuth2TokenRecord, DomainError]: ...
 
     async def delete_token(self, connection_id: str) -> Result[bool, DomainError]: ...
+
+
+class WebhookEndpointRepositoryPort(Protocol):
+    """Repository port for Unified Inbound Webhook Endpoints and multiplexed Event Routes."""
+
+    async def list_endpoints(
+        self,
+        *,
+        bound_connection_id: str | None = None,
+    ) -> tuple[WebhookEndpoint, ...]: ...
+
+    async def get_by_id(self, endpoint_id: str) -> WebhookEndpoint | None: ...
+
+    async def get_by_slug(self, endpoint_slug: str) -> WebhookEndpoint | None: ...
+
+    async def save_endpoint(
+        self, endpoint: WebhookEndpoint
+    ) -> Result[WebhookEndpoint, DomainError]: ...
+
+    async def delete_endpoint(self, endpoint_id: str) -> Result[bool, DomainError]: ...
+
+    async def save_route(
+        self, route: WebhookEventRoute
+    ) -> Result[WebhookEventRoute, DomainError]: ...
+
+    async def delete_route(
+        self, *, endpoint_id: str, route_id: str
+    ) -> Result[bool, DomainError]: ...
+
+
+class DisconnectPolicyRepositoryPort(Protocol):
+    """Repository port for DB-configurable Disconnect Policies and Utility Calendar Events."""
+
+    async def get_policy(
+        self, policy_key: str = "credit_disconnect_default"
+    ) -> DisconnectPolicy | None: ...
+
+    async def save_policy(
+        self, policy: DisconnectPolicy
+    ) -> Result[DisconnectPolicy, DomainError]: ...
+
+    async def list_calendar_events(
+        self,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        active_only: bool = True,
+    ) -> tuple[UtilityCalendarEvent, ...]: ...
+
+    async def save_calendar_event(
+        self, event: UtilityCalendarEvent
+    ) -> Result[UtilityCalendarEvent, DomainError]: ...
+
+    async def delete_calendar_event(self, event_id: str) -> Result[bool, DomainError]: ...
+
+
+class DeviceCommandRepositoryPort(Protocol):
+    """Repository port for durable multi-meter DeviceCommandBatch & DeviceCommand execution."""
+
+    async def get_batch_by_id(self, batch_id: str) -> DeviceCommandBatch | None: ...
+
+    async def get_batches_by_ids(
+        self, batch_ids: Sequence[str]
+    ) -> tuple[DeviceCommandBatch, ...]: ...
+
+    async def get_batch_by_external_id(
+        self, *, source_system: str, external_batch_id: str
+    ) -> DeviceCommandBatch | None: ...
+
+    async def get_batch_by_workflow_id(
+        self, temporal_workflow_id: str
+    ) -> DeviceCommandBatch | None: ...
+
+    async def save_batch(
+        self, batch: DeviceCommandBatch
+    ) -> Result[DeviceCommandBatch, DomainError]: ...
+
+    async def save_commands(
+        self, commands: Sequence[DeviceCommand]
+    ) -> Result[tuple[DeviceCommand, ...], DomainError]: ...
+
+    async def get_command_by_id(self, command_id: str) -> DeviceCommand | None: ...
+
+    async def get_command_by_hes_command_id(
+        self, *, hes_vendor: str, hes_command_id: str
+    ) -> DeviceCommand | None: ...
+
+    async def list_commands_by_batch(
+        self,
+        batch_id: str,
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ) -> tuple[DeviceCommand, ...]: ...
+
+    async def list_active_commands_by_account(
+        self, account_number: str
+    ) -> tuple[DeviceCommand, ...]: ...

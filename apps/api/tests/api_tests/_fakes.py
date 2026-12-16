@@ -19,6 +19,12 @@ from api import (
     OpsPage,
     PipelineWithLiveMetricsDto,
     RecordDetailSnapshot,
+    WorkflowPipelineContext,
+)
+from api.adapters.sqlalchemy_ops_store import (
+    _delivery_contains_outage,
+    _extract_workflow_batch_records,
+    _extract_workflow_correlation_id,
 )
 from api.auth import LocalPdpAuthzRuntime
 from authz import (
@@ -54,6 +60,7 @@ from canonical import (
     OutageRecord,
     OutageStatus,
     Premise,
+    RawEventAudit,
     ServiceOrder,
     ServicePoint,
     WorkOrder,
@@ -212,6 +219,7 @@ class InMemoryOpsStore:
         grid_topology: Sequence[GridTopology] = (),
         service_orders: Sequence[ServiceOrder] = (),
         work_orders: Sequence[WorkOrder] = (),
+        raw_events: Sequence[RawEventAudit] = (),
         traces: Sequence[TraceLineageItemDTO] = (),
         healthy_ping: bool = True,
     ) -> None:
@@ -228,6 +236,7 @@ class InMemoryOpsStore:
         self.grid_topology = {gt.service_point_code: gt for gt in grid_topology}
         self.service_orders = {s.id: s for s in service_orders}
         self.work_orders = {w.id: w for w in work_orders}
+        self.raw_events = {r.id: r for r in raw_events}
         self.traces = list(traces)
         self.audit_entries: list[OperatorAuditEntry] = []
         self.healthy_ping = healthy_ping
@@ -301,6 +310,7 @@ class InMemoryOpsStore:
             "grid_topology": len(self.grid_topology),
             "service_orders": len(self.service_orders),
             "work_orders": len(self.work_orders),
+            "outages": len(self.outages),
             "interval_readings": await self.sum_silver_interval_rows(),
         }
 
@@ -405,7 +415,9 @@ class InMemoryOpsStore:
     async def list_outages(
         self,
         *,
+        query: str | None = None,
         status: OutageStatus | str | None = None,
+        hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
         meter_serial: str | None = None,
@@ -415,9 +427,25 @@ class InMemoryOpsStore:
         offset: int = 0,
     ) -> OpsPage[OutageRecord]:
         items = list(self.outages.values())
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                o
+                for o in items
+                if q in o.id.lower()
+                or q in o.external_outage_id.lower()
+                or q in o.meter_serial.lower()
+                or q in (o.feeder_id or "").lower()
+                or q in (o.transformer_id or "").lower()
+                or q in (o.service_point_id or "").lower()
+                or q in o.hes_vendor.lower()
+            ]
         if status is not None:
             st = status.value if isinstance(status, OutageStatus) else status.strip().upper()
             items = [o for o in items if o.status.value == st]
+        if hes_vendor and hes_vendor.strip():
+            hv = hes_vendor.strip().lower()
+            items = [o for o in items if o.hes_vendor.lower() == hv]
         if feeder_id:
             items = [o for o in items if o.feeder_id == feeder_id.strip()]
         if transformer_id:
@@ -829,6 +857,8 @@ class InMemoryOpsStore:
             "service_orders": "service_orders",
             "work_order": "work_orders",
             "work_orders": "work_orders",
+            "outage": "outages",
+            "outages": "outages",
         }
         clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
@@ -1001,7 +1031,103 @@ class InMemoryOpsStore:
                 work_order=wo,
                 deliveries=dlvs,
             )
+        if clean_type == "outages":
+            outage = next(
+                (
+                    o
+                    for o in self.outages.values()
+                    if o.id == clean_id or o.external_outage_id == clean_id
+                ),
+                None,
+            )
+            if outage is None:
+                return None
+            refs = {
+                ref
+                for ref in (
+                    outage.id,
+                    outage.external_outage_id,
+                    outage.feeder_id,
+                    outage.transformer_id,
+                )
+                if ref
+            }
+            dlvs = tuple(
+                d
+                for d in self.deliveries.values()
+                if d.source_ref_id in refs
+                and _delivery_contains_outage(
+                    d, outage_id=outage.id, external_outage_id=outage.external_outage_id
+                )
+            )
+            first_dlv = dlvs[0] if dlvs else None
+            raw_event = (
+                next(
+                    (
+                        r
+                        for r in self.raw_events.values()
+                        if first_dlv is not None
+                        and first_dlv.correlation_id is not None
+                        and r.correlation_id == first_dlv.correlation_id
+                    ),
+                    None,
+                )
+                if first_dlv is not None
+                else None
+            )
+            resolved_wf_id: str | None = None
+            if outage.escalation_group_workflow_id:
+                resolved_wf_id = outage.escalation_group_workflow_id
+            elif first_dlv is not None and first_dlv.correlation_id:
+                resolved_wf_id = f"stream-outage_telemetry-{first_dlv.correlation_id}"
+            meter = self.meters.get(outage.meter_serial)
+            sp_code = outage.service_point_id or (meter.service_point_code if meter else None)
+            sp = self.service_points.get(sp_code) if sp_code else None
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=outage.id,
+                outage=outage,
+                meter_asset=meter,
+                hes_binding=self.hes_bindings.get(outage.meter_serial),
+                service_point=sp,
+                grid_topology=self.grid_topology.get(sp_code) if sp_code else None,
+                premise=self.premises.get(sp.premise_code) if sp and sp.premise_code else None,
+                consumer=(
+                    self.consumers.get(sp.account_number) if sp and sp.account_number else None
+                ),
+                raw_event=raw_event,
+                deliveries=dlvs,
+                workflow_id=resolved_wf_id,
+            )
         return None
+
+    async def get_workflow_pipeline_context(
+        self, *, workflow_id: str, workflow_type: str
+    ) -> WorkflowPipelineContext:
+        clean_wf = workflow_id.strip()
+        if not clean_wf:
+            return WorkflowPipelineContext()
+        corr_id = _extract_workflow_correlation_id(clean_wf)
+        raw_event = next(
+            (r for r in self.raw_events.values() if r.correlation_id in (corr_id, clean_wf)),
+            None,
+        )
+        deliveries = tuple(
+            d
+            for d in self.deliveries.values()
+            if d.correlation_id in (corr_id, clean_wf) or d.source_ref_id in (corr_id, clean_wf)
+        )
+        batch_records = _extract_workflow_batch_records(
+            deliveries=deliveries,
+            raw_event=raw_event,
+            workflow_type=workflow_type,
+        )
+        return WorkflowPipelineContext(
+            correlation_id=corr_id,
+            raw_event=raw_event,
+            deliveries=deliveries,
+            batch_records=batch_records,
+        )
 
 
 class FakeObjectStorage:

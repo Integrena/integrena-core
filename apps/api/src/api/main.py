@@ -39,9 +39,12 @@ from connectors.transports import DistributedOAuth2TokenManager, ResilientHttpCl
 from database import DatabaseError, DatabaseProvider
 from energy_store import (
     DatabaseProviderConnectionRepository,
+    DatabaseProviderDeviceCommandRepository,
+    DatabaseProviderDisconnectPolicyRepository,
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderRawEventRepository,
     DatabaseProviderSyncRunRepository,
+    DatabaseProviderWebhookEndpointRepository,
 )
 from notification import (
     NotificationAdminService,
@@ -52,7 +55,7 @@ from notification import (
 )
 from replay import UniversalReplayCoordinator
 from secret_store import MountedSecretsProvider
-from security import SsrfPolicy, resolve_token_cipher
+from security import SsrfPolicy, resolve_token_cipher, scrub_string_value
 from temporal import TemporalConnectionConfig
 
 logger = structlog.get_logger(__name__)
@@ -61,7 +64,11 @@ logger = structlog.get_logger(__name__)
 def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(SQLAlchemyError)
     async def _handle_sqlalchemy_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
-        logger.exception("ops_api_sqlalchemy_error", path=request.url.path, error=str(exc))
+        logger.exception(
+            "ops_api_sqlalchemy_error",
+            path=request.url.path,
+            error=scrub_string_value(str(exc)),
+        )
         return JSONResponse(
             status_code=503,
             content={
@@ -75,7 +82,11 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(DatabaseError)
     async def _handle_database_error(request: Request, exc: DatabaseError) -> JSONResponse:
-        logger.exception("ops_api_database_error", path=request.url.path, error=str(exc))
+        logger.exception(
+            "ops_api_database_error",
+            path=request.url.path,
+            error=scrub_string_value(str(exc)),
+        )
         return JSONResponse(
             status_code=503,
             content={
@@ -89,7 +100,11 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(TimeoutError)
     async def _handle_timeout_error(request: Request, exc: TimeoutError) -> JSONResponse:
-        logger.exception("ops_api_timeout_error", path=request.url.path, error=str(exc))
+        logger.exception(
+            "ops_api_timeout_error",
+            path=request.url.path,
+            error=scrub_string_value(str(exc)),
+        )
         return JSONResponse(
             status_code=503,
             content={
@@ -154,6 +169,13 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             connection_repo = DatabaseProviderConnectionRepository(db_provider=db_provider)
             sync_run_repo = DatabaseProviderSyncRunRepository(db_provider=db_provider)
             raw_event_repo = DatabaseProviderRawEventRepository(db_provider=db_provider)
+            webhook_endpoint_repo = DatabaseProviderWebhookEndpointRepository(
+                db_provider=db_provider
+            )
+            disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(
+                db_provider=db_provider
+            )
+            device_command_repo = DatabaseProviderDeviceCommandRepository(db_provider=db_provider)
             ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
             discovery_http_client = ResilientHttpClient(
                 ssrf_policy=ssrf_policy,
@@ -277,8 +299,12 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 connection_repo=connection_repo,
                 sync_run_repo=sync_run_repo,
                 raw_event_repo=raw_event_repo,
+                webhook_endpoint_repo=webhook_endpoint_repo,
+                disconnect_policy_repo=disconnect_policy_repo,
+                device_command_repo=device_command_repo,
                 discovery_connector=discovery_connector,
                 sync_orchestrator=temporal_ops,
+                ingress_dispatcher=temporal_ops,
                 secret_provider=secret_provider,
                 oauth2_token_store=oauth2_token_store,
                 oauth2_token_manager=oauth2_token_manager,

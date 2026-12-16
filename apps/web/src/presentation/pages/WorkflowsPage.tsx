@@ -2,7 +2,6 @@ import {
   type ApiProblem,
   Badge,
   Button,
-  CopyableCodeCell,
   DataTable,
   DataTableColumnHeader,
   Dialog,
@@ -11,9 +10,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  formatLocalTimestamp,
   formatRelativeTime,
   formatUtcTimestamp,
-  Input,
   PageHeader,
   Select,
   SelectContent,
@@ -28,9 +27,11 @@ import {
 } from '@integrena/ui';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+  ArrowRight,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Pause,
   Play,
   RefreshCw,
@@ -44,20 +45,27 @@ import {
   usePauseSchedule,
   useTriggerSchedule,
   useUnpauseSchedule,
+  useWorkflowCatalog,
   useWorkflows,
   useWorkflowSchedules,
 } from '../../application';
 import {
   canOperateCockpit,
+  type WorkflowCatalogItem,
+  WorkflowCategory,
+  type WorkflowCategoryValue,
   WorkflowExecutionStatus,
   type WorkflowExecutionStatusValue,
   type WorkflowExecutionSummary,
   type WorkflowScheduleSummary,
+  WorkflowTriggerKind,
+  type WorkflowTriggerKindValue,
 } from '../../domain';
 import {
   ApiProblemBanner,
   AuditedActionDialog,
   type CockpitNavigateFn,
+  formatDurationCompact,
   mapOpsStatusTone,
 } from '../shared';
 
@@ -78,32 +86,52 @@ const WORKFLOW_STATUS_VALUES: readonly WorkflowExecutionStatusValue[] = [
   WorkflowExecutionStatus.UNKNOWN,
 ];
 
+const CATEGORY_FILTER_OPTIONS: readonly {
+  readonly value: string;
+  readonly label: string;
+}[] = [
+  { value: ALL_VALUE, label: 'All' },
+  { value: WorkflowCategory.BUSINESS, label: 'Business Workflows' },
+  { value: WorkflowCategory.CONNECTION_SYNC, label: 'Connection Syncs' },
+  { value: WorkflowCategory.SYSTEM, label: 'System & Replay' },
+];
+
 function parseWorkflowStatusFilter(value: string): WorkflowExecutionStatusValue | undefined {
   if (value === ALL_VALUE) return undefined;
   return WORKFLOW_STATUS_VALUES.find((status) => status === value);
 }
 
-export function workflowStatusBadgeVariant(
-  status: WorkflowExecutionStatusValue,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case WorkflowExecutionStatus.COMPLETED:
-      return 'default';
-    case WorkflowExecutionStatus.RUNNING:
-      return 'secondary';
-    case WorkflowExecutionStatus.FAILED:
-    case WorkflowExecutionStatus.TIMED_OUT:
-    case WorkflowExecutionStatus.TERMINATED:
-      return 'destructive';
+function parseWorkflowCategoryFilter(value: string): WorkflowCategoryValue | undefined {
+  if (value === ALL_VALUE) return undefined;
+  return Object.values(WorkflowCategory).find((cat) => cat === value);
+}
+
+function formatCategoryLabel(category: WorkflowCategoryValue | undefined): string {
+  switch (category) {
+    case WorkflowCategory.BUSINESS:
+      return 'Business';
+    case WorkflowCategory.CONNECTION_SYNC:
+      return 'Connection Sync';
+    case WorkflowCategory.SYSTEM:
+      return 'System';
     default:
-      return 'outline';
+      return 'Workflow';
   }
 }
 
-function formatDuration(ms: number | null): string {
-  if (ms === null) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
+function formatTriggerKindLabel(kind: WorkflowTriggerKindValue): string {
+  switch (kind) {
+    case WorkflowTriggerKind.STREAM:
+      return 'Stream';
+    case WorkflowTriggerKind.SCHEDULED:
+      return 'Scheduled';
+    case WorkflowTriggerKind.MANUAL:
+      return 'On-Demand';
+    case WorkflowTriggerKind.WEBHOOK:
+      return 'Webhook';
+    case WorkflowTriggerKind.EVENT:
+      return 'Event';
+  }
 }
 
 export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Element {
@@ -111,18 +139,19 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
   const canOperate = canOperateCockpit(capabilities);
   const statusSelectId = useId();
   const queueSelectId = useId();
+  const workflowSelectId = useId();
 
-  const [mainTab, setMainTab] = useState<'runs' | 'schedules'>('runs');
+  const [mainTab, setMainTab] = useState<'runs' | 'catalog' | 'schedules'>('runs');
+  const [categoryFilter, setCategoryFilter] = useState<string>(ALL_VALUE);
   const [statusFilter, setStatusFilter] = useState<string>(ALL_VALUE);
   const [queueFilter, setQueueFilter] = useState<string>(ALL_VALUE);
-  const [workflowTypeInput, setWorkflowTypeInput] = useState<string>('');
+  const [workflowTypeFilter, setWorkflowTypeFilter] = useState<string>(ALL_VALUE);
   const [searchPrefix, setSearchPrefix] = useState<string>('');
   const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
 
-  const debouncedWorkflowType = useDebouncedValue(workflowTypeInput.trim(), 300);
   const debouncedPrefix = useDebouncedValue(searchPrefix.trim(), 300);
 
-  const runScopeKey = `${orgUnitId}::${subject}::${statusFilter}::${queueFilter}::${debouncedWorkflowType}::${debouncedPrefix}`;
+  const runScopeKey = `${orgUnitId}::${subject}::${categoryFilter}::${statusFilter}::${queueFilter}::${workflowTypeFilter}::${debouncedPrefix}`;
   const schedScopeKey = `${orgUnitId}::${subject}`;
 
   const [runPagination, setRunPagination] = useState<{
@@ -151,11 +180,13 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
   );
   const [triggerProblem, setTriggerProblem] = useState<ApiProblem | null>(null);
 
+  const catalogQuery = useWorkflowCatalog();
   const workflowsQuery = useWorkflows(
     {
       status: parseWorkflowStatusFilter(statusFilter),
+      category: parseWorkflowCategoryFilter(categoryFilter),
       taskQueue: queueFilter === ALL_VALUE ? undefined : queueFilter,
-      workflowType: debouncedWorkflowType || undefined,
+      workflowType: workflowTypeFilter === ALL_VALUE ? undefined : workflowTypeFilter,
       workflowIdPrefix: debouncedPrefix || undefined,
       pageSize: 25,
       nextPageToken: currentRunToken,
@@ -171,21 +202,29 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
   const unpauseSchedule = useUnpauseSchedule();
   const triggerSchedule = useTriggerSchedule();
 
+  const catalogItems = catalogQuery.data ?? [];
+  const filteredCatalogItems = useMemo(() => {
+    const activeCat = parseWorkflowCategoryFilter(categoryFilter);
+    if (!activeCat) return catalogItems;
+    return catalogItems.filter((item) => item.category === activeCat);
+  }, [catalogItems, categoryFilter]);
   const runs = workflowsQuery.data?.items ?? [];
   const nextRunToken = workflowsQuery.data?.nextPageToken ?? null;
   const schedules = schedulesQuery.data?.items ?? [];
   const nextSchedToken = schedulesQuery.data?.nextPageToken ?? null;
 
   const hasRunFilters =
+    categoryFilter !== ALL_VALUE ||
     statusFilter !== ALL_VALUE ||
     queueFilter !== ALL_VALUE ||
-    workflowTypeInput.trim().length > 0 ||
+    workflowTypeFilter !== ALL_VALUE ||
     searchPrefix.trim().length > 0;
 
   const clearRunFilters = (): void => {
+    setCategoryFilter(ALL_VALUE);
     setStatusFilter(ALL_VALUE);
     setQueueFilter(ALL_VALUE);
-    setWorkflowTypeInput('');
+    setWorkflowTypeFilter(ALL_VALUE);
     setSearchPrefix('');
   };
 
@@ -238,38 +277,147 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
     }
   };
 
+  const catalogColumns = useMemo<ColumnDef<WorkflowCatalogItem>[]>(
+    () => [
+      {
+        accessorKey: 'displayName',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Workflow" />,
+        cell: ({ row }) => (
+          <div className="max-w-md space-y-0.5">
+            <div
+              title={row.original.workflowType}
+              className="text-xs font-semibold text-foreground"
+            >
+              {row.original.displayName}
+            </div>
+            <p className="line-clamp-1 text-xs text-muted-foreground">
+              {row.original.description}
+            </p>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'category',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Category" />,
+        cell: ({ row }) => (
+          <Badge variant="outline" className="text-xs">
+            {formatCategoryLabel(row.original.category)}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'triggerKind',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Trigger" />,
+        cell: ({ row }) => (
+          <Badge variant="secondary" className="text-xs font-normal">
+            {formatTriggerKindLabel(row.original.triggerKind)}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'taskQueue',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Queue" />,
+        cell: ({ row }) => (
+          <Badge variant="outline" className="font-mono text-xs">
+            {row.original.taskQueue}
+          </Badge>
+        ),
+      },
+      {
+        id: 'latestRun',
+        header: 'Latest Run',
+        cell: ({ row }) => {
+          const item = row.original;
+          if (!item.latestRunStatus) {
+            return <span className="text-xs text-muted-foreground">No runs yet</span>;
+          }
+          return (
+            <div className="flex flex-col gap-0.5">
+              <StatusBadge
+                label={item.latestRunStatus}
+                tone={mapOpsStatusTone(item.latestRunStatus)}
+              />
+              {item.latestRunStartedAtUtc ? (
+                <span
+                  title={formatUtcTimestamp(item.latestRunStartedAtUtc)}
+                  className="font-mono text-[11px] tabular-nums text-muted-foreground"
+                >
+                  {formatLocalTimestamp(item.latestRunStartedAtUtc)}
+                </span>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'viewRuns',
+        header: () => <span className="sr-only">View Runs</span>,
+        meta: { stopRowClick: true, cellClassName: 'text-right' },
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="gap-1"
+            onClick={() => {
+              setCategoryFilter(ALL_VALUE);
+              setWorkflowTypeFilter(row.original.workflowType);
+              setMainTab('runs');
+            }}
+          >
+            <span>View Runs</span>
+            <ArrowRight aria-hidden="true" className="h-3 w-3" />
+          </Button>
+        ),
+      },
+    ],
+    [],
+  );
+
   const runColumns = useMemo<ColumnDef<WorkflowExecutionSummary>[]>(
     () => [
       {
         accessorKey: 'workflowType',
         header: ({ column }) => <DataTableColumnHeader column={column} title="Workflow" />,
+        cell: ({ row }) => {
+          const run = row.original;
+          const primaryName = run.displayName ?? run.workflowType;
+          return (
+            <div className="min-w-0 max-w-[320px] space-y-0.5">
+              <div
+                title={`${primaryName} (${run.workflowType})`}
+                className="truncate text-xs font-semibold text-foreground"
+              >
+                {primaryName}
+              </div>
+              {run.targetSummary ? (
+                <div
+                  title={run.workflowId}
+                  className="truncate text-xs text-muted-foreground"
+                >
+                  {run.targetSummary}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'category',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Category" />,
         cell: ({ row }) => (
-          <span
-            title={row.original.workflowType}
-            className="block max-w-[210px] truncate text-xs font-semibold text-foreground"
-          >
-            {row.original.workflowType}
-          </span>
+          <Badge variant="outline" className="text-xs">
+            {formatCategoryLabel(row.original.category)}
+          </Badge>
         ),
       },
       {
-        accessorKey: 'workflowId',
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Workflow ID" />,
-        meta: { stopRowClick: true },
+        accessorKey: 'triggerLabel',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Trigger" />,
         cell: ({ row }) => (
-          <button
-            type="button"
-            title={row.original.workflowId}
-            className="block max-w-[200px] cursor-pointer truncate font-mono text-xs text-brand-ink underline-offset-2 hover:underline"
-            onClick={() =>
-              onNavigate({
-                to: '/workflows/$workflowId',
-                workflowId: row.original.workflowId,
-              })
-            }
-          >
-            {row.original.workflowId}
-          </button>
+          <Badge variant="secondary" className="text-xs font-normal">
+            {row.original.triggerLabel ?? 'Event'}
+          </Badge>
         ),
       },
       {
@@ -292,12 +440,14 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
         accessorKey: 'startTimeUtc',
         header: ({ column }) => <DataTableColumnHeader column={column} title="Started" />,
         cell: ({ row }) => (
-          <span
-            title={formatUtcTimestamp(row.original.startTimeUtc)}
-            className="text-xs text-muted-foreground"
-          >
-            {formatRelativeTime(row.original.startTimeUtc)}
-          </span>
+          <div title={formatUtcTimestamp(row.original.startTimeUtc)} className="flex flex-col">
+            <span className="font-mono text-xs tabular-nums text-foreground">
+              {formatLocalTimestamp(row.original.startTimeUtc)}
+            </span>
+            <span className="text-[11px] text-muted-foreground">
+              {formatRelativeTime(row.original.startTimeUtc)}
+            </span>
+          </div>
         ),
       },
       {
@@ -306,45 +456,44 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
           <DataTableColumnHeader column={column} title="Duration" align="right" />
         ),
         meta: { cellClassName: 'text-right font-mono text-xs tabular-nums' },
-        cell: ({ row }) => formatDuration(row.original.executionDurationMs),
-      },
-      {
-        id: 'action',
-        header: () => <span className="sr-only">Open</span>,
-        meta: { stopRowClick: true, cellClassName: 'text-right' },
-        cell: ({ row }) => (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() =>
-              onNavigate({
-                to: '/workflows/$workflowId',
-                workflowId: row.original.workflowId,
-              })
-            }
-          >
-            Open
-          </Button>
-        ),
+        cell: ({ row }) => formatDurationCompact(row.original.executionDurationMs),
       },
     ],
-    [onNavigate],
+    [],
   );
 
   const scheduleColumns = useMemo<ColumnDef<WorkflowScheduleSummary>[]>(
     () => [
       {
-        accessorKey: 'scheduleId',
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Schedule ID" />,
-        meta: { stopRowClick: true },
-        cell: ({ row }) => <CopyableCodeCell value={row.original.scheduleId} label="Schedule ID" />,
+        accessorKey: 'displayName',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Schedule" />,
+        cell: ({ row }) => {
+          const sched = row.original;
+          const primaryName = sched.displayName ?? sched.workflowType;
+          return (
+            <div className="min-w-0 max-w-[320px] space-y-0.5">
+              <div
+                title={`${primaryName} (${sched.scheduleId})`}
+                className="truncate text-xs font-semibold text-foreground"
+              >
+                {primaryName}
+              </div>
+              {sched.targetSummary ? (
+                <div className="truncate text-xs text-muted-foreground">
+                  {sched.targetSummary}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
-        accessorKey: 'workflowType',
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Workflow" />,
+        accessorKey: 'category',
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Category" />,
         cell: ({ row }) => (
-          <span className="text-xs font-medium text-foreground">{row.original.workflowType}</span>
+          <Badge variant="outline" className="text-xs">
+            {formatCategoryLabel(row.original.category)}
+          </Badge>
         ),
       },
       {
@@ -370,9 +519,16 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
         accessorKey: 'nextActionUtc',
         header: ({ column }) => <DataTableColumnHeader column={column} title="Next Run" />,
         cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground">
+          <span
+            title={
+              row.original.nextActionUtc
+                ? formatUtcTimestamp(row.original.nextActionUtc)
+                : undefined
+            }
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
             {row.original.nextActionUtc
-              ? formatUtcTimestamp(row.original.nextActionUtc)
+              ? formatLocalTimestamp(row.original.nextActionUtc)
               : 'Paused'}
           </span>
         ),
@@ -441,7 +597,8 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
     [canOperate, pauseSchedule, triggerSchedule.isPending, triggerSchedule.variables, unpauseSchedule],
   );
 
-  const isFetchingAny = workflowsQuery.isFetching || schedulesQuery.isFetching;
+  const isFetchingAny =
+    workflowsQuery.isFetching || schedulesQuery.isFetching || catalogQuery.isFetching;
 
   return (
     <div className="space-y-6">
@@ -471,6 +628,7 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
               disabled={isFetchingAny}
               className="h-8 gap-1.5 text-xs"
               onClick={() => {
+                void catalogQuery.refetch();
                 void workflowsQuery.refetch();
                 void schedulesQuery.refetch();
               }}
@@ -487,13 +645,19 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
 
       <Tabs
         value={mainTab}
-        onValueChange={(val) => setMainTab(val === 'schedules' ? 'schedules' : 'runs')}
+        onValueChange={(val) =>
+          setMainTab(val === 'catalog' ? 'catalog' : val === 'schedules' ? 'schedules' : 'runs')
+        }
         className="space-y-4"
       >
         <TabsList variant="underline">
           <TabsTrigger value="runs" variant="underline" className="gap-1.5">
             <Workflow aria-hidden="true" className="h-4 w-4" />
-            <span>Workflow Runs</span>
+            <span>Runs</span>
+          </TabsTrigger>
+          <TabsTrigger value="catalog" variant="underline" className="gap-1.5">
+            <Layers aria-hidden="true" className="h-4 w-4" />
+            <span>Workflow Catalog ({catalogItems.length})</span>
           </TabsTrigger>
           <TabsTrigger value="schedules" variant="underline" className="gap-1.5">
             <CalendarClock aria-hidden="true" className="h-4 w-4" />
@@ -507,6 +671,36 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
             onRetry={() => void workflowsQuery.refetch()}
           />
 
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by workflow category">
+            {CATEGORY_FILTER_OPTIONS.map((opt) => {
+              const isActive = categoryFilter === opt.value;
+              return (
+                <Button
+                  key={opt.value}
+                  type="button"
+                  size="xs"
+                  variant={isActive ? 'default' : 'outline'}
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    setCategoryFilter(opt.value);
+                    if (opt.value !== ALL_VALUE) {
+                      const nextCat = parseWorkflowCategoryFilter(opt.value);
+                      const matchesCurrent = catalogItems.some(
+                        (item) =>
+                          item.workflowType === workflowTypeFilter && item.category === nextCat,
+                      );
+                      if (!matchesCurrent) {
+                        setWorkflowTypeFilter(ALL_VALUE);
+                      }
+                    }
+                  }}
+                >
+                  {opt.label}
+                </Button>
+              );
+            })}
+          </div>
+
           <DataTable
             variant="grid"
             columns={runColumns}
@@ -516,8 +710,8 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
             ariaLabel="Workflow execution runs"
             searchValue={searchPrefix}
             onSearchChange={setSearchPrefix}
-            searchPlaceholder="Search by workflow ID..."
-            searchAriaLabel="Workflow ID prefix"
+            searchPlaceholder="Search runs..."
+            searchAriaLabel="Search workflow runs"
             hasActiveFilters={hasRunFilters}
             onClearFilters={clearRunFilters}
             onRowClick={(run) =>
@@ -528,6 +722,23 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
             }
             filterSlot={
               <div className="flex flex-wrap items-center gap-2">
+                <Select value={workflowTypeFilter} onValueChange={setWorkflowTypeFilter}>
+                  <SelectTrigger
+                    id={workflowSelectId}
+                    aria-label="Filter by workflow"
+                    className="h-9 w-56 text-xs"
+                  >
+                    <SelectValue placeholder="All Workflows" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_VALUE}>All Workflows</SelectItem>
+                    {filteredCatalogItems.map((item) => (
+                      <SelectItem key={item.workflowType} value={item.workflowType}>
+                        {item.displayName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
                   <SelectTrigger
                     id={statusSelectId}
@@ -561,13 +772,6 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
                     <SelectItem value="batch">batch</SelectItem>
                   </SelectContent>
                 </Select>
-                <Input
-                  value={workflowTypeInput}
-                  onChange={(e) => setWorkflowTypeInput(e.target.value)}
-                  placeholder="Workflow type..."
-                  aria-label="Filter by workflow type"
-                  className="h-9 w-48 text-xs"
-                />
               </div>
             }
             emptyIcon={<Workflow aria-hidden="true" className="h-6 w-6" />}
@@ -616,6 +820,29 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
               </div>
             </div>
           ) : null}
+        </TabsContent>
+
+        <TabsContent value="catalog" className="mt-0 space-y-4">
+          <ApiProblemBanner
+            problem={catalogQuery.problem}
+            onRetry={() => void catalogQuery.refetch()}
+          />
+
+          <DataTable
+            variant="grid"
+            columns={catalogColumns}
+            data={catalogItems}
+            getRowId={(item) => item.workflowType}
+            isLoading={catalogQuery.isLoading}
+            ariaLabel="Registered workflows catalog"
+            onRowClick={(item) => {
+              setCategoryFilter(ALL_VALUE);
+              setWorkflowTypeFilter(item.workflowType);
+              setMainTab('runs');
+            }}
+            emptyIcon={<Layers aria-hidden="true" className="h-6 w-6" />}
+            emptyTitle="No workflows registered"
+          />
         </TabsContent>
 
         <TabsContent value="schedules" className="mt-0 space-y-4">
@@ -690,8 +917,8 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
             ? 'Pausing halts future automated runs until resumed.'
             : 'Resuming restores automatic cadence execution.'
         }
-        targetLabel="Schedule ID"
-        targetId={scheduleModal?.schedule.scheduleId ?? ''}
+        targetLabel="Schedule"
+        targetId={scheduleModal?.schedule.displayName ?? scheduleModal?.schedule.scheduleId ?? ''}
         confirmLabel={scheduleModal?.mode === 'pause' ? 'Confirm Pause' : 'Confirm Resume'}
         isPending={activeScheduleMutation.isPending}
         problem={activeScheduleProblem}
@@ -712,7 +939,10 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
             <DialogTitle>Trigger Schedule Immediately</DialogTitle>
             <DialogDescription>
               Start an immediate workflow run for{' '}
-              <span className="font-mono text-foreground">{triggerModalSchedule?.scheduleId}</span>.
+              <span className="font-semibold text-foreground">
+                {triggerModalSchedule?.displayName ?? triggerModalSchedule?.scheduleId}
+              </span>
+              .
             </DialogDescription>
           </DialogHeader>
           <ApiProblemBanner problem={triggerProblem} />

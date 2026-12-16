@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
@@ -29,8 +30,8 @@ from api.application.data_explorer import (
     resolve_entity_spec,
 )
 from api.application.webhooks import (
-    ReceiveConnectionWebhookCommand,
-    ReceiveConnectionWebhookUseCase,
+    ReceiveIngressWebhookCommand,
+    ReceiveIngressWebhookUseCase,
 )
 from api.ports import (
     ConnectionSyncOrchestratorPort,
@@ -54,6 +55,7 @@ from canonical import (
     MeterAsset,
     MeterHesBinding,
     MeterLifecycleStatus,
+    PayloadSemantic,
     PhaseConfiguration,
     Premise,
     PremiseType,
@@ -66,6 +68,11 @@ from canonical import (
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
     WorkOrder,
     WorkOrderPriority,
     WorkOrderStatus,
@@ -97,9 +104,37 @@ def _make_webhook_entity(conn_id: str) -> ConnectionEntityConfig:
         source_entity_name="premises",
         canonical_entity_type=CanonicalSyncEntityType.PREMISE,
         sync_mode=SyncMode.WEBHOOK,
-        webhook_secret_ref="wh_secret_ref",
         now_utc=_NOW,
     ).unwrap()
+
+
+class _StubWebhookEndpointRepo:
+    def __init__(self, endpoint: WebhookEndpoint | None = None) -> None:
+        self._endpoint = endpoint
+
+    async def get_by_slug(self, endpoint_slug: str) -> WebhookEndpoint | None:
+        if self._endpoint is not None and self._endpoint.endpoint_slug == endpoint_slug:
+            return self._endpoint
+        return None
+
+
+def _make_webhook_endpoint(entity_id: str) -> WebhookEndpoint:
+    ep = WebhookEndpoint.create(
+        endpoint_slug="lg-hes-east",
+        name="Landis+Gyr Ingress",
+        verification_strategy=VerificationStrategy.HMAC_SHA256,
+        primary_secret_ref="wh_secret_ref",
+        now_utc=_NOW,
+    ).unwrap()
+    route = WebhookEventRoute.create(
+        endpoint_id=ep.id,
+        event_pattern="*",
+        payload_semantic=PayloadSemantic.DATA,
+        dispatch_mode=WebhookDispatchMode.SYNC_ENTITY,
+        target_ref=entity_id,
+        now_utc=_NOW,
+    ).unwrap()
+    return replace(ep, event_routes=(route,))
 
 
 class _StubConnectionRepo:
@@ -155,6 +190,18 @@ class _StubRawEventRepo:
     def __init__(self, *, fail_save: DomainError | None = None) -> None:
         self._fail_save = fail_save
 
+    async def get_by_dedup_key(
+        self, *, source_system: str, event_type: str, external_dedup_key: str
+    ) -> RawEventAudit | None:
+        _ = (source_system, event_type, external_dedup_key)
+        return None
+
+    async def get_by_source_and_dedup_key(
+        self, *, source_system: str, external_dedup_key: str
+    ) -> RawEventAudit | None:
+        _ = (source_system, external_dedup_key)
+        return None
+
     async def save(self, event: RawEventAudit) -> Result[RawEventAudit, DomainError]:
         if self._fail_save is not None:
             return Result.fail(self._fail_save)
@@ -209,11 +256,10 @@ class _StubObjectStorage:
 
 def _signed_webhook_cmd(
     *,
-    conn_id: str,
-    entity_id: str,
+    endpoint_slug: str = "lg-hes-east",
     body: bytes,
     secret: str = "super-secret-hmac-key-0123456789",
-) -> ReceiveConnectionWebhookCommand:
+) -> ReceiveIngressWebhookCommand:
     ts_int = int(_NOW.timestamp())
     sig = (
         HmacSha256Signer()
@@ -224,12 +270,14 @@ def _signed_webhook_cmd(
         )
         .unwrap()
     )
-    return ReceiveConnectionWebhookCommand(
-        connection_id=conn_id,
-        entity_id=entity_id,
+    return ReceiveIngressWebhookCommand(
+        endpoint_slug=endpoint_slug,
         raw_body=body,
-        signature_header=sig,
-        timestamp_header=str(ts_int),
+        headers={
+            "X-Integrena-Signature": sig,
+            "X-Integrena-Timestamp": str(ts_int),
+        },
+        query_params={},
     )
 
 
@@ -594,27 +642,25 @@ async def test_get_data_entity_detail_requires_operator_for_unmasked_pii() -> No
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_webhook_rejects_missing_runtime_wiring() -> None:
-    uc_unwired = ReceiveConnectionWebhookUseCase(
-        connection_repo=None,
-        sync_run_repo=None,
-        sync_orchestrator=None,
+    uc_unwired = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=None,
+        raw_event_repo=None,
         clock=lambda: _NOW,
     )
     res_unwired = await uc_unwired.execute(
-        ReceiveConnectionWebhookCommand("c1", "e1", b"{}", None, None)
+        ReceiveIngressWebhookCommand("lg-hes-east", b"{}", {}, {})
     )
-    assert res_unwired.unwrap_err().code == "WEBHOOK_INGESTION_UNAVAILABLE"
+    assert res_unwired.unwrap_err().code == "INGRESS_GATEWAY_UNAVAILABLE"
 
-    uc_missing = ReceiveConnectionWebhookUseCase(
-        connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn=None)),
-        sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
-        sync_orchestrator=cast("ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w"))),
+    uc_missing = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(None)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         clock=lambda: _NOW,
     )
     res_missing = await uc_missing.execute(
-        ReceiveConnectionWebhookCommand("c-404", "e1", b"{}", None, None)
+        ReceiveIngressWebhookCommand("missing-slug", b"{}", {}, {})
     )
-    assert res_missing.unwrap_err().code == "CONNECTION_NOT_FOUND"
+    assert res_missing.unwrap_err().code == "WEBHOOK_ENDPOINT_NOT_FOUND"
 
 
 @pytest.mark.unit
@@ -622,22 +668,24 @@ async def test_webhook_rejects_missing_runtime_wiring() -> None:
 async def test_webhook_rejects_missing_raw_event_repo() -> None:
     conn = _make_hes_conn()
     entity = _make_webhook_entity(conn.id)
-    uc = ReceiveConnectionWebhookUseCase(
+    ep = _make_webhook_endpoint(entity.id)
+    uc = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=None,
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
         sync_orchestrator=cast("ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w"))),
-        raw_event_repo=None,
         secret_provider=cast(
             "SecretProviderPort",
             _StubSecretProvider({"wh_secret_ref": "super-secret-hmac-key-0123456789"}),
         ),
         clock=lambda: _NOW,
     )
-    cmd = _signed_webhook_cmd(conn_id=conn.id, entity_id=entity.id, body=b'{"premise_code":"P1"}')
+    cmd = _signed_webhook_cmd(body=b'{"premise_code":"P1"}')
 
     res = await uc.execute(cmd)
 
-    assert res.unwrap_err().code == "WEBHOOK_AUDIT_STORE_UNAVAILABLE"
+    assert res.unwrap_err().code == "INGRESS_GATEWAY_UNAVAILABLE"
 
 
 @pytest.mark.unit
@@ -645,21 +693,23 @@ async def test_webhook_rejects_missing_raw_event_repo() -> None:
 async def test_webhook_rejects_malformed_json_payloads() -> None:
     conn = _make_hes_conn()
     entity = _make_webhook_entity(conn.id)
-    uc = ReceiveConnectionWebhookUseCase(
+    ep = _make_webhook_endpoint(entity.id)
+    uc = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
         sync_orchestrator=cast("ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w"))),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         secret_provider=cast(
             "SecretProviderPort",
             _StubSecretProvider({"wh_secret_ref": "super-secret-hmac-key-0123456789"}),
         ),
         clock=lambda: _NOW,
     )
-    bad_json = _signed_webhook_cmd(conn_id=conn.id, entity_id=entity.id, body=b"{not-json")
+    bad_json = _signed_webhook_cmd(body=b"{not-json")
     assert (await uc.execute(bad_json)).unwrap_err().code == "INVALID_WEBHOOK_PAYLOAD"
 
-    scalar_json = _signed_webhook_cmd(conn_id=conn.id, entity_id=entity.id, body=b"123")
+    scalar_json = _signed_webhook_cmd(body=b"123")
     assert (await uc.execute(scalar_json)).unwrap_err().code == "INVALID_WEBHOOK_PAYLOAD"
 
 
@@ -668,39 +718,42 @@ async def test_webhook_rejects_malformed_json_payloads() -> None:
 async def test_webhook_handles_array_payload_spill_errors() -> None:
     conn = _make_hes_conn()
     entity = _make_webhook_entity(conn.id)
+    ep = _make_webhook_endpoint(entity.id)
     secrets = cast(
         "SecretProviderPort",
         _StubSecretProvider({"wh_secret_ref": "super-secret-hmac-key-0123456789"}),
     )
 
-    uc_array = ReceiveConnectionWebhookUseCase(
+    uc_array = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
         sync_orchestrator=cast(
             "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w1"))
         ),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         secret_provider=secrets,
         clock=lambda: _NOW,
     )
-    arr_cmd = _signed_webhook_cmd(
-        conn_id=conn.id, entity_id=entity.id, body=b'[{"premise_code":"P1"}]'
-    )
+    arr_cmd = _signed_webhook_cmd(body=b'[{"premise_code":"P1"}]')
     arr_res = await uc_array.execute(arr_cmd)
     assert arr_res.is_ok
     assert arr_res.unwrap().records_accepted == 1
 
     large_body = b'{"records":[{"blob":"' + (b"x" * 110_000) + b'"}]}'
-    large_cmd = _signed_webhook_cmd(conn_id=conn.id, entity_id=entity.id, body=large_body)
-    assert (await uc_array.execute(large_cmd)).unwrap_err().code == "OBJECT_STORAGE_UNAVAILABLE"
+    large_cmd = _signed_webhook_cmd(body=large_body)
+    assert (
+        await uc_array.execute(large_cmd)
+    ).unwrap_err().code == "INGRESS_OBJECT_STORAGE_UNAVAILABLE"
 
-    uc_spill_fail = ReceiveConnectionWebhookUseCase(
+    uc_spill_fail = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
         sync_orchestrator=cast(
             "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w1"))
         ),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         object_storage=cast(
             "ObjectStoragePort",
             _StubObjectStorage(
@@ -724,18 +777,15 @@ async def test_webhook_handles_array_payload_spill_errors() -> None:
 async def test_webhook_propagates_storage_orchestrator_failures() -> None:
     conn = _make_hes_conn()
     entity = _make_webhook_entity(conn.id)
+    ep = _make_webhook_endpoint(entity.id)
     secrets = cast(
         "SecretProviderPort",
         _StubSecretProvider({"wh_secret_ref": "super-secret-hmac-key-0123456789"}),
     )
-    cmd = _signed_webhook_cmd(conn_id=conn.id, entity_id=entity.id, body=b'{"premise_code":"P1"}')
+    cmd = _signed_webhook_cmd(body=b'{"premise_code":"P1"}')
 
-    uc_raw_fail = ReceiveConnectionWebhookUseCase(
-        connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
-        sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
-        sync_orchestrator=cast(
-            "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w1"))
-        ),
+    uc_raw_fail = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
         raw_event_repo=cast(
             "RawEventAuditRepositoryPort",
             _StubRawEventRepo(
@@ -744,24 +794,32 @@ async def test_webhook_propagates_storage_orchestrator_failures() -> None:
                 )
             ),
         ),
+        connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
+        sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo()),
+        sync_orchestrator=cast(
+            "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w1"))
+        ),
         secret_provider=secrets,
         clock=lambda: _NOW,
     )
     assert (await uc_raw_fail.execute(cmd)).unwrap_err().code == "RAW_SAVE_ERR"
 
-    uc_run_fail = ReceiveConnectionWebhookUseCase(
+    uc_run_fail = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo(fail_on_call=1)),
         sync_orchestrator=cast(
             "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w1"))
         ),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         secret_provider=secrets,
         clock=lambda: _NOW,
     )
     assert (await uc_run_fail.execute(cmd)).unwrap_err().code == "SYNC_RUN_SAVE_ERROR"
 
-    uc_orch_fail = ReceiveConnectionWebhookUseCase(
+    uc_orch_fail = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo(fail_on_call=2)),
         sync_orchestrator=cast(
@@ -776,19 +834,19 @@ async def test_webhook_propagates_storage_orchestrator_failures() -> None:
                 )
             ),
         ),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         secret_provider=secrets,
         clock=lambda: _NOW,
     )
     assert (await uc_orch_fail.execute(cmd)).unwrap_err().code == "TEMPORAL_DOWN"
 
-    uc_wf_save_fail = ReceiveConnectionWebhookUseCase(
+    uc_wf_save_fail = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _StubWebhookEndpointRepo(ep)),
+        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         connection_repo=cast("ConnectionRepositoryPort", _StubConnectionRepo(conn, entity)),
         sync_run_repo=cast("SyncRunRepositoryPort", _StubSyncRunRepo(fail_on_call=2)),
         sync_orchestrator=cast(
             "ConnectionSyncOrchestratorPort", _StubOrchestrator(Result.ok("w2"))
         ),
-        raw_event_repo=cast("RawEventAuditRepositoryPort", _StubRawEventRepo()),
         secret_provider=secrets,
         clock=lambda: _NOW,
     )

@@ -6,7 +6,9 @@ import {
   CardTitle,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatRelativeTime,
+  formatUtcTimestamp,
   Input,
   PageHeader,
   Skeleton,
@@ -29,7 +31,7 @@ import {
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { useHealthOverview, useWorkflows } from '../../application';
-import type { WorkflowExecutionSummary } from '../../domain';
+import { KnownDataEntityKey, type WorkflowExecutionSummary } from '../../domain';
 import {
   ApiProblemBanner,
   type CockpitNavigateFn,
@@ -80,8 +82,11 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
         header: 'Workflow',
         cell: ({ row }) => (
           <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-foreground">
-              {row.original.workflowType}
+            <div
+              title={row.original.workflowType}
+              className="truncate text-xs font-semibold text-foreground"
+            >
+              {row.original.displayName ?? row.original.workflowType}
             </div>
             <CopyableIdPill value={row.original.workflowId} truncateLength={28} />
           </div>
@@ -109,12 +114,20 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
       {
         accessorKey: 'startTimeUtc',
         header: 'Started',
-        size: 140,
-        cell: ({ row }) => (
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {row.original.startTimeUtc ? formatRelativeTime(row.original.startTimeUtc) : '—'}
-          </span>
-        ),
+        size: 190,
+        cell: ({ row }) =>
+          row.original.startTimeUtc ? (
+            <div title={formatUtcTimestamp(row.original.startTimeUtc)} className="flex flex-col">
+              <span className="font-mono text-xs tabular-nums text-foreground">
+                {formatLocalTimestamp(row.original.startTimeUtc)}
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                {formatRelativeTime(row.original.startTimeUtc)}
+              </span>
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
       },
       {
         id: 'open',
@@ -224,10 +237,10 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 4 }, (_, idx) => (
-              <Skeleton key={idx} className="h-24 rounded-xl" />
+              <Skeleton key={idx} className="h-24 rounded-lg" />
             ))}
           </div>
-          <Skeleton className="h-36 rounded-xl" />
+          <Skeleton className="h-36 rounded-lg" />
         </div>
       ) : overview ? (
         <>
@@ -277,7 +290,9 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
                       : 'healthy'
                 }
                 icon={<Zap aria-hidden="true" />}
-                onClick={() => onNavigate({ to: '/outages' })}
+                onClick={() =>
+                  onNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES })
+                }
               />
             </div>
           </section>

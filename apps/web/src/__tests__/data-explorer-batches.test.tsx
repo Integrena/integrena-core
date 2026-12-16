@@ -157,9 +157,9 @@ describe('Canonical Data Explorer & Batches screens', () => {
 
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('tab', { name: 'Pipeline' }));
-    expect(await screen.findByText('Outbound Deliveries (1)')).toBeInTheDocument();
+    expect(await screen.findByText('Outbound Delivery Overview')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Replay' }));
+    await user.click(screen.getByRole('button', { name: /Replay Delivery/i }));
     expect(await screen.findByText('Replay Pipeline Stage')).toBeInTheDocument();
   });
 });

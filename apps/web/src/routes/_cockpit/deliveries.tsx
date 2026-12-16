@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import React from 'react';
 import { DeliveriesPage } from '../../presentation/pages';
+import { useCockpitNavigate } from '../-use-cockpit-navigate';
 
 interface DeliveriesRouteSearch {
   readonly correlationId?: string;
@@ -17,7 +18,8 @@ function validateDeliveriesSearch(search: Record<string, unknown>): DeliveriesRo
 
 function DeliveriesRouteComponent(): React.JSX.Element {
   const { correlationId } = Route.useSearch();
-  return <DeliveriesPage initialCorrelationId={correlationId ?? ''} />;
+  const onNavigate = useCockpitNavigate();
+  return <DeliveriesPage initialCorrelationId={correlationId ?? ''} onNavigate={onNavigate} />;
 }
 
 export const Route = createFileRoute('/_cockpit/deliveries')({

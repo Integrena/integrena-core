@@ -5,33 +5,29 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Protocol
 from urllib.parse import quote, urlsplit
 
 import structlog
 
-from canonical import (
-    CanonicalSyncEntityType,
-    ConnectionAuthType,
-)
+from canonical import CanonicalSyncEntityType
 from connectors.ports import HttpClientPort
 from connectors.transports import (
-    DistributedOAuth2Config,
-    DistributedOAuth2TokenManager,
     HttpAuthExpiredError,
     HttpAuthForbiddenError,
     InvalidResponsePayloadError,
     build_http_domain_error,
-    parse_oauth2_secret_config,
 )
-from secret_store import SecretProviderPort
+from connectors.transports import (
+    ResolvedConnectionAuth as ResolvedConnectionAuth,
+)
+from connectors.transports import (
+    resolve_connection_auth as resolve_connection_auth,
+)
 from security import sanitize_url_for_logging
 from seedwork import (
     DomainError,
-    InternalError,
     JsonDict,
-    NotFoundError,
     Result,
     TransientError,
     ValidationError,
@@ -83,111 +79,6 @@ class EntityBatchPage:
     records: tuple[JsonDict, ...]
     next_cursor: str | None = None
     has_more: bool = False
-
-
-@dataclass(frozen=True)
-class ResolvedConnectionAuth:
-    """Resolved outbound HTTP headers and optional OAuth2 rotation context for a connection."""
-
-    headers: Mapping[str, str] = field(
-        default_factory=lambda: MappingProxyType({}),
-        repr=False,
-    )
-    oauth2_config: DistributedOAuth2Config | None = None
-    access_token: str | None = field(default=None, repr=False)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.headers, MappingProxyType):
-            object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
-
-
-async def resolve_connection_auth(
-    *,
-    connection_id: str,
-    auth_type: ConnectionAuthType,
-    secret_ref: str | None,
-    secret_provider: SecretProviderPort | None,
-    oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
-) -> Result[ResolvedConnectionAuth, DomainError]:
-    """Resolve outbound HTTP auth headers across API and Temporal workers (fail-closed).
-
-    For ``OAUTH2_CC`` connections backed by JSON OAuth2 credentials, exchanges tokens via
-    ``DistributedOAuth2TokenManager`` and NEVER sends raw JSON ``client_secret`` strings
-    in ``Authorization: Bearer`` headers.
-    """
-    if auth_type in (ConnectionAuthType.NONE, ConnectionAuthType.MTLS):
-        return Result.ok(ResolvedConnectionAuth())
-    if not secret_ref or not secret_ref.strip():
-        return Result.fail(
-            ValidationError(
-                code="MISSING_SECRET_REF",
-                message=f"Connection auth_type '{auth_type.value}' requires a secret_ref.",
-                remediation_hint="Configure secret_ref on the connection before probing or syncing.",
-            )
-        )
-    if secret_provider is None:
-        return Result.fail(
-            TransientError(
-                code="SECRET_STORE_UNAVAILABLE",
-                message=(
-                    f"SecretProviderPort is not configured to resolve secret_ref '{secret_ref}'."
-                ),
-                remediation_hint="Mount INTEGRENA_SECRETS_DIR so secret_ref values can be resolved.",
-            )
-        )
-    sec_res = secret_provider.get_secret(secret_ref.strip())
-    if sec_res.is_err:
-        sec_err = sec_res.unwrap_err()
-        if isinstance(sec_err, NotFoundError):
-            return Result.fail(
-                NotFoundError(
-                    code="CONNECTION_SECRET_MISSING",
-                    message=f"Unable to load connection secret_ref '{secret_ref.strip()}'.",
-                    remediation_hint="Provision the referenced secret in mounted secret_store.",
-                )
-            )
-        return Result.fail(sec_err)
-    secret_val = sec_res.unwrap().strip()
-    if auth_type is ConnectionAuthType.API_KEY:
-        return Result.ok(ResolvedConnectionAuth(headers={"X-API-Key": secret_val}))
-    if auth_type is ConnectionAuthType.HMAC:
-        return Result.ok(ResolvedConnectionAuth(headers={"X-Integrena-Auth-Key": secret_val}))
-    if auth_type is ConnectionAuthType.OAUTH2_CC:
-        cfg_res = parse_oauth2_secret_config(
-            connection_id=connection_id,
-            raw_secret=secret_val,
-        )
-        if cfg_res.is_err:
-            return Result.fail(cfg_res.unwrap_err())
-        oauth2_cfg = cfg_res.unwrap()
-        if oauth2_cfg is not None:
-            if oauth2_token_manager is None:
-                return Result.fail(
-                    InternalError(
-                        code="OAUTH2_TOKEN_MANAGER_UNAVAILABLE",
-                        message=(
-                            "DistributedOAuth2TokenManager is not configured for OAuth2 "
-                            f"connection '{connection_id}'."
-                        ),
-                        remediation_hint=(
-                            "Configure INTEGRENA_TOKEN_CIPHER_KEY or oauth2_token_cipher_key "
-                            "secret so API and workers can exchange OAuth2 credentials."
-                        ),
-                    )
-                )
-            tok_res = await oauth2_token_manager.get_valid_token(oauth2_cfg)
-            if tok_res.is_err:
-                return Result.fail(tok_res.unwrap_err())
-            tok = tok_res.unwrap()
-            return Result.ok(
-                ResolvedConnectionAuth(
-                    headers={"Authorization": f"{tok.token_type} {tok.access_token}"},
-                    oauth2_config=oauth2_cfg,
-                    access_token=tok.access_token,
-                )
-            )
-        return Result.ok(ResolvedConnectionAuth(headers={"Authorization": f"Bearer {secret_val}"}))
-    return Result.ok(ResolvedConnectionAuth())
 
 
 class EntityDiscoveryPort(Protocol):

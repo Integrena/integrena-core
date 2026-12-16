@@ -7,7 +7,6 @@ import type {
   BatchStatusValue,
   ConnectionDetail,
   ConnectionEntityConfig,
-  ConnectionHealthItem,
   ConnectionSpec,
   ConnectionTestResult,
   ConnectorCatalogItem,
@@ -15,6 +14,7 @@ import type {
   DataEntityCatalogItem,
   DataEntityRecordDetail,
   DataEntityRecordsPage,
+  DeliveryLedgerDetail,
   DeliveryLedgerItem,
   DeliveryReplayResult,
   DeliveryStatusValue,
@@ -33,8 +33,6 @@ import type {
   NotificationSeverityValue,
   OpsPage,
   OrphanQualityReport,
-  OutageItem,
-  OutageStatusValue,
   PipelineSummary,
   QuarantinePage,
   RawSnippet,
@@ -53,6 +51,8 @@ import type {
   UpdateConnectionCommand,
   UpsertNotificationRouteCommand,
   WorkflowActionResult,
+  WorkflowCatalogItem,
+  WorkflowCategoryValue,
   WorkflowExecutionDetail,
   WorkflowExecutionPage,
   WorkflowExecutionStatusValue,
@@ -97,17 +97,6 @@ export interface ListDeliveriesParams {
   readonly status?: DeliveryStatusValue;
   readonly correlationId?: string;
   readonly externalAckId?: string;
-  readonly fromUtc?: string;
-  readonly toUtc?: string;
-  readonly limit?: number;
-  readonly offset?: number;
-}
-
-export interface ListOutagesParams {
-  readonly status?: OutageStatusValue;
-  readonly feederId?: string;
-  readonly transformerId?: string;
-  readonly meterSerial?: string;
   readonly fromUtc?: string;
   readonly toUtc?: string;
   readonly limit?: number;
@@ -183,22 +172,19 @@ export interface OpsCockpitRepositoryPort {
     params?: ListDeliveriesParams,
     signal?: AbortSignal,
   ): Promise<Result<OpsPage<DeliveryLedgerItem>, ApiProblem>>;
+  getDeliveryDetail(
+    deliveryId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<DeliveryLedgerDetail, ApiProblem>>;
   replayDelivery(
     deliveryId: string,
     reason: string,
     idempotencyKey?: string,
   ): Promise<Result<DeliveryReplayResult, ApiProblem>>;
-  listOutages(
-    params?: ListOutagesParams,
-    signal?: AbortSignal,
-  ): Promise<Result<OpsPage<OutageItem>, ApiProblem>>;
   searchLineage(
     query: string,
     signal?: AbortSignal,
   ): Promise<Result<LineageSearchResult, ApiProblem>>;
-  getConnectionsHealth(
-    signal?: AbortSignal,
-  ): Promise<Result<readonly ConnectionHealthItem[], ApiProblem>>;
   listAuditLog(
     params?: ListAuditLogParams,
     signal?: AbortSignal,
@@ -282,6 +268,9 @@ export interface OpsCockpitRepositoryPort {
     signal?: AbortSignal,
   ): Promise<Result<DataEntityRecordDetail, ApiProblem>>;
 
+  listWorkflowCatalog(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly WorkflowCatalogItem[], ApiProblem>>;
   listWorkflows(
     params?: ListWorkflowsParams,
     signal?: AbortSignal,
@@ -356,6 +345,7 @@ export interface OpsCockpitRepositoryPort {
 
 export interface ListWorkflowsParams {
   readonly status?: WorkflowExecutionStatusValue;
+  readonly category?: WorkflowCategoryValue;
   readonly workflowType?: string;
   readonly taskQueue?: string;
   readonly workflowIdPrefix?: string;

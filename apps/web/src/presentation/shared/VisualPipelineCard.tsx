@@ -8,7 +8,11 @@ import {
 } from '@integrena/ui';
 import { ArrowDown, ArrowRight, GitBranch } from 'lucide-react';
 import React, { useMemo } from 'react';
-import type { PipelineStageNode, PipelineSummary } from '../../domain';
+import {
+  KnownDataEntityKey,
+  type PipelineStageNode,
+  type PipelineSummary,
+} from '../../domain';
 import type { CockpitNavigateFn, CockpitNavTarget } from './navigation';
 import { formatInteger } from './status-mapping';
 
@@ -82,7 +86,7 @@ function resolveStageTarget(stage: PipelineStageNode): CockpitNavTarget | null {
     return { to: '/quarantine' };
   }
   if (id.includes('outage') || kind.includes('OUTAGE')) {
-    return { to: '/outages' };
+    return { to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES };
   }
   if (id.includes('egress') || id.includes('deliver') || kind.includes('DELIVER')) {
     return { to: '/deliveries' };
@@ -131,7 +135,7 @@ export function VisualPipelineCard({
           : 'HEALTHY';
 
   return (
-    <Card className="overflow-hidden rounded-xl shadow-2xs">
+    <Card className="overflow-hidden shadow-2xs">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/30 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <GitBranch aria-hidden="true" className="h-4 w-4 text-brand-ink" />

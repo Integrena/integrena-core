@@ -1,4 +1,10 @@
-import { CopyableIdPill, formatUtcTimestamp, StatusBadge, StatusTone } from '@integrena/ui';
+import {
+  CopyableIdPill,
+  formatLocalTimestamp,
+  formatUtcTimestamp,
+  StatusBadge,
+  StatusTone,
+} from '@integrena/ui';
 import { AlertTriangle } from 'lucide-react';
 import React from 'react';
 import { mapOpsStatusTone } from './status-mapping';
@@ -116,8 +122,11 @@ export function formatRecordValueNode(val: unknown): React.JSX.Element {
     const trimmed = val.trim();
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
       return (
-        <span className="font-mono text-sm tabular-nums text-foreground" title={trimmed}>
-          {formatUtcTimestamp(trimmed)}
+        <span
+          className="font-mono text-sm tabular-nums text-foreground"
+          title={formatUtcTimestamp(trimmed)}
+        >
+          {formatLocalTimestamp(trimmed)}
         </span>
       );
     }

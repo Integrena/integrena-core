@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Protocol
 
 import httpx
 import structlog
@@ -419,6 +420,22 @@ class OAuth2SingleFlightTokenManager:
         self._access_token = token_val
         self._expires_at = self._clock() + expires_in
         return Result.ok(token_val)
+
+
+class OAuth2TokenManagerPort(Protocol):
+    """Port for distributed OAuth2 client-credentials token lookup and 401 rotation."""
+
+    async def get_valid_token(
+        self,
+        config: DistributedOAuth2Config,
+    ) -> Result[OAuth2TokenRecord, DomainError]: ...
+
+    async def refresh_if_unchanged(
+        self,
+        config: DistributedOAuth2Config,
+        *,
+        stale_access_token: str | None = None,
+    ) -> Result[OAuth2TokenRecord, DomainError]: ...
 
 
 class DistributedOAuth2TokenManager:

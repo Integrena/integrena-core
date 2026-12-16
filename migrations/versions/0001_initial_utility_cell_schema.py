@@ -43,6 +43,12 @@ def upgrade() -> None:
             server_default=sa.text("false"),
         ),
         sa.Column(
+            "has_disconnect_relay",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.text("true"),
+        ),
+        sa.Column(
             "lifecycle_status", sa.String(length=32), nullable=False, server_default="ENERGIZED"
         ),
         sa.Column("effective_from_utc", sa.DateTime(timezone=True), nullable=False),
@@ -278,7 +284,8 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "source_ref_type IN ('BATCH', 'METER_EVENT', 'OUTAGE', 'OUTAGE_CLUSTER', "
-            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', 'DEVICE_COMMAND')",
+            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', "
+            "'DEVICE_COMMAND', 'DEVICE_COMMAND_BATCH')",
             name="ck_delivery_ledger_source_ref_type",
         ),
         sa.CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
@@ -539,7 +546,7 @@ def upgrade() -> None:
         ),
         sa.Column("processed_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
-            "status IN ('RECEIVED', 'NORMALIZED', 'QUARANTINED', 'FAILED')",
+            "status IN ('RECEIVED', 'NORMALIZED', 'QUARANTINED', 'FAILED', 'REJECTED_UNMAPPED_ROUTE')",
             name="ck_raw_event_audit_status",
         ),
         sa.CheckConstraint("payload_bytes >= 0", name="ck_raw_event_audit_payload_bytes"),
@@ -564,6 +571,12 @@ def upgrade() -> None:
         ["source_system", "event_type", "external_dedup_key"],
         unique=True,
         postgresql_where=sa.text("external_dedup_key IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_raw_event_audit_corr_received_id",
+        "raw_event_audit",
+        ["correlation_id", sa.text("received_at_utc DESC"), sa.text("id DESC")],
+        postgresql_where=sa.text("correlation_id IS NOT NULL"),
     )
 
     op.create_table(
@@ -752,15 +765,15 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'GENERIC')",
+            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'MESSAGING', 'GATEWAY', 'GENERIC')",
             name="ck_connections_category",
         ),
         sa.CheckConstraint(
-            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK')",
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK', 'KAFKA')",
             name="ck_connections_protocol",
         ),
         sa.CheckConstraint(
-            "auth_type IN ('NONE', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC')",
+            "auth_type IN ('NONE', 'BASIC', 'BEARER_TOKEN', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC', 'SASL_PLAINTEXT', 'SASL_SSL')",
             name="ck_connections_auth_type",
         ),
         sa.CheckConstraint(
@@ -796,7 +809,6 @@ def upgrade() -> None:
         sa.Column("sync_from_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("schedule_interval", sa.String(length=64), nullable=True),
         sa.Column("temporal_schedule_id", sa.String(length=256), nullable=True),
-        sa.Column("webhook_secret_ref", sa.String(length=256), nullable=True),
         sa.Column(
             "schema_json",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -837,10 +849,6 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "(sync_mode = 'SCHEDULED' AND schedule_interval IS NOT NULL) OR sync_mode <> 'SCHEDULED'",
             name="ck_connection_entities_schedule_interval",
-        ),
-        sa.CheckConstraint(
-            "(sync_mode = 'WEBHOOK' AND webhook_secret_ref IS NOT NULL) OR sync_mode <> 'WEBHOOK'",
-            name="ck_connection_entities_webhook_secret",
         ),
         sa.CheckConstraint(
             "total_records_synced >= 0",
@@ -1211,6 +1219,7 @@ def upgrade() -> None:
     )
 
     _create_master_data_tables()
+    _create_unified_ingress_and_command_tables()
     _create_lineage_foreign_keys()
 
 
@@ -1260,6 +1269,13 @@ def _create_master_data_tables() -> None:
         sa.Column("billing_cycle", sa.String(length=32), nullable=True),
         sa.Column(
             "lifecycle_status", sa.String(length=32), nullable=False, server_default="ACTIVE"
+        ),
+        sa.Column("is_life_support", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column(
+            "is_critical_infrastructure",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.text("false"),
         ),
         sa.Column("effective_from_utc", sa.DateTime(timezone=True), nullable=True),
         *_lineage_columns(),
@@ -1418,6 +1434,455 @@ def _create_master_data_tables() -> None:
     _create_lineage_indexes("grid_topology")
 
 
+def _create_unified_ingress_and_command_tables() -> None:
+    """Unified DATA+COMMAND webhook ingress, DB-configurable disconnect rules, and device commands."""
+    op.create_table(
+        "webhook_endpoints",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("endpoint_slug", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("name", sa.String(length=128), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False, server_default=""),
+        sa.Column(
+            "verification_strategy",
+            sa.String(length=32),
+            nullable=False,
+            server_default="HMAC_SHA256",
+        ),
+        sa.Column("primary_secret_ref", sa.String(length=256), nullable=True),
+        sa.Column("secondary_secret_ref", sa.String(length=256), nullable=True),
+        sa.Column("allowed_mtls_subject", sa.String(length=512), nullable=True),
+        sa.Column("secret_rotated_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "bound_connection_id",
+            sa.String(length=64),
+            sa.ForeignKey("connections.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        _updated_at_column(),
+        sa.CheckConstraint(
+            "verification_strategy IN ('HMAC_SHA256', 'BEARER_TOKEN', 'SHARED_HEADER_SECRET', 'MUTUAL_TLS')",
+            name="ck_webhook_endpoints_strategy",
+        ),
+        sa.CheckConstraint(
+            "btrim(endpoint_slug) <> ''", name="ck_webhook_endpoints_slug_non_blank"
+        ),
+        sa.CheckConstraint("btrim(name) <> ''", name="ck_webhook_endpoints_name_non_blank"),
+        sa.CheckConstraint(
+            "(verification_strategy = 'MUTUAL_TLS' AND allowed_mtls_subject IS NOT NULL "
+            "AND btrim(allowed_mtls_subject) <> '') "
+            "OR (verification_strategy IN ('HMAC_SHA256', 'BEARER_TOKEN', 'SHARED_HEADER_SECRET') "
+            "AND primary_secret_ref IS NOT NULL AND btrim(primary_secret_ref) <> '')",
+            name="ck_webhook_endpoints_auth_credentials",
+        ),
+    )
+    op.create_index(
+        "ix_webhook_endpoints_bound_connection_id",
+        "webhook_endpoints",
+        ["bound_connection_id"],
+    )
+    op.create_index("ix_webhook_endpoints_is_active", "webhook_endpoints", ["is_active"])
+
+    op.create_table(
+        "webhook_event_routes",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column(
+            "endpoint_id",
+            sa.String(length=64),
+            sa.ForeignKey("webhook_endpoints.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("event_pattern", sa.String(length=128), nullable=False),
+        sa.Column("payload_semantic", sa.String(length=16), nullable=False),
+        sa.Column("dispatch_mode", sa.String(length=32), nullable=False),
+        sa.Column("target_ref", sa.String(length=256), nullable=False),
+        sa.Column("correlation_key_path", sa.String(length=128), nullable=True),
+        sa.Column("priority", sa.Integer(), nullable=False, server_default="100"),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "payload_semantic IN ('DATA', 'COMMAND')",
+            name="ck_webhook_routes_semantic",
+        ),
+        sa.CheckConstraint(
+            "dispatch_mode IN ('SYNC_ENTITY', 'START_WORKFLOW', 'SIGNAL_WORKFLOW')",
+            name="ck_webhook_routes_dispatch_mode",
+        ),
+        sa.CheckConstraint(
+            "(payload_semantic = 'DATA' AND dispatch_mode = 'SYNC_ENTITY') "
+            "OR (payload_semantic = 'COMMAND' AND dispatch_mode IN ('START_WORKFLOW', 'SIGNAL_WORKFLOW'))",
+            name="ck_webhook_routes_semantic_dispatch",
+        ),
+        sa.CheckConstraint(
+            "(dispatch_mode = 'SIGNAL_WORKFLOW' AND correlation_key_path IS NOT NULL AND btrim(correlation_key_path) <> '') "
+            "OR dispatch_mode <> 'SIGNAL_WORKFLOW'",
+            name="ck_webhook_routes_signal_corr_key",
+        ),
+        sa.CheckConstraint(
+            "btrim(event_pattern) <> ''", name="ck_webhook_routes_pattern_non_blank"
+        ),
+        sa.CheckConstraint("btrim(target_ref) <> ''", name="ck_webhook_routes_target_non_blank"),
+        sa.CheckConstraint(
+            "priority >= 0 AND priority <= 10000", name="ck_webhook_routes_priority"
+        ),
+    )
+    op.create_index(
+        "ix_webhook_event_routes_endpoint_id",
+        "webhook_event_routes",
+        ["endpoint_id"],
+    )
+    op.create_index(
+        "uq_webhook_routes_endpoint_pattern",
+        "webhook_event_routes",
+        ["endpoint_id", "event_pattern"],
+        unique=True,
+    )
+
+    op.create_table(
+        "disconnect_policies",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("policy_key", sa.String(length=64), nullable=False, unique=True),
+        sa.Column(
+            "iana_timezone", sa.String(length=64), nullable=False, server_default="Asia/Kolkata"
+        ),
+        sa.Column(
+            "allowed_weekdays",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'[0,1,2,3,4]'::jsonb"),
+        ),
+        sa.Column(
+            "allowed_window_start_local",
+            sa.String(length=5),
+            nullable=False,
+            server_default="09:00",
+        ),
+        sa.Column(
+            "allowed_window_end_local",
+            sa.String(length=5),
+            nullable=False,
+            server_default="16:00",
+        ),
+        sa.Column("friday_cutoff_local", sa.String(length=5), nullable=True),
+        sa.Column(
+            "happy_hour_blackouts",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column("block_holidays", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "block_day_before_holiday", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "block_moratoriums", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "require_payment_recheck", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "block_life_support", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "block_critical_consumers", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "block_active_dispute", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "block_active_outage", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "default_command_ttl_minutes", sa.Integer(), nullable=False, server_default="240"
+        ),
+        sa.Column(
+            "cancel_hes_on_expiry", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+        sa.Column(
+            "max_commands_per_hes_per_min", sa.Integer(), nullable=False, server_default="500"
+        ),
+        sa.Column("updated_by", sa.String(length=256), nullable=False, server_default="SYSTEM"),
+        _updated_at_column(),
+        sa.CheckConstraint("btrim(policy_key) <> ''", name="ck_disconnect_policies_key_non_blank"),
+        sa.CheckConstraint(
+            "allowed_window_start_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
+            "AND allowed_window_end_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
+            "AND allowed_window_end_local > allowed_window_start_local",
+            name="ck_disconnect_policies_window_valid",
+        ),
+        sa.CheckConstraint(
+            "friday_cutoff_local IS NULL "
+            "OR friday_cutoff_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
+            name="ck_disconnect_policies_friday_cutoff_valid",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(allowed_weekdays) = 'array' AND jsonb_array_length(allowed_weekdays) >= 1",
+            name="ck_disconnect_policies_weekdays_non_empty",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(happy_hour_blackouts) = 'array'",
+            name="ck_disconnect_policies_blackouts_array",
+        ),
+        sa.CheckConstraint(
+            "default_command_ttl_minutes >= 1", name="ck_disconnect_policies_ttl_pos"
+        ),
+        sa.CheckConstraint(
+            "max_commands_per_hes_per_min >= 1", name="ck_disconnect_policies_rate_pos"
+        ),
+    )
+
+    op.create_table(
+        "utility_calendar_events",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("event_date", sa.Date(), nullable=False),
+        sa.Column("kind", sa.String(length=32), nullable=False),
+        sa.Column("name", sa.String(length=128), nullable=False),
+        sa.Column("scope_feeder_id", sa.String(length=128), nullable=True),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            "kind IN ('PUBLIC_HOLIDAY', 'FESTIVAL', 'WEATHER_MORATORIUM', 'UTILITY_BLACKOUT')",
+            name="ck_utility_calendar_events_kind",
+        ),
+        sa.CheckConstraint("btrim(name) <> ''", name="ck_utility_calendar_events_name_non_blank"),
+    )
+    op.create_index(
+        "ix_utility_calendar_events_event_date", "utility_calendar_events", ["event_date"]
+    )
+    op.create_index(
+        "ix_utility_calendar_events_scope_feeder_id",
+        "utility_calendar_events",
+        ["scope_feeder_id"],
+    )
+    op.create_index(
+        "ix_utility_calendar_events_date_active",
+        "utility_calendar_events",
+        ["event_date", "is_active"],
+    )
+
+    op.create_table(
+        "device_command_batches",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("external_batch_id", sa.String(length=128), nullable=False),
+        sa.Column("source_system", sa.String(length=64), nullable=False),
+        sa.Column("source_transport", sa.String(length=16), nullable=False),
+        sa.Column("command_type", sa.String(length=32), nullable=False),
+        sa.Column("response_mode", sa.String(length=32), nullable=False),
+        sa.Column("callback_transport", sa.String(length=16), nullable=False),
+        sa.Column("callback_target", sa.String(length=1024), nullable=True),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("temporal_workflow_id", sa.String(length=256), nullable=True),
+        sa.Column(
+            "raw_event_id",
+            sa.String(length=64),
+            sa.ForeignKey("raw_event_audit.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("expires_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("total_count", sa.Integer(), nullable=False),
+        sa.Column("succeeded_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("failed_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("skipped_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("blocked_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("expired_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column(
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "source_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_cmd_batches_src_transport",
+        ),
+        sa.CheckConstraint(
+            "callback_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_cmd_batches_cb_transport",
+        ),
+        sa.CheckConstraint(
+            "command_type IN ('REMOTE_DISCONNECT', 'REMOTE_RECONNECT', 'ON_DEMAND_READ', 'PING')",
+            name="ck_device_cmd_batches_cmd_type",
+        ),
+        sa.CheckConstraint(
+            "response_mode IN ('AGGREGATED_FINAL', 'STREAMING')",
+            name="ck_device_cmd_batches_resp_mode",
+        ),
+        sa.CheckConstraint(
+            "status IN ('RECEIVED', 'WAITING_WINDOW', 'PROCESSING', 'COMPLETED', 'PARTIAL', 'EXPIRED', 'CANCELLED')",
+            name="ck_device_cmd_batches_status",
+        ),
+        sa.CheckConstraint(
+            "(status IN ('COMPLETED', 'PARTIAL', 'EXPIRED', 'CANCELLED') AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('RECEIVED', 'WAITING_WINDOW', 'PROCESSING') AND completed_at_utc IS NULL)",
+            name="ck_device_cmd_batches_completion",
+        ),
+        sa.CheckConstraint(
+            "total_count >= 1 AND succeeded_count >= 0 AND failed_count >= 0 "
+            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0",
+            name="ck_device_cmd_batches_counts",
+        ),
+        sa.CheckConstraint(
+            "succeeded_count + failed_count + skipped_count + blocked_count + expired_count <= total_count",
+            name="ck_device_cmd_batches_count_sum",
+        ),
+    )
+    op.create_index(
+        "ix_device_command_batches_source_system", "device_command_batches", ["source_system"]
+    )
+    op.create_index("ix_device_command_batches_status", "device_command_batches", ["status"])
+    op.create_index(
+        "uq_device_cmd_batches_temporal_wf",
+        "device_command_batches",
+        ["temporal_workflow_id"],
+        unique=True,
+        postgresql_where=sa.text("temporal_workflow_id IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_device_command_batches_raw_event_id", "device_command_batches", ["raw_event_id"]
+    )
+    op.create_index(
+        "uq_device_cmd_batches_source_ext",
+        "device_command_batches",
+        ["source_system", "external_batch_id"],
+        unique=True,
+    )
+    op.create_index(
+        "ix_device_cmd_batches_created_at_id",
+        "device_command_batches",
+        [sa.text("created_at_utc DESC"), sa.text("id DESC")],
+    )
+
+    op.create_table(
+        "device_commands",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column(
+            "batch_id",
+            sa.String(length=64),
+            sa.ForeignKey("device_command_batches.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("external_command_id", sa.String(length=128), nullable=False),
+        sa.Column("meter_serial", sa.String(length=128), nullable=False),
+        sa.Column("service_point_code", sa.String(length=128), nullable=True),
+        sa.Column("account_number", sa.String(length=128), nullable=True),
+        sa.Column("hes_vendor", sa.String(length=64), nullable=True),
+        sa.Column(
+            "hes_connection_id",
+            sa.String(length=64),
+            sa.ForeignKey("connections.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("hes_transport", sa.String(length=16), nullable=True),
+        sa.Column("hes_device_id", sa.String(length=128), nullable=True),
+        sa.Column("hes_command_id", sa.String(length=256), nullable=True),
+        sa.Column("hes_dispatch_mode", sa.String(length=32), nullable=True),
+        sa.Column("status", sa.String(length=32), nullable=False, server_default="PENDING"),
+        sa.Column("outcome_reason_code", sa.String(length=64), nullable=True),
+        sa.Column("outcome_detail", sa.Text(), nullable=True),
+        sa.Column(
+            "rule_evaluation_json",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("late_callback_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column(
+            "hes_delivery_ledger_id",
+            sa.String(length=64),
+            sa.ForeignKey("delivery_ledger.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "mdm_callback_delivery_id",
+            sa.String(length=64),
+            sa.ForeignKey("delivery_ledger.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("dispatched_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("expires_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "hes_transport IS NULL OR hes_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_commands_hes_transport",
+        ),
+        sa.CheckConstraint(
+            "hes_dispatch_mode IS NULL OR hes_dispatch_mode IN ('SYNC_TERMINAL', 'ASYNC_ACCEPTED')",
+            name="ck_device_commands_dispatch_mode",
+        ),
+        sa.CheckConstraint(
+            "status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC', "
+            "'SUCCEEDED', 'FAILED', 'SKIPPED', 'BLOCKED', 'EXPIRED', 'CANCELLED')",
+            name="ck_device_commands_status",
+        ),
+        sa.CheckConstraint(
+            "(status IN ('SUCCEEDED', 'FAILED', 'SKIPPED', 'BLOCKED', 'EXPIRED', 'CANCELLED') "
+            "AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC') AND completed_at_utc IS NULL)",
+            name="ck_device_commands_completion",
+        ),
+    )
+    op.create_index("ix_device_commands_batch_id", "device_commands", ["batch_id"])
+    op.create_index("ix_device_commands_meter_serial", "device_commands", ["meter_serial"])
+    op.create_index(
+        "ix_device_commands_service_point_code", "device_commands", ["service_point_code"]
+    )
+    op.create_index("ix_device_commands_account_number", "device_commands", ["account_number"])
+    op.create_index("ix_device_commands_hes_vendor", "device_commands", ["hes_vendor"])
+    op.create_index(
+        "ix_device_commands_hes_connection_id", "device_commands", ["hes_connection_id"]
+    )
+    op.create_index("ix_device_commands_status", "device_commands", ["status"])
+    op.create_index(
+        "ix_device_commands_hes_delivery_ledger_id", "device_commands", ["hes_delivery_ledger_id"]
+    )
+    op.create_index(
+        "ix_device_commands_mdm_callback_delivery_id",
+        "device_commands",
+        ["mdm_callback_delivery_id"],
+    )
+    op.create_index(
+        "uq_device_commands_batch_ext",
+        "device_commands",
+        ["batch_id", "external_command_id"],
+        unique=True,
+    )
+    op.create_index(
+        "ix_device_commands_batch_id_id",
+        "device_commands",
+        ["batch_id", "id"],
+    )
+    op.create_index(
+        "uq_device_commands_hes_lookup",
+        "device_commands",
+        ["hes_vendor", "hes_command_id"],
+        unique=True,
+        postgresql_where=sa.text("hes_vendor IS NOT NULL AND hes_command_id IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_device_commands_active_account",
+        "device_commands",
+        ["account_number", "expires_at_utc", "id"],
+        postgresql_where=sa.text("status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC')"),
+    )
+
+
 _LINEAGE_FOREIGN_KEYS: tuple[tuple[str, str, str, str], ...] = (
     ("fk_meter_assets_source_connection", "meter_assets", "source_connection_id", "connections"),
     ("fk_meter_assets_source_event", "meter_assets", "source_event_id", "raw_event_audit"),
@@ -1446,6 +1911,12 @@ def _create_lineage_foreign_keys() -> None:
 def downgrade() -> None:
     for name, table, _column, _referent in _LINEAGE_FOREIGN_KEYS:
         op.drop_constraint(name, table, type_="foreignkey")
+    op.drop_table("device_commands", if_exists=True)
+    op.drop_table("device_command_batches", if_exists=True)
+    op.drop_table("utility_calendar_events", if_exists=True)
+    op.drop_table("disconnect_policies", if_exists=True)
+    op.drop_table("webhook_event_routes", if_exists=True)
+    op.drop_table("webhook_endpoints", if_exists=True)
     op.drop_table("grid_topology", if_exists=True)
     op.drop_table("meter_hes_bindings", if_exists=True)
     op.drop_table("service_points", if_exists=True)

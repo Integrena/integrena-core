@@ -1,5 +1,3 @@
-import { formatDistanceToNow, parseISO } from 'date-fns';
-
 export function formatRelativeTime(
   iso: string | null | undefined,
   nowMs: number = Date.now(),
@@ -32,21 +30,49 @@ export function formatUtcTimestamp(iso: string | null | undefined): string {
     .replace(/\.\d{3}Z$/, ' UTC');
 }
 
-export function formatRelativeUtc(iso: string | null | undefined): {
-  readonly label: string;
-  readonly exactUtc: string | undefined;
-} {
-  if (!iso) return { label: 'Never', exactUtc: undefined };
-  try {
-    const parsed = parseISO(iso);
-    if (Number.isNaN(parsed.getTime())) {
-      return { label: '—', exactUtc: undefined };
-    }
-    return {
-      label: formatDistanceToNow(parsed, { addSuffix: true }),
-      exactUtc: parsed.toUTCString(),
-    };
-  } catch {
-    return { label: '—', exactUtc: undefined };
-  }
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Formats an ISO-8601 timestamp in the operator's local timezone as:
+ * "DD MMM YYYY, HH:MM:SS" (24-hour, e.g. "15 Dec 2026, 14:19:22").
+ */
+export function formatLocalTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const day = pad2(d.getDate());
+  const month = SHORT_MONTHS[d.getMonth()] ?? 'Jan';
+  const year = d.getFullYear();
+  const hours = pad2(d.getHours());
+  const minutes = pad2(d.getMinutes());
+  const seconds = pad2(d.getSeconds());
+  return `${day} ${month} ${year}, ${hours}:${minutes}:${seconds}`;
+}
+
+/**
+ * Formats an ISO-8601 timestamp in the operator's local timezone as:
+ * "HH:MM:SS" (24-hour, e.g. "14:19:22").
+ */
+export function formatLocalTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }

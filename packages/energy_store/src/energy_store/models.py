@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -74,6 +75,9 @@ class MeterAssetRecord(Base):
     )
     is_solar_bidirectional: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    has_disconnect_relay: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
     )
     lifecycle_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="ENERGIZED", server_default="ENERGIZED", index=True
@@ -263,7 +267,8 @@ class DeliveryLedgerRecord(Base):
         ),
         CheckConstraint(
             "source_ref_type IN ('BATCH', 'METER_EVENT', 'OUTAGE', 'OUTAGE_CLUSTER', "
-            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', 'DEVICE_COMMAND')",
+            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', "
+            "'DEVICE_COMMAND', 'DEVICE_COMMAND_BATCH')",
             name="ck_delivery_ledger_source_ref_type",
         ),
         CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
@@ -456,7 +461,7 @@ class RawEventAuditRecord(Base):
     __tablename__ = "raw_event_audit"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('RECEIVED', 'NORMALIZED', 'QUARANTINED', 'FAILED')",
+            "status IN ('RECEIVED', 'NORMALIZED', 'QUARANTINED', 'FAILED', 'REJECTED_UNMAPPED_ROUTE')",
             name="ck_raw_event_audit_status",
         ),
         CheckConstraint("payload_bytes >= 0", name="ck_raw_event_audit_payload_bytes"),
@@ -475,6 +480,13 @@ class RawEventAuditRecord(Base):
             "external_dedup_key",
             unique=True,
             postgresql_where=text("external_dedup_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_raw_event_audit_corr_received_id",
+            "correlation_id",
+            text("received_at_utc DESC"),
+            text("id DESC"),
+            postgresql_where=text("correlation_id IS NOT NULL"),
         ),
     )
 
@@ -650,15 +662,15 @@ class ConnectionRecord(Base):
     __tablename__ = "connections"
     __table_args__ = (
         CheckConstraint(
-            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'GENERIC')",
+            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'MESSAGING', 'GATEWAY', 'GENERIC')",
             name="ck_connections_category",
         ),
         CheckConstraint(
-            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK')",
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'WEBHOOK', 'KAFKA')",
             name="ck_connections_protocol",
         ),
         CheckConstraint(
-            "auth_type IN ('NONE', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC')",
+            "auth_type IN ('NONE', 'BASIC', 'BEARER_TOKEN', 'MTLS', 'OAUTH2_CC', 'API_KEY', 'HMAC', 'SASL_PLAINTEXT', 'SASL_SSL')",
             name="ck_connections_auth_type",
         ),
         CheckConstraint(
@@ -735,10 +747,6 @@ class ConnectionEntityRecord(Base):
             name="ck_connection_entities_schedule_interval",
         ),
         CheckConstraint(
-            "(sync_mode = 'WEBHOOK' AND webhook_secret_ref IS NOT NULL) OR sync_mode <> 'WEBHOOK'",
-            name="ck_connection_entities_webhook_secret",
-        ),
-        CheckConstraint(
             "total_records_synced >= 0",
             name="ck_connection_entities_total_synced",
         ),
@@ -771,7 +779,6 @@ class ConnectionEntityRecord(Base):
     sync_from_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     schedule_interval: Mapped[str | None] = mapped_column(String(64))
     temporal_schedule_id: Mapped[str | None] = mapped_column(String(256))
-    webhook_secret_ref: Mapped[str | None] = mapped_column(String(256))
     schema_json: Mapped[JsonDict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
@@ -906,6 +913,12 @@ class ConsumerRecord(Base):
     billing_cycle: Mapped[str | None] = mapped_column(String(32))
     lifecycle_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="ACTIVE", server_default="ACTIVE", index=True
+    )
+    is_life_support: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    is_critical_infrastructure: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     effective_from_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_connection_id: Mapped[str | None] = mapped_column(
@@ -1091,3 +1104,407 @@ class GridTopologyRecord(Base):
         onupdate=utc_now,
         server_default=text("now()"),
     )
+
+
+class WebhookEndpointRecord(Base):
+    """Unified passive inbound webhook gateway endpoint with dual-slot secret rotation."""
+
+    __tablename__ = "webhook_endpoints"
+    __table_args__ = (
+        CheckConstraint(
+            "verification_strategy IN ('HMAC_SHA256', 'BEARER_TOKEN', 'SHARED_HEADER_SECRET', 'MUTUAL_TLS')",
+            name="ck_webhook_endpoints_strategy",
+        ),
+        CheckConstraint("btrim(endpoint_slug) <> ''", name="ck_webhook_endpoints_slug_non_blank"),
+        CheckConstraint("btrim(name) <> ''", name="ck_webhook_endpoints_name_non_blank"),
+        CheckConstraint(
+            "(verification_strategy = 'MUTUAL_TLS' AND allowed_mtls_subject IS NOT NULL "
+            "AND btrim(allowed_mtls_subject) <> '') "
+            "OR (verification_strategy IN ('HMAC_SHA256', 'BEARER_TOKEN', 'SHARED_HEADER_SECRET') "
+            "AND primary_secret_ref IS NOT NULL AND btrim(primary_secret_ref) <> '')",
+            name="ck_webhook_endpoints_auth_credentials",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    endpoint_slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    verification_strategy: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="HMAC_SHA256", server_default="HMAC_SHA256"
+    )
+    primary_secret_ref: Mapped[str | None] = mapped_column(String(256))
+    secondary_secret_ref: Mapped[str | None] = mapped_column(String(256))
+    allowed_mtls_subject: Mapped[str | None] = mapped_column(String(512))
+    secret_rotated_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bound_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true"), index=True
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class WebhookEventRouteRecord(Base):
+    """Multiplexed event route mapping an inbound event pattern to DATA sync or COMMAND execution."""
+
+    __tablename__ = "webhook_event_routes"
+    __table_args__ = (
+        CheckConstraint(
+            "payload_semantic IN ('DATA', 'COMMAND')",
+            name="ck_webhook_routes_semantic",
+        ),
+        CheckConstraint(
+            "dispatch_mode IN ('SYNC_ENTITY', 'START_WORKFLOW', 'SIGNAL_WORKFLOW')",
+            name="ck_webhook_routes_dispatch_mode",
+        ),
+        CheckConstraint(
+            "(payload_semantic = 'DATA' AND dispatch_mode = 'SYNC_ENTITY') "
+            "OR (payload_semantic = 'COMMAND' AND dispatch_mode IN ('START_WORKFLOW', 'SIGNAL_WORKFLOW'))",
+            name="ck_webhook_routes_semantic_dispatch",
+        ),
+        CheckConstraint(
+            "(dispatch_mode = 'SIGNAL_WORKFLOW' AND correlation_key_path IS NOT NULL AND btrim(correlation_key_path) <> '') "
+            "OR dispatch_mode <> 'SIGNAL_WORKFLOW'",
+            name="ck_webhook_routes_signal_corr_key",
+        ),
+        CheckConstraint("btrim(event_pattern) <> ''", name="ck_webhook_routes_pattern_non_blank"),
+        CheckConstraint("btrim(target_ref) <> ''", name="ck_webhook_routes_target_non_blank"),
+        CheckConstraint("priority >= 0 AND priority <= 10000", name="ck_webhook_routes_priority"),
+        Index(
+            "uq_webhook_routes_endpoint_pattern",
+            "endpoint_id",
+            "event_pattern",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    endpoint_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("webhook_endpoints.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_pattern: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload_semantic: Mapped[str] = mapped_column(String(16), nullable=False)
+    dispatch_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_ref: Mapped[str] = mapped_column(String(256), nullable=False)
+    correlation_key_path: Mapped[str | None] = mapped_column(String(128))
+    priority: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default="100"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+    )
+
+
+class DisconnectPolicyRecord(Base):
+    """DB-configurable utility rules governing credit-driven remote meter disconnection."""
+
+    __tablename__ = "disconnect_policies"
+    __table_args__ = (
+        CheckConstraint("btrim(policy_key) <> ''", name="ck_disconnect_policies_key_non_blank"),
+        CheckConstraint(
+            "allowed_window_start_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
+            "AND allowed_window_end_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
+            "AND allowed_window_end_local > allowed_window_start_local",
+            name="ck_disconnect_policies_window_valid",
+        ),
+        CheckConstraint(
+            "friday_cutoff_local IS NULL "
+            "OR friday_cutoff_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
+            name="ck_disconnect_policies_friday_cutoff_valid",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(allowed_weekdays) = 'array' AND jsonb_array_length(allowed_weekdays) >= 1",
+            name="ck_disconnect_policies_weekdays_non_empty",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(happy_hour_blackouts) = 'array'",
+            name="ck_disconnect_policies_blackouts_array",
+        ),
+        CheckConstraint("default_command_ttl_minutes >= 1", name="ck_disconnect_policies_ttl_pos"),
+        CheckConstraint(
+            "max_commands_per_hes_per_min >= 1", name="ck_disconnect_policies_rate_pos"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    policy_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    iana_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="Asia/Kolkata", server_default="Asia/Kolkata"
+    )
+    allowed_weekdays: Mapped[list[int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: [0, 1, 2, 3, 4],
+        server_default=text("'[0,1,2,3,4]'::jsonb"),
+    )
+    allowed_window_start_local: Mapped[str] = mapped_column(
+        String(5), nullable=False, default="09:00", server_default="09:00"
+    )
+    allowed_window_end_local: Mapped[str] = mapped_column(
+        String(5), nullable=False, default="16:00", server_default="16:00"
+    )
+    friday_cutoff_local: Mapped[str | None] = mapped_column(String(5), default="13:00")
+    happy_hour_blackouts: Mapped[list[JsonDict]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    block_holidays: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_day_before_holiday: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_moratoriums: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    require_payment_recheck: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_life_support: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_critical_consumers: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_active_dispute: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    block_active_outage: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    default_command_ttl_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=240, server_default="240"
+    )
+    cancel_hes_on_expiry: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    max_commands_per_hes_per_min: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=500, server_default="500"
+    )
+    updated_by: Mapped[str] = mapped_column(
+        String(256), nullable=False, default="SYSTEM", server_default="SYSTEM"
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class UtilityCalendarEventRecord(Base):
+    """Public holidays, festivals, weather moratoriums, and utility-wide or feeder-scoped blackouts."""
+
+    __tablename__ = "utility_calendar_events"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('PUBLIC_HOLIDAY', 'FESTIVAL', 'WEATHER_MORATORIUM', 'UTILITY_BLACKOUT')",
+            name="ck_utility_calendar_events_kind",
+        ),
+        CheckConstraint("btrim(name) <> ''", name="ck_utility_calendar_events_name_non_blank"),
+        Index("ix_utility_calendar_events_date_active", "event_date", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    scope_feeder_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+    )
+
+
+class DeviceCommandBatchRecord(Base):
+    """Durable multi-meter remote command batch submitted by MDM over Webhook or Kafka."""
+
+    __tablename__ = "device_command_batches"
+    __table_args__ = (
+        CheckConstraint(
+            "source_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_cmd_batches_src_transport",
+        ),
+        CheckConstraint(
+            "callback_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_cmd_batches_cb_transport",
+        ),
+        CheckConstraint(
+            "command_type IN ('REMOTE_DISCONNECT', 'REMOTE_RECONNECT', 'ON_DEMAND_READ', 'PING')",
+            name="ck_device_cmd_batches_cmd_type",
+        ),
+        CheckConstraint(
+            "response_mode IN ('AGGREGATED_FINAL', 'STREAMING')",
+            name="ck_device_cmd_batches_resp_mode",
+        ),
+        CheckConstraint(
+            "status IN ('RECEIVED', 'WAITING_WINDOW', 'PROCESSING', 'COMPLETED', 'PARTIAL', 'EXPIRED', 'CANCELLED')",
+            name="ck_device_cmd_batches_status",
+        ),
+        CheckConstraint(
+            "(status IN ('COMPLETED', 'PARTIAL', 'EXPIRED', 'CANCELLED') AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('RECEIVED', 'WAITING_WINDOW', 'PROCESSING') AND completed_at_utc IS NULL)",
+            name="ck_device_cmd_batches_completion",
+        ),
+        CheckConstraint(
+            "total_count >= 1 AND succeeded_count >= 0 AND failed_count >= 0 "
+            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0",
+            name="ck_device_cmd_batches_counts",
+        ),
+        CheckConstraint(
+            "succeeded_count + failed_count + skipped_count + blocked_count + expired_count <= total_count",
+            name="ck_device_cmd_batches_count_sum",
+        ),
+        Index(
+            "uq_device_cmd_batches_source_ext",
+            "source_system",
+            "external_batch_id",
+            unique=True,
+        ),
+        Index(
+            "uq_device_cmd_batches_temporal_wf",
+            "temporal_workflow_id",
+            unique=True,
+            postgresql_where=text("temporal_workflow_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_device_cmd_batches_created_at_id",
+            text("created_at_utc DESC"),
+            text("id DESC"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    external_batch_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_system: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source_transport: Mapped[str] = mapped_column(String(16), nullable=False)
+    command_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    response_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    callback_transport: Mapped[str] = mapped_column(String(16), nullable=False)
+    callback_target: Mapped[str | None] = mapped_column(String(1024))
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    temporal_workflow_id: Mapped[str | None] = mapped_column(String(256))
+    raw_event_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
+    )
+    expires_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    succeeded_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    failed_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    skipped_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    blocked_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    expired_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=text("now()")
+    )
+    completed_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeviceCommandRecord(Base):
+    """Durable per-meter execution record for a remote smart-meter control command."""
+
+    __tablename__ = "device_commands"
+    __table_args__ = (
+        CheckConstraint(
+            "hes_transport IS NULL OR hes_transport IN ('WEBHOOK', 'REST', 'KAFKA')",
+            name="ck_device_commands_hes_transport",
+        ),
+        CheckConstraint(
+            "hes_dispatch_mode IS NULL OR hes_dispatch_mode IN ('SYNC_TERMINAL', 'ASYNC_ACCEPTED')",
+            name="ck_device_commands_dispatch_mode",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC', "
+            "'SUCCEEDED', 'FAILED', 'SKIPPED', 'BLOCKED', 'EXPIRED', 'CANCELLED')",
+            name="ck_device_commands_status",
+        ),
+        CheckConstraint(
+            "(status IN ('SUCCEEDED', 'FAILED', 'SKIPPED', 'BLOCKED', 'EXPIRED', 'CANCELLED') "
+            "AND completed_at_utc IS NOT NULL) "
+            "OR (status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC') AND completed_at_utc IS NULL)",
+            name="ck_device_commands_completion",
+        ),
+        Index("uq_device_commands_batch_ext", "batch_id", "external_command_id", unique=True),
+        Index("ix_device_commands_batch_id_id", "batch_id", "id"),
+        Index(
+            "uq_device_commands_hes_lookup",
+            "hes_vendor",
+            "hes_command_id",
+            unique=True,
+            postgresql_where=text("hes_vendor IS NOT NULL AND hes_command_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_device_commands_active_account",
+            "account_number",
+            "expires_at_utc",
+            "id",
+            postgresql_where=text("status IN ('PENDING', 'WAITING_WINDOW', 'DISPATCHED_ASYNC')"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    batch_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("device_command_batches.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    external_command_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    meter_serial: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    service_point_code: Mapped[str | None] = mapped_column(String(128), index=True)
+    account_number: Mapped[str | None] = mapped_column(String(128), index=True)
+    hes_vendor: Mapped[str | None] = mapped_column(String(64), index=True)
+    hes_connection_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    hes_transport: Mapped[str | None] = mapped_column(String(16))
+    hes_device_id: Mapped[str | None] = mapped_column(String(128))
+    hes_command_id: Mapped[str | None] = mapped_column(String(256))
+    hes_dispatch_mode: Mapped[str | None] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING", server_default="PENDING", index=True
+    )
+    outcome_reason_code: Mapped[str | None] = mapped_column(String(64))
+    outcome_detail: Mapped[str | None] = mapped_column(Text)
+    rule_evaluation_json: Mapped[JsonDict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    late_callback_json: Mapped[JsonDict | None] = mapped_column(JSONB)
+    hes_delivery_ledger_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("delivery_ledger.id", ondelete="SET NULL"), index=True
+    )
+    mdm_callback_delivery_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("delivery_ledger.id", ondelete="SET NULL"), index=True
+    )
+    dispatched_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

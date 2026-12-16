@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, desc, select
 from sqlalchemy.dialects.postgresql import Insert as PgInsert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1084,6 +1084,27 @@ class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort):
             ),
             raw_event_audit_to_domain,
         )
+
+    async def get_by_source_and_dedup_key(
+        self,
+        *,
+        source_system: str,
+        external_dedup_key: str,
+    ) -> RawEventAudit | None:
+        clean_src = source_system.strip()
+        clean_key = external_dedup_key.strip()
+        if not clean_src or not clean_key:
+            return None
+        stmt = (
+            select(RawEventAuditRecord)
+            .where(
+                RawEventAuditRecord.source_system == clean_src,
+                RawEventAuditRecord.external_dedup_key == clean_key,
+            )
+            .order_by(desc(RawEventAuditRecord.received_at_utc))
+            .limit(1)
+        )
+        return await _fetch_one_mapped(self._session, stmt, raw_event_audit_to_domain)
 
     async def save(self, event: RawEventAudit) -> Result[RawEventAudit, DomainError]:
         existing = (

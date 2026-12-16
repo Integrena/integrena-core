@@ -11,6 +11,8 @@ export interface CodeBlockViewerProps {
   readonly className?: string;
 }
 
+const MAX_LINE_NUMBER_DOM_ROWS = 250;
+
 export function CodeBlockViewer({
   value,
   language = 'json',
@@ -22,6 +24,7 @@ export function CodeBlockViewer({
   const { copied, copyText } = useClipboardCopy(1_800);
   const [wrapLines, setWrapLines] = useState(true);
   const lines = value.split('\n');
+  const renderLineNumbers = showLineNumbers && lines.length <= MAX_LINE_NUMBER_DOM_ROWS;
 
   return (
     <div
@@ -80,7 +83,7 @@ export function CodeBlockViewer({
       </div>
 
       <div className={cn('scrollbar-thin overflow-auto bg-card/80', maxHeightClass)}>
-        {showLineNumbers ? (
+        {renderLineNumbers ? (
           <div className="table w-full border-collapse font-mono text-xs leading-relaxed">
             {lines.map((line, idx) => (
               <div key={idx} className="table-row">

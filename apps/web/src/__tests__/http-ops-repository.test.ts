@@ -227,7 +227,7 @@ describe('HttpOpsCockpitRepository', () => {
             dedup_key: 'outage:1',
             source_service: 'energy.outage_escalation',
             correlation_id: 'wf-1',
-            deep_link_path: '/outages?feederId=FDR-1',
+            deep_link_path: '/explorer?entityKey=outages&q=FDR-1',
             suppressed_count: 3,
             created_at: '2026-12-11T10:00:00Z',
             is_read: false,
@@ -507,5 +507,135 @@ describe('HttpOpsCockpitRepository', () => {
     expect(requestedUrls[1]).toBe(
       'https://api.integrena.local/api/v1/connections/ig_con_1/entities/ig_ent_1/records/ig_mtr_01',
     );
+  });
+
+  it('maps getDeliveryDetail (with updatedAtUtc), listWorkflowCatalog, getWorkflowDetail, and stopEntitySync', async () => {
+    const requests: string[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.includes('/api/v1/deliveries/ig_dlv_9')) {
+        return buildJsonResponse({
+          id: 'ig_dlv_9',
+          idempotency_key: 'oms:k1',
+          target_system: 'oms',
+          transport: 'REST',
+          source_ref_type: 'OUTAGE',
+          source_ref_id: 'ig_out_9',
+          correlation_id: 'batch-9',
+          status: 'DELIVERED',
+          attempt_count: 1,
+          http_status_code: 202,
+          external_ack_id: 'oms-ack-9',
+          payload_sha256: 'a'.repeat(64),
+          outbound_payload_uri: null,
+          error_code: null,
+          error_detail: null,
+          record_count: 1,
+          created_at_utc: '2026-12-15T10:00:00Z',
+          updated_at_utc: '2026-12-15T10:00:02Z',
+          delivered_at_utc: '2026-12-15T10:00:02Z',
+          request_payload_json: { count: 1 },
+          response_payload_json: { ackId: 'oms-ack-9' },
+          workflow_id: 'stream-outage_telemetry-batch-9',
+        });
+      }
+      if (url.endsWith('/api/v1/workflows/catalog')) {
+        return buildJsonResponse({
+          items: [
+            {
+              workflow_type: 'energy.OutageBatchWorkflow',
+              display_name: 'Real-Time Outage Detection & OMS Delivery',
+              category: 'BUSINESS',
+              trigger_kind: 'STREAM',
+              task_queue: 'critical',
+              description: 'Processes Last-Gasp outages.',
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/workflows/stream-outage_telemetry-batch-9')) {
+        return buildJsonResponse({
+          summary: {
+            workflow_id: 'stream-outage_telemetry-batch-9',
+            run_id: 'run-9',
+            workflow_type: 'energy.OutageBatchWorkflow',
+            display_name: 'Real-Time Outage Detection & OMS Delivery',
+            status: 'COMPLETED',
+            task_queue: 'critical',
+            start_time_utc: '2026-12-15T10:00:00Z',
+            close_time_utc: '2026-12-15T10:00:02Z',
+            execution_duration_ms: 2000,
+            history_length: 8,
+          },
+          steps: [],
+          history_truncated: false,
+          total_history_length: 8,
+          correlation_id: 'batch-9',
+          raw_event: null,
+          deliveries: [],
+          batch_records: [],
+        });
+      }
+      return buildJsonResponse({
+        entity: {
+          id: 'ig_ent_1',
+          connection_id: 'ig_con_1',
+          source_entity_name: 'MeterAssets',
+          canonical_entity_type: 'METER_ASSET',
+          is_enabled: true,
+          sync_mode: 'MANUAL',
+          sync_strategy: 'INCREMENTAL',
+          sync_from: 'ALL',
+          sync_from_at_utc: null,
+          schedule_interval: null,
+          temporal_schedule_id: null,
+          checkpoint_cursor: null,
+          last_synced_at_utc: null,
+          last_sync_status: null,
+          total_records_synced: 0,
+          entity_schema: {},
+          created_at_utc: '2026-12-15T09:00:00Z',
+          updated_at_utc: '2026-12-15T10:00:00Z',
+        },
+        canceled_run_ids: ['ig_run_1'],
+        schedule_cleared: true,
+      });
+    };
+
+    const logger = new RecordingLoggerFake();
+    const client = new FetchHttpClientAdapter({
+      baseUrl: 'https://api.integrena.local',
+      fetchImpl: fetchMock,
+      logger,
+    });
+    const repo = new HttpOpsCockpitRepository(client, logger);
+
+    const dlvRes = await repo.getDeliveryDetail('ig_dlv_9');
+    expect(dlvRes.ok).toBe(true);
+    if (dlvRes.ok) {
+      expect(dlvRes.value.updatedAtUtc).toBe('2026-12-15T10:00:02Z');
+      expect(dlvRes.value.workflowId).toBe('stream-outage_telemetry-batch-9');
+    }
+
+    const catRes = await repo.listWorkflowCatalog();
+    expect(catRes.ok).toBe(true);
+    if (catRes.ok) {
+      expect(catRes.value[0]?.displayName).toBe('Real-Time Outage Detection & OMS Delivery');
+    }
+
+    const wfRes = await repo.getWorkflowDetail('stream-outage_telemetry-batch-9');
+    expect(wfRes.ok).toBe(true);
+    if (wfRes.ok) {
+      expect(wfRes.value.summary.displayName).toBe('Real-Time Outage Detection & OMS Delivery');
+    }
+
+    const stopRes = await repo.stopEntitySync('ig_con_1', 'ig_ent_1', true);
+    expect(stopRes.ok).toBe(true);
+    if (stopRes.ok) {
+      expect(stopRes.value.canceledRunIds).toEqual(['ig_run_1']);
+      expect(stopRes.value.scheduleCleared).toBe(true);
+    }
+    expect(requests.length).toBe(4);
   });
 });

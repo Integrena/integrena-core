@@ -37,13 +37,23 @@ _HOST_PORT_RE = re.compile(r"(?:[0-9a-fA-F.:*\[\]]+):(\d+)(?:-(\d+))?->")
 CORE_COMPOSE_SERVICES: frozenset[str] = frozenset(
     {"postgres", "temporal", "redpanda", "rustfs", "sftpgo", "keycloak"}
 )
-FULL_COMPOSE_SERVICES: frozenset[str] = CORE_COMPOSE_SERVICES | frozenset(
-    {"temporal-ui", "polaris", "clickhouse", "openobserve", "otel-collector"}
+ANALYTICS_COMPOSE_SERVICES: frozenset[str] = frozenset({"polaris", "clickhouse"})
+OBSERVABILITY_COMPOSE_SERVICES: frozenset[str] = frozenset({"openobserve", "otel-collector"})
+FULL_COMPOSE_SERVICES: frozenset[str] = (
+    CORE_COMPOSE_SERVICES
+    | ANALYTICS_COMPOSE_SERVICES
+    | OBSERVABILITY_COMPOSE_SERVICES
+    | frozenset({"temporal-ui"})
 )
-_FULL_AUXILIARY_PORTS: tuple[int, ...] = (8233, 8181, 8182, 8123, 9009)
+_FULL_ONLY_AUXILIARY_PORTS: tuple[int, ...] = (8233,)
 REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
     "alembic_version",
     "connections",
+    "connection_entities",
+    "connection_oauth_tokens",
+    "sync_runs",
+    "raw_event_audit",
+    "delivery_ledger",
     "consumers",
     "premises",
     "service_points",
@@ -55,6 +65,12 @@ REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
     "notification_routes",
     "notification_records",
     "notification_deliveries",
+    "webhook_endpoints",
+    "webhook_event_routes",
+    "disconnect_policies",
+    "utility_calendar_events",
+    "device_command_batches",
+    "device_commands",
 )
 
 
@@ -77,11 +93,32 @@ class ProbeKind(StrEnum):
     HTTP_OK = "HTTP_OK"
 
 
+class InfraProfile(StrEnum):
+    """Workload-oriented Docker Compose infrastructure profile for the local Utility Cell."""
+
+    CORE = "core"
+    ANALYTICS = "analytics"
+    OBSERVABILITY = "observability"
+    FULL = "full"
+
+
+def expected_services_for_profile(profile: InfraProfile) -> frozenset[str]:
+    """Return the exact Docker Compose services required for ``profile``."""
+    if profile is InfraProfile.ANALYTICS:
+        return CORE_COMPOSE_SERVICES | ANALYTICS_COMPOSE_SERVICES
+    if profile is InfraProfile.OBSERVABILITY:
+        return CORE_COMPOSE_SERVICES | OBSERVABILITY_COMPOSE_SERVICES
+    if profile is InfraProfile.FULL:
+        return FULL_COMPOSE_SERVICES
+    return CORE_COMPOSE_SERVICES
+
+
 class ProbeTier(StrEnum):
     """Declarative readiness tier determining when a probe is mandatory."""
 
     CORE = "CORE"
-    FULL = "FULL"
+    ANALYTICS = "ANALYTICS"
+    OBSERVABILITY = "OBSERVABILITY"
     OPTIONAL = "OPTIONAL"
 
 
@@ -107,7 +144,7 @@ class LocalDevCliArgs:
 
     command: LocalDevCommand
     timeout_seconds: float
-    full: bool = False
+    profile: InfraProfile = InfraProfile.CORE
 
 
 @dataclass(frozen=True)
@@ -124,11 +161,15 @@ class LocalServiceProbe:
     auxiliary_ports: tuple[int, ...] = ()
     display_url: str = ""
 
-    def is_required(self, *, full: bool = False) -> bool:
-        """Return True if this probe is required for the requested stack profile."""
+    def is_required(self, *, profile: InfraProfile = InfraProfile.CORE) -> bool:
+        """Return True if this probe is required for the requested workload profile."""
         if self.tier is ProbeTier.CORE:
             return True
-        return full and self.tier is ProbeTier.FULL
+        if self.tier is ProbeTier.ANALYTICS:
+            return profile in {InfraProfile.ANALYTICS, InfraProfile.FULL}
+        if self.tier is ProbeTier.OBSERVABILITY:
+            return profile in {InfraProfile.OBSERVABILITY, InfraProfile.FULL}
+        return False
 
 
 @dataclass(frozen=True)
@@ -250,17 +291,25 @@ def _belongs_to_compose_file(container: DockerContainerRecord, compose_file: Pat
 def derive_required_host_ports(
     infra_probes: Sequence[LocalServiceProbe],
     *,
-    full: bool,
+    profile: InfraProfile = InfraProfile.CORE,
 ) -> tuple[int, ...]:
     """Derive all required Docker host ports from ``.env``-backed probes without duplicating constants."""
     ports: set[int] = set()
     for probe in infra_probes:
-        if probe.tier is ProbeTier.FULL and not full:
+        if probe.tier is ProbeTier.ANALYTICS and profile not in {
+            InfraProfile.ANALYTICS,
+            InfraProfile.FULL,
+        }:
+            continue
+        if probe.tier is ProbeTier.OBSERVABILITY and profile not in {
+            InfraProfile.OBSERVABILITY,
+            InfraProfile.FULL,
+        }:
             continue
         ports.add(probe.port)
         ports.update(probe.auxiliary_ports)
-    if full:
-        ports.update(_FULL_AUXILIARY_PORTS)
+    if profile is InfraProfile.FULL:
+        ports.update(_FULL_ONLY_AUXILIARY_PORTS)
     return tuple(sorted(ports))
 
 
@@ -345,7 +394,7 @@ def is_stack_already_healthy(
     containers: Sequence[DockerContainerRecord],
     *,
     compose_file: Path,
-    full: bool,
+    profile: InfraProfile = InfraProfile.CORE,
     probes: Sequence[LocalServiceProbe],
     secrets_dir: Path,
     evaluator: ProbeEvaluator,
@@ -353,7 +402,7 @@ def is_stack_already_healthy(
 ) -> bool:
     """Return True iff target services are running, healthy, seeded, schema-current, and orphan-free."""
     own_containers = [c for c in containers if _belongs_to_compose_file(c, compose_file)]
-    expected_services = FULL_COMPOSE_SERVICES if full else CORE_COMPOSE_SERVICES
+    expected_services = expected_services_for_profile(profile)
 
     running_services: set[str] = set()
     for container in own_containers:
@@ -373,7 +422,9 @@ def is_stack_already_healthy(
         return False
 
     return all(
-        evaluator(probe, _PROBE_TIMEOUT_SECONDS) for probe in probes if probe.is_required(full=full)
+        evaluator(probe, _PROBE_TIMEOUT_SECONDS)
+        for probe in probes
+        if probe.is_required(profile=profile)
     )
 
 
@@ -471,6 +522,14 @@ def build_local_probes(
     kafka_host, kafka_port = _parse_host_port(
         env_vars.get("INTEGRENA_KAFKA_BOOTSTRAP_SERVERS"), default_port=19092
     )
+    polaris_host, polaris_port = _parse_host_port(
+        env_vars.get("INTEGRENA_ICEBERG_REST_URI"), default_port=8181
+    )
+    ch_scheme, ch_host, ch_port, ch_path, ch_base = _parse_http_endpoint(
+        env_vars.get("INTEGRENA_CLICKHOUSE_URL"),
+        default_url="http://localhost:8123",
+        suffix_path="/ping",
+    )
     oo_scheme, oo_host, oo_port, oo_path, oo_base = _parse_http_endpoint(
         env_vars.get("OPENOBSERVE_UI_URL"),
         default_url="http://localhost:5080",
@@ -530,7 +589,7 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=kafka_host,
             port=kafka_port,
-            tier=ProbeTier.OPTIONAL,
+            tier=ProbeTier.CORE,
             auxiliary_ports=(18081,),
             display_url=_display_host_port(kafka_host, kafka_port),
         ),
@@ -539,9 +598,29 @@ def build_local_probes(
             kind=ProbeKind.TCP,
             host=_LOOPBACK_HOST,
             port=2022,
-            tier=ProbeTier.OPTIONAL,
+            tier=ProbeTier.CORE,
             auxiliary_ports=(8085,),
             display_url="localhost:2022 (admin :8085)",
+        ),
+        LocalServiceProbe(
+            name="Polaris (Iceberg)",
+            kind=ProbeKind.TCP,
+            host=polaris_host,
+            port=polaris_port,
+            tier=ProbeTier.ANALYTICS,
+            auxiliary_ports=(8182,),
+            display_url=f"{_display_host_port(polaris_host, polaris_port)} (optional :analytics)",
+        ),
+        LocalServiceProbe(
+            name="ClickHouse",
+            kind=ProbeKind.HTTP_OK,
+            scheme=ch_scheme,
+            host=ch_host,
+            port=ch_port,
+            http_path=ch_path,
+            tier=ProbeTier.ANALYTICS,
+            auxiliary_ports=(9009,),
+            display_url=f"{ch_base} (optional :analytics)",
         ),
         LocalServiceProbe(
             name="OpenObserve",
@@ -550,9 +629,9 @@ def build_local_probes(
             host=oo_host,
             port=oo_port,
             http_path=oo_path,
-            tier=ProbeTier.FULL,
+            tier=ProbeTier.OBSERVABILITY,
             auxiliary_ports=(5081,),
-            display_url=f"{oo_base} (optional --full)",
+            display_url=f"{oo_base} (optional :obs)",
         ),
         LocalServiceProbe(
             name="OTel Collector",
@@ -560,9 +639,9 @@ def build_local_probes(
             host=otlp_host,
             port=13133,
             http_path="/",
-            tier=ProbeTier.FULL,
+            tier=ProbeTier.OBSERVABILITY,
             auxiliary_ports=(otlp_port, 4318),
-            display_url=f"{_display_host_port(otlp_host, otlp_port)} (OTLP --full)",
+            display_url=f"{_display_host_port(otlp_host, otlp_port)} (OTLP :obs)",
         ),
     )
 
@@ -681,7 +760,7 @@ def run_preflight(
 
     effective_probes = probes if probes is not None else build_local_probes(resolved_env)[0]
     for probe in effective_probes:
-        if not probe.is_required(full=False):
+        if not probe.is_required(profile=InfraProfile.CORE):
             continue
         if not evaluator(probe, _PROBE_TIMEOUT_SECONDS):
             issues.append(f"{probe.name} ({probe.display_url}) is not reachable")
@@ -690,7 +769,7 @@ def run_preflight(
 
 def run_infra_up(
     *,
-    full: bool,
+    profile: InfraProfile = InfraProfile.CORE,
     timeout_seconds: float,
     compose_file: Path = DEFAULT_COMPOSE_FILE,
     env_path: Path = DEFAULT_ENV_PATH,
@@ -732,7 +811,7 @@ def run_infra_up(
     if is_stack_already_healthy(
         containers,
         compose_file=compose_file,
-        full=full,
+        profile=profile,
         probes=infra_probes,
         secrets_dir=secrets_dir,
         evaluator=evaluator,
@@ -750,7 +829,7 @@ def run_infra_up(
         )
         return 0
 
-    required_ports = derive_required_host_ports(infra_probes, full=full)
+    required_ports = derive_required_host_ports(infra_probes, profile=profile)
     conflicts = detect_port_conflicts(
         containers,
         compose_file=compose_file,
@@ -764,14 +843,14 @@ def run_infra_up(
         return 1
 
     compose_cmd: list[str] = ["docker", "compose", "-f", str(compose_file)]
-    if full:
-        compose_cmd.extend(["--profile", "full"])
+    if profile is not InfraProfile.CORE:
+        compose_cmd.extend(["--profile", profile.value])
     compose_cmd.extend(["up", "-d", "--wait", "--remove-orphans"])
     if runner(compose_cmd, False).returncode != 0:
         sys.stderr.write("Docker Compose failed to start local infrastructure.\n")
         return 1
 
-    required_probes = tuple(p for p in infra_probes if p.is_required(full=full))
+    required_probes = tuple(p for p in infra_probes if p.is_required(profile=profile))
     ok, missing = wait_for_probes(
         required_probes,
         timeout_seconds=timeout_seconds,
@@ -809,7 +888,7 @@ def run_infra_up(
         )
         return 1
 
-    seed_cmd = [
+    bootstrap_config_cmd = [
         "uv",
         "run",
         "--no-sync",
@@ -817,9 +896,11 @@ def run_infra_up(
         str(env_path),
         "python",
         "scripts/seed_local_cell.py",
+        "--mode",
+        "config",
     ]
-    if runner(seed_cmd, False).returncode != 0:
-        sys.stderr.write("Local Utility Cell seeding failed (pnpm db:seed).\n")
+    if runner(bootstrap_config_cmd, False).returncode != 0:
+        sys.stderr.write("Local Utility Cell Day-0 config bootstrap failed.\n")
         return 1
 
     sys.stdout.write(format_ready_summary(env_vars))
@@ -828,7 +909,7 @@ def run_infra_up(
 
 def run_infra_restart(
     *,
-    full: bool,
+    profile: InfraProfile = InfraProfile.CORE,
     timeout_seconds: float,
     compose_file: Path = DEFAULT_COMPOSE_FILE,
     env_path: Path = DEFAULT_ENV_PATH,
@@ -869,7 +950,7 @@ def run_infra_restart(
 
     env_vars = load_env_file(env_path)
     infra_probes, app_probes = build_local_probes(env_vars)
-    required_ports = derive_required_host_ports(infra_probes, full=full)
+    required_ports = derive_required_host_ports(infra_probes, profile=profile)
     conflicts = detect_port_conflicts(
         containers,
         compose_file=compose_file,
@@ -883,14 +964,14 @@ def run_infra_restart(
         return 1
 
     up_cmd: list[str] = ["docker", "compose", "-f", str(compose_file)]
-    if full:
-        up_cmd.extend(["--profile", "full"])
+    if profile is not InfraProfile.CORE:
+        up_cmd.extend(["--profile", profile.value])
     up_cmd.extend(["up", "-d", "--wait", "--remove-orphans"])
     if runner(up_cmd, False).returncode != 0:
         sys.stderr.write("Docker Compose failed to restart local infrastructure.\n")
         return 1
 
-    required_probes = tuple(p for p in infra_probes if p.is_required(full=full))
+    required_probes = tuple(p for p in infra_probes if p.is_required(profile=profile))
     ok, missing = wait_for_probes(
         required_probes,
         timeout_seconds=timeout_seconds,
@@ -945,6 +1026,9 @@ def format_ready_summary(env_vars: Mapping[str, str] | None = None) -> str:
             "Integrena Local Utility Cell Ready",
             "=" * 68,
             "  Start all dev servers:  pnpm dev",
+            "  Seed demo data (opt):   pnpm db:seed",
+            "  Start Analytics stack:  pnpm infra:up:analytics  (Polaris + ClickHouse)",
+            "  Start Obs stack:        pnpm infra:up:obs        (OpenObserve + OTel)",
             "  Start Cockpit UI only:  pnpm ui",
             "  Check local ports:      pnpm status",
             "  Restart local infra:    pnpm infra:restart",
@@ -955,7 +1039,7 @@ def format_ready_summary(env_vars: Mapping[str, str] | None = None) -> str:
             "  Utility Simulators:     http://127.0.0.1:9100",
             "  RustFS Console:         http://localhost:9001  (rustfsadmin / rustfsadmin)",
             f"  Keycloak OIDC (Local):  {oidc_url}  (admin / admin_local)",
-            f"  OpenObserve (--full):   {oo_url}  (root@integrena.local / integrena_local)",
+            f"  OpenObserve (:obs):     {oo_url}  (root@integrena.local / integrena_local)",
             "",
             "  Dev Cockpit Accounts (password: integrena123):",
             "    - admin@utility.local     (Admin + Auditor + Operator + Viewer)",
@@ -978,23 +1062,34 @@ def parse_cli_args(argv: Sequence[str] | None = None) -> LocalDevCliArgs:
         LocalDevCommand.ENSURE_ENV.value,
         help="Copy .env.example to .env if missing.",
     )
+    profile_choices = [p.value for p in InfraProfile]
     up_parser = sub.add_parser(
         LocalDevCommand.INFRA_UP.value,
         help="Idempotently start local infra, reconcile orphans, migrate, and seed.",
     )
-    up_parser.add_argument("--full", action="store_true")
+    up_parser.add_argument(
+        "--profile",
+        choices=profile_choices,
+        default=InfraProfile.CORE.value,
+        help="Workload profile: core (default), analytics, observability, or full.",
+    )
     up_parser.add_argument("--timeout", type=float, default=90.0)
 
     restart_parser = sub.add_parser(
         LocalDevCommand.INFRA_RESTART.value,
         help="Cleanly restart local Docker infrastructure without wiping volumes.",
     )
-    restart_parser.add_argument("--full", action="store_true")
+    restart_parser.add_argument(
+        "--profile",
+        choices=profile_choices,
+        default=InfraProfile.CORE.value,
+        help="Workload profile: core (default), analytics, observability, or full.",
+    )
     restart_parser.add_argument("--timeout", type=float, default=90.0)
 
     wait_parser = sub.add_parser(
         LocalDevCommand.WAIT_INFRA.value,
-        help="Wait for Postgres, Temporal, RustFS, and Keycloak OIDC realm.",
+        help="Wait for Postgres, Temporal, Redpanda, RustFS, SFTPGo, and Keycloak OIDC realm.",
     )
     wait_parser.add_argument("--timeout", type=float, default=90.0)
     sub.add_parser(
@@ -1016,10 +1111,14 @@ def parse_cli_args(argv: Sequence[str] | None = None) -> LocalDevCliArgs:
         LocalDevCommand.INFRA_UP,
         LocalDevCommand.INFRA_RESTART,
     }
-    has_full = command in {LocalDevCommand.INFRA_UP, LocalDevCommand.INFRA_RESTART}
+    has_profile = command in {LocalDevCommand.INFRA_UP, LocalDevCommand.INFRA_RESTART}
     timeout_raw = namespace.timeout if has_timeout else 90.0
-    full_flag = bool(namespace.full) if has_full else False
-    return LocalDevCliArgs(command=command, timeout_seconds=float(timeout_raw), full=full_flag)
+    profile = InfraProfile(str(namespace.profile)) if has_profile else InfraProfile.CORE
+    return LocalDevCliArgs(
+        command=command,
+        timeout_seconds=float(timeout_raw),
+        profile=profile,
+    )
 
 
 def main(
@@ -1047,7 +1146,7 @@ def main(
 
     if cli_args.command is LocalDevCommand.INFRA_UP:
         return run_infra_up(
-            full=cli_args.full,
+            profile=cli_args.profile,
             timeout_seconds=cli_args.timeout_seconds,
             compose_file=compose_file,
             env_path=env_path,
@@ -1061,7 +1160,7 @@ def main(
 
     if cli_args.command is LocalDevCommand.INFRA_RESTART:
         return run_infra_restart(
-            full=cli_args.full,
+            profile=cli_args.profile,
             timeout_seconds=cli_args.timeout_seconds,
             compose_file=compose_file,
             env_path=env_path,
@@ -1075,7 +1174,7 @@ def main(
     infra_probes, app_probes = build_local_probes(env_vars)
 
     if cli_args.command is LocalDevCommand.WAIT_INFRA:
-        required = tuple(p for p in infra_probes if p.is_required(full=False))
+        required = tuple(p for p in infra_probes if p.is_required(profile=InfraProfile.CORE))
         ok, missing = wait_for_probes(
             required,
             timeout_seconds=cli_args.timeout_seconds,

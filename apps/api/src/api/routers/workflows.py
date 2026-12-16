@@ -16,6 +16,7 @@ from api.application.workflows import (
     GetWorkflowDetailUseCase,
     ListSchedulesQuery,
     ListSchedulesUseCase,
+    ListWorkflowCatalogUseCase,
     ListWorkflowsQuery,
     ListWorkflowsUseCase,
     PauseScheduleCommand,
@@ -26,15 +27,45 @@ from api.application.workflows import (
     TriggerScheduleUseCase,
     UnpauseScheduleCommand,
     UnpauseScheduleUseCase,
+    WorkflowCategory,
+    WorkflowPresentationResolver,
+    workflow_types_for_category,
 )
 from api.auth import RequireCapability, get_api_runtime
-from api.ports import ApiRuntime, AuthenticatedOperator, WorkflowOperationsPort
+from api.ports import (
+    ApiRuntime,
+    AuthenticatedOperator,
+    PiiVisibilityMode,
+    WorkflowOperationsPort,
+)
+from api.routers._data_projection import (
+    RecordLineageDeliveryResponse,
+    RecordRawEventLineageResponse,
+    resolve_resource_pii_visibility_mode,
+    serialize_delivery_lineage,
+    serialize_raw_event_lineage,
+)
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
+from canonical import OperatorAuditAction, OperatorAuditEntry
 from seedwork import NotFoundError, TransientError
-from temporal import WorkflowExecutionStatus
+from temporal import (
+    WorkflowExecutionStatus,
+    WorkflowExecutionSummary,
+    WorkflowScheduleSummary,
+)
 
 logger = structlog.get_logger(__name__)
+
+_NON_PII_WORKFLOW_TYPES: frozenset[str] = frozenset(
+    {
+        "energy.OutageBatchWorkflow",
+        "energy.OutageEscalationSweepWorkflow",
+        "energy.AmiBatchProcessingWorkflow",
+        "energy.ExtractionOrchestratorWorkflow",
+        "energy.HesVendorExtractChildWorkflow",
+    }
+)
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflows"])
 
 _RESERVED_WORKFLOW_POST_SUFFIXES: tuple[str, ...] = ("/cancel", "/terminate")
@@ -70,6 +101,10 @@ class WorkflowSummaryResponse(BaseModel):
     workflow_id: str
     run_id: str
     workflow_type: str
+    display_name: str
+    category: str
+    trigger_label: str
+    target_summary: str | None = None
     status: str
     task_queue: str
     start_time_utc: datetime | None
@@ -83,6 +118,22 @@ class WorkflowListResponse(BaseModel):
     next_page_token: str | None
 
 
+class WorkflowCatalogItemResponse(BaseModel):
+    workflow_type: str
+    display_name: str
+    category: str
+    trigger_kind: str
+    task_queue: str
+    description: str
+    latest_run_id: str | None = None
+    latest_run_status: str | None = None
+    latest_run_started_at_utc: datetime | None = None
+
+
+class WorkflowCatalogListResponse(BaseModel):
+    items: list[WorkflowCatalogItemResponse]
+
+
 class WorkflowTimelineStepResponse(BaseModel):
     event_id: int
     step_kind: str
@@ -94,16 +145,33 @@ class WorkflowTimelineStepResponse(BaseModel):
     error_message: str | None
 
 
+class WorkflowBatchRecordResponse(BaseModel):
+    entity_key: str
+    record_id: str
+    display_key: str
+    meter_serial: str | None = None
+    summary: str | None = None
+    status: str | None = None
+    delivery_status: str | None = None
+
+
 class WorkflowDetailResponse(BaseModel):
     summary: WorkflowSummaryResponse
     steps: list[WorkflowTimelineStepResponse]
     history_truncated: bool
     total_history_length: int
+    correlation_id: str | None = None
+    raw_event: RecordRawEventLineageResponse | None = None
+    deliveries: list[RecordLineageDeliveryResponse] = Field(default_factory=list)
+    batch_records: list[WorkflowBatchRecordResponse] = Field(default_factory=list)
 
 
 class ScheduleSummaryResponse(BaseModel):
     schedule_id: str
     workflow_type: str
+    display_name: str
+    category: str
+    target_summary: str | None = None
     paused: bool
     notes: str | None
     cadence_label: str
@@ -132,6 +200,68 @@ class WorkflowActionResponse(BaseModel):
     audit_log_id: str
 
 
+async def _build_presentation_resolver(
+    runtime: ApiRuntime,
+    *,
+    needs_connection_lookup: bool = True,
+) -> WorkflowPresentationResolver:
+    if not needs_connection_lookup or runtime.connection_repo is None:
+        return WorkflowPresentationResolver()
+    connections = await runtime.connection_repo.list_connections()
+    entities = await runtime.connection_repo.list_all_entities()
+    return WorkflowPresentationResolver(connections=connections, entities=entities)
+
+
+def _needs_sync_lookup_for_workflows(items: tuple[WorkflowExecutionSummary, ...]) -> bool:
+    return any(
+        item.workflow_id.startswith("sync:")
+        or item.workflow_type == "energy.ConnectionEntitySyncWorkflow"
+        for item in items
+    )
+
+
+def _needs_sync_lookup_for_schedules(items: tuple[WorkflowScheduleSummary, ...]) -> bool:
+    return any(
+        item.schedule_id.startswith("sync-sched-")
+        or item.workflow_type == "energy.ConnectionEntitySyncWorkflow"
+        for item in items
+    )
+
+
+@router.get("/catalog", response_model=WorkflowCatalogListResponse)
+async def list_workflow_catalog(
+    request: Request,
+    _operator: Annotated[
+        AuthenticatedOperator,
+        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="workflows")),
+    ],
+) -> WorkflowCatalogListResponse:
+    use_case = ListWorkflowCatalogUseCase(
+        workflow_ops=_require_workflow_ops(get_api_runtime(request))
+    )
+    res = await use_case.execute()
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    return WorkflowCatalogListResponse(
+        items=[
+            WorkflowCatalogItemResponse(
+                workflow_type=item.workflow_type,
+                display_name=item.display_name,
+                category=item.category.value,
+                trigger_kind=item.trigger_kind.value,
+                task_queue=item.task_queue,
+                description=item.description,
+                latest_run_id=item.latest_run_id,
+                latest_run_status=(
+                    item.latest_run_status.value if item.latest_run_status is not None else None
+                ),
+                latest_run_started_at_utc=item.latest_run_started_at_utc,
+            )
+            for item in res.unwrap()
+        ]
+    )
+
+
 @router.get("", response_model=WorkflowListResponse)
 async def list_workflows(
     request: Request,
@@ -140,17 +270,27 @@ async def list_workflows(
         Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="workflows")),
     ],
     status: WorkflowExecutionStatus | None = None,
+    category: WorkflowCategory | None = None,
     workflow_type: str | None = Query(default=None, max_length=128),
     task_queue: str | None = Query(default=None, max_length=128),
     workflow_id_prefix: str | None = Query(default=None, max_length=128),
     page_size: int = Query(default=25, ge=1, le=100),
     next_page_token: str | None = Query(default=None, max_length=4096),
 ) -> WorkflowListResponse:
-    use_case = ListWorkflowsUseCase(workflow_ops=_require_workflow_ops(get_api_runtime(request)))
+    runtime = get_api_runtime(request)
+    workflow_ops = _require_workflow_ops(runtime)
+    use_case = ListWorkflowsUseCase(workflow_ops=workflow_ops)
+
+    cat_types = (
+        workflow_types_for_category(category)
+        if category is not None and workflow_type is None
+        else None
+    )
     res = await use_case.execute(
         ListWorkflowsQuery(
             status=status,
             workflow_type=workflow_type,
+            workflow_types=cat_types,
             task_queue=task_queue,
             workflow_id_prefix=workflow_id_prefix,
             page_size=page_size,
@@ -160,12 +300,26 @@ async def list_workflows(
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     page = res.unwrap()
-    return WorkflowListResponse(
-        items=[
+    raw_items = page.items
+    out_next_token = page.next_page_token
+    resolver = await _build_presentation_resolver(
+        runtime, needs_connection_lookup=_needs_sync_lookup_for_workflows(raw_items)
+    )
+
+    enriched: list[WorkflowSummaryResponse] = []
+    for item in raw_items:
+        pres = resolver.resolve_run(item)
+        if category is not None and pres.category is not category:
+            continue
+        enriched.append(
             WorkflowSummaryResponse(
                 workflow_id=item.workflow_id,
                 run_id=item.run_id,
                 workflow_type=item.workflow_type,
+                display_name=pres.display_name,
+                category=pres.category.value,
+                trigger_label=pres.trigger_label,
+                target_summary=pres.target_summary,
                 status=item.status.value,
                 task_queue=item.task_queue,
                 start_time_utc=item.start_time_utc,
@@ -173,9 +327,10 @@ async def list_workflows(
                 execution_duration_ms=item.execution_duration_ms,
                 history_length=item.history_length,
             )
-            for item in page.items
-        ],
-        next_page_token=page.next_page_token,
+        )
+    return WorkflowListResponse(
+        items=enriched,
+        next_page_token=out_next_token,
     )
 
 
@@ -189,18 +344,25 @@ async def list_schedules(
     page_size: int = Query(default=25, ge=1, le=100),
     next_page_token: str | None = Query(default=None, max_length=4096),
 ) -> ScheduleListResponse:
-    use_case = ListSchedulesUseCase(workflow_ops=_require_workflow_ops(get_api_runtime(request)))
+    runtime = get_api_runtime(request)
+    use_case = ListSchedulesUseCase(workflow_ops=_require_workflow_ops(runtime))
     res = await use_case.execute(
         ListSchedulesQuery(page_size=page_size, next_page_token=next_page_token)
     )
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     page = res.unwrap()
+    resolver = await _build_presentation_resolver(
+        runtime, needs_connection_lookup=_needs_sync_lookup_for_schedules(page.items)
+    )
     return ScheduleListResponse(
         items=[
             ScheduleSummaryResponse(
                 schedule_id=item.schedule_id,
                 workflow_type=item.workflow_type,
+                display_name=(pres := resolver.resolve_schedule(item)).display_name,
+                category=pres.category.value,
+                target_summary=pres.target_summary,
                 paused=item.paused,
                 notes=item.notes,
                 cadence_label=item.cadence_label,
@@ -420,7 +582,7 @@ async def terminate_workflow(
 async def get_workflow_detail(
     workflow_id: str,
     request: Request,
-    _operator: Annotated[
+    operator: Annotated[
         AuthenticatedOperator,
         Depends(
             RequireCapability(
@@ -451,19 +613,61 @@ async def get_workflow_detail(
         )
     if any(stripped.endswith(suffix) for suffix in _RESERVED_WORKFLOW_POST_SUFFIXES):
         _raise_method_not_allowed("Workflow control endpoints require HTTP POST.")
-    use_case = GetWorkflowDetailUseCase(
-        workflow_ops=_require_workflow_ops(get_api_runtime(request))
-    )
+    runtime = get_api_runtime(request)
+    use_case = GetWorkflowDetailUseCase(workflow_ops=_require_workflow_ops(runtime))
     res = await use_case.execute(GetWorkflowDetailQuery(workflow_id=workflow_id, run_id=run_id))
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     detail = res.unwrap()
     summary = detail.summary
+    resolver = await _build_presentation_resolver(
+        runtime, needs_connection_lookup=_needs_sync_lookup_for_workflows((summary,))
+    )
+    pres = resolver.resolve_run(summary)
+    pipeline_ctx = (
+        await runtime.ops_store.get_workflow_pipeline_context(
+            workflow_id=summary.workflow_id,
+            workflow_type=summary.workflow_type,
+        )
+        if runtime.ops_store is not None
+        else None
+    )
+    # Fail CLOSED by default: only allowlisted non-PII telemetry/grid workflows expose payloads
+    # without PII_VIEWER + audit-first PII_RECORD_VIEW.
+    pipeline_visibility = PiiVisibilityMode.MASKED
+    if summary.workflow_type in _NON_PII_WORKFLOW_TYPES:
+        pipeline_visibility = PiiVisibilityMode.UNMASKED
+    elif runtime.ops_store is not None:
+        pii_mode = await resolve_resource_pii_visibility_mode(
+            request,
+            operator=operator,
+            resource_type=f"workflow:{summary.workflow_type}",
+            resource_id=summary.workflow_id,
+        )
+        if pii_mode is PiiVisibilityMode.UNMASKED:
+            audit_res = await runtime.ops_store.append_audit_log(
+                OperatorAuditEntry.create(
+                    actor_subject=operator.subject,
+                    action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                    resource_type=f"workflow:{summary.workflow_type}",
+                    resource_id=summary.workflow_id,
+                    reason="Viewed unmasked pipeline payload on workflow detail",
+                    metadata=operator.audit_context_metadata(),
+                )
+            )
+            if audit_res.is_err:
+                raise_http_for_domain_error(audit_res.unwrap_err())
+            pipeline_visibility = PiiVisibilityMode.UNMASKED
+
     return WorkflowDetailResponse(
         summary=WorkflowSummaryResponse(
             workflow_id=summary.workflow_id,
             run_id=summary.run_id,
             workflow_type=summary.workflow_type,
+            display_name=pres.display_name,
+            category=pres.category.value,
+            trigger_label=pres.trigger_label,
+            target_summary=pres.target_summary,
             status=summary.status.value,
             task_queue=summary.task_queue,
             start_time_utc=summary.start_time_utc,
@@ -486,4 +690,34 @@ async def get_workflow_detail(
         ],
         history_truncated=detail.history_truncated,
         total_history_length=detail.total_history_length,
+        correlation_id=pipeline_ctx.correlation_id if pipeline_ctx is not None else None,
+        raw_event=(
+            serialize_raw_event_lineage(pipeline_ctx.raw_event, visibility_mode=pipeline_visibility)
+            if pipeline_ctx is not None and pipeline_ctx.raw_event is not None
+            else None
+        ),
+        deliveries=(
+            [
+                serialize_delivery_lineage(d, visibility_mode=pipeline_visibility)
+                for d in pipeline_ctx.deliveries
+            ]
+            if pipeline_ctx is not None
+            else []
+        ),
+        batch_records=(
+            [
+                WorkflowBatchRecordResponse(
+                    entity_key=r.entity_key,
+                    record_id=r.record_id,
+                    display_key=r.display_key,
+                    meter_serial=r.meter_serial,
+                    summary=r.summary,
+                    status=r.status,
+                    delivery_status=r.delivery_status,
+                )
+                for r in pipeline_ctx.batch_records
+            ]
+            if pipeline_ctx is not None
+            else []
+        ),
     )

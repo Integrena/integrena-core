@@ -11,6 +11,7 @@ import structlog
 from api.ports import OpsPage, OpsStorePort
 from canonical import (
     DeliveryLedgerEntry,
+    DeliverySourceRefType,
     DeliveryStatus,
     OperatorAuditAction,
     OperatorAuditEntry,
@@ -56,8 +57,10 @@ class ListDeliveriesUseCase:
     def __init__(self, *, ops_store: OpsStorePort) -> None:
         self._ops_store = ops_store
 
-    async def execute(self, query: ListDeliveriesQuery) -> OpsPage[DeliveryLedgerEntry]:
-        return await self._ops_store.list_deliveries(
+    async def execute(
+        self, query: ListDeliveriesQuery
+    ) -> Result[OpsPage[DeliveryLedgerEntry], DomainError]:
+        page = await self._ops_store.list_deliveries(
             target_system=query.target_system,
             status=query.status,
             correlation_id=query.correlation_id,
@@ -66,6 +69,66 @@ class ListDeliveriesUseCase:
             to_utc=query.to_utc,
             limit=query.limit,
             offset=query.offset,
+        )
+        return Result.ok(page)
+
+
+@dataclass(frozen=True)
+class GetDeliveryDetailQuery:
+    """Co-located CQRS query DTO for fetching one full Delivery Ledger entry with payloads."""
+
+    delivery_id: str
+
+
+@dataclass(frozen=True)
+class DeliveryDetailDto:
+    """Co-located response DTO combining a DeliveryLedgerEntry with its correlated workflow ID."""
+
+    entry: DeliveryLedgerEntry
+    workflow_id: str | None = None
+
+
+def _derive_delivery_workflow_id(entry: DeliveryLedgerEntry) -> str | None:
+    if entry.correlation_id and entry.source_ref_type in (
+        DeliverySourceRefType.OUTAGE,
+        DeliverySourceRefType.OUTAGE_CLUSTER,
+    ):
+        return f"stream-outage_telemetry-{entry.correlation_id}"
+    return None
+
+
+class GetDeliveryDetailUseCase:
+    """Fetch a single DeliveryLedgerEntry including request and response JSON payloads."""
+
+    def __init__(self, *, ops_store: OpsStorePort) -> None:
+        self._ops_store = ops_store
+
+    async def execute(
+        self, query: GetDeliveryDetailQuery
+    ) -> Result[DeliveryDetailDto, DomainError]:
+        clean_id = query.delivery_id.strip()
+        if not clean_id:
+            return Result.fail(
+                ValidationError(
+                    code="VALIDATION_ERROR",
+                    message="delivery_id must be non-empty.",
+                    remediation_hint="Provide a valid delivery_ledger ID.",
+                )
+            )
+        entry = await self._ops_store.get_delivery_by_id(clean_id)
+        if entry is None:
+            return Result.fail(
+                NotFoundError(
+                    code="DELIVERY_LEDGER_NOT_FOUND",
+                    message=f"Delivery ledger entry '{clean_id}' was not found.",
+                    remediation_hint="Verify delivery_id from GET /api/v1/deliveries.",
+                )
+            )
+        return Result.ok(
+            DeliveryDetailDto(
+                entry=entry,
+                workflow_id=_derive_delivery_workflow_id(entry),
+            )
         )
 
 

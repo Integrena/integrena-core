@@ -21,6 +21,8 @@ from api.ports import (
     QuarantineRowDto,
     RecordDetailSnapshot,
     TemporalOpsPort,
+    WorkflowPipelineBatchRecord,
+    WorkflowPipelineContext,
 )
 
 __all__ = [
@@ -43,6 +45,8 @@ __all__ = [
     "QuarantineRowDto",
     "RecordDetailSnapshot",
     "TemporalOpsPort",
+    "WorkflowPipelineBatchRecord",
+    "WorkflowPipelineContext",
     "create_app",
     "create_production_app",
 ]

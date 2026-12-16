@@ -85,6 +85,9 @@ export function useReplayExtractionSlice() {
           queryKey: opsQueryKeys.deliveriesPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.healthOverview(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
@@ -143,6 +146,15 @@ export function useReplayDelivery() {
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.batchesPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.dataPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.healthOverview(scopeOu, scopeSub),
@@ -245,6 +257,9 @@ export function useCreateConnection() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -280,6 +295,9 @@ export function useUpdateConnection() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -313,6 +331,9 @@ export function useDeleteConnection() {
         toast.success('Connection deleted.');
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
@@ -408,6 +429,9 @@ export function useSaveConnectionEntities() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -452,10 +476,10 @@ export function useTriggerEntitySync() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
-          queryKey: opsQueryKeys.dataEntities(scopeOu, scopeSub),
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
-          queryKey: opsQueryKeys.dataRecordsPrefix(scopeOu, scopeSub),
+          queryKey: opsQueryKeys.dataPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.orphanQuality(scopeOu, scopeSub),
@@ -506,6 +530,9 @@ export function useStopEntitySync() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -547,6 +574,9 @@ export function useRemoveConnectionEntity() {
         toast.success('Entity removed from connection.');
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
@@ -594,6 +624,9 @@ export function useResetEntityCheckpoint() {
           queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -638,6 +671,9 @@ export function useCancelWorkflow() {
           queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),
         });
       }
@@ -679,6 +715,9 @@ export function useTerminateWorkflow() {
         toast.success(`Workflow terminated (Audit: ${result.value.auditLogId})`);
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.workflowsPrefix(scopeOu, scopeSub),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: opsQueryKeys.connectionsPrefix(scopeOu, scopeSub),
         });
         void queryClient.invalidateQueries({
           queryKey: opsQueryKeys.auditLogPrefix(scopeOu, scopeSub),

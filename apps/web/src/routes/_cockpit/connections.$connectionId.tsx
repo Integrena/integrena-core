@@ -20,6 +20,7 @@ function ConnectionDetailRouteComponent(): React.JSX.Element {
   const onNavigate = useCockpitNavigate();
   return (
     <ConnectionDetailPage
+      key={connectionId}
       connectionId={connectionId}
       initialTab={tab ?? 'connection'}
       onNavigate={onNavigate}

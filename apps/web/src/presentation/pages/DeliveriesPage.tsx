@@ -2,6 +2,7 @@ import {
   Button,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   Input,
   PageHeader,
@@ -30,18 +31,21 @@ import {
 import {
   ApiProblemBanner,
   AuditedActionDialog,
+  type CockpitNavigateFn,
   formatInteger,
   mapOpsStatusTone,
 } from '../shared';
 
 export interface DeliveriesPageProps {
   readonly initialCorrelationId?: string;
+  readonly onNavigate?: CockpitNavigateFn;
 }
 
 const ALL_STATUS = '__ALL__';
 
 export function DeliveriesPage({
   initialCorrelationId = '',
+  onNavigate,
 }: DeliveriesPageProps): React.JSX.Element {
   const { capabilities, orgUnitId } = useOperatorSession();
   const canReplay = canExecuteReplay(capabilities);
@@ -76,18 +80,16 @@ export function DeliveriesPage({
   const columns = useMemo<readonly ColumnDef<DeliveryLedgerItem, unknown>[]>(
     () => [
       {
-        accessorKey: 'id',
-        header: 'Delivery ID',
-        cell: ({ row }) => <CopyableIdPill value={row.original.id} truncateLength={18} />,
-      },
-      {
         accessorKey: 'targetSystem',
-        header: 'Target System / Transport',
+        header: 'Target System',
         cell: ({ row }) => (
           <div className="space-y-0.5">
-            <div className="font-mono text-xs font-medium">{row.original.targetSystem}</div>
+            <div className="font-mono text-xs font-semibold text-foreground">
+              {row.original.targetSystem}
+            </div>
             <div className="font-mono text-xs text-muted-foreground">
               {row.original.transport}
+              {row.original.sourceRefId ? ` · ${row.original.sourceRefId}` : ''}
             </div>
           </div>
         ),
@@ -146,10 +148,13 @@ export function DeliveriesPage({
       },
       {
         accessorKey: 'createdAtUtc',
-        header: 'Created (UTC)',
+        header: 'Created',
         cell: ({ row }) => (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {formatUtcTimestamp(row.original.createdAtUtc)}
+          <span
+            title={formatUtcTimestamp(row.original.createdAtUtc)}
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
+            {formatLocalTimestamp(row.original.createdAtUtc)}
           </span>
         ),
       },
@@ -228,6 +233,11 @@ export function DeliveriesPage({
         data={deliveriesQuery.data?.items ?? []}
         columns={columns}
         getRowId={(row) => row.id}
+        onRowClick={
+          onNavigate
+            ? (row) => onNavigate({ to: '/deliveries/$deliveryId', deliveryId: row.id })
+            : undefined
+        }
         isLoading={deliveriesQuery.isLoading}
         manualPagination
         pagination={pagination}

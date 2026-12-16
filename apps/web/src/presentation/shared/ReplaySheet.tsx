@@ -4,6 +4,7 @@ import {
   AlertTitle,
   Button,
   CopyableIdPill,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   Input,
   Label,
@@ -175,8 +176,12 @@ export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Elem
         setJsonError('Payload override must be a JSON object (e.g. {"meter_serial": "LG-100001"}).');
         return { valid: false, value: null };
       }
+      const normalized: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        normalized[k] = v;
+      }
       setJsonError(null);
-      return { valid: true, value: parsed as Readonly<Record<string, unknown>> };
+      return { valid: true, value: normalized };
     } catch {
       setJsonError('Invalid JSON syntax in payload override.');
       return { valid: false, value: null };
@@ -510,7 +515,7 @@ export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Elem
           <ApiProblemBanner problem={previewProblem} titlePrefix="Replay Preview Failed" />
 
           {previewResult ? (
-            <div className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-2xs">
+            <div className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-foreground">Dry-Run Impact Summary</h3>
                 <StatusBadge
@@ -545,12 +550,18 @@ export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Elem
               <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                 <span>
                   Window:{' '}
-                  <span className="font-mono text-foreground">
-                    {formatUtcTimestamp(previewResult.windowStartUtc)}
+                  <span
+                    className="font-mono text-foreground"
+                    title={formatUtcTimestamp(previewResult.windowStartUtc)}
+                  >
+                    {formatLocalTimestamp(previewResult.windowStartUtc)}
                   </span>{' '}
                   →{' '}
-                  <span className="font-mono text-foreground">
-                    {formatUtcTimestamp(previewResult.windowEndUtc)}
+                  <span
+                    className="font-mono text-foreground"
+                    title={formatUtcTimestamp(previewResult.windowEndUtc)}
+                  >
+                    {formatLocalTimestamp(previewResult.windowEndUtc)}
                   </span>
                 </span>
                 <CopyableIdPill value={previewResult.targetId} prefixLabel="Target" />

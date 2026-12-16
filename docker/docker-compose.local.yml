@@ -1,9 +1,11 @@
 # Integrena Local Single-Tenant Utility Cell (100% Cloud-Agnostic Open Wire Protocols)
-# Core stack:       pnpm infra:up
-# Full stack:       pnpm infra:up:full
-# Restart stack:    pnpm infra:restart
-# Fresh bootstrap:  pnpm bootstrap
-# Clean stop:       pnpm infra:down
+# Core stack (Transactional + High-Volume HES->MDM): pnpm infra:up
+# Analytics stack (Core + Polaris + ClickHouse):     pnpm infra:up:analytics
+# Observability stack (Core + OpenObserve + OTel):   pnpm infra:up:obs
+# Full stack (All 11 services):                      pnpm infra:up:full
+# Restart stack:                                     pnpm infra:restart
+# Fresh bootstrap:                                   pnpm bootstrap
+# Clean stop:                                        pnpm infra:down
 
 services:
   postgres:
@@ -98,7 +100,7 @@ services:
 
   polaris:
     image: apache/polaris:1.9.1
-    profiles: ["iceberg", "full"]
+    profiles: ["analytics", "iceberg", "full"]
     depends_on:
       rustfs:
         condition: service_healthy
@@ -141,7 +143,7 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:24.10-alpine
-    profiles: ["clickhouse", "full"]
+    profiles: ["analytics", "clickhouse", "full"]
     environment:
       CLICKHOUSE_DB: integrena
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"

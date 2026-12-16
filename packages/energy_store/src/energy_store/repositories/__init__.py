@@ -20,6 +20,20 @@ from energy_store.repositories.connection_repository import (
     sync_run_to_domain,
     sync_run_to_record,
 )
+from energy_store.repositories.device_command_repository import (
+    SqlAlchemyDeviceCommandRepository,
+    device_command_batch_to_domain,
+    device_command_batch_to_record,
+    device_command_to_domain,
+    device_command_to_record,
+)
+from energy_store.repositories.disconnect_policy_repository import (
+    SqlAlchemyDisconnectPolicyRepository,
+    calendar_event_to_domain,
+    calendar_event_to_record,
+    disconnect_policy_to_domain,
+    disconnect_policy_to_record,
+)
 from energy_store.repositories.extraction_job_repository import (
     SqlAlchemyExtractionJobRepository,
     extraction_job_to_domain,
@@ -71,6 +85,13 @@ from energy_store.repositories.transactional_repositories import (
     work_order_to_domain,
     work_order_to_record,
 )
+from energy_store.repositories.webhook_endpoint_repository import (
+    SqlAlchemyWebhookEndpointRepository,
+    webhook_endpoint_to_domain,
+    webhook_endpoint_to_record,
+    webhook_route_to_domain,
+    webhook_route_to_record,
+)
 
 __all__ = [
     "SqlAlchemyAuditLogRepository",
@@ -78,6 +99,8 @@ __all__ = [
     "SqlAlchemyConnectionRepository",
     "SqlAlchemyConsumerRepository",
     "SqlAlchemyDeliveryLedgerRepository",
+    "SqlAlchemyDeviceCommandRepository",
+    "SqlAlchemyDisconnectPolicyRepository",
     "SqlAlchemyExtractionJobRepository",
     "SqlAlchemyGlobalEntityMapRepository",
     "SqlAlchemyGridTopologyRepository",
@@ -91,11 +114,14 @@ __all__ = [
     "SqlAlchemyServiceOrderRepository",
     "SqlAlchemyServicePointRepository",
     "SqlAlchemySyncRunRepository",
+    "SqlAlchemyWebhookEndpointRepository",
     "SqlAlchemyWorkOrderRepository",
     "audit_log_to_domain",
     "audit_log_to_record",
     "batch_manifest_to_domain",
     "batch_manifest_to_record",
+    "calendar_event_to_domain",
+    "calendar_event_to_record",
     "connection_entity_to_domain",
     "connection_entity_to_record",
     "connection_to_domain",
@@ -103,6 +129,12 @@ __all__ = [
     "consumer_to_domain",
     "delivery_ledger_to_domain",
     "delivery_ledger_to_record",
+    "device_command_batch_to_domain",
+    "device_command_batch_to_record",
+    "device_command_to_domain",
+    "device_command_to_record",
+    "disconnect_policy_to_domain",
+    "disconnect_policy_to_record",
     "extraction_job_to_domain",
     "extraction_job_to_record",
     "extraction_slice_to_domain",
@@ -124,6 +156,10 @@ __all__ = [
     "service_point_to_domain",
     "sync_run_to_domain",
     "sync_run_to_record",
+    "webhook_endpoint_to_domain",
+    "webhook_endpoint_to_record",
+    "webhook_route_to_domain",
+    "webhook_route_to_record",
     "work_order_to_domain",
     "work_order_to_record",
 ]

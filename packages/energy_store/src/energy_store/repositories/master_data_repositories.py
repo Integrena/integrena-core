@@ -74,6 +74,8 @@ def consumer_to_domain(record: ConsumerRecord) -> Consumer:
         phone=record.phone,
         billing_cycle=record.billing_cycle,
         lifecycle_status=ConsumerLifecycleStatus(record.lifecycle_status),
+        is_life_support=record.is_life_support,
+        is_critical_infrastructure=record.is_critical_infrastructure,
         effective_from_utc=record.effective_from_utc,
         source_connection_id=record.source_connection_id,
         source_event_id=record.source_event_id,
@@ -88,6 +90,8 @@ def _apply_consumer(record: ConsumerRecord, consumer: Consumer) -> None:
     record.phone = consumer.phone
     record.billing_cycle = consumer.billing_cycle
     record.lifecycle_status = consumer.lifecycle_status.value
+    record.is_life_support = consumer.is_life_support
+    record.is_critical_infrastructure = consumer.is_critical_infrastructure
     record.effective_from_utc = consumer.effective_from_utc
     if consumer.source_connection_id is not None:
         record.source_connection_id = consumer.source_connection_id

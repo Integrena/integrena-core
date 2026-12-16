@@ -201,6 +201,7 @@ export const KnownDataEntityKey = {
   GRID_TOPOLOGY: 'grid_topology',
   SERVICE_ORDERS: 'service_orders',
   WORK_ORDERS: 'work_orders',
+  OUTAGES: 'outages',
   INTERVAL_READINGS: 'interval_readings',
 } as const;
 
@@ -235,6 +236,8 @@ export const ConnectionCategory = {
   OMS: 'OMS',
   GIS: 'GIS',
   EAM: 'EAM',
+  MESSAGING: 'MESSAGING',
+  GATEWAY: 'GATEWAY',
   GENERIC: 'GENERIC',
 } as const;
 
@@ -245,19 +248,82 @@ export const ConnectionProtocol = {
   SOAP: 'SOAP',
   SFTP: 'SFTP',
   WEBHOOK: 'WEBHOOK',
+  KAFKA: 'KAFKA',
 } as const;
 
 export type ConnectionProtocolValue = (typeof ConnectionProtocol)[keyof typeof ConnectionProtocol];
 
 export const ConnectionAuthType = {
   NONE: 'NONE',
+  BASIC: 'BASIC',
+  BEARER_TOKEN: 'BEARER_TOKEN',
   MTLS: 'MTLS',
   OAUTH2_CC: 'OAUTH2_CC',
   API_KEY: 'API_KEY',
   HMAC: 'HMAC',
+  SASL_PLAINTEXT: 'SASL_PLAINTEXT',
+  SASL_SSL: 'SASL_SSL',
 } as const;
 
 export type ConnectionAuthTypeValue = (typeof ConnectionAuthType)[keyof typeof ConnectionAuthType];
+
+export const AUTH_TYPES_REQUIRING_SECRET_REF: ReadonlySet<ConnectionAuthTypeValue> = new Set([
+  ConnectionAuthType.BASIC,
+  ConnectionAuthType.BEARER_TOKEN,
+  ConnectionAuthType.OAUTH2_CC,
+  ConnectionAuthType.API_KEY,
+  ConnectionAuthType.HMAC,
+  ConnectionAuthType.SASL_PLAINTEXT,
+  ConnectionAuthType.SASL_SSL,
+]);
+
+export function authTypeRequiresSecretRef(authType: ConnectionAuthTypeValue): boolean {
+  return AUTH_TYPES_REQUIRING_SECRET_REF.has(authType);
+}
+
+export interface ProtocolEndpointMeta {
+  readonly inputType: 'text' | 'url';
+  readonly label: string;
+  readonly placeholder: string;
+  readonly supportsDiscovery: boolean;
+}
+
+const PROTOCOL_ENDPOINT_META: Readonly<Record<ConnectionProtocolValue, ProtocolEndpointMeta>> = {
+  [ConnectionProtocol.REST]: {
+    inputType: 'url',
+    label: 'Endpoint URL',
+    placeholder: 'https://sap-isu.utility.internal/api',
+    supportsDiscovery: true,
+  },
+  [ConnectionProtocol.SOAP]: {
+    inputType: 'url',
+    label: 'SOAP Endpoint URL',
+    placeholder: 'https://hes.utility.internal/soap',
+    supportsDiscovery: true,
+  },
+  [ConnectionProtocol.KAFKA]: {
+    inputType: 'text',
+    label: 'Bootstrap Servers',
+    placeholder: 'redpanda:9092,redpanda-2:9092',
+    supportsDiscovery: false,
+  },
+  [ConnectionProtocol.SFTP]: {
+    inputType: 'text',
+    label: 'SFTP Endpoint',
+    placeholder: 'sftp://files.utility.internal:22/drops',
+    supportsDiscovery: false,
+  },
+  [ConnectionProtocol.WEBHOOK]: {
+    inputType: 'url',
+    label: 'Ingress / Base URL',
+    placeholder: 'https://api.utility.internal/api/v1/ingress/oracle-mdm',
+    supportsDiscovery: false,
+  },
+};
+
+export function getProtocolEndpointMeta(protocol: ConnectionProtocolValue): ProtocolEndpointMeta {
+  return PROTOCOL_ENDPOINT_META[protocol];
+}
 
 export const ConnectionStatus = {
   ACTIVE: 'ACTIVE',
@@ -364,6 +430,25 @@ export const WorkflowExecutionStatus = {
 
 export type WorkflowExecutionStatusValue =
   (typeof WorkflowExecutionStatus)[keyof typeof WorkflowExecutionStatus];
+
+export const WorkflowCategory = {
+  BUSINESS: 'BUSINESS',
+  CONNECTION_SYNC: 'CONNECTION_SYNC',
+  SYSTEM: 'SYSTEM',
+} as const;
+
+export type WorkflowCategoryValue = (typeof WorkflowCategory)[keyof typeof WorkflowCategory];
+
+export const WorkflowTriggerKind = {
+  STREAM: 'STREAM',
+  SCHEDULED: 'SCHEDULED',
+  MANUAL: 'MANUAL',
+  WEBHOOK: 'WEBHOOK',
+  EVENT: 'EVENT',
+} as const;
+
+export type WorkflowTriggerKindValue =
+  (typeof WorkflowTriggerKind)[keyof typeof WorkflowTriggerKind];
 
 export const NotificationChannel = {
   IN_APP: 'IN_APP',

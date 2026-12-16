@@ -6,6 +6,7 @@ import {
   CardTitle,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   PageHeader,
   Skeleton,
@@ -218,8 +219,8 @@ export function ExtractionDetailPage({
 
       {detailQuery.isLoading ? (
         <div className="space-y-4">
-          <Skeleton className="h-36 rounded-xl" />
-          <Skeleton className="h-64 rounded-xl" />
+          <Skeleton className="h-36 rounded-lg" />
+          <Skeleton className="h-64 rounded-lg" />
         </div>
       ) : detail ? (
         <>
@@ -255,11 +256,14 @@ export function ExtractionDetailPage({
                   },
                   {
                     key: 'window',
-                    label: 'Extraction Window (UTC)',
+                    label: 'Extraction Window',
                     value: (
-                      <span className="font-mono text-xs tabular-nums">
-                        {formatUtcTimestamp(detail.job.rangeStartUtc)} →{' '}
-                        {formatUtcTimestamp(detail.job.rangeEndUtc)}
+                      <span
+                        title={`${formatUtcTimestamp(detail.job.rangeStartUtc)} → ${formatUtcTimestamp(detail.job.rangeEndUtc)}`}
+                        className="font-mono text-xs tabular-nums"
+                      >
+                        {formatLocalTimestamp(detail.job.rangeStartUtc)} →{' '}
+                        {formatLocalTimestamp(detail.job.rangeEndUtc)}
                       </span>
                     ),
                   },
