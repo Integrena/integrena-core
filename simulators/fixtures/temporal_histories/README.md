@@ -1,15 +1,19 @@
 # Golden Temporal Workflow History Fixtures (Append-Only)
 
 This directory contains immutable, sanitized Temporal `WorkflowHistory` JSON snapshots for every
-built-in Energy workflow in `solutions/energy`:
+built-in Energy workflow in `solutions/energy/workflows` and platform notification workflow in `platform/notification`:
 
-- `mdm_hes_extract_v1.json` (`MdmHesExtractWorkflow`)
-- `hes_vendor_extract_child_v1.json` (`HesVendorExtractChildWorkflow`)
-- `outage_batch_v1.json` (`OutageBatchWorkflow`)
-- `outage_escalation_sweep_v1.json` (`OutageEscalationSweepWorkflow`)
-- `service_order_sync_v1.json` (`ServiceOrderSyncWorkflow`)
-- `work_order_sync_v1.json` (`WorkOrderSyncWorkflow`)
-- `meter_asset_sync_v1.json` (`MeterAssetSyncWorkflow`)
+- `mdm_hes_extract_v1.json` (`energy.MdmHesExtractWorkflow`)
+- `hes_vendor_extract_child_v1.json` (`energy.HesVendorExtractChildWorkflow`)
+- `outage_batch_v1.json` (`energy.OutageBatchWorkflow`)
+- `outage_escalation_sweep_v1.json` (`energy.OutageEscalationSweepWorkflow`)
+- `service_order_sync_v1.json` (`energy.ServiceOrderSyncWorkflow`)
+- `work_order_sync_v1.json` (`energy.WorkOrderSyncWorkflow`)
+- `meter_asset_sync_v1.json` (`energy.MeterAssetSyncWorkflow`)
+- `connection_entity_sync.json` (`energy.ConnectionEntitySyncWorkflow`)
+- `replay.json` (`energy.ReplayWorkflow`)
+- `notification_dispatch.json` (`platform.NotificationDispatchWorkflow`)
+- `critical_notification_dispatch.json` (`platform.CriticalNotificationDispatchWorkflow`)
 
 ## Policy (Non-Negotiable)
 

@@ -16,8 +16,9 @@ from api.application import (
 from api.auth import extract_bearer_token, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode
 from api.routers.errors import raise_http_for_domain_error
+from audit import RawEventAudit
 from authz import UtilityCapability
-from canonical import DeliveryLedgerEntry, RawEventAudit
+from delivery_ledger import DeliveryLedgerEntry
 from seedwork import AuthorizationError, JsonDict, TransientError
 from strace import TraceStatus
 
@@ -173,7 +174,7 @@ def serialize_delivery_lineage(
         idempotency_key=delivery.idempotency_key,
         target_system=delivery.target_system,
         transport=delivery.transport.value,
-        source_ref_type=delivery.source_ref_type.value,
+        source_ref_type=delivery.source_ref_type,
         source_ref_id=delivery.source_ref_id,
         correlation_id=delivery.correlation_id,
         status=delivery.status.value,
@@ -390,7 +391,7 @@ def build_entity_record_detail_response(
                 RecordLineageGemResponse(
                     external_system=g.external_system,
                     external_id=g.external_id,
-                    entity_type=g.entity_type.value,
+                    entity_type=g.entity_type,
                 )
                 for g in lin.gem_entries
             ],

@@ -21,11 +21,6 @@ class PackageCoverageTarget:
 
 _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("seedwork", "platform/seedwork/src/", 90.0),
-    PackageCoverageTarget("canonical", "packages/canonical/src/", 90.0),
-    PackageCoverageTarget("energy-store", "packages/energy_store/src/", 80.0),
-    PackageCoverageTarget("ami", "packages/ami/src/", 80.0),
-    PackageCoverageTarget("connectors", "packages/connectors/src/", 80.0),
-    PackageCoverageTarget("energy", "solutions/energy/src/", 80.0),
     PackageCoverageTarget("config", "platform/config/src/", 80.0),
     PackageCoverageTarget("observability", "platform/observability/src/", 80.0),
     PackageCoverageTarget("secret-store", "platform/secret_store/src/", 80.0),
@@ -37,6 +32,25 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("temporal", "platform/temporal/src/", 80.0),
     PackageCoverageTarget("strace", "platform/strace/src/", 80.0),
     PackageCoverageTarget("replay", "platform/replay/src/", 80.0),
+    # Ratchet floor for platform/notification (tracked in TECHNICAL_DEBT.md to raise to 90%/80%)
+    PackageCoverageTarget(
+        "notification-domain", "platform/notification/src/notification/domain/", 85.0
+    ),
+    PackageCoverageTarget("notification", "platform/notification/src/", 65.0),
+    PackageCoverageTarget("audit", "platform/audit/src/", 80.0),
+    PackageCoverageTarget("connections", "platform/connections/src/", 80.0),
+    PackageCoverageTarget("delivery-ledger", "platform/delivery_ledger/src/", 80.0),
+    PackageCoverageTarget("entity-map", "platform/entity_map/src/", 80.0),
+    PackageCoverageTarget("webhooks", "platform/webhooks/src/", 80.0),
+    PackageCoverageTarget("storage", "platform/storage/src/", 80.0),
+    PackageCoverageTarget("sftp", "platform/sftp/src/", 80.0),
+    PackageCoverageTarget("http-client", "platform/http_client/src/", 80.0),
+    PackageCoverageTarget("olap", "platform/olap/src/", 80.0),
+    PackageCoverageTarget("energy-canonical", "solutions/energy/canonical/src/", 90.0),
+    PackageCoverageTarget("energy-store", "solutions/energy/store/src/", 80.0),
+    PackageCoverageTarget("energy-ami", "solutions/energy/ami/src/", 80.0),
+    PackageCoverageTarget("energy-connectors", "solutions/energy/connectors/src/", 80.0),
+    PackageCoverageTarget("energy-workflows", "solutions/energy/workflows/src/", 80.0),
     PackageCoverageTarget("api", "apps/api/src/", 80.0),
     PackageCoverageTarget("worker", "apps/worker/src/", 80.0),
     PackageCoverageTarget("simulators", "simulators/src/", 80.0),

@@ -32,6 +32,12 @@ from seedwork.types import (
     unfreeze_json_mapping,
     unfreeze_json_value,
 )
+from seedwork.validation import (
+    is_valid_sha256,
+    normalize_optional_utc,
+    require_aware_utc,
+    validate_http_status_code,
+)
 
 __all__ = [
     "DOMAIN_EVENT_ID_PREFIX",
@@ -60,7 +66,11 @@ __all__ = [
     "freeze_json_mapping",
     "freeze_json_value",
     "generate_id",
+    "is_valid_sha256",
+    "normalize_optional_utc",
+    "require_aware_utc",
     "resolve_unset",
     "unfreeze_json_mapping",
     "unfreeze_json_value",
+    "validate_http_status_code",
 ]

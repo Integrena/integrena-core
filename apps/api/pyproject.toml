@@ -6,19 +6,26 @@ requires-python = ">=3.13"
 dependencies = [
     "seedwork",
     "config",
-    "canonical",
-    "energy-store",
-    "ami",
-    "connectors",
-    "database",
     "observability",
     "secret-store",
     "security",
     "authz",
+    "database",
     "temporal",
     "strace",
     "replay",
     "notification",
+    "audit",
+    "connections",
+    "delivery-ledger",
+    "entity-map",
+    "webhooks",
+    "http-client",
+    "storage",
+    "energy-canonical",
+    "energy-store",
+    "energy-ami",
+    "energy-connectors",
     "cryptography>=44.0.0,<47.0.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
@@ -27,19 +34,26 @@ dependencies = [
 [tool.uv.sources]
 seedwork = { workspace = true }
 config = { workspace = true }
-canonical = { workspace = true }
-energy-store = { workspace = true }
-ami = { workspace = true }
-connectors = { workspace = true }
-database = { workspace = true }
 observability = { workspace = true }
 secret-store = { workspace = true }
 security = { workspace = true }
 authz = { workspace = true }
+database = { workspace = true }
 temporal = { workspace = true }
 strace = { workspace = true }
 replay = { workspace = true }
 notification = { workspace = true }
+audit = { workspace = true }
+connections = { workspace = true }
+delivery-ledger = { workspace = true }
+entity-map = { workspace = true }
+webhooks = { workspace = true }
+http-client = { workspace = true }
+storage = { workspace = true }
+energy-canonical = { workspace = true }
+energy-store = { workspace = true }
+energy-ami = { workspace = true }
+energy-connectors = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -53,10 +53,8 @@ from api.routers._data_projection import (
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import (
-    CONNECTION_UNSET,
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionSpec,
@@ -66,7 +64,8 @@ from canonical import (
     SyncRun,
     SyncStrategy,
 )
-from seedwork import JsonDict
+from energy_canonical import ConnectionCategory
+from seedwork import UNSET, JsonDict
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
 
@@ -294,7 +293,7 @@ def _spec_to_response(spec: ConnectionSpec) -> ConnectionSpecResponse:
         id=spec.id,
         slug=spec.slug,
         name=spec.name,
-        category=spec.category.value,
+        category=spec.category,
         vendor=spec.vendor,
         protocol=spec.protocol.value,
         endpoint_url=spec.endpoint_url,
@@ -315,7 +314,7 @@ def _entity_to_response(entity: ConnectionEntityConfig) -> ConnectionEntityRespo
         id=entity.id,
         connection_id=entity.connection_id,
         source_entity_name=entity.source_entity_name,
-        canonical_entity_type=entity.canonical_entity_type.value,
+        canonical_entity_type=entity.canonical_entity_type,
         is_enabled=entity.is_enabled,
         sync_mode=entity.sync_mode.value,
         sync_strategy=entity.sync_strategy.value,
@@ -516,13 +515,9 @@ async def update_connection(
             name=body.name,
             endpoint_url=body.endpoint_url,
             auth_type=body.auth_type,
-            secret_ref=(
-                body.secret_ref if "secret_ref" in body.model_fields_set else CONNECTION_UNSET
-            ),
+            secret_ref=(body.secret_ref if "secret_ref" in body.model_fields_set else UNSET),
             mtls_cert_path=(
-                body.mtls_cert_path
-                if "mtls_cert_path" in body.model_fields_set
-                else CONNECTION_UNSET
+                body.mtls_cert_path if "mtls_cert_path" in body.model_fields_set else UNSET
             ),
             status=body.status,
             public_config_json=body.public_config_json,
@@ -582,6 +577,7 @@ async def test_connection(
         secret_provider=runtime.secret_provider,
         oauth2_token_manager=runtime.oauth2_token_manager,
         allow_http_endpoints=runtime.allow_http_endpoints,
+        mtls_configured=runtime.mtls_configured,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
@@ -615,6 +611,7 @@ async def discover_connection_entities(
         discovery_connector=runtime.discovery_connector,
         secret_provider=runtime.secret_provider,
         oauth2_token_manager=runtime.oauth2_token_manager,
+        mtls_configured=runtime.mtls_configured,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())

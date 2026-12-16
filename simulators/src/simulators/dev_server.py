@@ -14,9 +14,7 @@ import structlog
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from ami.ports.storage import ObjectStoragePort
 from config import CellSettings
-from connectors.storage import ObstoreObjectStorage
 from simulators.common.operating_mode import HealthProfile, LoadProfile
 from simulators.common.ports import (
     ExtractionTriggerPort,
@@ -37,6 +35,8 @@ from simulators.control import (
     build_kafka_outage_bus_publisher,
     create_control_plane_app,
 )
+from storage.adapters import ObstoreObjectStorage
+from storage.ports import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

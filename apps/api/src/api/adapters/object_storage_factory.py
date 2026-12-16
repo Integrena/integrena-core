@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from ami import ObjectStoragePort
 from config import CellSettings
-from connectors.storage import ObstoreObjectStorage
+from storage import ObjectStoragePort
+from storage.adapters import ObstoreObjectStorage
 
 
 def build_object_storage_from_settings(settings: CellSettings) -> ObjectStoragePort:

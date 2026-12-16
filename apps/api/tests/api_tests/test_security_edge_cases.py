@@ -22,8 +22,12 @@ from api.adapters import (
 )
 from api.application import GetHealthOverviewUseCase
 from api.auth import resolve_client_ip
-from canonical import BatchManifest, BatchStatus, OpsHealthMetricsSnapshot
 from config import CellSettings
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
+    OpsHealthMetricsSnapshot,
+)
 
 from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
 

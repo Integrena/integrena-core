@@ -23,35 +23,41 @@ from api.ports import (
     ConnectionSyncOrchestratorPort,
     IngressTemporalDispatcherPort,
 )
-from canonical import (
-    CanonicalSyncEntityType,
-    CommandResponseMode,
-    CommandTransport,
-    ConnectionCategory,
+from audit import (
+    RawEventAudit,
+    RawEventAuditRepositoryPort,
+    RawEventStatus,
+)
+from connections import (
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionRepositoryPort,
     ConnectionSpec,
-    DeviceCommand,
-    DeviceCommandBatch,
-    DeviceCommandRepositoryPort,
-    DeviceCommandType,
-    PayloadSemantic,
-    RawEventAudit,
-    RawEventAuditRepositoryPort,
-    RawEventStatus,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
     SyncRunStatus,
+)
+from energy_canonical import (
+    CanonicalSyncEntityType,
+    CommandResponseMode,
+    CommandTransport,
+    ConnectionCategory,
+    DeviceCommand,
+    DeviceCommandBatch,
+    DeviceCommandRepositoryPort,
+    DeviceCommandType,
+)
+from secret_store import SecretProviderPort
+from seedwork import DomainError, JsonDict, NotFoundError, Result
+from webhooks import (
+    PayloadSemantic,
     VerificationStrategy,
     WebhookDispatchMode,
     WebhookEndpoint,
     WebhookEndpointRepositoryPort,
     WebhookEventRoute,
 )
-from secret_store import SecretProviderPort
-from seedwork import DomainError, JsonDict, NotFoundError, Result
 
 from ._fakes import InMemoryOpsStore, OidcTestHarness
 

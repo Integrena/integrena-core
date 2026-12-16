@@ -10,7 +10,7 @@
 
 | Repo Name | Count | Owner | Purpose & Publishing Artifacts |
 | :--- | :--- | :--- | :--- |
-| **`integrena-core`** | **1** | Core App Engineering | Reusable Energy Application IP: 14 Python workspace packages (`packages/*`, `platform/*`, `solutions/*`, `apps/api`), React 19 `apps/web` + `packages/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
+| **`integrena-core`** | **1** | Core App Engineering | Reusable Platform & Energy Application IP: 29 Python workspace members (`platform/*`, `solutions/energy/*`, `apps/{api,worker}`, `simulators`), React 19 `apps/web` + `platform/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
 | **`integrena-infra`** | **1** | Cloud & Platform Security | Universal Cloud-Agnostic **Kubernetes Helm Chart (`charts/integrena-cell`)**, thin provider bootstraps (`providers/{aws,azure,gcp,onprem}`), Air-Gap Offline Bundle toolkit, and internal `shared-services` registry. |
 | **`utility-<customer>`** *(e.g. `utility-acme-power`)* | **N** *(1 per utility)* | Utility Delivery Team (+ optional utility engineers) | Single-tenant utility flows (plain Python Temporal workflows), custom SAP/MDM mappings, Helm values (`dev`/`qa`/`uat`/`prod`), and thin provider infra pinning `integrena-infra==1.x.y`. |
 | **`utility-reference-sandbox`** | **1** | Core Platform Engineering (CI) | Golden cookiecutter template & E2E/10M-meter release-certification repo matching `utility-<customer>` 1:1. |
@@ -23,11 +23,11 @@
 integrena-core/
 ├── .agents/
 │   ├── AGENTS.md                                    # Architectural laws (Hexagonal, Option B purity, typing, TDD, OTel)
-│   └── skills/                                      # Role playbooks (architect, backend-engineer, frontend, infra, qa)
+│   └── skills/                                      # Role playbooks (architect, backend-engineer, frontend-engineer, reviewer, testing)
 ├── .github/
 │   └── workflows/
 │       ├── ci-python.yml                            # uv + ruff + mypy --strict + tach check + semgrep + pytest + coverage
-│       ├── ci-frontend.yml                          # pnpm + tsc + oxlint + vitest + build
+│       ├── ci-web.yml                               # pnpm + tsc + oxlint + vitest + build
 │       └── release.yml                              # SemVer tag -> Private PyPI wheels + Cosign-signed OCI images
 ├── .semgrep/
 │   └── integrena-rules.yml                          # Cloud-agnostic & enterprise static analysis rules
@@ -45,167 +45,55 @@ integrena-core/
 │   ├── 10_detailed_repo_and_directory_structure.md
 │   └── 11_cloud_agnostic_and_onprem_deployment_architecture.md
 │
-├── packages/                                        # DOMAIN, COLUMNAR ENGINE, CONNECTORS & UI
-│   ├── canonical/                                   # LAYER 0: canonical — 100% Pure Stdlib (ZERO external deps)
-│   │   ├── pyproject.toml
-│   │   ├── src/canonical/
-│   │   │   ├── __init__.py
-│   │   │   ├── py.typed
-│   │   │   ├── aggregate.py                         # AggregateRoot base + domain event collector
-│   │   │   ├── result.py                            # Result[T, E] + typed DomainError
-│   │   │   ├── ids.py                               # Prefix IDs (ig_mtr_, ig_bat_, ig_job_, ig_slc_, ig_dlv_, ig_out_)
-│   │   │   ├── types.py                             # JsonPrimitive / JsonValue / JsonDict
-│   │   │   ├── enums.py                             # HesVendor, ProfileType, ReadingKind, QualityFlag, QuarantineReasonCode
-│   │   │   ├── obis.py                              # IEC 62056-61 DLMS/COSEM OBIS parser & registry (tariff_tier 0..8)
-│   │   │   ├── ports.py                             # MeterAssetRepositoryPort, BatchManifestRepositoryPort
-│   │   │   ├── models/
-│   │   │   │   ├── meter_asset.py                   # SCD Type-2 MeterAsset + Grid Topology (transformer_id, feeder_id)
-│   │   │   │   ├── meter_reading.py                 # CanonicalMeterReading (capturedAt vs measuredAt, revision, statusWord)
-│   │   │   │   ├── batch_manifest.py                # BatchManifest + Zero-Loss Reconciliation invariant
-│   │   │   │   ├── extraction.py                    # MdmExtractCommand, ExtractionJob, ExtractionSlice
-│   │   │   │   ├── outage.py                        # OutageEvent, OutageRecord, FeederOutageCluster
-│   │   │   │   ├── transactional.py                 # ServiceOrder, WorkOrder, CrosswalkLink
-│   │   │   │   └── pipeline_graph.py                # Static PipelineGraphSpec for live UI visualization
-│   │   │   └── events/
-│   │   │       └── domain_events.py                 # Pure frozen dataclass domain events
-│   │   └── tests/unit/                              # Zero-mock pure domain, OBIS & AST architecture guard tests
-│   │
-│   ├── ami/                                         # LAYER 1A: ami — 100% Source- & Sink-Agnostic Polars/PyArrow Engine
-│   │   ├── pyproject.toml                           # ONLY deps: canonical, polars, pyarrow, structlog
-│   │   ├── src/ami/
-│   │   │   ├── __init__.py
-│   │   │   ├── py.typed
-│   │   │   ├── ports/                               # Hexagonal Ports (ZERO concrete storage/parser/sink imports)
-│   │   │   │   ├── storage.py                       #   ObjectStoragePort, DecompressionLimits, BatchFlusherPort, build_partitioned_key
-│   │   │   │   ├── parsers.py                       #   AmiVendorParserPort, VendorParserRegistryPort
-│   │   │   │   └── sinks.py                         #   SilverReadingsSinkPort, QuarantineSinkPort, SilverReadingsQueryPort,
-│   │   │   │                                        #   ArrowStreamTransportPort, MeterAssetSnapshotPort
-│   │   │   ├── schemas/
-│   │   │   │   └── arrow_schemas.py                 #   RAW_PARSED, SILVER_READINGS, QUARANTINE_READINGS, METER_ASSET_SNAPSHOT
-│   │   │   │                                        #   + Parquet & Arrow IPC bomb guards
-│   │   │   ├── codecs.py                            #   Native PyArrow C++ streaming GZIP/ZSTD codecs (bounded 64 KiB + EOF checks)
-│   │   │   ├── coalescer.py                         #   Lock-free-flush MicroBatchCoalescer with BaseException/CancelledError restore
-│   │   │   ├── registry.py                          #   Pure vendor-agnostic VendorParserRegistry (register / register_or_replace)
-│   │   │   ├── vee/
-│   │   │   │   ├── policy.py                        #   VeePolicy, StormOutagePolicy, BatchAccountingCounts, PreVeeResult
-│   │   │   │   ├── timezone_dst.py                  #   UTC + Meter IANA TZ + DST 23h/25h disambiguation
-│   │   │   │   ├── rollover.py                      #   Exact Decimal 5/6-digit dial rollover helpers (Result-returning)
-│   │   │   │   ├── outage_cluster.py                #   Storm-safe Feeder/Transformer/Single-Meter outage clusterer
-│   │   │   │   └── engine.py                        #   Vectorized Polars Pre-VEE engine (exact Decimal(38,12), SCD-2 join, zero-loss)
-│   │   │   └── pipeline/
-│   │   │       ├── process_bronze_batch.py          #   Crash-safe Bronze -> Silver + Quarantine coordinator (batch-scoped assets)
-│   │   │       └── reprocess_quarantine.py          #   Surgical Quarantine replay (ReprocessMode, SchemaErrorPolicy, preview/commit)
-│   │   └── tests/unit/                              # Pure unit tests + subprocess zero-connector isolation guard
-│   │
-│   ├── connectors/                                  # LAYER 1B: connectors — Concrete Parsers, Storage, Sinks & Protocols
-│   │   ├── pyproject.toml                           # Deps: canonical, ami, secret-store, obstore, pyiceberg, duckdb, lxml, httpx
-│   │   ├── src/connectors/
-│   │   │   ├── __init__.py
-│   │   │   ├── py.typed
-│   │   │   ├── storage/                             # Cloud-Agnostic Object Storage Adapters (zero cloud SDKs)
-│   │   │   │   ├── filesystem.py                    #   Async POSIX FileSystemObjectStorage (CWE-22 containment, atomic writes)
-│   │   │   │   └── obstore_adapter.py               #   Async Rust ObstoreObjectStorage (S3 / MinIO / ADLS / GCS / file / memory)
-│   │   │   ├── parsers/                             # Streaming BinaryIO Vendor HES Parsers
-│   │   │   │   ├── _batch_builder.py                #   Bounded JSON/CSV/XML byte-span scanners, XXE/DTD guard, shared dispatch
-│   │   │   │   ├── zonos.py                         #   ZONOS DLMS/OBIS JSON profile parser
-│   │   │   │   ├── landis_gyr.py                    #   Landis+Gyr MultiSpeak XML / JSON / CSV parser
-│   │   │   │   ├── itron.py                         #   Itron OpenWay / ChoiceConnect XML / JSON / CSV parser
-│   │   │   │   ├── siemens.py                       #   Siemens EnergyIP XML / JSON / CSV parser
-│   │   │   │   ├── canonical_generic.py             #   Canonical Parquet / JSON / NDJSON / CSV parser
-│   │   │   │   └── factory.py                       #   default_vendor_parser_registry()
-│   │   │   ├── sinks/                               # Swappable Silver Sinks & Read-Only Query Adapters
-│   │   │   │   ├── parquet_sink.py                  #   Partitioned ZSTD Parquet Silver & Quarantine sink
-│   │   │   │   ├── iceberg_sink.py                  #   PyIceberg REST Catalog ACID sink (snapshot batch_id idempotency, close())
-│   │   │   │   ├── clickhouse_sink.py               #   Chunked ClickHouse ArrowStream IPC sink (dedup_token)
-│   │   │   │   ├── composite_sink.py                #   Multi-sink fan-out with Parquet-only compensating rollback
-│   │   │   │   └── duckdb_query.py                  #   Async DuckDB read-only Parquet pushdown + compressed Bronze snippets
-│   │   │   ├── olap/                                # ClickHouse HTTP ArrowStream Transport
-│   │   │   │   ├── ports/olap_client_port.py
-│   │   │   │   ├── domain/exceptions.py
-│   │   │   │   └── adapters/clickhouse_adapter.py   #   Zero-ORM httpx ArrowStream transport + insert_deduplication_token
-│   │   │   ├── transports/                          # (Phase 3) http_rest, soap_wssec_mtls, kafka_transport, sftp_client, claim_check
-│   │   │   ├── hes/                                 # (Phase 3) Outbound HES command adapters (landis_gyr, itron, zonos, siemens, sensus)
-│   │   │   ├── enterprise/                          # (Phase 3) oracle_mdm, sap_isu, itron_ee, oms_generic
-│   │   │   └── ledger/                              # (Phase 3) two_phase_delivery_executor.py
-│   │   └── tests/unit/                              # Storage security, parser DoS/XXE, Iceberg/ClickHouse/DuckDB & pipeline tests
-│   │
-│   └── ui/                                          # @integrena/ui — Shared React 19 + Radix UI + shadcn + Tailwind v4 primitives
-│       ├── package.json
-│       └── src/
-│
-├── platform/                                        # SINGLE-CAPABILITY INFRASTRUCTURE LIBRARIES
+├── platform/                                        # LAYER 1: 100% INDUSTRY-AGNOSTIC SINGLE-CAPABILITY LIBRARIES
+│   ├── seedwork/                                    # seedwork: Pure stdlib DDD kernel (Result, DomainError, AggregateRoot, prefix IDs, validators)
 │   ├── config/                                      # config: Typed Utility Cell env & YAML config (zero runtime cloud discovery)
-│   │   ├── pyproject.toml
-│   │   ├── src/config/settings.py
-│   │   └── tests/unit/
 │   ├── observability/                               # observability: OTel traces/metrics + structlog + PII/secret scrubber
-│   │   ├── pyproject.toml
-│   │   ├── src/observability/
-│   │   │   ├── ports/outbound/{logger_port,metrics_port,tracer_port}.py
-│   │   │   ├── adapters/outbound/{structlog_logger,otel_metrics,otel_tracer,noop}.py
-│   │   │   └── provider.py
-│   │   └── tests/unit/
-│   ├── secrets/                                     # secret-store: SecretProviderPort + K8s ESO ..data symlink-safe tmpfs loader
-│   │   ├── pyproject.toml
-│   │   ├── src/secret_store/{ports,mounted_secrets_provider}.py
-│   │   └── tests/unit/
-│   ├── security/                                    # security: SSRF URL policy, HMAC-SHA256 webhooks, O(N) PII/secret scrubber
-│   │   ├── pyproject.toml
-│   │   ├── src/security/
-│   │   └── tests/unit/
-│   ├── database/                                    # database: 100% domain-agnostic SQLAlchemy async engine, Base, UoW & COPY bulk ingestor
-│   │   ├── pyproject.toml
-│   │   ├── src/database/
-│   │   │   └── {base,constants,exceptions,interceptors,provider,uow,utils,bulk_ingestor}.py
-│   │   └── tests/{unit,integration}/                # Foundation unit tests + domain-agnostic PG16 bulk COPY integration tests
+│   ├── secret_store/                                # secret-store: SecretProviderPort + K8s ESO ..data symlink-safe tmpfs loader
+│   ├── security/                                    # security: AES-GCM cipher, SSRF URL/IP policy, HMAC-SHA256 webhooks, O(N) scrubber
+│   ├── authz/                                       # authz: 4-Layer Local PDP, fail-closed OIDC JWKS, L1 cache
+│   ├── database/                                    # database: SQLAlchemy 2.0 async engine, Base, UoW, session runners & COPY bulk ingestor
+│   ├── pubsub/                                      # pubsub: Broker-agnostic ports, stream trigger registry, kafka:// (librdkafka) & memory://
+│   ├── temporal/                                    # temporal: Domain-agnostic Temporal runtime, worker pool, schedules, 2 MB guard & Replayer
 │   ├── strace/                                      # strace: Unified trace events ORM, lineage aggregation & chunked retention
-│   │   ├── pyproject.toml
-│   │   ├── src/strace/
-│   │   │   ├── domain/{enums,lineage,replay,trace_event}.py
-│   │   │   └── {models,orm,ports,repository,retention}.py
-│   │   └── tests/{unit,integration}/
-│   ├── replay/                                      # replay: Audited replay coordinator, ReplayLedgerRecord ORM & PostgreSQL repository
-│   │   ├── pyproject.toml
-│   │   ├── src/replay/
-│   │   │   ├── domain/{dtos,enums}.py
-│   │   │   └── {coordinator,models,ports,repository}.py
-│   │   └── tests/{unit,integration}/
-│   ├── pubsub/                                      # pubsub: 100% domain-agnostic multi-broker ports, registry, kafka:// (librdkafka) & memory://
-│   │   ├── pyproject.toml
-│   │   ├── src/pubsub/
-│   │   │   ├── {domain,ports,registry,topics}.py
-│   │   │   └── adapters/{kafka/{_auth,publisher,consumer,plugin}.py,memory.py}
-│   │   └── tests/unit/
-│   └── temporal/                                    # temporal: 100% domain-agnostic Temporal runtime, worker pool, 2 MB guard & Replayer
-│       ├── pyproject.toml
-│       ├── src/temporal/
-│       │   └── {contracts,errors,runtime,replayer}.py
-│       └── tests/unit/
+│   ├── replay/                                      # replay: 4-stage audited replay coordinator, ReplayLedgerRecord ORM & PostgreSQL repo
+│   ├── notification/                                # notification: 3-stage notification engine (preferences, templates, routes, deliveries, Temporal)
+│   ├── audit/                                       # audit: OperatorAuditEntry (audit_log) & RawEventAudit (raw_event_audit) domain/ORM/repos
+│   ├── connections/                                 # connections: ConnectionSpec, ConnectionEntityConfig, SyncRun, OAuth2 token store, PipelineGraphSpec
+│   ├── delivery_ledger/                             # delivery-ledger: Two-phase crash-safe idempotent outbound DeliveryLedgerEntry & TwoPhaseDeliveryExecutor
+│   ├── entity_map/                                  # entity-map: GlobalEntityMapEntry canonical<->external identity crosswalk
+│   ├── webhooks/                                    # webhooks: WebhookEndpoint, WebhookEventRoute & discriminator resolution
+│   ├── storage/                                     # storage: Pure ObjectStoragePort, PyArrow StorageCodec, ClaimCheckRouter & storage.adapters (obstore/POSIX)
+│   ├── sftp/                                        # sftp: Hardened SftpTransferPort & atomic temp+rename SftpOutboundClient
+│   ├── http_client/                                 # http-client: IP-pinned SSRF ResilientHttpClient (OAuth2/mTLS/circuit breaker) & XXE-safe SoapMtlsClient
+│   ├── olap/                                        # olap: OlapClientPort & ClickHouse HTTP ArrowStream adapter
+│   └── ui/                                          # @integrena/ui — Shared React 19 + Radix UI + shadcn + Tailwind v4 primitives
 │
-├── solutions/                                       # REUSABLE VERTICAL SOLUTION ACCELERATORS (Engine -> Solution Boundary)
-│   └── energy/                                      # energy: Reusable Energy flows imported/extended by Solution Engineers
-│       ├── pyproject.toml
-│       ├── src/energy/
-│       │   ├── contracts/                           #   UtilityTopic, UtilityTaskQueue, per-flow DTOs, PipelineGraphSpec
-│       │   ├── workflows/                           #   100% deterministic workflows (MdmHesExtract, HesVendorExtractChild, OutageEscalationSweep, ServiceOrderSync, WorkOrderSync, MeterAssetSync)
-│       │   ├── activities/                          #   ISP-segregated DI activities + 3-tier Bronze/Slice correlation resolver
-│       │   ├── storm_worker/                        #   StormOutageMicroBatchProcessor (zero per-meter Temporal starts)
-│       │   └── workers/                             #   Physically isolated bulkhead worker pool builders (per-HES rate limits)
-│       └── tests/{unit,integration}/                #   Pure unit tests + Temporal time-skipping & Replayer integration tests
+├── solutions/                                       # LAYER 2: VERTICAL SOLUTIONS (Strict 1-Way Dependency on platform/*)
+│   └── energy/                                      # Energy Utility Vertical Solution
+│       ├── canonical/                               # energy-canonical (import: energy_canonical): 100% pure IEC 62056 OBIS + IEC 61968-9 models & rules
+│       ├── store/                                   # energy-store (import: energy_store): Energy SQLAlchemy 2.0 ORM models, Data Mappers & PG16 repos
+│       ├── ami/                                     # energy-ami (import: energy_ami): 100% source-/sink-agnostic Polars/PyArrow Pre-VEE engine
+│       ├── connectors/                              # energy-connectors (import: energy_connectors): HES parsers, discovery, Silver sinks, enterprise adapters
+│       └── workflows/                               # energy-workflows (import: energy_workflows): Worker-only Temporal workflows, contracts, activities & ingestors
 │
 ├── apps/
-│   ├── api/                                         # Pure HTTP Energy Operations Cockpit API (Composition Root — zero loops)
+│   ├── api/                                         # Pure HTTP Operations Cockpit API (Composition Root — zero loops/workflows/pubsub/sftp)
 │   │   ├── pyproject.toml
 │   │   ├── src/api/
 │   │   │   ├── main.py                              # FastAPI app factory + OTel middleware
-│   │   │   ├── dependencies.py                      # (Phase 4) DI Composition Root assembling packages/* & platform/*
-│   │   │   ├── auth/                                # (Phase 4) OIDC JWKS verifier + fail-closed 503 hierarchical RBAC
-│   │   │   ├── dtos/                                # (Phase 4) Pydantic HTTP request/response DTOs
-│   │   │   ├── use_cases/                           # (Phase 4) Co-located CQRS queries & commands (search, lineage, replay)
-│   │   │   └── routers/                             # (Phase 4) health, lineage, pipelines, extractions, batches, deliveries, outages, connections, audit
+│   │   │   ├── dependencies.py                      # DI Composition Root assembling platform/* & solutions/energy/{canonical,store,ami,connectors}
+│   │   │   ├── auth/                                # OIDC JWKS verifier + fail-closed 503 hierarchical Local PDP
+│   │   │   ├── application/                         # Co-located CQRS use cases (connections, webhooks, data_explorer, lineage, replay, workflows, notifications)
+│   │   │   └── routers/                             # health, lineage, pipelines, extractions, batches, deliveries, outages, connections, webhooks, workflows, notifications
 │   │   └── tests/
 │   │
-│   └── web/                                         # Energy Operations Cockpit UI (React 19 + TS + TanStack + Tailwind v4)
+│   ├── worker/                                      # Dedicated Temporal workload-tier workers & generic Pub/Sub stream bridge runner
+│   │   ├── pyproject.toml
+│   │   ├── src/worker/
+│   │   └── tests/
+│   │
+│   └── web/                                         # Operations Cockpit UI (React 19 + TS + TanStack + Tailwind v4)
 │       ├── package.json
 │       ├── tsconfig.json
 │       ├── vite.config.ts
@@ -218,27 +106,24 @@ integrena-core/
 │           ├── routes/                              # TanStack Router file-based routes
 │           └── testing/                             # In-memory fakes & Vitest fixtures
 │
+├── migrations/                                      # Repo-root Utility Cell Alembic Composition Root
 ├── scripts/
-│   └── check_coverage.py                            # Per-package coverage enforcer (>=90% canonical, >=80% all other packages)
+│   └── check_coverage.py                            # Per-package coverage enforcer (>=90% pure domain, >=80% all other packages)
 │
-├── simulators/                                      # Zero-external-dependency utility simulators & chaos benchmarks
-│   ├── landis_sim/                                  # REST + CMEP CSV generator
-│   ├── itron_sim/                                   # MultiSpeak SOAP 1.2 + 2 GB XML stream generator
-│   ├── zonos_sim/                                   # ZONOS DLMS/OBIS JSON profile generator
-│   ├── siemens_sim/                                 # EnergyIP REST/NDJSON simulator
-│   ├── mdm_sap_sim/                                 # Kafka/S3/SOAP receiver + 429/503 chaos injector
-│   └── storm_chaos_bench/                           # 10M-meter backfill + simultaneous 500K Last-Gasp storm test
+├── simulators/                                      # Zero-external-dependency utility simulators & outage burst benchmarks
+│   ├── src/simulators/{common,hes,cis,gis,eam,mdm,oms,control,replay_gate,outage_burst_bench}/
+│   └── fixtures/temporal_histories/                 # Append-only golden Temporal replay history fixtures
 │
 ├── docker/
-│   ├── Dockerfile.runtime                           # Base Python 3.13 worker OCI image (all core wheels installed)
-│   ├── Dockerfile.api                               # Pre-built FastAPI Ops API image
+│   ├── Dockerfile.runtime                           # Base Python 3.13 worker & migrator OCI image
+│   ├── Dockerfile.api                               # Pre-built pure HTTP FastAPI Ops API image (excludes workflows/worker/pubsub/sftp/simulators)
 │   ├── Dockerfile.web                               # Pre-built static Nginx Ops UI image
-│   └── docker-compose.local.yml                     # Postgres 16 + Temporal + Redpanda + MinIO + Polaris + ClickHouse + LGTM
+│   └── docker-compose.local.yml                     # Postgres 16 + Temporal + Redpanda + RustFS + Polaris + ClickHouse + OpenObserve
 │
 ├── .env.example                                     # Single Source of Truth local & CI environment config
 ├── pyproject.toml                                   # uv workspace root + ruff + mypy --strict + pytest config
-├── pnpm-workspace.yaml                              # pnpm workspace for apps/web + packages/ui
-└── tach.toml                                        # Enforced acyclic dependency graph across all 14 Python packages
+├── pnpm-workspace.yaml                              # pnpm workspace for apps/web + platform/ui
+└── tach.toml                                        # Enforced acyclic 2-layer dependency graph across all Python packages
 ```
 
 ---
@@ -318,8 +203,8 @@ utility-acme-power/
 
 ## 5. Strict Placement & Anti-Entropy Rules (Enforced in CI)
 
-1. **Zero Circular Imports (`tach.toml`):** `platform/*` (100% domain-agnostic) → `packages/{canonical,energy_store,ami,connectors}` → `{solutions/energy, apps/api}`. Never import upward; `platform/*` MUST NEVER import `canonical` or `energy_store`, and `packages/ami` MUST NEVER depend on `packages/connectors` or any concrete storage/parser/sink library.
-2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`packages/ami/src/ami/pipeline/*.py`, `apps/api/src/api/application/*.py`) — never create a monolithic `dto.py` god file.
+1. **Zero Circular Imports (`tach.toml`):** `platform/*` (100% industry-agnostic capabilities) → `solutions/energy/{canonical,store,ami,connectors,workflows}` → `{apps/api, apps/worker}`. Never import upward; `platform/*` MUST NEVER import `solutions/*`, `apps/api` MUST NEVER import `solutions/energy/workflows`, and `solutions/energy/ami` MUST NEVER depend on `solutions/energy/connectors` or `storage.adapters`.
+2. **Co-Located CQRS DTOs:** Command and Query frozen dataclasses live directly inside the Use Case file that handles them (`solutions/energy/ami/src/energy_ami/pipeline/*.py`, `apps/api/src/api/application/*.py`) — never create a monolithic `dto.py` god file.
 3. **Zero Utility-Specific Hardcoding in `integrena-core`:** Custom SAP Z-tables, customer-specific tariff schedules, and customer sample meter data belong **strictly** inside `utility-<customer>`, never in `integrena-core`.
 4. **One Single Development Migration File:** Keep a single clean `0001_initial_utility_cell_schema.py` inside repo-root `migrations/versions/` (`migrations/alembic.ini`) during active V1 development, amended in place until first production utility cutover.
 5. **Single Image per Utility, Multiple Entrypoints:** `utility-<customer>/Dockerfile` builds **one** immutable Cosign-signed OCI image per release, deployed as physically isolated Kubernetes Deployments via distinct command entrypoints (`storm_outage_worker`, `ami_bulk_worker`, `command_erp_worker`).

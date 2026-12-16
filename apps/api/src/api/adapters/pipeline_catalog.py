@@ -11,7 +11,11 @@ from api.ports import (
     PipelineStageStatusDto,
     PipelineWithLiveMetricsDto,
 )
-from canonical import PipelineEdge, PipelineGraphSpec, PipelineStageNode
+from connections import (
+    PipelineEdge,
+    PipelineGraphSpec,
+    PipelineStageNode,
+)
 
 
 def default_utility_pipeline_specs() -> tuple[PipelineGraphSpec, ...]:

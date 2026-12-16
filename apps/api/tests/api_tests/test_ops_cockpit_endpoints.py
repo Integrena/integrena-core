@@ -16,8 +16,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
-from ami import CompressionCodec
-from ami.codecs import StorageCodec
 from api import (
     ApiRuntime,
     CertExpiryStatus,
@@ -27,38 +25,44 @@ from api import (
     create_app,
 )
 from api.adapters import ParquetQuarantineQueryAdapter, RepositoryConnectionHealthAdapter
-from canonical import (
-    BatchManifest,
-    BatchStatus,
+from config import CellSettings
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionRepositoryPort,
     ConnectionSpec,
     ConnectionStatus,
+    PipelineEdge,
+    PipelineGraphSpec,
+    PipelineStageNode,
+)
+from delivery_ledger import (
     DeliveryLedgerEntry,
-    DeliveryMode,
-    DeliverySourceRefType,
     DeliveryStatus,
     DeliveryTransport,
+)
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
+    ConnectionCategory,
+    DeliveryMode,
+    DeliverySourceRefType,
+    EnergyIdPrefix,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    IdPrefix,
     MeterAsset,
     MeterLifecycleStatus,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
-    PipelineEdge,
-    PipelineGraphSpec,
-    PipelineStageNode,
     QuarantineReasonCode,
 )
-from config import CellSettings
 from seedwork import DomainError, Result, generate_id
+from storage import CompressionCodec
+from storage.codecs import StorageCodec
 from strace import TraceLineageItemDTO, TraceStatus
 
 from ._fakes import (
@@ -246,7 +250,7 @@ def _build_full_cockpit_app(
         )
     )
     meter = MeterAsset(
-        id=generate_id(IdPrefix.METER_ASSET),
+        id=generate_id(EnergyIdPrefix.METER_ASSET),
         meter_serial="M-100",
         service_point_code="SP-100",
         manufacturer="Landis+Gyr",

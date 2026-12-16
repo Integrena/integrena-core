@@ -17,6 +17,12 @@ from api.ports import (
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
 )
+from audit import (
+    OperatorAuditEntry,
+    PlatformAuditAction,
+    RawEventAudit,
+    RawEventStatus,
+)
 from authz import (
     ActorType,
     AuthzDecision,
@@ -38,25 +44,25 @@ from authz import (
     UserStatus,
     UtilityCapability,
 )
-from canonical import (
-    CanonicalSyncEntityType,
+from config import CellSettings
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionRepositoryPort,
     ConnectionSpec,
-    DeliveryLedgerEntry,
-    DeliverySourceRefType,
-    DeliveryStatus,
-    DeliveryTransport,
-    OperatorAuditAction,
-    OperatorAuditEntry,
-    RawEventAudit,
-    RawEventStatus,
     SyncMode,
 )
-from config import CellSettings
+from delivery_ledger import (
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+    DeliveryTransport,
+)
+from energy_canonical import (
+    CanonicalSyncEntityType,
+    ConnectionCategory,
+    DeliverySourceRefType,
+)
 from notification import (
     AcknowledgeNotificationCommand,
     DeliveriesPageDto,
@@ -501,7 +507,7 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
     )
     assert cancel_resp.status_code == 200
     assert wf_ops.canceled == [("sync/sap/meter:001", "INC-100: operator halt")]
-    assert ops_store.audits[-1].action == OperatorAuditAction.WORKFLOW_CANCEL.value
+    assert ops_store.audits[-1].action == PlatformAuditAction.WORKFLOW_CANCEL.value
 
     term_resp = client.post(
         "/api/v1/workflows/sync/sap/meter:001/terminate",
@@ -510,7 +516,7 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
     )
     assert term_resp.status_code == 200
     assert wf_ops.terminated == [("sync/sap/meter:001", "INC-101: emergency terminate")]
-    assert ops_store.audits[-1].action == OperatorAuditAction.WORKFLOW_TERMINATE.value
+    assert ops_store.audits[-1].action == PlatformAuditAction.WORKFLOW_TERMINATE.value
 
 
 @pytest.mark.unit
@@ -911,7 +917,7 @@ def test_schedule_trigger_audits_before_executing() -> None:
     assert resp.status_code == 202
     assert wf_ops.triggered == ["sched-1"]
     assert len(ops_store.audits) == 1
-    assert ops_store.audits[0].action == OperatorAuditAction.SCHEDULE_TRIGGER.value
+    assert ops_store.audits[0].action == PlatformAuditAction.SCHEDULE_TRIGGER.value
 
 
 @pytest.mark.unit
@@ -1100,7 +1106,7 @@ def test_notification_delivery_retry_returns_202_with_audit() -> None:
     )
     assert resp.status_code == 202
     assert admin.retried == ["ndl_failed_1"]
-    assert ops_store.audits[-1].action == OperatorAuditAction.NOTIFICATION_DELIVERY_RETRY.value
+    assert ops_store.audits[-1].action == PlatformAuditAction.NOTIFICATION_DELIVERY_RETRY.value
 
 
 @pytest.mark.unit
@@ -1128,7 +1134,7 @@ def test_notification_test_send_returns_202_with_audit() -> None:
     )
     assert resp.status_code == 202
     assert len(admin.tested) == 1
-    assert ops_store.audits[-1].action == OperatorAuditAction.NOTIFICATION_TEST_SEND.value
+    assert ops_store.audits[-1].action == PlatformAuditAction.NOTIFICATION_TEST_SEND.value
 
 
 @pytest.mark.unit
@@ -1275,7 +1281,7 @@ def test_delivery_detail_enforces_fail_closed_pii_visibility_and_audit() -> None
     assert unredacted.status_code == 200
     assert unredacted.json()["request_payload_json"]["orderId"] == "SO-1"
     assert any(
-        a.action == OperatorAuditAction.PII_RECORD_VIEW.value for a in ops_store.audit_entries
+        a.action == PlatformAuditAction.PII_RECORD_VIEW.value for a in ops_store.audit_entries
     )
 
     # Telemetry OUTAGE delivery remains visible to OPS_VIEWER

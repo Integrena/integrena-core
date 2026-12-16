@@ -9,12 +9,6 @@ import httpx
 import pyarrow as pa
 import pytest
 
-from ami import QuarantineQueryFilter, SilverQueryFilter
-from ami.schemas.arrow_schemas import (
-    QUARANTINE_READINGS_SCHEMA,
-    SILVER_READINGS_SCHEMA,
-    table_to_parquet_bytes,
-)
 from api import ApiRuntime, create_app
 from api.adapters import ParquetSilverQueryAdapter
 from api.application.data_explorer import (
@@ -27,29 +21,42 @@ from api.application.data_explorer import (
     resolve_entity_spec_for_canonical_type,
 )
 from api.ports import AuthenticatedOperator, DataExplorerEntityKey
+from audit import (
+    PlatformAuditAction,
+    RawEventAudit,
+)
 from authz import UtilityCapability
-from canonical import (
+from delivery_ledger import (
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+    DeliveryTransport,
+)
+from energy_ami import (
+    QuarantineQueryFilter,
+    SilverQueryFilter,
+)
+from energy_ami.schemas.arrow_schemas import (
+    QUARANTINE_READINGS_SCHEMA,
+    SILVER_READINGS_SCHEMA,
+    table_to_parquet_bytes,
+)
+from energy_canonical import (
     BatchManifest,
     CanonicalSyncEntityType,
     CommodityType,
     Consumer,
     ConsumerType,
-    DeliveryLedgerEntry,
     DeliverySourceRefType,
-    DeliveryStatus,
-    DeliveryTransport,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
     MeterLifecycleStatus,
-    OperatorAuditAction,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
     PhaseConfiguration,
     Premise,
     PremiseType,
-    RawEventAudit,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
@@ -434,7 +441,7 @@ async def test_data_explorer_audits_unmasked_pii_list_access() -> None:
         assert body["rows"][0]["full_name"] == "Elena Rostova"
         assert body["rows"][0]["email"] == "elena.rostova@utility.test"
         assert len(store.audit_entries) == 1
-        assert store.audit_entries[0].action == OperatorAuditAction.PII_RECORD_VIEW.value
+        assert store.audit_entries[0].action == PlatformAuditAction.PII_RECORD_VIEW.value
         assert store.audit_entries[0].resource_type == "data:consumers"
         assert store.audit_entries[0].resource_id == "*list"
         assert store.audit_entries[0].metadata["access_mode"] == "list"
@@ -454,7 +461,7 @@ async def test_data_explorer_audits_unmasked_pii_detail_access() -> None:
         assert unmasked_detail.json()["data"]["full_name"] == "Elena Rostova"
         assert unmasked_detail.json()["data"]["email"] == "elena.rostova@utility.test"
         assert len(store.audit_entries) == 1
-        assert store.audit_entries[0].action == OperatorAuditAction.PII_RECORD_VIEW.value
+        assert store.audit_entries[0].action == PlatformAuditAction.PII_RECORD_VIEW.value
         assert store.audit_entries[0].resource_type == "data:consumers"
         assert store.audit_entries[0].metadata["access_mode"] == "detail"
 

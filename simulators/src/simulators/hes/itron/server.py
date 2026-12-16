@@ -19,9 +19,11 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from ami.ports.storage import ObjectStoragePort
-from canonical import HesVendor
-from connectors.transports.soap_mtls import WsSecurityPasswordMode, WsSecurityUsernameToken
+from energy_canonical import HesVendor
+from http_client.soap import (
+    WsSecurityPasswordMode,
+    WsSecurityUsernameToken,
+)
 from seedwork import Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy, FaultMode
 from simulators.common.discovery_routes import (
@@ -36,6 +38,7 @@ from simulators.common.http_helpers import (
 )
 from simulators.common.payload_spec import IntervalGenerationSpec
 from simulators.hes.itron.generator import generate_multispeak_xml_bytes
+from storage.ports import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

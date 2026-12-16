@@ -20,7 +20,10 @@ from api.ports import (
     TemporalOpsPort,
     WorkflowOperationsPort,
 )
-from canonical import IdPrefix, SyncTriggerType
+from connections import (
+    ConnectionsIdPrefix,
+    SyncTriggerType,
+)
 from replay import REPLAY_ID_PREFIX
 from security import scrub_string_value
 from seedwork import DomainError, ErrorCategory, JsonDict, Result, TransientError, generate_id
@@ -389,7 +392,7 @@ class TemporalOpsAdapter(
         if client_res.is_err:
             return Result.fail(client_res.unwrap_err())
         client = client_res.unwrap()
-        wf_id = f"sync:{connection_id}:{connection_entity_id}:{generate_id(IdPrefix.SYNC_RUN)}"
+        wf_id = f"sync:{connection_id}:{connection_entity_id}:{generate_id(ConnectionsIdPrefix.SYNC_RUN)}"
         payload: dict[str, object] = {
             "connection_id": connection_id,
             "connection_entity_id": connection_entity_id,

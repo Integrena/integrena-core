@@ -283,9 +283,7 @@ def upgrade() -> None:
             name="ck_delivery_ledger_transport",
         ),
         sa.CheckConstraint(
-            "source_ref_type IN ('BATCH', 'METER_EVENT', 'OUTAGE', 'OUTAGE_CLUSTER', "
-            "'METER_ASSET', 'SERVICE_ORDER', 'WORK_ORDER', 'EXTRACTION_SLICE', "
-            "'DEVICE_COMMAND', 'DEVICE_COMMAND_BATCH')",
+            "btrim(source_ref_type) <> ''",
             name="ck_delivery_ledger_source_ref_type",
         ),
         sa.CheckConstraint("record_count >= 0", name="ck_delivery_ledger_record_count"),
@@ -601,7 +599,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "entity_type IN ('CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'OUTAGE')",
+            "btrim(entity_type) <> ''",
             name="ck_gem_entity_type",
         ),
     )
@@ -765,7 +763,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "category IN ('HES', 'MDM', 'ERP', 'GIS', 'EAM', 'OMS', 'MESSAGING', 'GATEWAY', 'GENERIC')",
+            "btrim(category) <> ''",
             name="ck_connections_category",
         ),
         sa.CheckConstraint(
@@ -825,9 +823,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.CheckConstraint(
-            "canonical_entity_type IN ("
-            "'CONSUMER', 'PREMISE', 'SERVICE_POINT', 'METER_ASSET', "
-            "'METER_HES_BINDING', 'GRID_TOPOLOGY', 'SERVICE_ORDER', 'WORK_ORDER', 'INTERVAL_READINGS')",
+            "btrim(canonical_entity_type) <> ''",
             name="ck_connection_entities_canonical_type",
         ),
         sa.CheckConstraint(

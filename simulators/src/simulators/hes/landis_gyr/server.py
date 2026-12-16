@@ -11,8 +11,7 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from ami.ports.storage import ObjectStoragePort
-from canonical import HesVendor
+from energy_canonical import HesVendor
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.discovery_routes import (
     BoundedRingBuffer,
@@ -31,6 +30,7 @@ from simulators.common.http_helpers import (
 )
 from simulators.common.payload_spec import IntervalGenerationSpec
 from simulators.hes.landis_gyr.generator import generate_cmep_csv_bytes
+from storage.ports import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

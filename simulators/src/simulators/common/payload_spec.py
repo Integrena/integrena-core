@@ -9,7 +9,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from canonical import HesVendor, MeterAsset, MeterLifecycleStatus
+from energy_canonical import (
+    HesVendor,
+    MeterAsset,
+    MeterLifecycleStatus,
+)
 
 
 def _require_non_bool_int(name: str, value: int, *, min_value: int) -> None:

@@ -24,6 +24,7 @@ from database.interceptors import (
     intercept_db_errors,
 )
 from database.provider import DatabaseProvider, get_async_engine
+from database.runners import run_db_read, run_db_write_result
 from database.uow import BaseSqlAlchemyUnitOfWork
 from database.utils import (
     build_maintenance_dsn,
@@ -60,6 +61,8 @@ __all__ = [
     "normalize_to_standard_postgres",
     "pgbouncer_transaction_connect_args",
     "rewrite_dsn_to_test_db",
+    "run_db_read",
+    "run_db_write_result",
     "utc_now",
     "validate_sql_identifier",
 ]

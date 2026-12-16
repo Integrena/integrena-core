@@ -20,42 +20,45 @@ from api.ports import (
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
 )
-from canonical import (
+from audit import (
+    OperatorAuditEntry,
+    RawEventAudit,
+    SqlAlchemyAuditLogRepository,
+    SqlAlchemyRawEventAuditRepository,
+)
+from database import DatabaseError, DatabaseProvider, intercept_db_errors
+from delivery_ledger import (
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+)
+from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
-    DeliveryLedgerEntry,
     DeliverySourceRefType,
-    DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     GemEntityType,
-    GlobalEntityMapEntry,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
-    OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
     Premise,
-    RawEventAudit,
     ServiceOrder,
     ServicePoint,
     WorkOrder,
 )
-from database import DatabaseError, DatabaseProvider, intercept_db_errors
 from energy_store import (
-    SqlAlchemyAuditLogRepository,
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyExtractionJobRepository,
-    SqlAlchemyGlobalEntityMapRepository,
     SqlAlchemyMeterAssetRepository,
     SqlAlchemyOpsReadRepository,
-    SqlAlchemyRawEventAuditRepository,
 )
+from entity_map import GlobalEntityMapEntry, SqlAlchemyGlobalEntityMapRepository
 from seedwork import DomainError, Result, TransientError
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
 
@@ -71,9 +74,9 @@ def _delivery_contains_outage(
     external_outage_id: str,
 ) -> bool:
     """Return True if a delivery ledger entry explicitly delivered this specific outage (fail-closed)."""
-    if delivery.source_ref_type is DeliverySourceRefType.OUTAGE:
+    if delivery.source_ref_type == DeliverySourceRefType.OUTAGE:
         return delivery.source_ref_id in (outage_id, external_outage_id)
-    if delivery.source_ref_type is not DeliverySourceRefType.OUTAGE_CLUSTER:
+    if delivery.source_ref_type != DeliverySourceRefType.OUTAGE_CLUSTER:
         return False
     payload = delivery.request_payload_json
     if not isinstance(payload, dict):
@@ -908,7 +911,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     {
                         d.source_ref_id
                         for d in deliveries_map.values()
-                        if d.source_ref_type is DeliverySourceRefType.BATCH
+                        if d.source_ref_type == DeliverySourceRefType.BATCH
                     }
                 )
                 if batch_ids:

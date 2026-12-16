@@ -2,7 +2,7 @@
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
 **Standard Alignment:** IEC 62056-61 (DLMS/COSEM OBIS), IEC 61968-9 (CIM — Meter Reading & Control) & MultiSpeak  
-**Package:** `packages/canonical` (`canonical`, 100% pure Python) + `packages/energy_store` (`energy-store`, PostgreSQL 16 ORM models & repositories) + `platform/database` (domain-agnostic async engine) + repo-root `migrations/` (Utility Cell Alembic schema)
+**Package:** `solutions/energy/canonical` (`energy_canonical`, 100% pure Python + `seedwork`) + `solutions/energy/store` (`energy_store`, Energy PostgreSQL 16 ORM models & repositories) + `platform/{database,audit,connections,delivery_ledger,entity_map,webhooks}` (industry-agnostic async engine & capability persistence) + repo-root `migrations/` (Utility Cell Alembic schema)
 
 ---
 
@@ -47,7 +47,7 @@ s3://<utility>-integrena-data-<env>/
 
 ---
 
-## 3. Pure Canonical Domain Models (`canonical`)
+## 3. Pure Canonical Domain Models (`energy_canonical`)
 
 Zero framework, ORM, Pydantic, or AWS SDK imports. All domain objects are immutable `@dataclass(frozen=True)` with explicit `StrEnum` constants, prefix-based IDs (`ig_mtr_`, `ig_bat_`, `ig_job_`, `ig_slc_`, `ig_out_`, `ig_dlv_`), and `Result[T, E]` error handling.
 

@@ -1,0 +1,48 @@
+[project]
+name = "energy-workflows"
+version = "0.1.0"
+description = "Energy Utility Solution Temporal workflows, activities, ingestors, and contracts (Worker-only)"
+requires-python = ">=3.13"
+dependencies = [
+    "seedwork",
+    "secret-store",
+    "security",
+    "audit",
+    "connections",
+    "delivery-ledger",
+    "entity-map",
+    "http-client",
+    "storage",
+    "temporal",
+    "replay",
+    "notification",
+    "energy-canonical",
+    "energy-ami",
+    "energy-connectors",
+    "temporalio>=1.9.0",
+    "structlog>=24.4.0",
+]
+
+[tool.uv.sources]
+seedwork = { workspace = true }
+secret-store = { workspace = true }
+security = { workspace = true }
+audit = { workspace = true }
+connections = { workspace = true }
+delivery-ledger = { workspace = true }
+entity-map = { workspace = true }
+http-client = { workspace = true }
+storage = { workspace = true }
+temporal = { workspace = true }
+replay = { workspace = true }
+notification = { workspace = true }
+energy-canonical = { workspace = true }
+energy-ami = { workspace = true }
+energy-connectors = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/energy_workflows"]

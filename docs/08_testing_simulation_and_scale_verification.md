@@ -52,17 +52,17 @@ Included inside `integrena-core` so engineers and CI never depend on live utilit
 
 ### Python (`integrena-core` & `utility-<customer>`)
 1. `uv run ruff check .` & `uv run ruff format --check .` (zero warnings, zero file-level `# ruff: noqa`)
-2. `uv run mypy platform packages apps scripts` (`--strict`, zero `# type: ignore`, zero `typing.Any`)
-3. `uv run tach check` (strict 10-package DAG + AST pure-domain, Option B engine purity, cloud-agnostic, and no-logging guards)
-4. `semgrep --config=.semgrep/integrena-rules.yml --error platform packages apps scripts` (enterprise static security & architecture analysis)
+2. `uv run mypy platform solutions apps simulators scripts migrations` (`--strict`, zero `# type: ignore`, zero `typing.Any`)
+3. `uv run tach check` (strict 29-package 2-layer DAG + AST cross-package DAG, pure-domain, Option B engine purity, cloud-agnostic, and no-logging guards)
+4. `semgrep --config=.semgrep/integrena-rules.yml --error platform solutions apps simulators scripts migrations` (enterprise static security & architecture analysis)
 5. `pytest -W error::ResourceWarning` Pyramid Markers (`unit`, `narrow_integration`, `integration`, `e2e`) with **Enforced Per-Package Coverage Thresholds (`scripts/check_coverage.py`)**:
-   * **Pure Business Logic (`packages/canonical` — `canonical`):** **≥ 90%**
-   * **All Other Core Packages (`packages/ami`, `packages/connectors`, `platform/{config,observability,secrets,database,strace,replay}`, `apps/api`):** **≥ 80%**
+   * **Pure Business Logic (`platform/seedwork`, `platform/authz/domain`, `solutions/energy/canonical`):** **≥ 90%**
+   * **All Other Core Packages (`platform/*`, `solutions/energy/{store,ami,connectors,workflows}`, `apps/{api,worker}`, `simulators`):** **≥ 80%**
    * **Utility Customer Repos (`utility-<customer>`):** **≥ 85%**
 6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).
 
-### TypeScript (`apps/web`)
-1. `pnpm --filter @integrena/web typecheck` (`tsc --noEmit`)
-2. `pnpm --filter @integrena/web lint` (`oxlint`)
-3. `pnpm --filter @integrena/web test` (`vitest run`)
-4. `pnpm --filter @integrena/web build`
+### TypeScript (`apps/web` & `platform/ui`)
+1. `pnpm run typecheck:web` (`tsc --noEmit`)
+2. `pnpm run lint:web` (`oxlint`)
+3. `pnpm run test:web` (`vitest run`)
+4. `pnpm run build:web`

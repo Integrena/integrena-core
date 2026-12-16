@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 import asyncpg
@@ -10,12 +11,24 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 DEFAULT_TEST_DB_SUFFIX: Final[str] = "_test"
 MAINTENANCE_DATABASE_NAME: Final[str] = "postgres"
+_URL_CREDENTIALS_RE: Final[re.Pattern[str]] = re.compile(r"://[^/@\s]+@")
 DATABASE_CONNECTION_ERRORS: Final[tuple[type[Exception], ...]] = (
     SQLAlchemyError,
     asyncpg.PostgresError,
     OSError,
     TimeoutError,
 )
+
+
+def redact_database_url(raw_url: str) -> str:
+    """Return a credential-redacted database URL safe for exceptions and logs."""
+    stripped = raw_url.strip()
+    if not stripped:
+        return ""
+    try:
+        return make_url(stripped).render_as_string(hide_password=True)
+    except (ArgumentError, ValueError):
+        return _URL_CREDENTIALS_RE.sub("://***@", stripped)
 
 
 def is_postgres_dsn(url: str) -> bool:
@@ -25,7 +38,7 @@ def is_postgres_dsn(url: str) -> bool:
         return False
     try:
         url_obj = make_url(stripped)
-    except ArgumentError:
+    except (ArgumentError, ValueError):
         return False
     driver = url_obj.drivername
     return driver in ("postgres", "postgresql") or driver.startswith(("postgresql+", "postgres+"))

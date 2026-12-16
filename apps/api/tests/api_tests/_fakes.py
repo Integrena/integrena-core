@@ -11,7 +11,6 @@ import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from ami import CompressionCodec, StorageLayer
 from api import (
     ApiRuntime,
     LineageDbSnapshot,
@@ -27,6 +26,10 @@ from api.adapters.sqlalchemy_ops_store import (
     _extract_workflow_correlation_id,
 )
 from api.auth import LocalPdpAuthzRuntime
+from audit import (
+    OperatorAuditEntry,
+    RawEventAudit,
+)
 from authz import (
     HybridLocalAuthorizationEngine,
     InMemoryAuthzDirectory,
@@ -42,25 +45,25 @@ from authz import (
     StandardUtilityRole,
     TrustedIssuerDTO,
 )
-from canonical import (
+from delivery_ledger import (
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+)
+from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
-    DeliveryLedgerEntry,
-    DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
-    OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
     Premise,
-    RawEventAudit,
     ServiceOrder,
     ServicePoint,
     WorkOrder,
@@ -74,6 +77,10 @@ from replay import (
     StageReplayProcessorPort,
 )
 from seedwork import DomainError, JsonDict, NotFoundError, Result, TransientError
+from storage import (
+    CompressionCodec,
+    StorageLayer,
+)
 from strace import TraceLineageItemDTO
 
 

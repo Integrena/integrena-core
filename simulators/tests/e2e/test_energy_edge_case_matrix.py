@@ -15,15 +15,19 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
-from ami import BatchIngestContext, StorageLayer
-from ami.pipeline.process_bronze_batch import (
+from delivery_ledger.executor import TwoPhaseDeliveryExecutor
+from energy_ami import BatchIngestContext
+from energy_ami.pipeline.process_bronze_batch import (
     InMemoryMeterAssetSnapshot,
     ProcessBronzeBatchCommand,
     ProcessBronzeBatchCoordinator,
 )
-from ami.vee.engine import PolarsPreVeeEngine
-from ami.vee.policy import DstAmbiguousPolicy, VeePolicy
-from canonical import (
+from energy_ami.vee.engine import PolarsPreVeeEngine
+from energy_ami.vee.policy import (
+    DstAmbiguousPolicy,
+    VeePolicy,
+)
+from energy_canonical import (
     HesVendor,
     MeterAsset,
     MeterAssetVeeSnapshot,
@@ -36,14 +40,18 @@ from canonical import (
     ServiceOrder,
     ServiceOrderType,
 )
-from connectors.enterprise import OmsHttpPublisher, SapIsuErpConnector
-from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecutor
-from connectors.parsers import default_vendor_parser_registry
-from connectors.sinks.parquet_sink import ParquetSilverSink
-from connectors.storage.filesystem import FileSystemObjectStorage
-from energy.activities import OutageEscalationActivities
-from energy.contracts import OutageEscalationSweepInput
-from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageEscalationSweepWorkflow
+from energy_connectors.enterprise import (
+    OmsHttpPublisher,
+    SapIsuErpConnector,
+)
+from energy_connectors.parsers import default_vendor_parser_registry
+from energy_connectors.sinks.parquet_sink import ParquetSilverSink
+from energy_workflows.activities import OutageEscalationActivities
+from energy_workflows.contracts import OutageEscalationSweepInput
+from energy_workflows.workflows import (
+    ENERGY_PASSTHROUGH_MODULES,
+    OutageEscalationSweepWorkflow,
+)
 from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import (
     AsgiHttpClientAdapter,
@@ -62,6 +70,8 @@ from simulators.outage_burst_bench import (
     InMemoryGlobalEntityMapStore,
     InMemoryOutageStore,
 )
+from storage import StorageLayer
+from storage.adapters.filesystem import FileSystemObjectStorage
 from temporal import WorkflowCatalog, WorkflowTaskQueue, build_critical_worker
 
 

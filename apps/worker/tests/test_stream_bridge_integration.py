@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
-from canonical import (
+from energy_canonical import (
     GridTopology,
     HesVendor,
     MeterAsset,
@@ -18,10 +18,16 @@ from canonical import (
     MeterTopologySnapshot,
     OutageRecord,
 )
-from connectors.ports import OutageAlertReceipt
-from energy.activities import OutageBatchActivities
-from energy.contracts import OUTAGE_TELEMETRY_TRIGGER_NAME, UtilityTopic
-from energy.workflows import ENERGY_PASSTHROUGH_MODULES, OutageBatchWorkflow
+from energy_connectors.ports import OutageAlertReceipt
+from energy_workflows.activities import OutageBatchActivities
+from energy_workflows.contracts import (
+    OUTAGE_TELEMETRY_TRIGGER_NAME,
+    UtilityTopic,
+)
+from energy_workflows.workflows import (
+    ENERGY_PASSTHROUGH_MODULES,
+    OutageBatchWorkflow,
+)
 from pubsub import InMemoryBatchConsumer, InMemoryEventBus, InMemoryMessagePublisher, PubSubEnvelope
 from seedwork import DomainError, NotFoundError, Result
 from temporal import WorkflowCatalog, build_critical_worker

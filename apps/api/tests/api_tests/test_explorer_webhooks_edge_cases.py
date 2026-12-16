@@ -9,13 +9,6 @@ from typing import cast
 
 import pytest
 
-from ami import (
-    ObjectStoragePort,
-    SilverQueryFilter,
-    SilverQueryPage,
-    SilverReadingsQueryPort,
-    StorageLayer,
-)
 from api.application.data_explorer import (
     GetConnectionEntityRecordDetailQuery,
     GetConnectionEntityRecordDetailUseCase,
@@ -40,39 +33,42 @@ from api.ports import (
     PiiVisibilityMode,
     RecordDetailSnapshot,
 )
-from canonical import (
-    BatchManifest,
-    CanonicalSyncEntityType,
-    CommodityType,
-    ConnectionCategory,
+from audit import (
+    RawEventAudit,
+    RawEventAuditRepositoryPort,
+)
+from connections import (
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionRepositoryPort,
     ConnectionSpec,
+    SyncMode,
+    SyncRun,
+    SyncRunRepositoryPort,
+)
+from energy_ami import (
+    SilverQueryFilter,
+    SilverQueryPage,
+    SilverReadingsQueryPort,
+)
+from energy_canonical import (
+    BatchManifest,
+    CanonicalSyncEntityType,
+    CommodityType,
+    ConnectionCategory,
     Consumer,
     ConsumerType,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
     MeterLifecycleStatus,
-    PayloadSemantic,
     PhaseConfiguration,
     Premise,
     PremiseType,
-    RawEventAudit,
-    RawEventAuditRepositoryPort,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
     ServicePoint,
-    SyncMode,
-    SyncRun,
-    SyncRunRepositoryPort,
-    VerificationStrategy,
-    WebhookDispatchMode,
-    WebhookEndpoint,
-    WebhookEndpointRepositoryPort,
-    WebhookEventRoute,
     WorkOrder,
     WorkOrderPriority,
     WorkOrderStatus,
@@ -80,6 +76,18 @@ from canonical import (
 from secret_store import SecretProviderPort
 from security import HmacSha256Signer
 from seedwork import DomainError, NotFoundError, Result, TransientError, ValidationError
+from storage import (
+    ObjectStoragePort,
+    StorageLayer,
+)
+from webhooks import (
+    PayloadSemantic,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
+)
 
 from ._fakes import InMemoryOpsStore
 

@@ -9,10 +9,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import structlog
 
-from ami import ObjectStoragePort
 from api.ports import QuarantinePageResultDto, QuarantineQueryPort, QuarantineRowDto
-from canonical import QuarantineReasonCode
+from energy_canonical import QuarantineReasonCode
 from seedwork import DomainError, Result, UpstreamFailureError, ValidationError
+from storage import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

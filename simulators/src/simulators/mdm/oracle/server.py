@@ -15,10 +15,7 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from ami.codecs import StorageCodec
-from ami.ports.storage import ObjectStoragePort
-from canonical import TargetSystem
-from connectors.ports.outbound import ClaimCheckMode
+from energy_canonical import TargetSystem
 from seedwork import DomainError, Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.discovery_routes import (
@@ -44,6 +41,9 @@ from simulators.common.operating_mode import (
 )
 from simulators.common.ports import ExtractionTriggerPort
 from simulators.common.world import UtilityAssetRegistry
+from storage import ClaimCheckMode
+from storage.codecs import StorageCodec
+from storage.ports import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

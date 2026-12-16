@@ -9,13 +9,15 @@ from datetime import datetime
 import structlog
 
 from api.ports import OpsPage, OpsStorePort
-from canonical import (
-    DeliveryLedgerEntry,
-    DeliverySourceRefType,
-    DeliveryStatus,
-    OperatorAuditAction,
+from audit import (
     OperatorAuditEntry,
+    PlatformAuditAction,
 )
+from delivery_ledger import (
+    DeliveryLedgerEntry,
+    DeliveryStatus,
+)
+from energy_canonical import DeliverySourceRefType
 from replay import (
     REPLAY_ID_PREFIX,
     ExecuteReplayCommandDTO,
@@ -218,7 +220,7 @@ class ReplayDeliveryUseCase:
         meta["idempotency_key"] = idem_key
         audit_entry = OperatorAuditEntry.create(
             actor_subject=cmd.actor_subject,
-            action=OperatorAuditAction.DELIVERY_REPLAY.value,
+            action=PlatformAuditAction.DELIVERY_REPLAY.value,
             resource_type="delivery_ledger",
             resource_id=entry.id,
             reason=cmd.reason.strip(),

@@ -29,14 +29,14 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error
 from authz import UtilityCapability
-from canonical import (
+from seedwork import PayloadTooLargeError
+from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
     WebhookDispatchMode,
     WebhookEndpoint,
     WebhookEventRoute,
 )
-from seedwork import PayloadTooLargeError
 
 router = APIRouter(prefix="/api/v1", tags=["ingress"])
 

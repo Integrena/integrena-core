@@ -11,10 +11,15 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 # Register all platform + domain ORM tables onto database.Base.metadata before migration inspection.
-import energy_store.models  # noqa: F401  # Registers 15 Energy Utility Cell tables on Base.metadata
+import audit.models  # noqa: F401  # Registers audit_log & raw_event_audit on Base.metadata
+import connections.models  # noqa: F401  # Registers connections, entities, sync_runs & oauth tokens on Base.metadata
+import delivery_ledger.models  # noqa: F401  # Registers delivery_ledger on Base.metadata
+import energy_store.models  # noqa: F401  # Registers Energy vertical tables on Base.metadata
+import entity_map.models  # noqa: F401  # Registers global_entity_map on Base.metadata
 import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
 import replay.models  # noqa: F401  # Registers replay_ledger on Base.metadata
 import strace.models  # noqa: F401  # Registers trace_events on Base.metadata
+import webhooks.models  # noqa: F401  # Registers webhook_endpoints & routes on Base.metadata
 from database.base import Base
 from database.utils import is_postgres_dsn, normalize_to_asyncpg
 

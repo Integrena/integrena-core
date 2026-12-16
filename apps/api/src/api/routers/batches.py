@@ -23,7 +23,10 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import BatchManifest, BatchStatus
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
+)
 
 router = APIRouter(prefix="/api/v1/batches", tags=["batches"])
 

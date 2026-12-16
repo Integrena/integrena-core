@@ -8,8 +8,8 @@ from types import TracebackType
 import httpx
 from fastapi import FastAPI
 
-from connectors.ports.outbound import HttpResponseSnapshot
-from connectors.transports.http_retry import parse_retry_after_seconds
+from http_client import HttpResponseSnapshot
+from http_client.retry import parse_retry_after_seconds
 from seedwork import DomainError, JsonDict, Result, TransientError, ValidationError
 
 _MAX_SIMULATOR_RETRY_AFTER_SECONDS = 86_400.0

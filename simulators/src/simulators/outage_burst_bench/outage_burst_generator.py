@@ -6,7 +6,11 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from canonical import HesVendor, MeterAsset, OutageSeverity
+from energy_canonical import (
+    HesVendor,
+    MeterAsset,
+    OutageSeverity,
+)
 from pubsub import PubSubEnvelope
 
 

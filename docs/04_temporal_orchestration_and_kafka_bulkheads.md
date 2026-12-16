@@ -1,13 +1,13 @@
 # 04 — Temporal Durable Workflows, Kafka Storm Bulkheads & Reference Python Flows
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Packages:** `platform/temporal` & `platform/pubsub` (100% domain-agnostic platform engines) + `solutions/energy` (reusable Energy workflows, activities & bulkhead workers) + `utility-<customer>/src/*/flows/` (Customer Solution Engineer customizations)
+**Packages:** `platform/temporal` & `platform/pubsub` (100% domain-agnostic platform engines) + `solutions/energy/workflows` (`energy_workflows`) + `apps/worker` (`worker` unified CLI & stream bridge) + `utility-<customer>/src/*/flows/` (Customer Solution Engineer customizations)
 
 ---
 
 ## 1. Workload-Tier Execution Pools & Physical Isolation (`platform/temporal`)
 
-To guarantee that a 500M-row historical billing backfill **never** degrades a hurricane *"Last Gasp"* outage alert, Temporal execution pools are defined domain-agnostically in `platform/temporal` (`WorkflowTaskQueue` + `egress_task_queue()`) by **SLA and resource profile** — never by business event names — and run via one unified worker CLI (`python -m energy.workers`):
+To guarantee that a 500M-row historical billing backfill **never** degrades a hurricane *"Last Gasp"* outage alert, Temporal execution pools are defined domain-agnostically in `platform/temporal` (`WorkflowTaskQueue` + `egress_task_queue()`) by **SLA and resource profile** — never by business event names — and run via one unified worker CLI (`python -m worker.main`):
 
 ### Broker-Agnostic Pub/Sub (`platform/pubsub`) + Pluggable `BrokerTransportRegistry`
 Application workflows and storm workers depend **strictly** on broker-agnostic ports (`MessagePublisherPort`, `BatchConsumerPort`, `ConsumerManagerPort`) — never on Kafka or cloud SDK types:
@@ -16,10 +16,10 @@ Application workflows and storm workers depend **strictly** on broker-agnostic p
 
 | Execution Pool / CLI Role | Event Stream / Purpose | Temporal Task Queue | K8s Pod Sizing Profile | SLA / Priority |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. `critical` tier (`python -m energy.workers --tier critical`)** + Kafka stream (`python -m energy.storm_worker`) | `energy.outages.realtime` micro-batch consumer + urgent escalation sweeps | `critical` | Low RAM (1–2 GB), high horizontal auto-scale (2→30 pods on lag) | **<1–5 sec P99** strict-SLA life-safety & urgent workflows |
-| **2. `default` tier (`python -m energy.workers --tier default`)** | General-purpose workflows (entity syncs, replays, service/work orders, meter assets, orchestration roots) | `default` | Medium CPU/RAM (2 vCPU / 4 GB RAM) | Low-latency interactive workflows |
-| **3. `batch` tier (`python -m energy.workers --tier batch`)** | High-RAM throughput deliveries (Silver Parquet to MDM, bulk backfills) | `batch` | High CPU/RAM (4 vCPU / 8–16 GB RAM) | Minute-scale throughput (1B rows/day) |
-| **4. Dedicated Egress (`python -m energy.workers --egress <slug> --max-rps <rps>`)** | Rate-limited outbound fan-out per external API/connection | `egress.<connection_slug>` | Lightweight pods with server-side `max_task_queue_activities_per_second` | Strict per-endpoint rate-limit isolation |
+| **1. `critical` tier (`python -m worker.main --tier critical`)** + Kafka stream (`python -m worker.stream_bridge`) | `energy.outages.realtime` micro-batch consumer + urgent escalation sweeps | `critical` | Low RAM (1–2 GB), high horizontal auto-scale (2→30 pods on lag) | **<1–5 sec P99** strict-SLA life-safety & urgent workflows |
+| **2. `default` tier (`python -m worker.main --tier default`)** | General-purpose workflows (entity syncs, replays, service/work orders, meter assets, orchestration roots) | `default` | Medium CPU/RAM (2 vCPU / 4 GB RAM) | Low-latency interactive workflows |
+| **3. `batch` tier (`python -m worker.main --tier batch`)** | High-RAM throughput deliveries (Silver Parquet to MDM, bulk backfills) | `batch` | High CPU/RAM (4 vCPU / 8–16 GB RAM) | Minute-scale throughput (1B rows/day) |
+| **4. Dedicated Egress (`python -m worker.main --egress <slug> --max-rps <rps>`)** | Rate-limited outbound fan-out per external API/connection | `egress.<connection_slug>` | Lightweight pods with server-side `max_task_queue_activities_per_second` | Strict per-endpoint rate-limit isolation |
 | **Local Dev (`pnpm dev` / `pnpm --filter @integrena/worker dev`)** | Single combined local process (`--tier all`) | `critical`, `default`, `batch`, + manifest `egress.*` | Single developer terminal | Zero multi-terminal worker juggling |
 
 > **Config-Driven Per-Connection Rate Limiting:** Rather than hardcoding vendor enums or speed limits in code, any high-fanout external system gets a dynamic `egress.<connection_slug>` queue whose `max_task_queue_activities_per_second` is configured in `connectors-manifest.json` (`max_rps`) or `--max-rps`. Throttling a 10 req/s endpoint has **zero impact** on 100 req/s endpoints or `default` workflows.
@@ -177,7 +177,7 @@ async def sweep_overdue_open_outages(batch_limit: int = 500) -> int:
 
 ## 5. Reference Flow #3 — Explicit ERP / CIS Transactional Sync Workflows (`ServiceOrderSyncWorkflow`, `WorkOrderSyncWorkflow`, `MeterAssetSyncWorkflow`)
 
-* Modeled as **three dedicated, strongly-typed DDD workflows** in `solutions/energy/src/energy/workflows/` (`ServiceOrderSyncWorkflow`, `WorkOrderSyncWorkflow`, `MeterAssetSyncWorkflow`) — zero generic `entity_type` string switches — running on `commands-erp`.
+* Modeled as **three dedicated, strongly-typed DDD workflows** in `solutions/energy/workflows/src/energy_workflows/workflows/` (`ServiceOrderSyncWorkflow`, `WorkOrderSyncWorkflow`, `MeterAssetSyncWorkflow`) — zero generic `entity_type` string switches — running on `commands-erp`.
 * Checks `delivery_ledger` by deterministic `idempotency_key` before sending — guaranteeing **at-most-once side effects** even under Temporal activity retries.
 * On HTTP `429 Too Many Requests` / `503 Service Unavailable`, connectors return typed `DomainError(retryable=True, retry_after_seconds=...)` mapped to Temporal's `next_retry_delay`, respecting SAP IS-U's exact `Retry-After` window with zero wasted attempts.
 * If a child entity (e.g., `ServiceOrder`, `WorkOrder`, or `MeterAsset`) arrives before its parent GEM crosswalk link exists, the workflow awaits a `parent_entity_linked` Temporal Signal (validating `parent_canonical_id` and `target_system`) with bounded timeout rather than failing prematurely to DLQ.

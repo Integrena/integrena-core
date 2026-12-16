@@ -13,35 +13,29 @@ from typing import Final
 
 import structlog
 
-from ami import ObjectStoragePort, StorageLayer
 from api.ports import (
     AuthenticatedOperator,
     ConnectionSyncOrchestratorPort,
     IngressTemporalDispatcherPort,
     OpsStorePort,
 )
-from canonical import (
+from audit import (
     INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES,
-    ConnectionRepositoryPort,
-    DeviceCommandRepositoryPort,
-    IdPrefix,
-    OperatorAuditAction,
+    AuditIdPrefix,
     OperatorAuditEntry,
-    PayloadSemantic,
+    PlatformAuditAction,
     RawEventAudit,
     RawEventAuditRepositoryPort,
     RawEventStatus,
+)
+from connections import (
+    ConnectionRepositoryPort,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
     SyncTriggerType,
-    VerificationStrategy,
-    WebhookDispatchMode,
-    WebhookEndpoint,
-    WebhookEndpointRepositoryPort,
-    WebhookEventRoute,
-    resolve_event_discriminator,
 )
+from energy_canonical import DeviceCommandRepositoryPort
 from secret_store import SecretProviderPort
 from security import HmacSha256Verifier, scrub_string_value
 from seedwork import (
@@ -55,6 +49,19 @@ from seedwork import (
     TransientError,
     ValidationError,
     generate_id,
+)
+from storage import (
+    ObjectStoragePort,
+    StorageLayer,
+)
+from webhooks import (
+    PayloadSemantic,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
+    resolve_event_discriminator,
 )
 
 logger = structlog.get_logger(__name__)
@@ -148,7 +155,7 @@ async def _append_webhook_audit(
     ops_store: OpsStorePort | None,
     *,
     operator: AuthenticatedOperator,
-    action: OperatorAuditAction,
+    action: PlatformAuditAction,
     resource_type: str,
     resource_id: str,
     reason: str,
@@ -594,7 +601,9 @@ class ReceiveIngressWebhookUseCase:
                 )
         external_dedup_key = (hmac_dedup_key or explicit_dedup or "")[:256] or None
 
-        correlation_id = f"ing:{endpoint.endpoint_slug}:{generate_id(IdPrefix.RAW_EVENT_AUDIT)}"
+        correlation_id = (
+            f"ing:{endpoint.endpoint_slug}:{generate_id(AuditIdPrefix.RAW_EVENT_AUDIT)}"
+        )
         digest = hashlib.sha256(cmd.raw_body).hexdigest()
         audit_payload: JsonDict
         if parsed_dict is not None:
@@ -1223,7 +1232,7 @@ class CreateWebhookEndpointUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_ENDPOINT_CREATE,
+            action=PlatformAuditAction.WEBHOOK_ENDPOINT_CREATE,
             resource_type="webhook_endpoint",
             resource_id=candidate.id,
             reason=f"Created webhook ingress endpoint '{candidate.endpoint_slug}'",
@@ -1302,7 +1311,7 @@ class UpdateWebhookEndpointUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_ENDPOINT_UPDATE,
+            action=PlatformAuditAction.WEBHOOK_ENDPOINT_UPDATE,
             resource_type="webhook_endpoint",
             resource_id=updated_ep.id,
             reason=f"Updated webhook ingress endpoint '{updated_ep.endpoint_slug}'",
@@ -1365,7 +1374,7 @@ class RotateWebhookSecretUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_SECRET_ROTATE,
+            action=PlatformAuditAction.WEBHOOK_SECRET_ROTATE,
             resource_type="webhook_endpoint",
             resource_id=rotated_ep.id,
             reason=clean_reason,
@@ -1414,7 +1423,7 @@ class DeleteWebhookEndpointUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_ENDPOINT_DELETE,
+            action=PlatformAuditAction.WEBHOOK_ENDPOINT_DELETE,
             resource_type="webhook_endpoint",
             resource_id=existing.id,
             reason=f"Deleted webhook ingress endpoint '{existing.endpoint_slug}'",
@@ -1512,7 +1521,7 @@ class CreateWebhookEventRouteUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_ROUTE_CREATE,
+            action=PlatformAuditAction.WEBHOOK_ROUTE_CREATE,
             resource_type="webhook_event_route",
             resource_id=candidate_route.id,
             reason=(
@@ -1567,7 +1576,7 @@ class DeleteWebhookEventRouteUseCase:
         audit_res = await _append_webhook_audit(
             self._ops,
             operator=operator,
-            action=OperatorAuditAction.WEBHOOK_ROUTE_DELETE,
+            action=PlatformAuditAction.WEBHOOK_ROUTE_DELETE,
             resource_type="webhook_event_route",
             resource_id=cmd.route_id.strip(),
             reason=f"Deleted webhook event route '{cmd.route_id.strip()}' on endpoint '{ep.endpoint_slug}'",

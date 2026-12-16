@@ -9,15 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from canonical import (
-    BatchManifest,
-    BatchStatus,
+from delivery_ledger import (
     DeliveryClaimOutcome,
     DeliveryLedgerEntry,
-    DeliverySourceRefType,
     DeliveryTransport,
+)
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
+    DeliverySourceRefType,
     GemEntityType,
-    GlobalEntityMapEntry,
     HesVendor,
     MeterAsset,
     OutageEvent,
@@ -25,6 +26,7 @@ from canonical import (
     OutageSeverity,
     OutageStatus,
 )
+from entity_map import GlobalEntityMapEntry
 from simulators.common import MeterFleetSpec, build_meter_fleet
 from simulators.outage_burst_bench import (
     InMemoryBatchManifestStore,
