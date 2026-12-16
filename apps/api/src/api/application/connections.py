@@ -20,39 +20,41 @@ from api.ports import (
     ConnectionSyncOrchestratorPort,
     OpsStorePort,
 )
-from canonical import (
-    CONNECTION_UNSET,
-    CanonicalSyncEntityType,
+from audit import (
+    OperatorAuditEntry,
+    PlatformAuditAction,
+)
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionRepositoryPort,
+    ConnectionsIdPrefix,
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
-    ConnectionUnsetType,
-    IdPrefix,
-    OAuth2TokenStorePort,
-    OperatorAuditAction,
-    OperatorAuditEntry,
+    ResolvedConnectionAuth,
     SyncFromWindow,
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
     SyncStrategy,
     SyncTriggerType,
+    resolve_connection_auth,
     validate_connection_endpoint_format,
 )
-from connectors.discovery import (
+from energy_canonical import (
+    CanonicalSyncEntityType,
+    ConnectionCategory,
+)
+from energy_connectors.discovery import (
     DiscoveredEntitySchema,
     EntityDiscoveryPort,
-    ResolvedConnectionAuth,
-    resolve_connection_auth,
 )
-from connectors.transports import (
+from http_client import (
     HttpAuthExpiredError,
     OAuth2TokenManagerPort,
+    OAuth2TokenStorePort,
     validate_endpoint_url_format,
 )
 from secret_store import SecretProviderPort
@@ -66,6 +68,7 @@ from security import (
     scrub_string_value,
 )
 from seedwork import (
+    UNSET,
     ConflictError,
     DomainError,
     InternalError,
@@ -74,6 +77,7 @@ from seedwork import (
     RateLimitedError,
     Result,
     TransientError,
+    UnsetType,
     UpstreamFailureError,
     ValidationError,
     generate_id,
@@ -305,8 +309,8 @@ class UpdateConnectionCommand:
     name: str | None = None
     endpoint_url: str | None = None
     auth_type: ConnectionAuthType | None = None
-    secret_ref: str | ConnectionUnsetType | None = CONNECTION_UNSET
-    mtls_cert_path: str | ConnectionUnsetType | None = CONNECTION_UNSET
+    secret_ref: str | UnsetType | None = UNSET
+    mtls_cert_path: str | UnsetType | None = UNSET
     status: ConnectionStatus | None = None
     public_config_json: JsonDict | None = None
 
@@ -634,7 +638,7 @@ async def _append_audit(
     ops_store: OpsStorePort | None,
     *,
     operator: AuthenticatedOperator,
-    action: OperatorAuditAction,
+    action: PlatformAuditAction,
     resource_type: str,
     resource_id: str,
     reason: str,
@@ -844,10 +848,10 @@ class CreateConnectionUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_CREATE,
+            action=PlatformAuditAction.CONNECTION_CREATE,
             resource_type="connection",
             resource_id=spec.id,
-            reason=f"Created {spec.category.value} connection '{spec.name}' ({spec.vendor})",
+            reason=f"Created {spec.category} connection '{spec.name}' ({spec.vendor})",
             metadata={"slug": spec.slug, "vendor": spec.vendor},
             now=now,
         )
@@ -933,7 +937,7 @@ class UpdateConnectionUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_UPDATE,
+            action=PlatformAuditAction.CONNECTION_UPDATE,
             resource_type="connection",
             resource_id=updated.id,
             reason=f"Updated connection '{updated.name}'",
@@ -1000,7 +1004,7 @@ class DeleteConnectionUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_DELETE,
+            action=PlatformAuditAction.CONNECTION_DELETE,
             resource_type="connection",
             resource_id=existing.id,
             reason=f"Deleted connection '{existing.name}' ({existing.slug})",
@@ -1091,6 +1095,7 @@ class TestConnectionUseCase:
         secret_provider: SecretProviderPort | None = None,
         oauth2_token_manager: OAuth2TokenManagerPort | None = None,
         allow_http_endpoints: bool = False,
+        mtls_configured: bool = False,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
@@ -1098,6 +1103,7 @@ class TestConnectionUseCase:
         self._secrets = secret_provider
         self._oauth2_tokens = oauth2_token_manager
         self._allow_http = allow_http_endpoints
+        self._mtls_configured = mtls_configured
         self._clock = clock
 
     async def execute(self, connection_id: str) -> Result[ConnectionTestResultDto, DomainError]:
@@ -1214,6 +1220,7 @@ class TestConnectionUseCase:
                 secret_ref=conn.secret_ref,
                 secret_provider=self._secrets,
                 oauth2_token_manager=self._oauth2_tokens,
+                mtls_configured=self._mtls_configured,
             )
             if auth_res.is_err:
                 return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
@@ -1264,11 +1271,13 @@ class DiscoverConnectionEntitiesUseCase:
         discovery_connector: EntityDiscoveryPort | None,
         secret_provider: SecretProviderPort | None = None,
         oauth2_token_manager: OAuth2TokenManagerPort | None = None,
+        mtls_configured: bool = False,
     ) -> None:
         self._repo = connection_repo
         self._discovery = discovery_connector
         self._secrets = secret_provider
         self._oauth2_tokens = oauth2_token_manager
+        self._mtls_configured = mtls_configured
 
     async def execute(
         self, connection_id: str
@@ -1314,6 +1323,7 @@ class DiscoverConnectionEntitiesUseCase:
             secret_ref=conn.secret_ref,
             secret_provider=self._secrets,
             oauth2_token_manager=self._oauth2_tokens,
+            mtls_configured=self._mtls_configured,
         )
         if auth_res.is_err:
             return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
@@ -1441,7 +1451,7 @@ class SaveConnectionEntitiesUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_ENTITY_UPDATE,
+            action=PlatformAuditAction.CONNECTION_ENTITY_UPDATE,
             resource_type="connection",
             resource_id=conn.id,
             reason=f"Configured {len(validated_candidates)} sync entity(ies) on '{conn.name}'",
@@ -1578,7 +1588,7 @@ class TriggerEntitySyncUseCase:
             return Result.fail(now_res.unwrap_err())
         now = now_res.unwrap()
         effective_strategy = cmd.sync_strategy or entity.sync_strategy
-        correlation_id = f"sync:{conn.slug}:{generate_id(IdPrefix.SYNC_RUN)}"
+        correlation_id = f"sync:{conn.slug}:{generate_id(ConnectionsIdPrefix.SYNC_RUN)}"
         run = SyncRun.queued(
             connection_entity_id=entity.id,
             trigger_type=SyncTriggerType.MANUAL,
@@ -1589,7 +1599,7 @@ class TriggerEntitySyncUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_SYNC_TRIGGER,
+            action=PlatformAuditAction.CONNECTION_SYNC_TRIGGER,
             resource_type="connection_entity",
             resource_id=entity.id,
             reason=f"Triggered manual sync of '{entity.source_entity_name}' on '{conn.name}'",
@@ -1694,7 +1704,7 @@ class ResetEntityCheckpointUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_CHECKPOINT_RESET,
+            action=PlatformAuditAction.CONNECTION_CHECKPOINT_RESET,
             resource_type="connection_entity",
             resource_id=entity.id,
             reason=reason,
@@ -1822,7 +1832,7 @@ class RemoveConnectionEntityUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_ENTITY_REMOVE,
+            action=PlatformAuditAction.CONNECTION_ENTITY_REMOVE,
             resource_type="connection_entity",
             resource_id=entity.id,
             reason=f"Removed entity '{entity.source_entity_name}' from connection '{cmd.connection_id}'",
@@ -1905,7 +1915,7 @@ class StopEntitySyncUseCase:
         audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
-            action=OperatorAuditAction.CONNECTION_SYNC_STOP,
+            action=PlatformAuditAction.CONNECTION_SYNC_STOP,
             resource_type="connection_entity",
             resource_id=entity.id,
             reason=f"Stopped sync for entity '{entity.source_entity_name}'",

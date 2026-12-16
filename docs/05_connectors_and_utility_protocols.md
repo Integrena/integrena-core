@@ -1,13 +1,13 @@
 # 05 — Connectors, Legacy Utility Protocols & Outbound Delivery Ledger
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Package:** `connectors` (Hexagonal Ports & Stateless Protocol Adapters)
+**Package:** `solutions/energy/connectors` (`energy_connectors` — Hexagonal Energy Ports & Stateless Protocol Adapters consuming `platform/{http_client,storage,delivery_ledger,connections}`, with `platform/olap` injected at Composition Root)
 
 ---
 
 ## 1. Hexagonal Connector Architecture (`N + M`, Never `N × M`)
 
-Every external system adapter in `packages/connectors` (`connectors`) translates strictly between **Vendor Wire Dialect ↔ `canonical` / `ami` ports**. Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters assembled and injected at the Composition Root (`apps/api` or worker entrypoints).
+Every external system adapter in `solutions/energy/connectors` (`energy_connectors`) translates strictly between **Vendor Wire Dialect ↔ `energy_canonical` / `energy_ami` / `platform/{http_client,storage,delivery_ledger,connections}` ports** (while `platform/sftp` and `platform/olap` are wired at the Composition Root). Connectors never import Temporal, FastAPI, or SQLAlchemy — they are pure, independently unit-testable adapters assembled and injected at the Composition Root (`apps/api` or `apps/worker`).
 
 ```python
 class HesConnectorPort(Protocol):
@@ -64,7 +64,7 @@ class ErpConnectorPort(Protocol):
 
 ---
 
-## 3. Supported Utility Adapter Suite (`connectors`)
+## 3. Supported Utility Adapter Suite (`energy_connectors`)
 
 ### Head-End Systems (`hes/`)
 1. **`landis_gyr`:** REST API extract requests (OAuth2 + mTLS) + CMEP / CSV SFTP ingress parser pairing.

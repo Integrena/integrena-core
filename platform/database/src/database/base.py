@@ -8,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
-    """Single SQLAlchemy metadata root shared across all Utility Cell ORM tables."""
+    """Single SQLAlchemy metadata root shared across all deployment cell ORM tables."""
 
 
 def utc_now() -> datetime:

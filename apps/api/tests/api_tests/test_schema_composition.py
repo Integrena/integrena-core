@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-import energy_store.models  # noqa: F401  # Registers 15 Energy Utility Cell tables on Base.metadata
 import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
 from database import Base
 from replay.models import ReplayLedgerRecord

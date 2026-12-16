@@ -25,34 +25,39 @@ from api.application.connections import (
 )
 from api.main import create_app
 from api.ports import ApiRuntime, AuthenticatedOperator
+from audit import (
+    PlatformAuditAction,
+    RawEventAudit,
+)
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
-from canonical import (
-    CanonicalSyncEntityType,
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionTestStatus,
-    Consumer,
-    ConsumerType,
-    MeterAsset,
-    OAuth2TokenRecord,
-    OAuth2TokenStorePort,
-    OperatorAuditAction,
-    PayloadSemantic,
-    RawEventAudit,
     SyncMode,
     SyncRun,
     SyncRunStatus,
-    VerificationStrategy,
-    WebhookDispatchMode,
-    WebhookEndpoint,
-    WebhookEndpointRepositoryPort,
-    WebhookEventRoute,
 )
-from connectors.discovery import DiscoveredEntityField, DiscoveredEntitySchema, EntityBatchPage
-from connectors.transports import DistributedOAuth2TokenManager, HttpAuthExpiredError
+from energy_canonical import (
+    CanonicalSyncEntityType,
+    ConnectionCategory,
+    Consumer,
+    ConsumerType,
+    MeterAsset,
+)
+from energy_connectors.discovery import (
+    DiscoveredEntityField,
+    DiscoveredEntitySchema,
+    EntityBatchPage,
+)
+from http_client import (
+    DistributedOAuth2TokenManager,
+    HttpAuthExpiredError,
+    OAuth2TokenRecord,
+    OAuth2TokenStorePort,
+)
 from security import HmacSha256Signer, SsrfPolicy
 from seedwork import (
     AuthorizationError,
@@ -63,6 +68,14 @@ from seedwork import (
     Result,
 )
 from temporal import TemporalConnectionConfig
+from webhooks import (
+    PayloadSemantic,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
+)
 
 from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
 
@@ -1539,7 +1552,7 @@ def test_connection_entity_records_endpoint_scopes_records_and_masks_pii() -> No
     unmasked_body = unmasked_resp.json()
     assert unmasked_body["pii_masked"] is False
     assert unmasked_body["rows"][0]["full_name"] == "Elena Rostova"
-    assert ops_store.audit_entries[-1].action == OperatorAuditAction.PII_RECORD_VIEW.value
+    assert ops_store.audit_entries[-1].action == PlatformAuditAction.PII_RECORD_VIEW.value
 
 
 @pytest.mark.unit
@@ -1596,7 +1609,7 @@ def test_connection_entity_record_detail_enforces_connection_ownership_and_audit
     assert own_resp.status_code == 200
     assert own_resp.json()["pii_masked"] is False
     assert own_resp.json()["data"]["full_name"] == "Elena Rostova"
-    assert ops_store.audit_entries[-1].action == OperatorAuditAction.PII_RECORD_VIEW.value
+    assert ops_store.audit_entries[-1].action == PlatformAuditAction.PII_RECORD_VIEW.value
 
     foreign_resp = client.get(
         f"/api/v1/connections/{sap_conn.id}/entities/{consumer_ent.id}/records/ACCT-FOREIGN",

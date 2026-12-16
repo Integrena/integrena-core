@@ -6,17 +6,16 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from canonical import (
-    BatchManifest,
-    BatchStatus,
+from delivery_ledger import (
     DeliveryClaimOutcome,
     DeliveryClaimResult,
     DeliveryLedgerEntry,
-    DeliverySourceRefType,
     DeliveryStatus,
-    GemEntityType,
-    GlobalEntityMapEntry,
     IdempotencyPayloadMismatchError,
+)
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
     MeterAsset,
     MeterAssetVeeSnapshot,
     MeterTopologySnapshot,
@@ -24,6 +23,7 @@ from canonical import (
     OutageSeverity,
     OutageStatus,
 )
+from entity_map import GlobalEntityMapEntry
 from seedwork import ConflictError, DomainError, JsonDict, NotFoundError, Result, ValidationError
 
 _SEVERITY_RANK: dict[OutageSeverity, int] = {
@@ -589,14 +589,15 @@ class InMemoryDeliveryLedgerStore:
     async def list_by_source_ref(
         self,
         *,
-        source_ref_type: DeliverySourceRefType,
+        source_ref_type: str,
         source_ref_id: str,
         limit: int = 500,
     ) -> Sequence[DeliveryLedgerEntry]:
+        clean_type = str(source_ref_type).strip().upper()
         matched = [
             entry
             for entry in self._by_key.values()
-            if entry.source_ref_type is source_ref_type and entry.source_ref_id == source_ref_id
+            if entry.source_ref_type == clean_type and entry.source_ref_id == source_ref_id
         ]
         return matched[:limit]
 
@@ -749,42 +750,47 @@ class InMemoryGlobalEntityMapStore:
     """PostgreSQL-parity ``GlobalEntityMapRepositoryPort`` enforcing external_id immutability."""
 
     def __init__(self) -> None:
-        self._by_canonical: dict[tuple[GemEntityType, str, str], GlobalEntityMapEntry] = {}
-        self._by_external: dict[tuple[GemEntityType, str, str], GlobalEntityMapEntry] = {}
+        self._by_canonical: dict[tuple[str, str, str], GlobalEntityMapEntry] = {}
+        self._by_external: dict[tuple[str, str, str], GlobalEntityMapEntry] = {}
 
     async def resolve_canonical_id(
         self,
         *,
-        entity_type: GemEntityType,
+        entity_type: str,
         external_system: str,
         external_id: str,
     ) -> GlobalEntityMapEntry | None:
         return self._by_external.get(
-            (entity_type, external_system.strip().lower(), external_id.strip())
+            (str(entity_type).strip().upper(), external_system.strip().lower(), external_id.strip())
         )
 
     async def resolve_external_id(
         self,
         *,
-        entity_type: GemEntityType,
+        entity_type: str,
         canonical_id: str,
         external_system: str,
     ) -> GlobalEntityMapEntry | None:
         return self._by_canonical.get(
-            (entity_type, canonical_id.strip(), external_system.strip().lower())
+            (
+                str(entity_type).strip().upper(),
+                canonical_id.strip(),
+                external_system.strip().lower(),
+            )
         )
 
     async def list_for_canonical(
         self,
         *,
-        entity_type: GemEntityType,
+        entity_type: str,
         canonical_id: str,
     ) -> Sequence[GlobalEntityMapEntry]:
+        clean_type = str(entity_type).strip().upper()
         clean_cid = canonical_id.strip()
         matched = [
             entry
             for (etype, cid, _sys), entry in self._by_canonical.items()
-            if etype is entity_type and cid == clean_cid
+            if etype == clean_type and cid == clean_cid
         ]
         matched.sort(key=lambda e: e.external_system)
         return matched
@@ -802,7 +808,7 @@ class InMemoryGlobalEntityMapStore:
                     ConflictError(
                         code="GEM_EXTERNAL_ID_IMMUTABLE",
                         message=(
-                            f"GEM entry for {entry.entity_type.value}:{clean_cid} "
+                            f"GEM entry for {entry.entity_type}:{clean_cid} "
                             f"is bound to external_id='{existing.external_id}'."
                         ),
                         remediation_hint="Use reassign_external_id() for audited external ID changes.",
@@ -854,20 +860,21 @@ class InMemoryGlobalEntityMapStore:
     async def reassign_external_id(
         self,
         *,
-        entity_type: GemEntityType,
+        entity_type: str,
         canonical_id: str,
         external_system: str,
         new_external_id: str,
         updated_at_utc: datetime,
     ) -> Result[GlobalEntityMapEntry, DomainError]:
+        clean_type = str(entity_type).strip().upper()
         clean_cid = canonical_id.strip()
         ext_sys = external_system.strip().lower()
-        existing = self._by_canonical.get((entity_type, clean_cid, ext_sys))
+        existing = self._by_canonical.get((clean_type, clean_cid, ext_sys))
         if existing is None:
             return Result.fail(
                 NotFoundError(
                     code="GEM_NOT_FOUND",
-                    message=f"No GEM entry found for {entity_type.value}:{clean_cid} on '{ext_sys}'.",
+                    message=f"No GEM entry found for {clean_type}:{clean_cid} on '{ext_sys}'.",
                     remediation_hint="Upsert the initial GEM entry before reassigning.",
                 )
             )
@@ -879,7 +886,7 @@ class InMemoryGlobalEntityMapStore:
             return Result.fail(reassigned_res.unwrap_err())
         updated = reassigned_res.unwrap()
 
-        conflict = self._by_external.get((entity_type, ext_sys, updated.external_id))
+        conflict = self._by_external.get((clean_type, ext_sys, updated.external_id))
         if conflict is not None and conflict.canonical_id != clean_cid:
             return Result.fail(
                 ConflictError(
@@ -891,7 +898,7 @@ class InMemoryGlobalEntityMapStore:
                     remediation_hint="Reassign or retire the conflicting GEM entry first.",
                 )
             )
-        self._by_external.pop((entity_type, ext_sys, existing.external_id), None)
-        self._by_canonical[(entity_type, clean_cid, ext_sys)] = updated
-        self._by_external[(entity_type, ext_sys, updated.external_id)] = updated
+        self._by_external.pop((clean_type, ext_sys, existing.external_id), None)
+        self._by_canonical[(clean_type, clean_cid, ext_sys)] = updated
+        self._by_external[(clean_type, ext_sys, updated.external_id)] = updated
         return Result.ok(updated)

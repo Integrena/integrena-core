@@ -25,32 +25,50 @@ from cryptography.x509.oid import NameOID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ami import CompressionCodec
-from ami.codecs import StorageCodec
-from ami.schemas.arrow_schemas import QUARANTINE_READINGS_SCHEMA, SILVER_READINGS_SCHEMA
-from canonical import (
-    BatchStatus,
-    CanonicalSyncEntityType,
-    CommodityType,
+from audit.models import AuditLogRecord
+from config import CellSettings
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionProtocol,
     ConnectionStatus,
     ConnectionTestStatus,
+    SyncFromWindow,
+    SyncMode,
+    SyncRunStatus,
+    SyncStrategy,
+    SyncTriggerType,
+)
+from connections.models import (
+    ConnectionEntityRecord,
+    ConnectionRecord,
+    SyncRunRecord,
+)
+from database import DatabaseProvider
+from delivery_ledger import (
+    DeliveryStatus,
+    DeliveryTransport,
+)
+from delivery_ledger.models import DeliveryLedgerRecord
+from energy_ami.schemas.arrow_schemas import (
+    QUARANTINE_READINGS_SCHEMA,
+    SILVER_READINGS_SCHEMA,
+)
+from energy_canonical import (
+    BatchStatus,
+    CanonicalSyncEntityType,
+    CommodityType,
+    ConnectionCategory,
     ConsumerLifecycleStatus,
     ConsumerType,
     DeliveryMode,
     DeliverySourceRefType,
-    DeliveryStatus,
-    DeliveryTransport,
+    EnergyAuditAction,
     ExtractionJobStatus,
     ExtractionSliceStatus,
     HesVendor,
     MeterLifecycleStatus,
-    OperatorAuditAction,
     OutageSeverity,
     OutageStatus,
-    PayloadSemantic,
     PhaseConfiguration,
     PremiseType,
     ProfileType,
@@ -60,26 +78,12 @@ from canonical import (
     ServiceOrderStatus,
     ServiceOrderType,
     ServicePointLifecycleStatus,
-    SyncFromWindow,
-    SyncMode,
-    SyncRunStatus,
-    SyncStrategy,
-    SyncTriggerType,
-    VerificationStrategy,
-    WebhookDispatchMode,
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from config import CellSettings
-from connectors.storage import ObstoreObjectStorage
-from database import DatabaseProvider
 from energy_store.models import (
-    AuditLogRecord,
     BatchManifestRecord,
-    ConnectionEntityRecord,
-    ConnectionRecord,
     ConsumerRecord,
-    DeliveryLedgerRecord,
     DisconnectPolicyRecord,
     ExtractionJobRecord,
     ExtractionSliceRecord,
@@ -90,9 +94,6 @@ from energy_store.models import (
     PremiseRecord,
     ServiceOrderRecord,
     ServicePointRecord,
-    SyncRunRecord,
-    WebhookEndpointRecord,
-    WebhookEventRouteRecord,
     WorkOrderRecord,
 )
 from notification.domain import AlertCategory, NotificationChannel, NotificationSeverity
@@ -107,7 +108,19 @@ from simulators.common.world import (
     DEFAULT_LOCAL_SIMULATOR_SEED,
     UtilityAssetRegistry,
 )
+from storage import CompressionCodec
+from storage.adapters import ObstoreObjectStorage
+from storage.codecs import StorageCodec
 from strace.models import TraceEventRecord
+from webhooks import (
+    PayloadSemantic,
+    VerificationStrategy,
+    WebhookDispatchMode,
+)
+from webhooks.models import (
+    WebhookEndpointRecord,
+    WebhookEventRouteRecord,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1335,7 +1348,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
         {
             "id": "ig_aud_local_001",
             "actor_subject": "11111111-1111-4111-8111-111111111111",
-            "action": OperatorAuditAction.QUARANTINE_REPROCESS.value,
+            "action": EnergyAuditAction.QUARANTINE_REPROCESS.value,
             "resource_type": "batch_manifest",
             "resource_id": "ig_bat_local_001",
             "reason": "Baseline local Utility Cell dataset seeded for manual cockpit testing.",

@@ -15,48 +15,54 @@ from api.adapters import (
     DatabaseProviderReplayLedgerAdapter,
     SqlAlchemyOpsStore,
 )
-from canonical import (
-    BatchManifest,
-    CanonicalSyncEntityType,
+from audit import (
+    DatabaseProviderRawEventRepository,
+    OperatorAuditEntry,
+    PlatformAuditAction,
+    RawEventAudit,
+)
+from connections import (
     ConnectionAuthType,
-    ConnectionCategory,
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionSpec,
+    DatabaseProviderConnectionRepository,
+    DatabaseProviderSyncRunRepository,
+    SyncMode,
+    SyncRun,
+    SyncTriggerType,
+)
+from database import DatabaseProvider
+from delivery_ledger import (
     DeliveryLedgerEntry,
+    DeliveryTransport,
+    SqlAlchemyDeliveryLedgerRepository,
+)
+from energy_canonical import (
+    BatchManifest,
+    CanonicalSyncEntityType,
+    ConnectionCategory,
     DeliveryMode,
     DeliverySourceRefType,
-    DeliveryTransport,
+    EnergyIdPrefix,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    IdPrefix,
     MeterAsset,
     MeterLifecycleStatus,
-    OperatorAuditAction,
-    OperatorAuditEntry,
     OutageEvent,
     OutageRecord,
     OutageSeverity,
-    RawEventAudit,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
-    SyncMode,
-    SyncRun,
-    SyncTriggerType,
     WorkOrder,
     WorkOrderPriority,
     WorkOrderStatus,
 )
-from database import DatabaseProvider
 from energy_store import (
-    DatabaseProviderConnectionRepository,
-    DatabaseProviderRawEventRepository,
-    DatabaseProviderSyncRunRepository,
     SqlAlchemyBatchManifestRepository,
-    SqlAlchemyDeliveryLedgerRepository,
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyMeterAssetRepository,
     SqlAlchemyOutageRepository,
@@ -88,7 +94,7 @@ async def test_database_provider_connection_stores_pg(
     conn_store = DatabaseProviderConnectionRepository(db_provider)
     run_store = DatabaseProviderSyncRunRepository(db_provider)
     raw_store = DatabaseProviderRawEventRepository(db_provider)
-    tag = generate_id(IdPrefix.BATCH_MANIFEST)[-10:]
+    tag = generate_id(EnergyIdPrefix.BATCH_MANIFEST)[-10:]
     now = datetime.now(UTC)
 
     spec = ConnectionSpec.create(
@@ -195,7 +201,7 @@ async def test_database_provider_replay_ledger_adapter_lifecycle_pg(
     db_provider: DatabaseProvider,
 ) -> None:
     adapter = DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
-    tag = generate_id(IdPrefix.BATCH_MANIFEST)[-10:]
+    tag = generate_id(EnergyIdPrefix.BATCH_MANIFEST)[-10:]
     replay_id = generate_id(REPLAY_ID_PREFIX)
     idem_key = f"idem-api-pg-{tag}"
     now = datetime.now(UTC)
@@ -243,16 +249,16 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
     db_provider: DatabaseProvider,
 ) -> None:
     store = SqlAlchemyOpsStore(db_provider=db_provider)
-    tag = generate_id(IdPrefix.BATCH_MANIFEST)[-10:]
+    tag = generate_id(EnergyIdPrefix.BATCH_MANIFEST)[-10:]
     now = datetime.now(UTC)
     corr_id = f"corr-ops-{tag}"
     meter_serial = f"MTR-OPS-{tag}"
     sp_id = f"SP-OPS-{tag}"
-    batch_id = generate_id(IdPrefix.BATCH_MANIFEST)
+    batch_id = generate_id(EnergyIdPrefix.BATCH_MANIFEST)
     sha = hashlib.sha256(f"bronze-{tag}".encode()).hexdigest()
 
     meter = MeterAsset(
-        id=generate_id(IdPrefix.METER_ASSET),
+        id=generate_id(EnergyIdPrefix.METER_ASSET),
         meter_serial=meter_serial,
         service_point_code=sp_id,
         manufacturer="Landis+Gyr",
@@ -273,7 +279,7 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         correlation_id=corr_id,
     ).unwrap()
     job = ExtractionJob(
-        id=generate_id(IdPrefix.EXTRACTION_JOB),
+        id=generate_id(EnergyIdPrefix.EXTRACTION_JOB),
         correlation_id=corr_id,
         temporal_workflow_id=f"mdm-extract:{corr_id}",
         requested_by_system="oracle_mdm",
@@ -287,7 +293,7 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         created_at_utc=now,
     )
     slc = ExtractionSlice(
-        id=generate_id(IdPrefix.EXTRACTION_SLICE),
+        id=generate_id(EnergyIdPrefix.EXTRACTION_SLICE),
         job_id=job.id,
         hes_vendor="landis_gyr",
         hes_endpoint_key="lg-ops",
@@ -411,7 +417,7 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
 
         audit_entry = OperatorAuditEntry.create(
             actor_subject=f"ops-pg-{tag}",
-            action=OperatorAuditAction.DELIVERY_REPLAY.value,
+            action=PlatformAuditAction.DELIVERY_REPLAY.value,
             resource_type="delivery_ledger",
             resource_id=dlv.id,
             reason=f"PG adapter audit verification {tag}",

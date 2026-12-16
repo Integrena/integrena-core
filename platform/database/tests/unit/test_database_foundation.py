@@ -121,11 +121,11 @@ def test_database_provider_rejects_invalid_urls() -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_intercept_db_errors_translates_unique_violation() -> None:
-    orig = _FakeDriverError(PostgresErrorCodes.UNIQUE_VIOLATION.value, "uq_meter_serial")
+    orig = _FakeDriverError(PostgresErrorCodes.UNIQUE_VIOLATION.value, "uq_item_code")
     with pytest.raises(DuplicateEntityError) as exc_info:
         async with intercept_db_errors():
             raise IntegrityError("INSERT", {}, orig)
-    assert exc_info.value.constraint_name == "uq_meter_serial"
+    assert exc_info.value.constraint_name == "uq_item_code"
 
 
 @pytest.mark.unit
@@ -145,9 +145,9 @@ async def test_intercept_db_errors_translates_fk_violations() -> None:
 
 @pytest.mark.unit
 def test_validate_sql_identifier_rejects_injection() -> None:
-    assert validate_sql_identifier("meter_assets") == "meter_assets"
+    assert validate_sql_identifier("records") == "records"
     with pytest.raises(ValueError, match="Unsafe SQL identifier"):
-        validate_sql_identifier("meter_assets; DROP TABLE outages")
+        validate_sql_identifier("records; DROP TABLE events")
 
 
 class _StubTx(AsyncSessionTransaction):
@@ -218,21 +218,21 @@ async def test_unit_of_work_manages_transaction_lifecycle() -> None:
 @pytest.mark.asyncio
 async def test_bulk_ingestor_validates_batch_inputs() -> None:
     ingestor = SqlAlchemyBulkRecordIngestor(_StubUowSession())
-    assert await ingestor.ingest_batch(table_name="outages", columns=["id"], records=[]) == 0
+    assert await ingestor.ingest_batch(table_name="events", columns=["id"], records=[]) == 0
     with pytest.raises(ValueError, match="columns must be non-empty"):
-        await ingestor.ingest_batch(table_name="outages", columns=[], records=[("ig_out_1",)])
+        await ingestor.ingest_batch(table_name="events", columns=[], records=[("ig_evt_1",)])
 
-    staging = build_staging_table_name("outages")
-    assert staging.startswith("_stage_outages_")
+    staging = build_staging_table_name("events")
+    assert staging.startswith("_stage_events_")
     assert len(staging) <= 63
     create_sql, insert_sql, drop_sql = build_staging_copy_ddl(
         safe_schema="public",
-        safe_table="outages",
+        safe_table="events",
         staging_table=staging,
-        safe_columns=("id", "meter_serial"),
+        safe_columns=("id", "item_code"),
     )
     assert f'CREATE TEMP TABLE "{staging}"' in create_sql
-    assert 'INSERT INTO "public"."outages"' in insert_sql
+    assert 'INSERT INTO "public"."events"' in insert_sql
     assert f'DROP TABLE IF EXISTS "{staging}"' == drop_sql
 
 

@@ -9,42 +9,46 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
-from ami import ObjectStoragePort, SilverReadingsQueryPort
+from audit import (
+    OperatorAuditEntry,
+    RawEventAudit,
+    RawEventAuditRepositoryPort,
+)
 from authz import ActorType, AuthzDecision, UtilityCapability
-from canonical import (
-    BatchManifest,
-    BatchStatus,
+from connections import (
     ConnectionRepositoryPort,
-    Consumer,
+    PipelineGraphSpec,
+    SyncRunRepositoryPort,
+)
+from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
+)
+from energy_ami import SilverReadingsQueryPort
+from energy_canonical import (
+    BatchManifest,
+    BatchStatus,
+    Consumer,
     DeviceCommandRepositoryPort,
     DisconnectPolicyRepositoryPort,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
-    GlobalEntityMapEntry,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
-    OAuth2TokenStorePort,
-    OperatorAuditEntry,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
     OutageRecord,
     OutageStatus,
-    PipelineGraphSpec,
     Premise,
-    RawEventAudit,
-    RawEventAuditRepositoryPort,
     ServiceOrder,
     ServicePoint,
-    SyncRunRepositoryPort,
-    WebhookEndpointRepositoryPort,
     WorkOrder,
 )
-from connectors.discovery import EntityDiscoveryPort
-from connectors.transports import OAuth2TokenManagerPort
+from energy_connectors.discovery import EntityDiscoveryPort
+from entity_map import GlobalEntityMapEntry
+from http_client import OAuth2TokenManagerPort, OAuth2TokenStorePort
 from notification import (
     AcknowledgeNotificationCommand,
     DeliveriesPageDto,
@@ -63,6 +67,7 @@ from notification import (
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
 from seedwork import DomainError, JsonDict, Result
+from storage import ObjectStoragePort
 from strace import TraceLineageItemDTO
 from temporal import (
     WorkflowExecutionDetail,
@@ -70,6 +75,7 @@ from temporal import (
     WorkflowExecutionStatus,
     WorkflowSchedulePage,
 )
+from webhooks import WebhookEndpointRepositoryPort
 
 
 class CircuitBreakerState(StrEnum):
@@ -768,6 +774,7 @@ class ApiRuntime:
     oauth2_token_store: OAuth2TokenStorePort | None = None
     oauth2_token_manager: OAuth2TokenManagerPort | None = None
     allowed_cert_root: Path | None = None
+    mtls_configured: bool = False
     allow_http_endpoints: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None

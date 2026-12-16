@@ -17,12 +17,14 @@ from api.application._validation import (
     validate_optional_run_id,
 )
 from api.ports import AuthenticatedOperator, OpsStorePort, WorkflowOperationsPort
-from canonical import (
-    ConnectionEntityConfig,
-    ConnectionSpec,
-    IdPrefix,
-    OperatorAuditAction,
+from audit import (
     OperatorAuditEntry,
+    PlatformAuditAction,
+)
+from connections import (
+    ConnectionEntityConfig,
+    ConnectionsIdPrefix,
+    ConnectionSpec,
 )
 from seedwork import DomainError, Result
 from temporal import (
@@ -177,10 +179,10 @@ _WORKFLOW_CATALOG_BY_TYPE: dict[str, WorkflowCatalogDefinition] = {
 }
 _CAMEL_BOUNDARY_RE = re.compile(r"(?<!^)(?=[A-Z])")
 _SYNC_SCHED_ID_RE = re.compile(
-    rf"^sync-sched-({IdPrefix.CONNECTION.value}_[a-zA-Z0-9_]+)-({IdPrefix.CONNECTION_ENTITY.value}_[a-zA-Z0-9_]+)$"
+    rf"^sync-sched-({ConnectionsIdPrefix.CONNECTION.value}_[a-zA-Z0-9_]+)-({ConnectionsIdPrefix.CONNECTION_ENTITY.value}_[a-zA-Z0-9_]+)$"
 )
 _SYNC_WF_ID_RE = re.compile(
-    rf"^sync:({IdPrefix.CONNECTION.value}_[a-zA-Z0-9_]+):({IdPrefix.CONNECTION_ENTITY.value}_[a-zA-Z0-9_]+)(?:[:\-](.+))?$"
+    rf"^sync:({ConnectionsIdPrefix.CONNECTION.value}_[a-zA-Z0-9_]+):({ConnectionsIdPrefix.CONNECTION_ENTITY.value}_[a-zA-Z0-9_]+)(?:[:\-](.+))?$"
 )
 
 
@@ -266,7 +268,7 @@ class WorkflowPresentationResolver:
             ent_label = _format_entity_label(ent.source_entity_name)
             return (
                 f"{conn.name} → {ent_label}",
-                f"{conn.vendor} · {_format_entity_label(ent.canonical_entity_type.value)}",
+                f"{conn.vendor} · {_format_entity_label(ent.canonical_entity_type)}",
             )
         if conn is not None:
             return (f"{conn.name} Sync", conn.vendor)
@@ -289,7 +291,7 @@ class WorkflowPresentationResolver:
         if sync_match is not None:
             conn_id, ent_id, suffix = sync_match.group(1), sync_match.group(2), sync_match.group(3)
             resolved_name, resolved_target = self._resolve_sync_pair(conn_id, ent_id)
-            if suffix and suffix.startswith(f"{IdPrefix.SYNC_RUN.value}_"):
+            if suffix and suffix.startswith(f"{ConnectionsIdPrefix.SYNC_RUN.value}_"):
                 trigger_label = "Manual"
             elif suffix and "T" in suffix:
                 trigger_label = "Scheduled"
@@ -596,7 +598,7 @@ class CancelWorkflowUseCase:
 
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.WORKFLOW_CANCEL.value,
+            action=PlatformAuditAction.WORKFLOW_CANCEL.value,
             resource_type="workflow",
             resource_id=cleaned_id,
             reason=reason,
@@ -673,7 +675,7 @@ class TerminateWorkflowUseCase:
 
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.WORKFLOW_TERMINATE.value,
+            action=PlatformAuditAction.WORKFLOW_TERMINATE.value,
             resource_type="workflow",
             resource_id=cleaned_id,
             reason=reason,
@@ -750,7 +752,7 @@ class PauseScheduleUseCase:
         reason = reason_res.unwrap()
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.SCHEDULE_PAUSE.value,
+            action=PlatformAuditAction.SCHEDULE_PAUSE.value,
             resource_type="schedule",
             resource_id=cleaned_id,
             reason=reason,
@@ -814,7 +816,7 @@ class UnpauseScheduleUseCase:
         reason = reason_res.unwrap()
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.SCHEDULE_UNPAUSE.value,
+            action=PlatformAuditAction.SCHEDULE_UNPAUSE.value,
             resource_type="schedule",
             resource_id=cleaned_id,
             reason=reason,
@@ -874,7 +876,7 @@ class TriggerScheduleUseCase:
         cleaned_id = id_res.unwrap()
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.SCHEDULE_TRIGGER.value,
+            action=PlatformAuditAction.SCHEDULE_TRIGGER.value,
             resource_type="schedule",
             resource_id=cleaned_id,
             reason="On-demand operator trigger from Operations Cockpit",

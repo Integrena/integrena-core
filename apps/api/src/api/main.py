@@ -25,6 +25,7 @@ from api.adapters import (
 from api.auth import LocalPdpAuthzRuntime
 from api.ports import ApiRuntime
 from api.routers import ALL_ROUTERS
+from audit import DatabaseProviderRawEventRepository
 from authz import (
     HybridLocalAuthorizationEngine,
     InMemoryGlobalAuthzCatalog,
@@ -34,17 +35,20 @@ from authz import (
     TrustedIssuerDTO,
 )
 from config import CellEnvironment, CellSettings
-from connectors.discovery import GenericRestDiscoveryConnector
-from connectors.transports import DistributedOAuth2TokenManager, ResilientHttpClient
-from database import DatabaseError, DatabaseProvider
-from energy_store import (
+from connections import (
     DatabaseProviderConnectionRepository,
+    DatabaseProviderOAuth2TokenRepository,
+    DatabaseProviderSyncRunRepository,
+)
+from database import DatabaseError, DatabaseProvider
+from energy_connectors.discovery import GenericRestDiscoveryConnector
+from energy_store import (
     DatabaseProviderDeviceCommandRepository,
     DatabaseProviderDisconnectPolicyRepository,
-    DatabaseProviderOAuth2TokenRepository,
-    DatabaseProviderRawEventRepository,
-    DatabaseProviderSyncRunRepository,
-    DatabaseProviderWebhookEndpointRepository,
+)
+from http_client import (
+    DistributedOAuth2TokenManager,
+    ResilientHttpClient,
 )
 from notification import (
     NotificationAdminService,
@@ -57,6 +61,7 @@ from replay import UniversalReplayCoordinator
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher, scrub_string_value
 from temporal import TemporalConnectionConfig
+from webhooks import DatabaseProviderWebhookEndpointRepository
 
 logger = structlog.get_logger(__name__)
 

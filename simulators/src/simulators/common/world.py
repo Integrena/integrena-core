@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from canonical import HesVendor
+from energy_canonical import HesVendor
 from seedwork import DomainError, JsonDict, Result, ValidationError
 
 _DEFAULT_BASE_TIME_UTC = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)

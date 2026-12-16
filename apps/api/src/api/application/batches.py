@@ -9,8 +9,6 @@ from datetime import datetime
 
 import structlog
 
-from ami import CompressionCodec, ObjectStoragePort
-from ami.codecs import StorageCodec
 from api.ports import (
     OpsPage,
     OpsStorePort,
@@ -18,11 +16,11 @@ from api.ports import (
     QuarantineQueryPort,
     TemporalOpsPort,
 )
-from canonical import (
+from audit import OperatorAuditEntry
+from energy_canonical import (
     BatchManifest,
     BatchStatus,
-    OperatorAuditAction,
-    OperatorAuditEntry,
+    EnergyAuditAction,
 )
 from seedwork import (
     DomainError,
@@ -32,6 +30,11 @@ from seedwork import (
     UpstreamFailureError,
     ValidationError,
 )
+from storage import (
+    CompressionCodec,
+    ObjectStoragePort,
+)
+from storage.codecs import StorageCodec
 
 logger = structlog.get_logger(__name__)
 
@@ -364,7 +367,7 @@ class TriggerQuarantineReprocessUseCase:
         meta["hes_vendor"] = batch.hes_vendor
         audit_entry = OperatorAuditEntry.create(
             actor_subject=cmd.actor_subject,
-            action=OperatorAuditAction.QUARANTINE_REPROCESS.value,
+            action=EnergyAuditAction.QUARANTINE_REPROCESS.value,
             resource_type="quarantine_batch",
             resource_id=batch.id,
             reason=cmd.reason.strip(),

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from energy import workflows as energy_workflows
-from energy.workflows import ENERGY_PASSTHROUGH_MODULES
+from energy_workflows import workflows as energy_workflows
+from energy_workflows.workflows import ENERGY_PASSTHROUGH_MODULES
 from notification import NOTIFICATION_PASSTHROUGH_MODULES
 from notification.temporal import workflows as notification_workflows
 from temporal import WorkflowCatalog, discover_workflow_catalog

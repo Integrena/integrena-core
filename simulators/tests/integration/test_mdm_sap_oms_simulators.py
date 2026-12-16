@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from canonical import (
+from delivery_ledger.executor import TwoPhaseDeliveryExecutor
+from energy_canonical import (
     HesVendor,
     MeterAsset,
     OutageEvent,
@@ -20,11 +21,12 @@ from canonical import (
     WorkOrder,
     WorkOrderStatus,
 )
-from connectors.enterprise import OmsHttpPublisher, OracleMdmEgressAdapter, SapIsuErpConnector
-from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecutor
-from connectors.ports.outbound import BatchDeliveryMetadata
-from connectors.storage.filesystem import FileSystemObjectStorage
-from connectors.transports.claim_check import ClaimCheckRouter
+from energy_connectors.enterprise import (
+    OmsHttpPublisher,
+    OracleMdmEgressAdapter,
+    SapIsuErpConnector,
+)
+from energy_connectors.ports.outbound import BatchDeliveryMetadata
 from seedwork import JsonDict
 from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import AsgiHttpClientAdapter, ChaosPolicy, FaultMode
@@ -35,6 +37,8 @@ from simulators.outage_burst_bench import (
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
 )
+from storage.adapters.filesystem import FileSystemObjectStorage
+from storage.claim_check import ClaimCheckRouter
 
 
 @pytest.mark.integration

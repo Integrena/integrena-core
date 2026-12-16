@@ -11,14 +11,14 @@ from fastapi.testclient import TestClient
 
 from api import ApiRuntime, create_app
 from api.routers.errors import raise_http_for_domain_error
-from canonical import (
+from config import CellSettings
+from energy_canonical import (
     BatchManifest,
     BatchStatus,
     DeliveryMode,
     ExtractionJob,
     ExtractionJobStatus,
 )
-from config import CellSettings
 from seedwork import (
     AuthenticationError,
     AuthorizationError,

@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI
 
-from ami.ports.storage import ObjectStoragePort
 from seedwork import DomainError, JsonDict, NotFoundError, Result, ValidationError
 from simulators.cis.sap_isu import SapIsuCisComponent
 from simulators.common.operating_mode import (
@@ -31,6 +30,7 @@ from simulators.gis.esri import EsriGisComponent
 from simulators.hes import create_all_hes_components
 from simulators.mdm import ItronEeMdmComponent, OracleMdmComponent
 from simulators.oms import CoreOmsComponent
+from storage.ports import ObjectStoragePort
 
 
 @dataclass(frozen=True)

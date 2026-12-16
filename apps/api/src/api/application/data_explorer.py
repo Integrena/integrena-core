@@ -7,7 +7,6 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from ami import SilverQueryFilter, SilverReadingsQueryPort
 from api.ports import (
     AuthenticatedOperator,
     DataExplorerEntityKey,
@@ -15,27 +14,33 @@ from api.ports import (
     PiiVisibilityMode,
     RecordDetailSnapshot,
 )
-from canonical import (
+from audit import (
+    OperatorAuditEntry,
+    PlatformAuditAction,
+    RawEventAudit,
+)
+from connections import ConnectionRepositoryPort
+from delivery_ledger import DeliveryLedgerEntry
+from energy_ami import (
+    SilverQueryFilter,
+    SilverReadingsQueryPort,
+)
+from energy_canonical import (
     BatchManifest,
     CanonicalSyncEntityType,
     ConnectionCategory,
-    ConnectionRepositoryPort,
     Consumer,
-    DeliveryLedgerEntry,
-    GlobalEntityMapEntry,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
-    OperatorAuditAction,
-    OperatorAuditEntry,
     OrphanCheckSummary,
     OutageRecord,
     Premise,
-    RawEventAudit,
     ServiceOrder,
     ServicePoint,
     WorkOrder,
 )
+from entity_map import GlobalEntityMapEntry
 from seedwork import (
     AuthorizationError,
     DomainError,
@@ -752,7 +757,7 @@ class ListDataEntityRecordsUseCase:
         audit_res = await self._ops_store.append_audit_log(
             OperatorAuditEntry.create(
                 actor_subject=operator.subject,
-                action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                action=PlatformAuditAction.PII_RECORD_VIEW.value,
                 resource_type=f"data:{spec.entity_key.value}",
                 resource_id="*list",
                 reason=(
@@ -1021,7 +1026,7 @@ class ListDataEntityRecordsUseCase:
                 )
             conn_vendor = conn.vendor.strip().lower()
             if (
-                conn.category is ConnectionCategory.HES
+                conn.category == ConnectionCategory.HES
                 and requested_vendor is not None
                 and requested_vendor != conn_vendor
             ):
@@ -1256,7 +1261,7 @@ class GetDataEntityRecordDetailUseCase:
             audit_res = await self._ops_store.append_audit_log(
                 OperatorAuditEntry.create(
                     actor_subject=operator.subject,
-                    action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                    action=PlatformAuditAction.PII_RECORD_VIEW.value,
                     resource_type=f"data:{spec.entity_key.value}",
                     resource_id=snapshot.record_id,
                     reason=(
@@ -1333,7 +1338,7 @@ async def resolve_connection_entity_target(
             ValidationError(
                 code="UNSUPPORTED_ENTITY",
                 message=(
-                    f"Canonical entity type '{entity.canonical_entity_type.value}' is not "
+                    f"Canonical entity type '{entity.canonical_entity_type}' is not "
                     "supported for record inspection."
                 ),
                 remediation_hint="Use /api/v1/data/entities to inspect supported canonical types.",

@@ -25,19 +25,28 @@ COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
 COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
 COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
 COPY platform/notification/pyproject.toml ./platform/notification/pyproject.toml
-COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
-COPY packages/energy_store/pyproject.toml ./packages/energy_store/pyproject.toml
-COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
-COPY packages/connectors/pyproject.toml ./packages/connectors/pyproject.toml
-COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
+COPY platform/audit/pyproject.toml ./platform/audit/pyproject.toml
+COPY platform/connections/pyproject.toml ./platform/connections/pyproject.toml
+COPY platform/delivery_ledger/pyproject.toml ./platform/delivery_ledger/pyproject.toml
+COPY platform/entity_map/pyproject.toml ./platform/entity_map/pyproject.toml
+COPY platform/webhooks/pyproject.toml ./platform/webhooks/pyproject.toml
+COPY platform/storage/pyproject.toml ./platform/storage/pyproject.toml
+COPY platform/sftp/pyproject.toml ./platform/sftp/pyproject.toml
+COPY platform/http_client/pyproject.toml ./platform/http_client/pyproject.toml
+COPY platform/olap/pyproject.toml ./platform/olap/pyproject.toml
+COPY solutions/energy/canonical/pyproject.toml ./solutions/energy/canonical/pyproject.toml
+COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.toml
+COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
+COPY solutions/energy/connectors/pyproject.toml ./solutions/energy/connectors/pyproject.toml
+# Manifest-only copies for uv workspace lockfile resolution; workflows/worker/pubsub/sftp/olap/simulators are NEVER installed into api images.
+COPY solutions/energy/workflows/pyproject.toml ./solutions/energy/workflows/pyproject.toml
 COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
-# Manifest-only copies for uv workspace lockfile resolution; simulators/energy/worker/pubsub are NEVER installed into api images.
 COPY apps/worker/pyproject.toml ./apps/worker/pyproject.toml
 COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
 RUN uv sync --frozen --package api --no-dev --no-install-workspace --no-cache
 
-# Copy ONLY API-required Python source trees (zero pubsub, zero solutions/energy, zero packages/ui, zero simulators)
+# Copy ONLY API-required Python source trees (zero pubsub, zero sftp, zero olap, zero platform/ui, zero energy/workflows, zero simulators)
 COPY platform/seedwork/ ./platform/seedwork/
 COPY platform/config/ ./platform/config/
 COPY platform/observability/ ./platform/observability/
@@ -49,15 +58,23 @@ COPY platform/temporal/ ./platform/temporal/
 COPY platform/strace/ ./platform/strace/
 COPY platform/replay/ ./platform/replay/
 COPY platform/notification/ ./platform/notification/
-COPY packages/canonical/ ./packages/canonical/
-COPY packages/energy_store/ ./packages/energy_store/
-COPY packages/ami/ ./packages/ami/
-COPY packages/connectors/ ./packages/connectors/
+COPY platform/audit/ ./platform/audit/
+COPY platform/connections/ ./platform/connections/
+COPY platform/delivery_ledger/ ./platform/delivery_ledger/
+COPY platform/entity_map/ ./platform/entity_map/
+COPY platform/webhooks/ ./platform/webhooks/
+COPY platform/storage/ ./platform/storage/
+COPY platform/http_client/ ./platform/http_client/
+COPY solutions/energy/canonical/ ./solutions/energy/canonical/
+COPY solutions/energy/store/ ./solutions/energy/store/
+COPY solutions/energy/ami/ ./solutions/energy/ami/
+COPY solutions/energy/connectors/ ./solutions/energy/connectors/
 COPY apps/api/ ./apps/api/
 
 RUN uv sync --frozen --package api --no-dev --no-cache \
     && rm -f /app/apps/api/package.json \
-    && chmod -R a-w /app/.venv /app/platform /app/packages /app/apps/api
+    && rm -rf /app/platform/pubsub /app/platform/sftp /app/platform/olap /app/solutions/energy/workflows \
+    && chmod -R a-w /app/.venv /app/platform /app/solutions /app/apps/api
 
 
 FROM python:3.13.3-slim AS runtime
@@ -77,12 +94,12 @@ WORKDIR /app
 # Copy read-only immutable application + virtualenv owned by root:10001 (avoids OverlayFS copy-up)
 COPY --from=builder --chown=root:10001 /app/.venv /app/.venv
 COPY --from=builder --chown=root:10001 /app/platform /app/platform
-COPY --from=builder --chown=root:10001 /app/packages /app/packages
+COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
 COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
 # Enforce strict API/Worker & test/prod isolation at image build time.
-RUN python -c "import importlib.util, sys; forbidden = ('simulators', 'energy', 'worker', 'pubsub', 'alembic'); required = ('energy_store', 'database', 'notification', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad else 0)"
+RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators', 'energy_workflows', 'worker', 'pubsub', 'sftp', 'olap', 'alembic'); required = ('seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'temporal', 'strace', 'replay', 'notification', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'storage', 'http_client', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/platform/ui', '/app/platform/pubsub', '/app/platform/sftp', '/app/platform/olap', '/app/solutions/energy/workflows') if pathlib.Path(p).exists()]; sys.exit(1 if bad or bad_dirs else 0)"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

@@ -11,19 +11,19 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import structlog
 
-from ami import (
-    ObjectStoragePort,
+from energy_ami import (
     QuarantineQueryFilter,
     SilverQueryFilter,
     SilverQueryPage,
     SilverReadingsQueryPort,
 )
-from ami.schemas.arrow_schemas import (
+from energy_ami.schemas.arrow_schemas import (
     QUARANTINE_READINGS_SCHEMA,
     SILVER_READINGS_SCHEMA,
     empty_table,
 )
 from seedwork import DomainError, NotFoundError, Result, UpstreamFailureError
+from storage import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 

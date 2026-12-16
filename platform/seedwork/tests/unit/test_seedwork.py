@@ -117,7 +117,7 @@ def test_domain_error_requires_retry_after_for_rate_limited_category() -> None:
 def test_domain_error_freezes_nested_details_hashably() -> None:
     nested_dict: dict[str, str] = {"k": "v"}
     raw: dict[str, ReadOnlyJsonValue] = {
-        "field": "meter_serial",
+        "field": "item_code",
         "nested": nested_dict,
         "items": ["a", "b"],
     }
@@ -125,7 +125,7 @@ def test_domain_error_freezes_nested_details_hashably() -> None:
     raw["field"] = "mutated"
     nested_dict["k"] = "mutated"
     assert isinstance(err.details, MappingProxyType)
-    assert err.details["field"] == "meter_serial"
+    assert err.details["field"] == "item_code"
     assert isinstance(err.details["nested"], MappingProxyType)
     assert err.details["nested"]["k"] == "v"
     assert err.details["items"] == ("a", "b")
@@ -210,7 +210,7 @@ def test_generate_id_rejects_invalid_prefix_or_byte_length() -> None:
     with pytest.raises(ValueError, match="ID prefix"):
         generate_id("  ")
     with pytest.raises(ValueError, match="ID prefix"):
-        generate_id("ig_mtr_")
+        generate_id("ig_itm_")
     with pytest.raises(ValueError, match="ID prefix"):
         generate_id("bad prefix")
     with pytest.raises(ValueError, match="positive integer"):

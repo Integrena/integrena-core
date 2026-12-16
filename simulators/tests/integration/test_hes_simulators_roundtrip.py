@@ -8,33 +8,44 @@ from pathlib import Path
 
 import pytest
 
-from ami import BatchIngestContext, StorageLayer
-from ami.pipeline.process_bronze_batch import (
+from delivery_ledger.executor import TwoPhaseDeliveryExecutor
+from energy_ami import BatchIngestContext
+from energy_ami.pipeline.process_bronze_batch import (
     InMemoryMeterAssetSnapshot,
     ProcessBronzeBatchCommand,
     ProcessBronzeBatchCoordinator,
 )
-from ami.vee.engine import PolarsPreVeeEngine
-from ami.vee.policy import DstAmbiguousPolicy, VeePolicy
-from canonical import BatchStatus, DeviceCommandType, HesVendor, MeterAssetVeeSnapshot
-from connectors.hes import (
+from energy_ami.vee.engine import PolarsPreVeeEngine
+from energy_ami.vee.policy import (
+    DstAmbiguousPolicy,
+    VeePolicy,
+)
+from energy_canonical import (
+    BatchStatus,
+    DeviceCommandType,
+    HesVendor,
+    MeterAssetVeeSnapshot,
+)
+from energy_connectors.hes import (
     ItronOpenWayHesConnector,
     LandisGyrHesConnector,
     SiemensEnergyIpHesConnector,
     ZonosHesConnector,
 )
-from connectors.ledger.two_phase_delivery_executor import TwoPhaseDeliveryExecutor
-from connectors.parsers import (
+from energy_connectors.parsers import (
     ItronOpenWayParser,
     LandisGyrParser,
     SiemensEnergyIpParser,
     ZonosProfileParser,
     default_vendor_parser_registry,
 )
-from connectors.ports.outbound import DeviceControlCommand, HesSliceDispatchSpec, SoapVersion
-from connectors.sinks.parquet_sink import ParquetSilverSink
-from connectors.storage.filesystem import FileSystemObjectStorage
-from connectors.transports.soap_mtls import (
+from energy_connectors.ports.outbound import (
+    DeviceControlCommand,
+    HesSliceDispatchSpec,
+)
+from energy_connectors.sinks.parquet_sink import ParquetSilverSink
+from http_client import SoapVersion
+from http_client.soap import (
     SoapMtlsClient,
     WsSecurityPasswordMode,
     WsSecurityUsernameToken,
@@ -57,6 +68,8 @@ from simulators.hes.zonos import (
     iter_zonos_profile_chunks,
 )
 from simulators.outage_burst_bench import InMemoryBatchManifestStore, InMemoryDeliveryLedgerStore
+from storage import StorageLayer
+from storage.adapters.filesystem import FileSystemObjectStorage
 
 
 @pytest.mark.integration

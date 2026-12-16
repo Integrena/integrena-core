@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 import structlog
 
 from api.ports import OpsStorePort
-from canonical import (
-    OperatorAuditAction,
+from audit import (
     OperatorAuditEntry,
+    PlatformAuditAction,
 )
 from replay import (
     REPLAY_ID_PREFIX,
@@ -123,7 +123,7 @@ class ExecuteReplayUseCase:
         meta["idempotency_key"] = idem_key
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.actor,
-            action=OperatorAuditAction.REPLAY_EXECUTE.value,
+            action=PlatformAuditAction.REPLAY_EXECUTE.value,
             resource_type=command.target_type.value.lower(),
             resource_id=command.target_id,
             reason=command.reason.strip(),

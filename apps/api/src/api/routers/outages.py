@@ -13,7 +13,7 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import require_ops_store
 from authz import UtilityCapability
-from canonical import OutageStatus
+from energy_canonical import OutageStatus
 
 router = APIRouter(prefix="/api/v1/outages", tags=["outages"])
 

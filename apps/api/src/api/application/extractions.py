@@ -9,13 +9,13 @@ from datetime import datetime
 import structlog
 
 from api.ports import LiveExtractionProgressDto, OpsPage, OpsStorePort, TemporalOpsPort
-from canonical import (
+from audit import OperatorAuditEntry
+from energy_canonical import (
+    EnergyAuditAction,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    OperatorAuditAction,
-    OperatorAuditEntry,
 )
 from seedwork import (
     ConflictError,
@@ -208,7 +208,7 @@ class ReplayExtractionSliceUseCase:
         meta["slice_status"] = slc.status.value
         audit_entry = OperatorAuditEntry.create(
             actor_subject=cmd.actor_subject,
-            action=OperatorAuditAction.EXTRACTION_SLICE_REPLAY.value,
+            action=EnergyAuditAction.EXTRACTION_SLICE_REPLAY.value,
             resource_type="extraction_slice",
             resource_id=slc.id,
             reason=cmd.reason.strip(),

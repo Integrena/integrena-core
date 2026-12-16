@@ -1,6 +1,6 @@
-# tach 0.35.x checks cross-source-root imports separately from intra-source-root modules;
-# exact=false avoids multi-source-root false positives while enforcing all forbidden edges
-# and intra-package hexagonal boundaries below.
+# Strict 2-Layer Capability Architecture DAG (platform/* NEVER imports solutions/*).
+# Note: tach 0.35.x checks intra-source-root edges while test_architecture_guards.py
+# parses this exact tach.toml file with AST to strictly enforce ALL cross-source-root edges.
 exact = false
 forbid_circular_dependencies = true
 source_roots = [
@@ -16,15 +16,28 @@ source_roots = [
     "platform/strace/src",
     "platform/replay/src",
     "platform/notification/src",
-    "packages/canonical/src",
-    "packages/energy_store/src",
-    "packages/ami/src",
-    "packages/connectors/src",
-    "solutions/energy/src",
+    "platform/audit/src",
+    "platform/connections/src",
+    "platform/delivery_ledger/src",
+    "platform/entity_map/src",
+    "platform/webhooks/src",
+    "platform/storage/src",
+    "platform/sftp/src",
+    "platform/http_client/src",
+    "platform/olap/src",
+    "solutions/energy/canonical/src",
+    "solutions/energy/store/src",
+    "solutions/energy/ami/src",
+    "solutions/energy/connectors/src",
+    "solutions/energy/workflows/src",
     "apps/api/src",
     "apps/worker/src",
     "simulators/src",
 ]
+
+# =============================================================================
+# LAYER 1: Industry-Agnostic Platform Capabilities (ZERO solutions/* imports)
+# =============================================================================
 
 [[modules]]
 path = "seedwork"
@@ -39,15 +52,15 @@ path = "observability"
 depends_on = []
 
 [[modules]]
-path = "canonical"
-depends_on = ["seedwork"]
-
-[[modules]]
 path = "secret_store"
 depends_on = ["seedwork"]
 
 [[modules]]
 path = "security"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "database"
 depends_on = ["seedwork"]
 
 # Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
@@ -94,16 +107,7 @@ depends_on = [
     "authz.adapters",
 ]
 
-[[modules]]
-path = "database"
-depends_on = []
-
-[[modules]]
-path = "energy_store"
-depends_on = ["seedwork", "security", "canonical", "database"]
-
 # Intra-package hexagonal boundaries inside pubsub:
-# domain/ports/topics/registry are 100% adapter-agnostic; memory and kafka adapters are isolated.
 [[modules]]
 path = "pubsub.topics"
 depends_on = []
@@ -155,7 +159,6 @@ depends_on = [
     "pubsub.domain",
     "pubsub.ports",
     "pubsub.registry",
-    "pubsub.stream_registry",
     "pubsub.adapters",
 ]
 
@@ -217,7 +220,78 @@ depends_on = [
     "temporal.inspector",
 ]
 
-# 100% domain-agnostic Notification Engine with strict intra-package hexagonal boundaries:
+# Strace (distributed trace persistence)
+[[modules]]
+path = "strace.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "strace.ports"
+depends_on = ["strace.domain"]
+
+[[modules]]
+path = "strace.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "strace.orm"
+depends_on = ["strace.domain"]
+
+[[modules]]
+path = "strace.repository"
+depends_on = ["seedwork", "strace.domain", "strace.models", "strace.orm", "strace.ports"]
+
+[[modules]]
+path = "strace.retention"
+depends_on = ["database", "strace.models", "strace.ports"]
+
+[[modules]]
+path = "strace"
+depends_on = [
+    "seedwork",
+    "database",
+    "strace.domain",
+    "strace.ports",
+    "strace.models",
+    "strace.orm",
+    "strace.repository",
+    "strace.retention",
+]
+
+# Replay (4-stage surgical replay coordinator)
+[[modules]]
+path = "replay.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "replay.ports"
+depends_on = ["seedwork", "replay.domain"]
+
+[[modules]]
+path = "replay.coordinator"
+depends_on = ["seedwork", "replay.domain", "replay.ports"]
+
+[[modules]]
+path = "replay.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "replay.repository"
+depends_on = ["seedwork", "database", "replay.domain", "replay.models", "replay.ports"]
+
+[[modules]]
+path = "replay"
+depends_on = [
+    "seedwork",
+    "database",
+    "replay.domain",
+    "replay.ports",
+    "replay.coordinator",
+    "replay.models",
+    "replay.repository",
+]
+
+# Notification Engine
 [[modules]]
 path = "notification.domain"
 depends_on = ["seedwork"]
@@ -228,7 +302,7 @@ depends_on = ["seedwork", "notification.domain"]
 
 [[modules]]
 path = "notification.application"
-depends_on = ["seedwork", "observability", "notification.domain", "notification.ports"]
+depends_on = ["seedwork", "notification.domain", "notification.ports"]
 
 [[modules]]
 path = "notification.models"
@@ -238,7 +312,6 @@ depends_on = ["seedwork", "database"]
 path = "notification.adapters"
 depends_on = [
     "seedwork",
-    "observability",
     "database",
     "security",
     "secret_store",
@@ -303,268 +376,425 @@ depends_on = [
     "notification.temporal.trigger",
 ]
 
-# Reusable Energy Solution layer: workflows MUST remain 100% deterministic (zero I/O imports).
+# Audit (Immutable operator audit log + inbound raw event audit)
 [[modules]]
-path = "energy.contracts"
-depends_on = ["seedwork", "canonical"]
+path = "audit.domain"
+depends_on = ["seedwork"]
 
 [[modules]]
-path = "energy.workflows"
+path = "audit.ports"
+depends_on = ["seedwork", "audit.domain"]
+
+[[modules]]
+path = "audit.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "audit.adapters"
+depends_on = ["seedwork", "database", "audit.domain", "audit.models", "audit.ports"]
+
+[[modules]]
+path = "audit"
+depends_on = ["audit.domain", "audit.ports", "audit.models", "audit.adapters"]
+
+# Entity Map (Global Entity Map cross-system identity mapping)
+[[modules]]
+path = "entity_map.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "entity_map.ports"
+depends_on = ["seedwork", "entity_map.domain"]
+
+[[modules]]
+path = "entity_map.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "entity_map.adapters"
+depends_on = ["seedwork", "database", "entity_map.domain", "entity_map.models", "entity_map.ports"]
+
+[[modules]]
+path = "entity_map"
+depends_on = [
+    "entity_map.domain",
+    "entity_map.ports",
+    "entity_map.models",
+    "entity_map.adapters",
+]
+
+# HTTP Client (Standalone IP-pinned SSRF REST/OAuth2/mTLS/Circuit-Breaker + XXE-safe SOAP client)
+# Zero dependency on database, connections, delivery_ledger, or storage!
+[[modules]]
+path = "http_client.ports"
+depends_on = ["seedwork", "security"]
+
+[[modules]]
+path = "http_client.tls"
+depends_on = []
+
+[[modules]]
+path = "http_client.retry"
+depends_on = []
+
+[[modules]]
+path = "http_client.error_classifier"
+depends_on = ["seedwork", "http_client.retry"]
+
+[[modules]]
+path = "http_client.circuit_breaker"
+depends_on = []
+
+[[modules]]
+path = "http_client.response_parsing"
+depends_on = ["seedwork", "security", "http_client.ports", "http_client.error_classifier"]
+
+[[modules]]
+path = "http_client.oauth2"
 depends_on = [
     "seedwork",
-    "canonical",
+    "security",
+    "http_client.error_classifier",
+    "http_client.tls",
+    "http_client.response_parsing",
+]
+
+[[modules]]
+path = "http_client.rest"
+depends_on = [
+    "seedwork",
+    "security",
+    "http_client.ports",
+    "http_client.circuit_breaker",
+    "http_client.error_classifier",
+    "http_client.oauth2",
+    "http_client.retry",
+    "http_client.tls",
+]
+
+[[modules]]
+path = "http_client.soap"
+depends_on = [
+    "seedwork",
+    "security",
+    "http_client.ports",
+    "http_client.error_classifier",
+    "http_client.response_parsing",
+]
+
+[[modules]]
+path = "http_client"
+depends_on = [
+    "security",
+    "http_client.ports",
+    "http_client.tls",
+    "http_client.retry",
+    "http_client.error_classifier",
+    "http_client.circuit_breaker",
+    "http_client.response_parsing",
+    "http_client.oauth2",
+    "http_client.rest",
+    "http_client.soap",
+]
+
+# OLAP (Cloud-agnostic OLAP ArrowStream client port & ClickHouse HTTP adapter)
+[[modules]]
+path = "olap.ports"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "olap.adapters"
+depends_on = ["seedwork", "security", "http_client", "olap.ports"]
+
+[[modules]]
+path = "olap"
+depends_on = ["olap.ports", "olap.adapters"]
+
+# Connections (External endpoint registry, auth resolution, sync schedules, sync runs, OAuth2 token store)
+[[modules]]
+path = "connections.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "connections.ports"
+depends_on = ["seedwork", "connections.domain"]
+
+[[modules]]
+path = "connections.auth"
+depends_on = [
+    "seedwork",
+    "connections.domain",
+    "http_client.oauth2",
+]
+
+[[modules]]
+path = "connections.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "connections.adapters"
+depends_on = [
+    "seedwork",
+    "security",
+    "database",
+    "http_client.oauth2",
+    "connections.domain",
+    "connections.models",
+    "connections.ports",
+]
+
+[[modules]]
+path = "connections"
+depends_on = [
+    "connections.domain",
+    "connections.ports",
+    "connections.auth",
+    "connections.models",
+    "connections.adapters",
+]
+
+# Webhooks (Unified inbound webhook registry, event routing, discriminator resolution)
+[[modules]]
+path = "webhooks.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "webhooks.ports"
+depends_on = ["seedwork", "webhooks.domain"]
+
+[[modules]]
+path = "webhooks.models"
+depends_on = ["seedwork", "database", "connections.models"]
+
+[[modules]]
+path = "webhooks.adapters"
+depends_on = ["seedwork", "database", "webhooks.domain", "webhooks.models", "webhooks.ports"]
+
+[[modules]]
+path = "webhooks"
+depends_on = ["webhooks.domain", "webhooks.ports", "webhooks.models", "webhooks.adapters"]
+
+# Storage (Pure ObjectStoragePort at top level; PyArrow codecs, Claim Check, obstore/fs adapters explicit)
+[[modules]]
+path = "storage.ports"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "storage.codecs"
+depends_on = ["seedwork", "storage.ports"]
+
+[[modules]]
+path = "storage.claim_check"
+depends_on = ["seedwork", "security", "storage.ports", "storage.codecs"]
+
+[[modules]]
+path = "storage.adapters"
+depends_on = ["seedwork", "security", "storage.ports", "storage.codecs"]
+
+[[modules]]
+path = "storage"
+depends_on = ["storage.ports"]
+
+# SFTP (Hardened outbound SFTP transfer port & atomic temp+rename client)
+[[modules]]
+path = "sftp.ports"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "sftp.client"
+depends_on = ["seedwork", "security", "sftp.ports"]
+
+[[modules]]
+path = "sftp"
+depends_on = ["sftp.ports", "sftp.client"]
+
+# Delivery Ledger (Two-phase crash-safe idempotent outbound delivery ledger & executor)
+[[modules]]
+path = "delivery_ledger.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "delivery_ledger.ports"
+depends_on = ["seedwork", "delivery_ledger.domain"]
+
+[[modules]]
+path = "delivery_ledger.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "delivery_ledger.adapters"
+depends_on = [
+    "seedwork",
+    "database",
+    "delivery_ledger.domain",
+    "delivery_ledger.models",
+    "delivery_ledger.ports",
+]
+
+[[modules]]
+path = "delivery_ledger.executor"
+depends_on = [
+    "seedwork",
+    "security",
+    "storage.ports",
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+]
+
+[[modules]]
+path = "delivery_ledger"
+depends_on = [
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+    "delivery_ledger.models",
+    "delivery_ledger.adapters",
+    "delivery_ledger.executor",
+]
+
+# =============================================================================
+# LAYER 2: Energy Vertical Solution (solutions/energy/*)
+# =============================================================================
+
+[[modules]]
+path = "energy_canonical"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "energy_store"
+depends_on = [
+    "seedwork",
+    "database",
+    "audit",
+    "audit.models",
+    "audit.adapters",
+    "connections",
+    "connections.models",
+    "delivery_ledger",
+    "delivery_ledger.models",
+    "delivery_ledger.adapters",
+    "energy_canonical",
+]
+
+# AMI Columnar Engine: source/sink agnostic (ONLY storage.ports & storage.codecs; ZERO storage.adapters/http_client/sftp/energy_connectors)
+[[modules]]
+path = "energy_ami"
+depends_on = ["seedwork", "storage", "storage.ports", "storage.codecs", "energy_canonical"]
+
+# Energy Connectors: HES parsers, Enterprise adapters, Discovery, Silver sinks
+# Zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
+[[modules]]
+path = "energy_connectors.ports"
+depends_on = ["seedwork", "delivery_ledger.domain", "http_client.ports", "energy_canonical"]
+
+[[modules]]
+path = "energy_connectors.discovery"
+depends_on = ["seedwork", "security", "http_client", "energy_canonical"]
+
+[[modules]]
+path = "energy_connectors.hes"
+depends_on = [
+    "seedwork",
+    "security",
+    "delivery_ledger",
+    "http_client",
+    "http_client.response_parsing",
+    "http_client.soap",
+    "energy_canonical",
+    "energy_connectors.ports",
+]
+
+[[modules]]
+path = "energy_connectors.enterprise"
+depends_on = [
+    "seedwork",
+    "security",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "storage",
+    "storage.ports",
+    "http_client",
+    "http_client.response_parsing",
+    "http_client.soap",
+    "energy_canonical",
+    "energy_connectors.ports",
+]
+
+[[modules]]
+path = "energy_connectors"
+depends_on = [
+    "seedwork",
+    "security",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "storage",
+    "storage.ports",
+    "storage.codecs",
+    "http_client",
+    "energy_canonical",
+    "energy_ami",
+    "energy_connectors.ports",
+    "energy_connectors.discovery",
+    "energy_connectors.hes",
+    "energy_connectors.enterprise",
+]
+
+# Energy Workflows: Temporal workflows MUST remain 100% deterministic (zero I/O imports).
+[[modules]]
+path = "energy_workflows.contracts"
+depends_on = ["seedwork", "connections.domain", "energy_canonical"]
+
+[[modules]]
+path = "energy_workflows.workflows"
+depends_on = [
+    "energy_canonical",
     "temporal.contracts",
     "temporal.errors",
     "temporal.registry",
-    "energy.contracts",
+    "energy_workflows.contracts",
 ]
 
 [[modules]]
-path = "energy.activities.ingestors"
-depends_on = ["seedwork", "canonical"]
+path = "energy_workflows.activities.ingestors"
+depends_on = ["seedwork", "connections", "entity_map", "energy_canonical"]
 
 [[modules]]
-path = "energy.activities"
+path = "energy_workflows.activities"
 depends_on = [
     "seedwork",
-    "canonical",
-    "ami",
-    "connectors",
     "secret_store",
     "security",
     "temporal",
+    "temporal.errors",
     "notification",
-    "energy.contracts",
-    "energy.activities.ingestors",
+    "audit",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "storage",
+    "storage.ports",
+    "storage.codecs",
+    "http_client",
+    "replay",
+    "energy_canonical",
+    "energy_ami",
+    "energy_connectors",
+    "energy_connectors.discovery",
+    "energy_connectors.enterprise",
+    "energy_connectors.hes",
+    "energy_connectors.ports",
+    "energy_workflows.contracts",
+    "energy_workflows.activities.ingestors",
 ]
 
 [[modules]]
-path = "energy"
+path = "energy_workflows"
 depends_on = []
 
-[[modules]]
-path = "worker"
-depends_on = [
-    "seedwork",
-    "config",
-    "secret_store",
-    "security",
-    "database",
-    "observability",
-    "pubsub",
-    "temporal",
-    "notification",
-    "notification.temporal.workflows",
-    "canonical",
-    "energy_store",
-    "ami",
-    "connectors",
-    "energy.contracts",
-    "energy.workflows",
-    "energy.activities",
-]
-
-[[modules]]
-path = "strace.domain"
-depends_on = ["seedwork"]
-
-[[modules]]
-path = "strace.ports"
-depends_on = ["strace.domain"]
-
-[[modules]]
-path = "strace.models"
-depends_on = ["seedwork", "database"]
-
-[[modules]]
-path = "strace.orm"
-depends_on = ["strace.domain"]
-
-[[modules]]
-path = "strace.repository"
-depends_on = ["seedwork", "strace.domain", "strace.models", "strace.orm", "strace.ports"]
-
-[[modules]]
-path = "strace.retention"
-depends_on = ["database", "strace.models", "strace.ports"]
-
-[[modules]]
-path = "strace"
-depends_on = [
-    "seedwork",
-    "database",
-    "strace.domain",
-    "strace.ports",
-    "strace.models",
-    "strace.orm",
-    "strace.repository",
-    "strace.retention",
-]
-
-[[modules]]
-path = "replay.domain"
-depends_on = ["seedwork"]
-
-[[modules]]
-path = "replay.ports"
-depends_on = ["seedwork", "replay.domain"]
-
-[[modules]]
-path = "replay.coordinator"
-depends_on = ["seedwork", "replay.domain", "replay.ports"]
-
-[[modules]]
-path = "replay.models"
-depends_on = ["seedwork", "database"]
-
-[[modules]]
-path = "replay.repository"
-depends_on = ["seedwork", "database", "replay.domain", "replay.models", "replay.ports"]
-
-[[modules]]
-path = "replay"
-depends_on = [
-    "seedwork",
-    "database",
-    "replay.domain",
-    "replay.ports",
-    "replay.coordinator",
-    "replay.models",
-    "replay.repository",
-]
-
-[[modules]]
-path = "ami"
-depends_on = ["seedwork", "canonical"]
-
-# Intra-package hexagonal boundaries inside connectors:
-# zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
-[[modules]]
-path = "connectors.ports"
-depends_on = ["seedwork", "canonical", "security"]
-
-[[modules]]
-path = "connectors.transports.http_tls"
-depends_on = []
-
-[[modules]]
-path = "connectors.transports.http_retry"
-depends_on = []
-
-[[modules]]
-path = "connectors.transports.http_error_classifier"
-depends_on = ["seedwork", "connectors.transports.http_retry"]
-
-[[modules]]
-path = "connectors.transports.http_circuit_breaker"
-depends_on = []
-
-[[modules]]
-path = "connectors.transports.response_parsing"
-depends_on = [
-    "seedwork",
-    "security",
-    "connectors.ports",
-    "connectors.transports.http_error_classifier",
-]
-
-[[modules]]
-path = "connectors.transports.http_oauth2"
-depends_on = [
-    "seedwork",
-    "canonical",
-    "security",
-    "connectors.transports.http_error_classifier",
-    "connectors.transports.http_retry",
-    "connectors.transports.http_tls",
-    "connectors.transports.response_parsing",
-]
-
-[[modules]]
-path = "connectors.transports.http_rest"
-depends_on = [
-    "seedwork",
-    "security",
-    "connectors.ports",
-    "connectors.transports.http_circuit_breaker",
-    "connectors.transports.http_error_classifier",
-    "connectors.transports.http_oauth2",
-    "connectors.transports.http_retry",
-    "connectors.transports.http_tls",
-]
-
-[[modules]]
-path = "connectors.transports"
-depends_on = [
-    "seedwork",
-    "canonical",
-    "ami",
-    "security",
-    "connectors.ports",
-    "connectors.transports.http_tls",
-    "connectors.transports.http_retry",
-    "connectors.transports.http_error_classifier",
-    "connectors.transports.http_circuit_breaker",
-    "connectors.transports.response_parsing",
-    "connectors.transports.http_oauth2",
-    "connectors.transports.http_rest",
-]
-
-[[modules]]
-path = "connectors.ledger"
-depends_on = ["seedwork", "canonical", "ami", "security", "connectors.ports"]
-
-[[modules]]
-path = "connectors.hes"
-depends_on = [
-    "seedwork",
-    "canonical",
-    "security",
-    "connectors.ports",
-    "connectors.transports",
-    "connectors.transports.response_parsing",
-    "connectors.ledger",
-]
-
-[[modules]]
-path = "connectors.enterprise"
-depends_on = [
-    "seedwork",
-    "canonical",
-    "security",
-    "connectors.ports",
-    "connectors.transports",
-    "connectors.transports.response_parsing",
-    "connectors.ledger",
-]
-
-[[modules]]
-path = "connectors.olap.ports"
-depends_on = ["seedwork"]
-
-[[modules]]
-path = "connectors.olap.adapters"
-depends_on = ["seedwork", "security", "connectors.olap.ports", "connectors.transports"]
-
-[[modules]]
-path = "connectors.olap"
-depends_on = ["connectors.olap.ports", "connectors.olap.adapters"]
-
-[[modules]]
-path = "connectors"
-depends_on = [
-    "seedwork",
-    "canonical",
-    "ami",
-    "secret_store",
-    "security",
-    "connectors.ports",
-    "connectors.transports",
-    "connectors.ledger",
-    "connectors.hes",
-    "connectors.enterprise",
-    "connectors.olap",
-]
+# =============================================================================
+# DEPLOYABLE APPS (Strict API/Worker Separation)
+# =============================================================================
 
 [[modules]]
 path = "api"
@@ -580,38 +810,88 @@ depends_on = [
     "strace",
     "replay",
     "notification",
-    "canonical",
+    "audit",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "webhooks",
+    "storage",
+    "storage.ports",
+    "storage.codecs",
+    "storage.adapters",
+    "http_client",
+    "energy_canonical",
     "energy_store",
-    "ami",
-    "connectors",
+    "energy_ami",
+    "energy_connectors.discovery",
 ]
 
-# Non-production modular utility component simulator suite with strict intra-package boundaries:
-# NO production module may ever depend on simulators (strict test/prod separation).
+[[modules]]
+path = "worker"
+depends_on = [
+    "seedwork",
+    "config",
+    "secret_store",
+    "security",
+    "database",
+    "observability",
+    "pubsub",
+    "temporal",
+    "notification",
+    "notification.temporal.workflows",
+    "audit",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "storage",
+    "storage.ports",
+    "storage.claim_check",
+    "storage.adapters",
+    "http_client",
+    "energy_store",
+    "energy_connectors",
+    "energy_connectors.discovery",
+    "energy_connectors.enterprise",
+    "energy_connectors.hes",
+    "energy_connectors.ports",
+    "energy_workflows.contracts",
+    "energy_workflows.workflows",
+    "energy_workflows.activities",
+    "energy_workflows.activities.ingestors",
+]
+
+# =============================================================================
+# NON-PRODUCTION SIMULATORS (Strict Test/Prod Separation)
+# =============================================================================
+
 [[modules]]
 path = "simulators.common"
 depends_on = [
     "seedwork",
     "security",
-    "canonical",
-    "connectors.ports",
-    "connectors.transports.http_retry",
+    "http_client",
+    "http_client.retry",
+    "energy_canonical",
+    "energy_connectors.ports",
 ]
 
 [[modules]]
 path = "simulators.hes"
 depends_on = [
     "seedwork",
-    "canonical",
-    "ami",
-    "connectors.transports",
-    "energy.contracts",
+    "storage",
+    "storage.ports",
+    "http_client",
+    "http_client.soap",
+    "energy_canonical",
+    "energy_ami",
+    "energy_workflows.contracts",
     "simulators.common",
 ]
 
 [[modules]]
 path = "simulators.cis"
-depends_on = ["seedwork", "canonical", "simulators.common"]
+depends_on = ["seedwork", "energy_canonical", "simulators.common"]
 
 [[modules]]
 path = "simulators.gis"
@@ -623,18 +903,29 @@ depends_on = ["seedwork", "simulators.common"]
 
 [[modules]]
 path = "simulators.mdm"
-depends_on = ["seedwork", "canonical", "ami", "connectors.ports", "simulators.common"]
+depends_on = [
+    "seedwork",
+    "storage",
+    "storage.ports",
+    "storage.codecs",
+    "energy_canonical",
+    "energy_ami",
+    "energy_connectors.ports",
+    "simulators.common",
+]
 
 [[modules]]
 path = "simulators.oms"
-depends_on = ["seedwork", "canonical", "simulators.common"]
+depends_on = ["seedwork", "energy_canonical", "simulators.common"]
 
 [[modules]]
 path = "simulators.control"
 depends_on = [
     "seedwork",
-    "ami",
+    "storage",
+    "storage.ports",
     "pubsub",
+    "energy_ami",
     "simulators.common",
     "simulators.hes",
     "simulators.cis",
@@ -649,7 +940,7 @@ path = "simulators.replay_gate"
 depends_on = [
     "seedwork",
     "temporal",
-    "energy.workflows",
+    "energy_workflows.workflows",
     "notification",
     "notification.temporal.workflows",
 ]
@@ -658,13 +949,22 @@ depends_on = [
 path = "simulators.outage_burst_bench"
 depends_on = [
     "seedwork",
-    "canonical",
-    "ami",
-    "connectors",
+    "delivery_ledger",
+    "delivery_ledger.executor",
+    "entity_map",
+    "storage",
+    "storage.ports",
+    "storage.adapters",
     "pubsub",
     "temporal",
-    "energy.contracts",
-    "energy.activities",
+    "energy_canonical",
+    "energy_ami",
+    "energy_connectors",
+    "energy_connectors.enterprise",
+    "energy_connectors.hes",
+    "energy_connectors.ports",
+    "energy_workflows.contracts",
+    "energy_workflows.activities",
     "simulators.common",
     "simulators.hes",
     "simulators.oms",
@@ -673,9 +973,12 @@ depends_on = [
 [[modules]]
 path = "simulators"
 depends_on = [
-    "ami",
     "config",
-    "connectors",
+    "storage",
+    "storage.ports",
+    "storage.adapters",
+    "energy_ami",
+    "energy_connectors",
     "simulators.common",
     "simulators.hes",
     "simulators.cis",

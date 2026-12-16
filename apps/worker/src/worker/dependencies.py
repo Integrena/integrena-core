@@ -13,10 +13,21 @@ import httpx
 import structlog
 from temporalio.client import Client
 
-from canonical import GlobalEntityMapRepositoryPort
+from audit import DatabaseProviderRawEventRepository
 from config import CellEnvironment, CellSettings
-from connectors.discovery import GenericRestDiscoveryConnector
-from connectors.enterprise import (
+from connections import (
+    DatabaseProviderConnectionRepository,
+    DatabaseProviderOAuth2TokenRepository,
+    DatabaseProviderSyncRunRepository,
+)
+from database import DatabaseProvider
+from delivery_ledger import (
+    DatabaseProviderDeliveryLedgerRepository,
+    DeliveryExecutorPort,
+    TwoPhaseDeliveryExecutor,
+)
+from energy_connectors.discovery import GenericRestDiscoveryConnector
+from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
     ErpConnectorRegistry,
     ItronEeMdmEgressAdapter,
@@ -24,7 +35,7 @@ from connectors.enterprise import (
     OracleMdmEgressAdapter,
     SapIsuErpConnector,
 )
-from connectors.hes import (
+from energy_connectors.hes import (
     HesConnectorRegistry,
     ItronOpenWayHesConnector,
     LandisGyrHesConnector,
@@ -32,27 +43,25 @@ from connectors.hes import (
     SiemensEnergyIpHesConnector,
     ZonosHesConnector,
 )
-from connectors.ledger import TwoPhaseDeliveryExecutor
-from connectors.ports import (
-    ClaimCheckPort,
-    DeliveryExecutorPort,
+from energy_connectors.ports import (
     ErpConnectorPort,
     HesConnectorPort,
-    HttpClientPort,
     MdmEgressPort,
-    SoapClientPort,
 )
-from connectors.storage import ObstoreObjectStorage
-from connectors.transports import (
-    ClaimCheckRouter,
-    DistributedOAuth2TokenManager,
-    MtlsConfig,
-    ResilientHttpClient,
-    SoapMtlsClient,
-    validate_endpoint_url_format,
+from energy_store import (
+    DatabaseProviderBatchManifestRepository,
+    DatabaseProviderConsumerRepository,
+    DatabaseProviderExtractionJobRepository,
+    DatabaseProviderGridTopologyRepository,
+    DatabaseProviderMeterAssetRepository,
+    DatabaseProviderMeterHesBindingRepository,
+    DatabaseProviderOutageRepository,
+    DatabaseProviderPremiseRepository,
+    DatabaseProviderServiceOrderRepository,
+    DatabaseProviderServicePointRepository,
+    DatabaseProviderWorkOrderRepository,
 )
-from database import DatabaseProvider
-from energy.activities import (
+from energy_workflows.activities import (
     ConnectionEntitySyncActivities,
     GemCrosswalkActivities,
     MdmExtractActivities,
@@ -64,24 +73,15 @@ from energy.activities import (
     WorkOrderSyncActivities,
     build_default_entity_ingestor_registry,
 )
-from energy_store import (
-    DatabaseProviderBatchManifestRepository,
-    DatabaseProviderConnectionRepository,
-    DatabaseProviderConsumerRepository,
-    DatabaseProviderDeliveryLedgerRepository,
-    DatabaseProviderExtractionJobRepository,
-    DatabaseProviderGlobalEntityMapRepository,
-    DatabaseProviderGridTopologyRepository,
-    DatabaseProviderMeterAssetRepository,
-    DatabaseProviderMeterHesBindingRepository,
-    DatabaseProviderOAuth2TokenRepository,
-    DatabaseProviderOutageRepository,
-    DatabaseProviderPremiseRepository,
-    DatabaseProviderRawEventRepository,
-    DatabaseProviderServiceOrderRepository,
-    DatabaseProviderServicePointRepository,
-    DatabaseProviderSyncRunRepository,
-    DatabaseProviderWorkOrderRepository,
+from entity_map import DatabaseProviderGlobalEntityMapRepository, GlobalEntityMapRepositoryPort
+from http_client import (
+    DistributedOAuth2TokenManager,
+    HttpClientPort,
+    MtlsConfig,
+    ResilientHttpClient,
+    SoapClientPort,
+    SoapMtlsClient,
+    validate_endpoint_url_format,
 )
 from notification import (
     CompileNotificationUseCase,
@@ -97,6 +97,9 @@ from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
 from security.http_ssrf import build_ssrf_pinned_http_client
 from seedwork import DomainError, Result
+from storage import ClaimCheckPort
+from storage.adapters import ObstoreObjectStorage
+from storage.claim_check import ClaimCheckRouter
 from temporal import TemporalConnectionConfig, TemporalTlsConfig
 
 logger = structlog.get_logger(__name__)
@@ -636,6 +639,7 @@ def build_worker_dependencies(
             object_storage=object_storage,
             secret_provider=secret_provider,
             oauth2_token_manager=oauth2_token_manager,
+            mtls_configured=mtls_config is not None,
         )
         notification_http_client = build_ssrf_pinned_http_client(
             ssrf_policy=ssrf_policy,

@@ -1,4 +1,4 @@
-"""Centralized Base Unit of Work(single-tenant Utility Cell)."""
+"""Centralized Base Unit of Work (single-tenant deployment cell)."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class BaseSqlAlchemyUnitOfWork:
             async with intercept_db_errors():
                 await self.session.flush()
                 await self.session.commit()
-        except Exception:
+        except BaseException:
             await self.rollback()
             raise
         await self._post_commit()

@@ -20,13 +20,13 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode
 from api.routers._data_projection import resolve_resource_pii_visibility_mode
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
-from canonical import (
-    DeliverySourceRefType,
-    DeliveryStatus,
-    OperatorAuditAction,
+from audit import (
     OperatorAuditEntry,
+    PlatformAuditAction,
 )
+from authz import UtilityCapability
+from delivery_ledger import DeliveryStatus
+from energy_canonical import DeliverySourceRefType
 from seedwork import JsonDict
 
 _NON_PII_DELIVERY_SOURCE_TYPES: frozenset[DeliverySourceRefType] = frozenset(
@@ -127,7 +127,7 @@ async def list_deliveries(
                 idempotency_key=e.idempotency_key,
                 target_system=e.target_system,
                 transport=e.transport.value,
-                source_ref_type=e.source_ref_type.value,
+                source_ref_type=e.source_ref_type,
                 source_ref_id=e.source_ref_id,
                 correlation_id=e.correlation_id,
                 status=e.status.value,
@@ -179,14 +179,14 @@ async def get_delivery_detail(
         pii_mode = await resolve_resource_pii_visibility_mode(
             request,
             operator=operator,
-            resource_type=f"delivery_ledger:{e.source_ref_type.value.lower()}",
+            resource_type=f"delivery_ledger:{e.source_ref_type.lower()}",
             resource_id=e.id,
         )
         if pii_mode is PiiVisibilityMode.UNMASKED:
             audit_res = await ops_store.append_audit_log(
                 OperatorAuditEntry.create(
                     actor_subject=operator.subject,
-                    action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                    action=PlatformAuditAction.PII_RECORD_VIEW.value,
                     resource_type="delivery_ledger",
                     resource_id=e.id,
                     reason="Viewed unmasked outbound delivery payload",
@@ -201,7 +201,7 @@ async def get_delivery_detail(
         idempotency_key=e.idempotency_key,
         target_system=e.target_system,
         transport=e.transport.value,
-        source_ref_type=e.source_ref_type.value,
+        source_ref_type=e.source_ref_type,
         source_ref_id=e.source_ref_id,
         correlation_id=e.correlation_id,
         status=e.status.value,

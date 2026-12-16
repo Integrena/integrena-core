@@ -17,8 +17,11 @@ from api.ports import (
     NotificationPreferencePort,
     OpsStorePort,
 )
+from audit import (
+    OperatorAuditEntry,
+    PlatformAuditAction,
+)
 from authz import UtilityCapability
-from canonical import OperatorAuditAction, OperatorAuditEntry
 from notification import (
     WILDCARD_AUDIENCE,
     AcknowledgeNotificationCommand,
@@ -268,7 +271,7 @@ class RetryNotificationDeliveryUseCase:
 
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.NOTIFICATION_DELIVERY_RETRY.value,
+            action=PlatformAuditAction.NOTIFICATION_DELIVERY_RETRY.value,
             resource_type="notification_delivery",
             resource_id=cleaned_id,
             reason=reason,
@@ -349,7 +352,7 @@ class CreateNotificationRouteUseCase:
         audit_res = await self._ops_store.append_audit_log(
             OperatorAuditEntry.create(
                 actor_subject=command.operator.subject,
-                action=OperatorAuditAction.NOTIFICATION_ROUTE_UPSERT.value,
+                action=PlatformAuditAction.NOTIFICATION_ROUTE_UPSERT.value,
                 resource_type="notification_route",
                 resource_id=pre_id,
                 reason=f"Created notification route '{cleaned_name}' ({command.channel.value})"[
@@ -433,7 +436,7 @@ class UpdateNotificationRouteUseCase:
         audit_res = await self._ops_store.append_audit_log(
             OperatorAuditEntry.create(
                 actor_subject=command.operator.subject,
-                action=OperatorAuditAction.NOTIFICATION_ROUTE_UPSERT.value,
+                action=PlatformAuditAction.NOTIFICATION_ROUTE_UPSERT.value,
                 resource_type="notification_route",
                 resource_id=cleaned_id,
                 reason=f"Updated notification route '{cleaned_name}' ({command.channel.value})"[
@@ -496,7 +499,7 @@ class DeleteNotificationRouteUseCase:
         audit_res = await self._ops_store.append_audit_log(
             OperatorAuditEntry.create(
                 actor_subject=command.operator.subject,
-                action=OperatorAuditAction.NOTIFICATION_ROUTE_DELETE.value,
+                action=PlatformAuditAction.NOTIFICATION_ROUTE_DELETE.value,
                 resource_type="notification_route",
                 resource_id=cleaned_id,
                 reason=f"Deleted notification route '{existing.name}' ({cleaned_id})"[:500],
@@ -535,7 +538,7 @@ class SendTestNotificationUseCase:
         metadata["severity"] = command.severity.value
         audit_entry = OperatorAuditEntry.create(
             actor_subject=command.operator.subject,
-            action=OperatorAuditAction.NOTIFICATION_TEST_SEND.value,
+            action=PlatformAuditAction.NOTIFICATION_TEST_SEND.value,
             resource_type="notification_test",
             resource_id=cleaned_event,
             reason=f"Sent test notification for '{cleaned_event}' ({command.severity.value})"[:500],
@@ -621,7 +624,7 @@ class UpdateUserPreferenceUseCase:
         audit_res = await self._ops_store.append_audit_log(
             OperatorAuditEntry.create(
                 actor_subject=command.operator.subject,
-                action=OperatorAuditAction.NOTIFICATION_PREFERENCE_UPDATE.value,
+                action=PlatformAuditAction.NOTIFICATION_PREFERENCE_UPDATE.value,
                 resource_type="notification_preference",
                 resource_id=cleaned_event,  # Guaranteed <= 128 chars; channel stored in metadata
                 reason=(

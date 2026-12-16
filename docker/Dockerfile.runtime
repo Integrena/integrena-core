@@ -25,11 +25,20 @@ COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
 COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
 COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
 COPY platform/notification/pyproject.toml ./platform/notification/pyproject.toml
-COPY packages/canonical/pyproject.toml ./packages/canonical/pyproject.toml
-COPY packages/energy_store/pyproject.toml ./packages/energy_store/pyproject.toml
-COPY packages/ami/pyproject.toml ./packages/ami/pyproject.toml
-COPY packages/connectors/pyproject.toml ./packages/connectors/pyproject.toml
-COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
+COPY platform/audit/pyproject.toml ./platform/audit/pyproject.toml
+COPY platform/connections/pyproject.toml ./platform/connections/pyproject.toml
+COPY platform/delivery_ledger/pyproject.toml ./platform/delivery_ledger/pyproject.toml
+COPY platform/entity_map/pyproject.toml ./platform/entity_map/pyproject.toml
+COPY platform/webhooks/pyproject.toml ./platform/webhooks/pyproject.toml
+COPY platform/storage/pyproject.toml ./platform/storage/pyproject.toml
+COPY platform/sftp/pyproject.toml ./platform/sftp/pyproject.toml
+COPY platform/http_client/pyproject.toml ./platform/http_client/pyproject.toml
+COPY platform/olap/pyproject.toml ./platform/olap/pyproject.toml
+COPY solutions/energy/canonical/pyproject.toml ./solutions/energy/canonical/pyproject.toml
+COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.toml
+COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
+COPY solutions/energy/connectors/pyproject.toml ./solutions/energy/connectors/pyproject.toml
+COPY solutions/energy/workflows/pyproject.toml ./solutions/energy/workflows/pyproject.toml
 COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
 COPY apps/worker/pyproject.toml ./apps/worker/pyproject.toml
 # Manifest-only copy for uv workspace lockfile resolution; simulators are NEVER installed into runtime images.
@@ -48,20 +57,46 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package strace \
     --package replay \
     --package notification \
-    --package canonical \
+    --package audit \
+    --package connections \
+    --package delivery-ledger \
+    --package entity-map \
+    --package webhooks \
+    --package storage \
+    --package sftp \
+    --package http-client \
+    --package olap \
+    --package energy-canonical \
     --package energy-store \
-    --package ami \
-    --package connectors \
-    --package energy \
+    --package energy-ami \
+    --package energy-connectors \
+    --package energy-workflows \
     --package api \
     --package worker
 
-COPY platform/ ./platform/
-COPY packages/canonical/ ./packages/canonical/
-COPY packages/energy_store/ ./packages/energy_store/
-COPY packages/ami/ ./packages/ami/
-COPY packages/connectors/ ./packages/connectors/
-COPY solutions/ ./solutions/
+# Copy ONLY Python platform packages (explicitly excludes platform/ui) + solutions/energy + runtime apps
+COPY platform/seedwork/ ./platform/seedwork/
+COPY platform/config/ ./platform/config/
+COPY platform/observability/ ./platform/observability/
+COPY platform/secret_store/ ./platform/secret_store/
+COPY platform/security/ ./platform/security/
+COPY platform/authz/ ./platform/authz/
+COPY platform/database/ ./platform/database/
+COPY platform/pubsub/ ./platform/pubsub/
+COPY platform/temporal/ ./platform/temporal/
+COPY platform/strace/ ./platform/strace/
+COPY platform/replay/ ./platform/replay/
+COPY platform/notification/ ./platform/notification/
+COPY platform/audit/ ./platform/audit/
+COPY platform/connections/ ./platform/connections/
+COPY platform/delivery_ledger/ ./platform/delivery_ledger/
+COPY platform/entity_map/ ./platform/entity_map/
+COPY platform/webhooks/ ./platform/webhooks/
+COPY platform/storage/ ./platform/storage/
+COPY platform/sftp/ ./platform/sftp/
+COPY platform/http_client/ ./platform/http_client/
+COPY platform/olap/ ./platform/olap/
+COPY solutions/energy/ ./solutions/energy/
 COPY apps/api/ ./apps/api/
 COPY apps/worker/ ./apps/worker/
 COPY migrations/ ./migrations/
@@ -79,15 +114,24 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package strace \
     --package replay \
     --package notification \
-    --package canonical \
+    --package audit \
+    --package connections \
+    --package delivery-ledger \
+    --package entity-map \
+    --package webhooks \
+    --package storage \
+    --package sftp \
+    --package http-client \
+    --package olap \
+    --package energy-canonical \
     --package energy-store \
-    --package ami \
-    --package connectors \
-    --package energy \
+    --package energy-ami \
+    --package energy-connectors \
+    --package energy-workflows \
     --package api \
     --package worker \
     && rm -f /app/apps/api/package.json /app/apps/worker/package.json \
-    && chmod -R a-w /app/.venv /app/platform /app/packages /app/solutions /app/apps/api /app/apps/worker /app/migrations
+    && chmod -R a-w /app/.venv /app/platform /app/solutions /app/apps/api /app/apps/worker /app/migrations
 
 
 FROM python:3.13.3-slim AS runtime
@@ -107,7 +151,6 @@ WORKDIR /app
 # Immutable read-only runtime code owned by root:10001 (avoids OverlayFS copy-up)
 COPY --from=builder --chown=root:10001 /app/.venv /app/.venv
 COPY --from=builder --chown=root:10001 /app/platform /app/platform
-COPY --from=builder --chown=root:10001 /app/packages /app/packages
 COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
 COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 COPY --from=builder --chown=root:10001 /app/apps/worker /app/apps/worker
@@ -115,5 +158,5 @@ COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
 # Enforce strict test/prod separation and runtime/migrator completeness at image build time.
-RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'database', 'energy_store', 'notification', 'energy', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or pathlib.Path('/app/platform/ui').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

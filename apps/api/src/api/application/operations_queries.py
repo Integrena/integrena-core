@@ -13,7 +13,11 @@ from api.ports import (
     PipelineCatalogPort,
     PipelineWithLiveMetricsDto,
 )
-from canonical import OperatorAuditEntry, OutageRecord, OutageStatus
+from audit import OperatorAuditEntry
+from energy_canonical import (
+    OutageRecord,
+    OutageStatus,
+)
 from seedwork import DomainError, Result, TransientError
 
 

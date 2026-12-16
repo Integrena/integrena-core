@@ -2,8 +2,8 @@ rules:
   - id: integrena-no-cloud-vendor-sdks
     languages: [python]
     severity: ERROR
-    message: "Cloud-vendor SDKs (boto3, botocore, azure, google.cloud) are forbidden in integrena-core. Use open wire protocol ports (obstore, K8s ESO, Polaris, Kafka)."
-    pattern-regex: '^\s*(?:from|import)\s+(?:boto3|botocore|azure|google\.cloud)(?:\.|\b)'
+    message: "Cloud-vendor SDKs (boto3, botocore, azure, google.cloud, google.auth, google.api_core) are forbidden in integrena-core. Use open wire protocol ports (obstore, K8s ESO, Polaris, Kafka)."
+    pattern-regex: '^\s*(?:from|import)\s+(?:boto3|botocore|azure|google\.cloud|google\.auth|google\.api_core)(?:\.|\b)'
 
   - id: integrena-no-stdlib-logging
     languages: [python]
@@ -30,18 +30,23 @@ rules:
       - pattern: yaml.load($DATA, Loader=yaml.Loader)
       - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
       - pattern: yaml.load($DATA, Loader=yaml.FullLoader)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.full_load(...)
       - pattern: pickle.loads(...)
       - pattern: pickle.load(...)
 
   - id: integrena-no-subprocess-shell-true
     languages: [python]
     severity: ERROR
-    message: "subprocess with shell=True is forbidden (command injection vector). Pass an explicit argument list."
+    message: "Shell command execution (shell=True, os.system, os.popen, create_subprocess_shell) is forbidden (command injection vector). Pass an explicit argument list."
     pattern-either:
       - pattern: subprocess.run(..., shell=True, ...)
       - pattern: subprocess.Popen(..., shell=True, ...)
       - pattern: subprocess.check_call(..., shell=True, ...)
       - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: asyncio.create_subprocess_shell(...)
 
   - id: integrena-no-unsafe-stdlib-xml
     languages: [python]
@@ -63,13 +68,23 @@ rules:
     severity: ERROR
     paths:
       include:
-        - "**/workflows/**"
+        - "**/src/**/workflows/**"
+      exclude:
+        - "**/activities/**"
     message: "Temporal workflows must remain 100% deterministic. Use workflow.now(), workflow.sleep(), and workflow.uuid4() instead of wall-clock/random/uuid calls."
     pattern-either:
       - pattern: datetime.now(...)
       - pattern: datetime.utcnow()
+      - pattern: datetime.today()
+      - pattern: date.today()
       - pattern: time.time()
       - pattern: time.monotonic()
+      - pattern: time.perf_counter()
+      - pattern: time.process_time()
       - pattern: time.sleep(...)
+      - pattern: asyncio.sleep(...)
+      - pattern: uuid.uuid1(...)
       - pattern: uuid.uuid4()
+      - pattern: secrets.$FUNC(...)
+      - pattern: os.urandom(...)
       - pattern: random.$FUNC(...)

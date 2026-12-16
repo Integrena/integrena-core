@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from canonical import HesVendor
+from energy_canonical import HesVendor
 from seedwork import JsonValue
 from simulators.common.chaos import ChaosEngine
 from simulators.common.http_helpers import evaluate_rest_chaos_response

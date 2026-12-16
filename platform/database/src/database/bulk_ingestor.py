@@ -78,7 +78,7 @@ class BulkRecordIngestorPort(Protocol):
 
 
 class SqlAlchemyBulkRecordIngestor(BulkRecordIngestorPort):
-    """Streams bulk tuples over asyncpg binary COPY inside the active Utility Cell transaction."""
+    """Streams bulk tuples over asyncpg binary COPY inside the active deployment cell transaction."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

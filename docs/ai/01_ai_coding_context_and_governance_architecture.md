@@ -59,7 +59,7 @@ Extend `.agents/` so every coding assistant receives consistent, actionable inst
    - **Free-form Temporal Modeling:** How to author `@workflow_tier` Temporal workflows and `@activity_tier` activities for:
      - Transactional app-to-app syncs (webhooks, scheduled pulls, initial cursor-based backfills).
      - Command-driven scatter/gather flows (parent + child workflows with bounded history).
-     - High-volume data pipelines (`packages/ami` Polars/DuckDB via Claim-Check Parquet URIs).
+     - High-volume data pipelines (`solutions/energy/ami` Polars/DuckDB via Claim-Check Parquet URIs).
      - High-burst telemetry (`@stream_trigger` declarative micro-batch workflows routed to `critical` workers via `apps/worker`).
    - **DTO & Contract Conventions:** When to add `@dataclass(frozen=True)` contracts in `contracts/` vs. reusing platform `StreamBatchWorkflowInput` / `StreamBatchWorkflowOutcome`.
    - **Execution Lane Selection:** Explicit guidance on assigning `CRITICAL`, `DEFAULT`, `BATCH`, and `egress.<slug>` queues.
@@ -78,10 +78,10 @@ Implement a clean, read-only **Integrena Catalog MCP Server** (invokable locally
 
 | Tool Name | Purpose for AI Design & Implementation | Backing Source |
 | :--- | :--- | :--- |
-| `list_canonical_entities` | Lists all canonical domain entities, fields, business keys, SCD-2 attributes, and foreign/crosswalk relationships. | `packages/canonical` introspection |
-| `get_entity_relationship_graph` | Returns multi-hop relationship edges (`feeder → transformer → service_point → meter → consumer → orders`) and `global_entity_map` bindings. | `packages/canonical` + PostgreSQL |
+| `list_canonical_entities` | Lists all canonical domain entities, fields, business keys, SCD-2 attributes, and foreign/crosswalk relationships. | `solutions/energy/canonical` introspection |
+| `get_entity_relationship_graph` | Returns multi-hop relationship edges (`feeder → transformer → service_point → meter → consumer → orders`) and `global_entity_map` bindings. | `solutions/energy/canonical` + PostgreSQL |
 | `list_connections_and_entities` | Lists configured source/target connections and their discovered external objects/schemas, field types, and sync modes. | `connections` & discovered entity metadata in PostgreSQL |
-| `get_lakehouse_table_schema` | Inspects live Silver / Quarantine / Gold Iceberg table schemas, column types, and partition specs. | Polaris / Iceberg REST catalog (`connectors.olap`) |
+| `get_lakehouse_table_schema` | Inspects live Silver / Quarantine / Gold Iceberg table schemas, column types, and partition specs. | Polaris / Iceberg REST catalog (`platform/olap` & `energy_connectors.sinks`) |
 | `list_pii_classifications` | Returns per-entity field classification (`PII.Sensitive`, `Operational`, `Public`), masking behavior, and required `authz` capability (e.g., `PII_VIEWER`). | Shared canonical + API PII metadata registry |
 | `list_registered_workflows` | Discovers all `@workflow_tier`, `@stream_trigger`, and `@activity_tier` components, required activities, queues, and configured egress rate limits (`max_rps`). | `WorkflowCatalog` + `connectors-manifest.json` |
 | `trace_record_impact_and_lineage` | Queries sample `strace` + `delivery_ledger` + `global_entity_map` impact paths for debugging or designing new downstream flows. | PostgreSQL read-only views (`strace`, `energy_store`) |
@@ -100,7 +100,7 @@ Combine metadata visibility with deterministic automated enforcement so AI-gener
 
 1. **Strict Module Boundary Enforcement (`tach.toml`):**
    - Guarantees workflows in `solutions/<domain>/workflows/` remain sandbox-pure and free of DB, Kafka, or connector SDK imports.
-   - Prevents cross-domain coupling and enforces hexagonal port-adapter isolation across `platform/`, `packages/`, `solutions/`, and `apps/`.
+   - Prevents cross-domain coupling and enforces strict 2-layer hexagonal port-adapter isolation across `platform/`, `solutions/`, and `apps/`.
 2. **Temporal Determinism & Cloud-Agnostic Security (`.semgrep/integrena-rules.yml`):**
    - Catches forbidden wall-clock (`datetime.now()`, `time.time()`), `uuid.uuid4()`, `random.*` inside `**/workflows/**`, bare stdlib `logging`, unsafe XML/YAML/pickle, `boto3`/vendor SDK imports, and `shell=True`.
 3. **Static Type Safety & Quality (`mypy`, `ruff`):**
@@ -128,7 +128,7 @@ Combine metadata visibility with deterministic automated enforcement so AI-gener
 
 | Phase | Deliverables | Primary Packages / Locations |
 | :--- | :--- | :--- |
-| **Phase 1: AI Playbooks & PII Spec Consolidation** | Author `.agents/skills/solution-engineer/SKILL.md`, cross-tool root pointers (`CLAUDE.md` / `AGENTS.md`), and unify canonical PII field tags into a shared spec. | `.agents/`, `packages/canonical/` |
+| **Phase 1: AI Playbooks & PII Spec Consolidation** | Author `.agents/skills/solution-engineer/SKILL.md`, cross-tool root pointers (`CLAUDE.md` / `AGENTS.md`), and unify canonical PII field tags into a shared spec. | `.agents/`, `solutions/energy/canonical/` |
 | **Phase 2: Read-Only Integrena Catalog MCP** | Implement read-only MCP server exposing canonical entities, discovered connection schemas, Polaris/Iceberg tables, PII tags, and `WorkflowCatalog` metadata + unit/integration tests. | New MCP module/entrypoint + `apps/api` / `apps/worker` shared introspection |
-| **Phase 3: Operational Blast-Radius & IDE Hooks** | Add SQL impact/lineage views over `grid_topology` + `global_entity_map` + `strace` and optional local git/IDE pre-check scripts running `ruff`, `mypy`, `tach`, `semgrep`, and `replay_gate`. | `packages/energy_store/`, `platform/strace/`, `scripts/` |
-| **Phase 4: Enterprise OpenLineage & External Catalog Bridge** | Implement optional `OpenLineageEmitter` adapter on workflow/batch completion plus documentation for pairing external OpenMetadata MCP servers in enterprise cells. | `platform/observability/` or `connectors/`, `docs/` |
+| **Phase 3: Operational Blast-Radius & IDE Hooks** | Add SQL impact/lineage views over `grid_topology` + `global_entity_map` + `strace` and optional local git/IDE pre-check scripts running `ruff`, `mypy`, `tach`, `semgrep`, and `replay_gate`. | `solutions/energy/store/`, `platform/strace/`, `scripts/` |
+| **Phase 4: Enterprise OpenLineage & External Catalog Bridge** | Implement optional `OpenLineageEmitter` adapter on workflow/batch completion plus documentation for pairing external OpenMetadata MCP servers in enterprise cells. | `platform/observability/` or `solutions/energy/connectors/`, `docs/` |

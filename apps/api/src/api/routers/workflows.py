@@ -46,8 +46,11 @@ from api.routers._data_projection import (
     serialize_raw_event_lineage,
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from audit import (
+    OperatorAuditEntry,
+    PlatformAuditAction,
+)
 from authz import UtilityCapability
-from canonical import OperatorAuditAction, OperatorAuditEntry
 from seedwork import NotFoundError, TransientError
 from temporal import (
     WorkflowExecutionStatus,
@@ -648,7 +651,7 @@ async def get_workflow_detail(
             audit_res = await runtime.ops_store.append_audit_log(
                 OperatorAuditEntry.create(
                     actor_subject=operator.subject,
-                    action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                    action=PlatformAuditAction.PII_RECORD_VIEW.value,
                     resource_type=f"workflow:{summary.workflow_type}",
                     resource_id=summary.workflow_id,
                     reason="Viewed unmasked pipeline payload on workflow detail",

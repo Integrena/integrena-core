@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -35,11 +35,11 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
       - name: Strict Type Check (mypy)
-        run: uv run mypy platform packages solutions apps simulators scripts migrations
+        run: uv run mypy platform solutions apps simulators scripts migrations
       - name: Architecture Boundary Check (tach)
         run: uv run tach check
       - name: Enterprise & Cloud-Agnostic Static Analysis (Semgrep)
-        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform packages solutions apps simulators scripts migrations
+        run: uv run --with "semgrep==1.165.0" semgrep --metrics=off --config=.semgrep/integrena-rules.yml --error platform solutions apps simulators scripts migrations
 
   test-pyramid:
     name: Unit + Postgres Narrow Integration & Coverage Gate (>=90% Domain / >=80% Packages)

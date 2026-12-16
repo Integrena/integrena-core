@@ -1,6 +1,6 @@
 ---
 name: frontend-engineer
-description: Enterprise Frontend Engineer for Integrena Energy Operations Cockpit (apps/web & packages/ui) using React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, and Radix UI + shadcn.
+description: Enterprise Frontend Engineer for Integrena Energy Operations Cockpit (apps/web & platform/ui) using React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, and Radix UI + shadcn.
 ---
 
 # Integrena Frontend Engineer Playbook

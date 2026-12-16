@@ -17,7 +17,10 @@ from api.ports import (
     ConnectionHealthDto,
     ConnectionHealthPort,
 )
-from canonical import ConnectionRepositoryPort, ConnectionTestStatus
+from connections import (
+    ConnectionRepositoryPort,
+    ConnectionTestStatus,
+)
 from security import sanitize_url_for_logging
 
 logger = structlog.get_logger(__name__)

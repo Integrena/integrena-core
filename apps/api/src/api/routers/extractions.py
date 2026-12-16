@@ -20,7 +20,11 @@ from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import ExtractionJob, ExtractionJobStatus, ExtractionSlice
+from energy_canonical import (
+    ExtractionJob,
+    ExtractionJobStatus,
+    ExtractionSlice,
+)
 
 router = APIRouter(prefix="/api/v1/extractions", tags=["extractions"])
 

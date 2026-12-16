@@ -99,7 +99,7 @@ Every utility cell is strictly split into **two independent deployment layers** 
 | **Full Site / Region Failure** | **< 15 minutes** | **< 2 hours** | Cross-Region / Cross-Site Bucket Replication (S3 CRR / MinIO Site Replication) for Bronze WORM & Silver Iceberg + encrypted PG snapshots + Helm cell re-hydration |
 
 ### Stack & Cloud Swappability Matrix (Hexagonal Ports)
-Because `canonical`, `ami`, and `connectors` depend strictly on abstract ports and open wire protocols, any utility can swap infrastructure layers with zero domain/workflow rewrite:
+Because `energy_canonical`, `energy_ami`, and `energy_connectors` depend strictly on abstract ports and open wire protocols, any utility can swap infrastructure layers with zero domain/workflow rewrite:
 
 | Layer | Cloud-Agnostic Default | Swappable Alternatives (Same Port Contract) |
 | :--- | :--- | :--- |

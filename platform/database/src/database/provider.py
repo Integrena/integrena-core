@@ -1,4 +1,4 @@
-"""Enterprise Database Provider(single-tenant Utility Cell)."""
+"""Enterprise Database Provider (single-tenant deployment cell)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from database.exceptions import DatabaseConfigurationError
-from database.utils import is_postgres_dsn, normalize_to_asyncpg
+from database.utils import is_postgres_dsn, normalize_to_asyncpg, redact_database_url
 
 logger = structlog.get_logger(__name__)
 
@@ -36,20 +36,21 @@ def get_async_engine(
         raise DatabaseConfigurationError(
             "Cannot initialize database engine: database connection URL is empty or unconfigured."
         )
+    safe_url = redact_database_url(clean_url)
     if not is_postgres_dsn(clean_url):
         logger.error("database_url_validation_failed", reason="Unsupported non-PostgreSQL DSN")
         raise DatabaseConfigurationError(
-            "Integrena Utility Cells require a PostgreSQL connection URL.",
-            url=clean_url,
+            "Integrena deployment cells require a PostgreSQL connection URL.",
+            url=safe_url,
         )
 
     try:
         normalized_url = normalize_to_asyncpg(clean_url)
-    except exc.ArgumentError as norm_err:
+    except (exc.ArgumentError, ValueError) as norm_err:
         logger.error("database_url_normalization_failed", reason=str(norm_err))
         raise DatabaseConfigurationError(
             f"Failed to normalize database connection URL: {norm_err}",
-            url=clean_url,
+            url=safe_url,
         ) from norm_err
 
     connect_args: dict[str, int | dict[str, str]] = {}
@@ -77,11 +78,11 @@ def get_async_engine(
                 max_overflow=max_overflow,
             )
         )
-    except exc.ArgumentError as arg_err:
+    except (exc.ArgumentError, ValueError) as arg_err:
         logger.error("database_url_parse_failed", reason=str(arg_err))
         raise DatabaseConfigurationError(
             f"Failed to parse database connection URL: {arg_err}",
-            url=clean_url,
+            url=safe_url,
         ) from arg_err
 
     logger.info(
