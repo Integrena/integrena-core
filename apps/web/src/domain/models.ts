@@ -1,6 +1,7 @@
 import type {
   AlertCategoryValue,
   BatchStatusValue,
+  CalendarEventKindValue,
   CanonicalSyncEntityTypeValue,
   CertExpiryStatusValue,
   CircuitBreakerStateValue,
@@ -16,6 +17,7 @@ import type {
   NotificationChannelValue,
   NotificationDeliveryStatusValue,
   NotificationSeverityValue,
+  PolicyFieldTypeValue,
   ReplayStageValue,
   ReplayStatusValue,
   ReplayTargetTypeValue,
@@ -24,6 +26,9 @@ import type {
   SyncRunStatusValue,
   SyncStrategyValue,
   SyncTriggerTypeValue,
+  WebhookDispatchModeValue,
+  WebhookPayloadSemanticValue,
+  WebhookVerificationStrategyValue,
   WorkflowCategoryValue,
   WorkflowExecutionStatusValue,
   WorkflowTriggerKindValue,
@@ -787,4 +792,153 @@ export interface RetryNotificationDeliveryResult {
 export interface SendTestNotificationResult {
   readonly workflowId: string;
   readonly auditLogId: string;
+}
+
+export interface PolicyFieldOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface PolicyFieldSpec {
+  readonly key: string;
+  readonly label: string;
+  readonly fieldType: PolicyFieldTypeValue;
+  readonly section: string;
+  readonly description: string;
+  readonly required: boolean;
+  readonly defaultValue: unknown;
+  readonly minValue: number | null;
+  readonly maxValue: number | null;
+  readonly placeholder: string;
+  readonly options: readonly PolicyFieldOption[];
+}
+
+export interface PolicyTypeDescriptor {
+  readonly policyType: string;
+  readonly displayName: string;
+  readonly description: string;
+  readonly category: string;
+  readonly defaultConfig: Readonly<Record<string, unknown>>;
+  readonly fields: readonly PolicyFieldSpec[];
+}
+
+export interface PolicyRecord {
+  readonly id: string;
+  readonly policyKey: string;
+  readonly name: string;
+  readonly policyType: string;
+  readonly description: string;
+  readonly scopeJson: Readonly<Record<string, unknown>>;
+  readonly configJson: Readonly<Record<string, unknown>>;
+  readonly version: number;
+  readonly isActive: boolean;
+  readonly updatedBy: string;
+  readonly createdAtUtc: string;
+  readonly updatedAtUtc: string;
+}
+
+export interface CreatePolicyCommand {
+  readonly policyKey: string;
+  readonly name: string;
+  readonly policyType: string;
+  readonly description?: string;
+  readonly scopeJson?: Readonly<Record<string, unknown>>;
+  readonly configJson: Readonly<Record<string, unknown>>;
+  readonly isActive?: boolean;
+  readonly reason: string;
+}
+
+export interface UpdatePolicyCommand {
+  readonly policyId: string;
+  readonly name?: string;
+  readonly description?: string;
+  readonly scopeJson?: Readonly<Record<string, unknown>>;
+  readonly configJson?: Readonly<Record<string, unknown>>;
+  readonly isActive?: boolean;
+  readonly reason: string;
+}
+
+export interface UtilityCalendarEvent {
+  readonly id: string;
+  readonly eventDate: string;
+  readonly kind: CalendarEventKindValue;
+  readonly name: string;
+  readonly scopeFeederId: string | null;
+  readonly isActive: boolean;
+  readonly createdAtUtc: string;
+}
+
+export interface CreateCalendarEventCommand {
+  readonly eventDate: string;
+  readonly kind: CalendarEventKindValue;
+  readonly name: string;
+  readonly scopeFeederId?: string | null;
+  readonly isActive?: boolean;
+  readonly reason: string;
+}
+
+export interface WebhookEventRoute {
+  readonly id: string;
+  readonly endpointId: string;
+  readonly eventPattern: string;
+  readonly payloadSemantic: WebhookPayloadSemanticValue;
+  readonly dispatchMode: WebhookDispatchModeValue;
+  readonly targetRef: string;
+  readonly correlationKeyPath: string | null;
+  readonly priority: number;
+  readonly isActive: boolean;
+  readonly createdAtUtc: string;
+}
+
+export interface WebhookEndpoint {
+  readonly id: string;
+  readonly endpointSlug: string;
+  readonly ingressPath: string;
+  readonly name: string;
+  readonly description: string;
+  readonly verificationStrategy: WebhookVerificationStrategyValue;
+  readonly primarySecretRef: string | null;
+  readonly secondarySecretRef: string | null;
+  readonly allowedMtlsSubject: string | null;
+  readonly secretRotatedAtUtc: string | null;
+  readonly boundConnectionId: string | null;
+  readonly isActive: boolean;
+  readonly eventRoutes: readonly WebhookEventRoute[];
+  readonly createdAtUtc: string;
+  readonly updatedAtUtc: string;
+}
+
+export interface CreateWebhookEndpointCommand {
+  readonly endpointSlug: string;
+  readonly name: string;
+  readonly verificationStrategy: WebhookVerificationStrategyValue;
+  readonly primarySecretRef?: string | null;
+  readonly allowedMtlsSubject?: string | null;
+  readonly description?: string;
+  readonly boundConnectionId?: string | null;
+}
+
+export interface UpdateWebhookEndpointCommand {
+  readonly name?: string;
+  readonly description?: string;
+  readonly verificationStrategy?: WebhookVerificationStrategyValue;
+  readonly primarySecretRef?: string | null;
+  readonly allowedMtlsSubject?: string | null;
+  readonly boundConnectionId?: string | null;
+  readonly isActive?: boolean;
+}
+
+export interface RotateWebhookSecretCommand {
+  readonly newPrimarySecretRef: string;
+  readonly reason: string;
+}
+
+export interface CreateWebhookEventRouteCommand {
+  readonly eventPattern: string;
+  readonly payloadSemantic: WebhookPayloadSemanticValue;
+  readonly dispatchMode: WebhookDispatchModeValue;
+  readonly targetRef: string;
+  readonly correlationKeyPath?: string | null;
+  readonly priority?: number;
+  readonly isActive?: boolean;
 }

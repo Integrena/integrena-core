@@ -3,6 +3,7 @@ import {
   type ActiveConnectionCard,
   type AuditLogItem,
   type BatchManifest,
+  CalendarEventKind,
   canonicalEntityTypeToDataKey,
   CanonicalSyncEntityType,
   ConnectionAuthType,
@@ -15,7 +16,11 @@ import {
   type ConnectionTestResult,
   ConnectionTestStatus,
   type ConnectorCatalogItem,
+  type CreateCalendarEventCommand,
   type CreateConnectionCommand,
+  type CreatePolicyCommand,
+  type CreateWebhookEndpointCommand,
+  type CreateWebhookEventRouteCommand,
   type DataEntityCatalogItem,
   type DataEntityRecordDetail,
   type DataEntityRecordsPage,
@@ -42,6 +47,9 @@ import {
   type OpsPage,
   type OrphanQualityReport,
   type PipelineSummary,
+  PolicyFieldType,
+  type PolicyRecord,
+  type PolicyTypeDescriptor,
   type QuarantinePage,
   type RawSnippet,
   type ReplayExecuteCommand,
@@ -51,6 +59,7 @@ import {
   ReplayStatus,
   type ReprocessQuarantineResult,
   type RetryNotificationDeliveryResult,
+  type RotateWebhookSecretCommand,
   type SaveConnectionEntityInput,
   type SendTestNotificationResult,
   type SliceReplayResult,
@@ -62,7 +71,16 @@ import {
   SyncStrategy,
   type SyncStrategyValue,
   SyncTriggerType,
+  type UpdateConnectionCommand,
+  type UpdatePolicyCommand,
+  type UpdateWebhookEndpointCommand,
   type UpsertNotificationRouteCommand,
+  type UtilityCalendarEvent,
+  WebhookDispatchMode,
+  type WebhookEndpoint,
+  type WebhookEventRoute,
+  WebhookPayloadSemantic,
+  WebhookVerificationStrategy,
   type WorkflowActionResult,
   type WorkflowCatalogItem,
   WorkflowCategory,
@@ -72,18 +90,19 @@ import {
   type WorkflowSchedulePage,
   type WorkflowScheduleSummary,
   WorkflowTriggerKind,
-  type UpdateConnectionCommand,
 } from '../domain';
 import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListCalendarEventsParams,
   ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
   ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
+  ListPoliciesParams,
   ListQuarantineParams,
   ListWorkflowsParams,
   OpsCockpitRepositoryPort,
@@ -610,6 +629,67 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       ],
     },
     {
+      entityKey: KnownDataEntityKey.DEVICE_COMMANDS,
+      label: 'Device Commands',
+      canonicalEntityType: 'DEVICE_COMMAND',
+      primaryKey: 'external_command_id',
+      storageTier: DataEntityStorageTier.POSTGRES,
+      piiProtected: false,
+      totalCount: 1,
+      columns: [
+        {
+          key: 'external_command_id',
+          label: 'External Command ID',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'meter_serial',
+          label: 'Meter Serial',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'hes_vendor',
+          label: 'HES Vendor',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'status',
+          label: 'Status',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'outcome_reason_code',
+          label: 'Outcome Reason',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: false,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+    {
       entityKey: KnownDataEntityKey.INTERVAL_READINGS,
       label: 'Interval Readings',
       canonicalEntityType: CanonicalSyncEntityType.INTERVAL_READINGS,
@@ -716,6 +796,19 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
           feeder_id: 'FDR-NORTH-12',
           transformer_id: 'TX-401',
           service_point_id: 'SP-100',
+        },
+      ],
+      [KnownDataEntityKey.DEVICE_COMMANDS]: [
+        {
+          id: 'dcmd_01J9CMD0001',
+          batch_id: 'dbat_01J9BAT0001',
+          external_command_id: 'MDM-DISC-001',
+          meter_serial: 'M-100',
+          account_number: 'ACC-1001',
+          hes_vendor: 'landis_gyr',
+          status: 'SUCCEEDED',
+          outcome_reason_code: 'HES_DISCONNECTED',
+          outcome_detail: 'HES confirmed disconnect',
         },
       ],
       [KnownDataEntityKey.INTERVAL_READINGS]: [
@@ -1992,5 +2085,522 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       pref,
     ];
     return ok(pref);
+  }
+
+  private policyTypesData: readonly PolicyTypeDescriptor[] = [
+    {
+      policyType: 'energy.remote_disconnect',
+      displayName: 'Remote Disconnection Policy',
+      description:
+        'Regulatory business windows, happy-hour blackouts, holiday/moratorium rules, safety safeguards, TTL, and per-HES rate caps.',
+      category: 'Energy Control',
+      defaultConfig: {
+        iana_timezone: 'Asia/Kolkata',
+        allowed_weekdays: [0, 1, 2, 3, 4],
+        allowed_window_start_local: '09:00',
+        allowed_window_end_local: '16:00',
+        friday_cutoff_local: '13:00',
+        happy_hour_blackouts: [],
+        block_holidays: true,
+        block_day_before_holiday: true,
+        block_moratoriums: true,
+        require_payment_recheck: true,
+        block_life_support: true,
+        block_critical_consumers: true,
+        block_active_dispute: true,
+        block_active_outage: true,
+        default_command_ttl_minutes: 240,
+        cancel_hes_on_expiry: true,
+        max_commands_per_hes_per_min: 500,
+      },
+      fields: [
+        {
+          key: 'iana_timezone',
+          label: 'Utility Timezone (IANA)',
+          fieldType: PolicyFieldType.STRING,
+          section: 'Business Windows',
+          description: 'Local IANA timezone for windows and holidays.',
+          required: true,
+          defaultValue: 'Asia/Kolkata',
+          minValue: null,
+          maxValue: null,
+          placeholder: 'Asia/Kolkata',
+          options: [],
+        },
+        {
+          key: 'allowed_weekdays',
+          label: 'Allowed Business Days',
+          fieldType: PolicyFieldType.WEEKDAYS,
+          section: 'Business Windows',
+          description: 'Days of the week when disconnection is allowed.',
+          required: true,
+          defaultValue: [0, 1, 2, 3, 4],
+          minValue: null,
+          maxValue: null,
+          placeholder: '',
+          options: [],
+        },
+        {
+          key: 'allowed_window_start_local',
+          label: 'Window Start (Local HH:MM)',
+          fieldType: PolicyFieldType.TIME_HHMM,
+          section: 'Business Windows',
+          description: '',
+          required: true,
+          defaultValue: '09:00',
+          minValue: null,
+          maxValue: null,
+          placeholder: '09:00',
+          options: [],
+        },
+        {
+          key: 'allowed_window_end_local',
+          label: 'Window End (Local HH:MM)',
+          fieldType: PolicyFieldType.TIME_HHMM,
+          section: 'Business Windows',
+          description: '',
+          required: true,
+          defaultValue: '16:00',
+          minValue: null,
+          maxValue: null,
+          placeholder: '16:00',
+          options: [],
+        },
+        {
+          key: 'friday_cutoff_local',
+          label: 'Friday Cutoff (Optional HH:MM)',
+          fieldType: PolicyFieldType.TIME_HHMM,
+          section: 'Business Windows',
+          description: '',
+          required: false,
+          defaultValue: '13:00',
+          minValue: null,
+          maxValue: null,
+          placeholder: '13:00',
+          options: [],
+        },
+        {
+          key: 'happy_hour_blackouts',
+          label: 'Happy Hour Blackouts',
+          fieldType: PolicyFieldType.TIME_RANGES,
+          section: 'Happy Hours',
+          description: 'Local-time blackout intervals when disconnections pause.',
+          required: false,
+          defaultValue: [],
+          minValue: null,
+          maxValue: null,
+          placeholder: '',
+          options: [],
+        },
+        {
+          key: 'block_life_support',
+          label: 'Protect Life-Support Premises',
+          fieldType: PolicyFieldType.BOOLEAN,
+          section: 'Safety & Regulatory Safeguards',
+          description: 'Hard-block premises flagged with medical life-support equipment.',
+          required: true,
+          defaultValue: true,
+          minValue: null,
+          maxValue: null,
+          placeholder: '',
+          options: [],
+        },
+        {
+          key: 'require_payment_recheck',
+          label: 'Live CIS Payment Recheck Before Dispatch',
+          fieldType: PolicyFieldType.BOOLEAN,
+          section: 'Safety & Regulatory Safeguards',
+          description: 'Fail-closed live balance verification right before calling HES.',
+          required: true,
+          defaultValue: true,
+          minValue: null,
+          maxValue: null,
+          placeholder: '',
+          options: [],
+        },
+        {
+          key: 'default_command_ttl_minutes',
+          label: 'Default Command TTL (Minutes)',
+          fieldType: PolicyFieldType.INTEGER,
+          section: 'Execution & Throttling',
+          description: '',
+          required: true,
+          defaultValue: 240,
+          minValue: 1,
+          maxValue: 43200,
+          placeholder: '240',
+          options: [],
+        },
+        {
+          key: 'max_commands_per_hes_per_min',
+          label: 'Per-HES Rate Cap (Commands/Min)',
+          fieldType: PolicyFieldType.INTEGER,
+          section: 'Execution & Throttling',
+          description: '',
+          required: true,
+          defaultValue: 500,
+          minValue: 1,
+          maxValue: 100000,
+          placeholder: '500',
+          options: [],
+        },
+      ],
+    },
+  ];
+
+  private policiesData: PolicyRecord[] = [
+    {
+      id: 'ig_pol_default01',
+      policyKey: 'credit_disconnect_default',
+      name: 'Residential Credit Disconnect',
+      policyType: 'energy.remote_disconnect',
+      description: 'Standard residential credit disconnect rules with midday happy hour blackout.',
+      scopeJson: { tariff_class: 'RESIDENTIAL' },
+      configJson: {
+        iana_timezone: 'Asia/Kolkata',
+        allowed_weekdays: [0, 1, 2, 3, 4],
+        allowed_window_start_local: '09:00',
+        allowed_window_end_local: '16:00',
+        friday_cutoff_local: '13:00',
+        happy_hour_blackouts: [
+          { start_local: '12:00', end_local: '13:30', label: 'Midday Peak Happy Hour' },
+        ],
+        block_holidays: true,
+        block_day_before_holiday: true,
+        block_moratoriums: true,
+        require_payment_recheck: true,
+        block_life_support: true,
+        block_critical_consumers: true,
+        block_active_dispute: true,
+        block_active_outage: true,
+        default_command_ttl_minutes: 240,
+        cancel_hes_on_expiry: true,
+        max_commands_per_hes_per_min: 500,
+      },
+      version: 1,
+      isActive: true,
+      updatedBy: 'ops-admin',
+      createdAtUtc: '2026-12-01T09:00:00Z',
+      updatedAtUtc: '2026-12-10T09:00:00Z',
+    },
+  ];
+
+  private calendarEventsData: UtilityCalendarEvent[] = [
+    {
+      id: 'ucal_01J9HOL001',
+      eventDate: '2026-08-15',
+      kind: CalendarEventKind.PUBLIC_HOLIDAY,
+      name: 'Independence Day',
+      scopeFeederId: null,
+      isActive: true,
+      createdAtUtc: '2026-12-01T08:00:00Z',
+    },
+    {
+      id: 'ucal_01J9MOR002',
+      eventDate: '2026-06-12',
+      kind: CalendarEventKind.WEATHER_MORATORIUM,
+      name: 'Extreme Heatwave Moratorium',
+      scopeFeederId: 'FDR-NORTH-12',
+      isActive: true,
+      createdAtUtc: '2026-12-05T10:30:00Z',
+    },
+  ];
+
+  private webhookEndpointsData: WebhookEndpoint[] = [
+    {
+      id: 'whep_oracle_mdm',
+      endpointSlug: 'oracle-mdm',
+      ingressPath: '/api/v1/ingress/oracle-mdm',
+      name: 'Oracle MDM Inbound Gateway',
+      description: 'Receives MDM remote disconnect command batches and real-time sync pushes.',
+      verificationStrategy: WebhookVerificationStrategy.HMAC_SHA256,
+      primarySecretRef: 'secret/oracle-mdm-hmac-v1',
+      secondarySecretRef: null,
+      allowedMtlsSubject: null,
+      secretRotatedAtUtc: null,
+      boundConnectionId: 'conn_oracle_mdm',
+      isActive: true,
+      eventRoutes: [
+        {
+          id: 'whrt_disc_cmd',
+          endpointId: 'whep_oracle_mdm',
+          eventPattern: 'mdm.remote_disconnect.requested',
+          payloadSemantic: WebhookPayloadSemantic.COMMAND,
+          dispatchMode: WebhookDispatchMode.START_WORKFLOW,
+          targetRef: 'energy.RemoteDisconnectBatchWorkflow',
+          correlationKeyPath: 'batch_id',
+          priority: 10,
+          isActive: true,
+          createdAtUtc: '2026-12-02T09:00:00Z',
+        },
+        {
+          id: 'whrt_svc_orders',
+          endpointId: 'whep_oracle_mdm',
+          eventPattern: 'mdm.service_orders.updated',
+          payloadSemantic: WebhookPayloadSemantic.DATA,
+          dispatchMode: WebhookDispatchMode.SYNC_ENTITY,
+          targetRef: 'ServiceOrders',
+          correlationKeyPath: null,
+          priority: 100,
+          isActive: true,
+          createdAtUtc: '2026-12-02T09:05:00Z',
+        },
+      ],
+      createdAtUtc: '2026-12-02T09:00:00Z',
+      updatedAtUtc: '2026-12-02T09:05:00Z',
+    },
+  ];
+
+  async listPolicyTypes(): Promise<Result<readonly PolicyTypeDescriptor[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly PolicyTypeDescriptor[]>();
+    if (forced) return forced;
+    return ok([...this.policyTypesData]);
+  }
+
+  async listPolicies(
+    params?: ListPoliciesParams,
+  ): Promise<Result<readonly PolicyRecord[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly PolicyRecord[]>();
+    if (forced) return forced;
+    let items = [...this.policiesData];
+    if (params?.policyType) {
+      items = items.filter((p) => p.policyType === params.policyType);
+    }
+    if (params?.activeOnly) {
+      items = items.filter((p) => p.isActive);
+    }
+    return ok(items);
+  }
+
+  async createPolicy(command: CreatePolicyCommand): Promise<Result<PolicyRecord, ApiProblem>> {
+    const forced = this.consumeForcedError<PolicyRecord>();
+    if (forced) return forced;
+    const created: PolicyRecord = {
+      id: `ig_pol_${this.policiesData.length + 1}`,
+      policyKey: command.policyKey.trim().toLowerCase(),
+      name: command.name.trim(),
+      policyType: command.policyType,
+      description: command.description ?? '',
+      scopeJson: command.scopeJson ?? {},
+      configJson: { ...command.configJson },
+      version: 1,
+      isActive: command.isActive ?? true,
+      updatedBy: 'operator@utility.local',
+      createdAtUtc: '2026-12-16T12:00:00Z',
+      updatedAtUtc: '2026-12-16T12:00:00Z',
+    };
+    this.policiesData = [...this.policiesData, created];
+    return ok(created);
+  }
+
+  async updatePolicy(command: UpdatePolicyCommand): Promise<Result<PolicyRecord, ApiProblem>> {
+    const forced = this.consumeForcedError<PolicyRecord>();
+    if (forced) return forced;
+    const existing = this.policiesData.find((p) => p.id === command.policyId);
+    if (!existing) {
+      return err({ status: 404, code: 'NOT_FOUND', message: 'Policy not found.' });
+    }
+    const updated: PolicyRecord = {
+      ...existing,
+      name: command.name ?? existing.name,
+      description: command.description ?? existing.description,
+      scopeJson: command.scopeJson ?? existing.scopeJson,
+      configJson: command.configJson ?? existing.configJson,
+      isActive: command.isActive ?? existing.isActive,
+      version: existing.version + 1,
+      updatedBy: 'operator@utility.local',
+      updatedAtUtc: '2026-12-16T12:05:00Z',
+    };
+    this.policiesData = this.policiesData.map((p) => (p.id === updated.id ? updated : p));
+    return ok(updated);
+  }
+
+  async deletePolicy(policyId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.policiesData = this.policiesData.filter((p) => p.id !== policyId);
+    return ok(undefined);
+  }
+
+  async listCalendarEvents(
+    params?: ListCalendarEventsParams,
+  ): Promise<Result<readonly UtilityCalendarEvent[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly UtilityCalendarEvent[]>();
+    if (forced) return forced;
+    let items = [...this.calendarEventsData];
+    if (params?.activeOnly !== false) {
+      items = items.filter((e) => e.isActive);
+    }
+    return ok(items);
+  }
+
+  async createCalendarEvent(
+    command: CreateCalendarEventCommand,
+  ): Promise<Result<UtilityCalendarEvent, ApiProblem>> {
+    const forced = this.consumeForcedError<UtilityCalendarEvent>();
+    if (forced) return forced;
+    const created: UtilityCalendarEvent = {
+      id: `ucal_${this.calendarEventsData.length + 1}`,
+      eventDate: command.eventDate,
+      kind: command.kind,
+      name: command.name,
+      scopeFeederId: command.scopeFeederId ?? null,
+      isActive: command.isActive ?? true,
+      createdAtUtc: '2026-12-16T12:00:00Z',
+    };
+    this.calendarEventsData = [...this.calendarEventsData, created];
+    return ok(created);
+  }
+
+  async deleteCalendarEvent(eventId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.calendarEventsData = this.calendarEventsData.filter((e) => e.id !== eventId);
+    return ok(undefined);
+  }
+
+  async listWebhookEndpoints(
+    boundConnectionId?: string,
+  ): Promise<Result<readonly WebhookEndpoint[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly WebhookEndpoint[]>();
+    if (forced) return forced;
+    const filtered = boundConnectionId
+      ? this.webhookEndpointsData.filter((ep) => ep.boundConnectionId === boundConnectionId)
+      : this.webhookEndpointsData;
+    return ok(filtered.map((ep) => ({ ...ep, eventRoutes: [...ep.eventRoutes] })));
+  }
+
+  async createWebhookEndpoint(
+    command: CreateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const forced = this.consumeForcedError<WebhookEndpoint>();
+    if (forced) return forced;
+    const created: WebhookEndpoint = {
+      id: `whep_${command.endpointSlug}`,
+      endpointSlug: command.endpointSlug,
+      ingressPath: `/api/v1/ingress/${command.endpointSlug}`,
+      name: command.name,
+      description: command.description ?? '',
+      verificationStrategy: command.verificationStrategy,
+      primarySecretRef: command.primarySecretRef ?? null,
+      secondarySecretRef: null,
+      allowedMtlsSubject: command.allowedMtlsSubject ?? null,
+      secretRotatedAtUtc: null,
+      boundConnectionId: command.boundConnectionId ?? null,
+      isActive: true,
+      eventRoutes: [],
+      createdAtUtc: '2026-12-16T12:00:00Z',
+      updatedAtUtc: '2026-12-16T12:00:00Z',
+    };
+    this.webhookEndpointsData = [...this.webhookEndpointsData, created];
+    return ok(created);
+  }
+
+  async updateWebhookEndpoint(
+    endpointId: string,
+    command: UpdateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const forced = this.consumeForcedError<WebhookEndpoint>();
+    if (forced) return forced;
+    const existing = this.webhookEndpointsData.find((ep) => ep.id === endpointId);
+    if (!existing) {
+      return err({ status: 404, code: 'NOT_FOUND', message: 'Webhook endpoint not found.' });
+    }
+    const updated: WebhookEndpoint = {
+      ...existing,
+      name: command.name ?? existing.name,
+      description: command.description ?? existing.description,
+      verificationStrategy: command.verificationStrategy ?? existing.verificationStrategy,
+      primarySecretRef:
+        command.primarySecretRef !== undefined
+          ? command.primarySecretRef
+          : existing.primarySecretRef,
+      allowedMtlsSubject:
+        command.allowedMtlsSubject !== undefined
+          ? command.allowedMtlsSubject
+          : existing.allowedMtlsSubject,
+      boundConnectionId:
+        command.boundConnectionId !== undefined
+          ? command.boundConnectionId
+          : existing.boundConnectionId,
+      isActive: command.isActive ?? existing.isActive,
+      updatedAtUtc: '2026-12-16T12:04:00Z',
+    };
+    this.webhookEndpointsData = this.webhookEndpointsData.map((ep) =>
+      ep.id === endpointId ? updated : ep,
+    );
+    return ok(updated);
+  }
+
+  async rotateWebhookSecret(
+    endpointId: string,
+    command: RotateWebhookSecretCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const forced = this.consumeForcedError<WebhookEndpoint>();
+    if (forced) return forced;
+    const existing = this.webhookEndpointsData.find((ep) => ep.id === endpointId);
+    if (!existing) {
+      return err({ status: 404, code: 'NOT_FOUND', message: 'Webhook endpoint not found.' });
+    }
+    const updated: WebhookEndpoint = {
+      ...existing,
+      secondarySecretRef: existing.primarySecretRef,
+      primarySecretRef: command.newPrimarySecretRef,
+      secretRotatedAtUtc: '2026-12-16T12:05:00Z',
+      updatedAtUtc: '2026-12-16T12:05:00Z',
+    };
+    this.webhookEndpointsData = this.webhookEndpointsData.map((ep) =>
+      ep.id === endpointId ? updated : ep,
+    );
+    return ok(updated);
+  }
+
+  async deleteWebhookEndpoint(endpointId: string): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.webhookEndpointsData = this.webhookEndpointsData.filter((ep) => ep.id !== endpointId);
+    return ok(undefined);
+  }
+
+  async createWebhookEventRoute(
+    endpointId: string,
+    command: CreateWebhookEventRouteCommand,
+  ): Promise<Result<WebhookEventRoute, ApiProblem>> {
+    const forced = this.consumeForcedError<WebhookEventRoute>();
+    if (forced) return forced;
+    const existing = this.webhookEndpointsData.find((ep) => ep.id === endpointId);
+    if (!existing) {
+      return err({ status: 404, code: 'NOT_FOUND', message: 'Webhook endpoint not found.' });
+    }
+    const route: WebhookEventRoute = {
+      id: `whrt_${existing.eventRoutes.length + 1}`,
+      endpointId,
+      eventPattern: command.eventPattern,
+      payloadSemantic: command.payloadSemantic,
+      dispatchMode: command.dispatchMode,
+      targetRef: command.targetRef,
+      correlationKeyPath: command.correlationKeyPath ?? null,
+      priority: command.priority ?? 100,
+      isActive: command.isActive ?? true,
+      createdAtUtc: '2026-12-16T12:10:00Z',
+    };
+    this.webhookEndpointsData = this.webhookEndpointsData.map((ep) =>
+      ep.id === endpointId ? { ...ep, eventRoutes: [...ep.eventRoutes, route] } : ep,
+    );
+    return ok(route);
+  }
+
+  async deleteWebhookEventRoute(
+    endpointId: string,
+    routeId: string,
+  ): Promise<Result<void, ApiProblem>> {
+    const forced = this.consumeForcedError<void>();
+    if (forced) return forced;
+    this.webhookEndpointsData = this.webhookEndpointsData.map((ep) =>
+      ep.id === endpointId
+        ? { ...ep, eventRoutes: ep.eventRoutes.filter((r) => r.id !== routeId) }
+        : ep,
+    );
+    return ok(undefined);
   }
 }

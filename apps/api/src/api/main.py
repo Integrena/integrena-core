@@ -45,6 +45,7 @@ from energy_connectors.discovery import GenericRestDiscoveryConnector
 from energy_store import (
     DatabaseProviderDeviceCommandRepository,
     DatabaseProviderDisconnectPolicyRepository,
+    build_energy_policy_type_registry,
 )
 from http_client import (
     DistributedOAuth2TokenManager,
@@ -57,6 +58,7 @@ from notification import (
     SqlAlchemyNotificationUnitOfWork,
     TemporalNotificationDispatchTrigger,
 )
+from policies import DatabaseProviderPolicyRepository
 from replay import UniversalReplayCoordinator
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher, scrub_string_value
@@ -177,6 +179,8 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             webhook_endpoint_repo = DatabaseProviderWebhookEndpointRepository(
                 db_provider=db_provider
             )
+            policy_repo = DatabaseProviderPolicyRepository(db_provider=db_provider)
+            policy_registry = build_energy_policy_type_registry()
             disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(
                 db_provider=db_provider
             )
@@ -305,6 +309,8 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 sync_run_repo=sync_run_repo,
                 raw_event_repo=raw_event_repo,
                 webhook_endpoint_repo=webhook_endpoint_repo,
+                policy_repo=policy_repo,
+                policy_registry=policy_registry,
                 disconnect_policy_repo=disconnect_policy_repo,
                 device_command_repo=device_command_repo,
                 discovery_connector=discovery_connector,

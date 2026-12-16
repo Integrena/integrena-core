@@ -20,11 +20,64 @@ from energy_canonical import (
     EnergyIdPrefix,
     HesDispatchMode,
 )
-from seedwork import ConflictError, DomainError, JsonDict, Result, ValidationError, generate_id
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    JsonValue,
+    Result,
+    ValidationError,
+    generate_id,
+)
 from seedwork.validation import normalize_optional_utc
 
 _HHMM_RE: Final[re.Pattern[str]] = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _POLICY_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
+MAX_COMMAND_TTL_MINUTES: Final[int] = 43200
+MAX_COMMANDS_PER_HES_PER_MIN: Final[int] = 100000
+
+_DISCONNECT_POLICY_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "iana_timezone",
+        "allowed_weekdays",
+        "allowed_window_start_local",
+        "allowed_window_end_local",
+        "friday_cutoff_local",
+        "happy_hour_blackouts",
+        "block_holidays",
+        "block_day_before_holiday",
+        "block_moratoriums",
+        "require_payment_recheck",
+        "block_life_support",
+        "block_critical_consumers",
+        "block_active_dispute",
+        "block_active_outage",
+        "default_command_ttl_minutes",
+        "cancel_hes_on_expiry",
+        "max_commands_per_hes_per_min",
+    }
+)
+
+
+def _parse_bool_field(
+    config: JsonDict,
+    key: str,
+    *,
+    default: bool = True,
+) -> Result[bool, DomainError]:
+    if key not in config:
+        return Result.ok(default)
+    val = config[key]
+    if not isinstance(val, bool):
+        return Result.fail(
+            ValidationError(
+                code="INVALID_POLICY_BOOLEAN",
+                message=f"Policy field '{key}' must be a JSON boolean, got {type(val).__name__}.",
+                remediation_hint=f"Set '{key}' to true or false.",
+            )
+        )
+    return Result.ok(val)
+
 
 TERMINAL_DEVICE_COMMAND_STATUSES: Final[frozenset[DeviceCommandStatus]] = frozenset(
     {
@@ -231,20 +284,34 @@ class DisconnectPolicy:
                         remediation_hint="Set friday_cutoff_local after window start and at/before window end.",
                     )
                 )
-        if isinstance(default_command_ttl_minutes, bool) or default_command_ttl_minutes < 1:
+        if (
+            isinstance(default_command_ttl_minutes, bool)
+            or default_command_ttl_minutes < 1
+            or default_command_ttl_minutes > MAX_COMMAND_TTL_MINUTES
+        ):
             return Result.fail(
                 ValidationError(
                     code="INVALID_COMMAND_TTL",
-                    message="default_command_ttl_minutes must be >= 1.",
-                    remediation_hint="Provide a positive TTL in minutes (e.g. 240 for 4 hours).",
+                    message=(
+                        f"default_command_ttl_minutes must be between 1 and "
+                        f"{MAX_COMMAND_TTL_MINUTES}."
+                    ),
+                    remediation_hint="Provide a valid TTL in minutes (e.g. 240 for 4 hours).",
                 )
             )
-        if isinstance(max_commands_per_hes_per_min, bool) or max_commands_per_hes_per_min < 1:
+        if (
+            isinstance(max_commands_per_hes_per_min, bool)
+            or max_commands_per_hes_per_min < 1
+            or max_commands_per_hes_per_min > MAX_COMMANDS_PER_HES_PER_MIN
+        ):
             return Result.fail(
                 ValidationError(
                     code="INVALID_HES_RATE_LIMIT",
-                    message="max_commands_per_hes_per_min must be >= 1.",
-                    remediation_hint="Provide a positive per-HES rate limit (e.g. 500).",
+                    message=(
+                        f"max_commands_per_hes_per_min must be between 1 and "
+                        f"{MAX_COMMANDS_PER_HES_PER_MIN}."
+                    ),
+                    remediation_hint="Provide a valid per-HES rate limit (e.g. 500).",
                 )
             )
         ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
@@ -278,6 +345,205 @@ class DisconnectPolicy:
                 updated_by=updated_by.strip() or "SYSTEM",
                 updated_at_utc=ts,
             )
+        )
+
+    def to_config_dict(self) -> JsonDict:
+        """Serialize typed policy rules to a validated JSONB dictionary for platform/policies."""
+        blackouts: list[JsonValue] = [
+            {
+                "start_local": hh.start_local,
+                "end_local": hh.end_local,
+                "label": hh.label,
+            }
+            for hh in self.happy_hour_blackouts
+        ]
+        weekdays: list[JsonValue] = list(self.allowed_weekdays)
+        return {
+            "iana_timezone": self.iana_timezone,
+            "allowed_weekdays": weekdays,
+            "allowed_window_start_local": self.allowed_window_start_local,
+            "allowed_window_end_local": self.allowed_window_end_local,
+            "friday_cutoff_local": self.friday_cutoff_local,
+            "happy_hour_blackouts": blackouts,
+            "block_holidays": self.block_holidays,
+            "block_day_before_holiday": self.block_day_before_holiday,
+            "block_moratoriums": self.block_moratoriums,
+            "require_payment_recheck": self.require_payment_recheck,
+            "block_life_support": self.block_life_support,
+            "block_critical_consumers": self.block_critical_consumers,
+            "block_active_dispute": self.block_active_dispute,
+            "block_active_outage": self.block_active_outage,
+            "default_command_ttl_minutes": self.default_command_ttl_minutes,
+            "cancel_hes_on_expiry": self.cancel_hes_on_expiry,
+            "max_commands_per_hes_per_min": self.max_commands_per_hes_per_min,
+        }
+
+    @classmethod
+    def from_config_dict(
+        cls,
+        config: JsonDict,
+        *,
+        policy_key: str = "credit_disconnect_default",
+        policy_id: str | None = None,
+        updated_by: str = "SYSTEM",
+        now_utc: datetime | None = None,
+    ) -> Result[DisconnectPolicy, DomainError]:
+        """Parse and strictly validate a generic policy config_json into a DisconnectPolicy."""
+        unknown_keys = sorted(set(config.keys()) - _DISCONNECT_POLICY_CONFIG_KEYS)
+        if unknown_keys:
+            return Result.fail(
+                ValidationError(
+                    code="UNKNOWN_POLICY_CONFIG_KEYS",
+                    message=f"Unknown remote disconnect policy fields: {', '.join(unknown_keys)}.",
+                    remediation_hint="Remove unrecognized configuration keys and match the policy schema.",
+                )
+            )
+        raw_tz = config.get("iana_timezone", "Asia/Kolkata")
+        if not isinstance(raw_tz, str):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_TIMEZONE",
+                    message="iana_timezone must be a string.",
+                    remediation_hint="Provide a valid IANA timezone such as 'Asia/Kolkata'.",
+                )
+            )
+        raw_days = config.get("allowed_weekdays", [0, 1, 2, 3, 4])
+        if not isinstance(raw_days, list) or not all(
+            isinstance(d, int) and not isinstance(d, bool) for d in raw_days
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_ALLOWED_WEEKDAYS",
+                    message="allowed_weekdays must be a non-empty list of integers 0..6.",
+                    remediation_hint="Use 0=Mon through 6=Sun.",
+                )
+            )
+        weekdays_ints: list[int] = [d for d in raw_days if isinstance(d, int)]
+
+        raw_start = config.get("allowed_window_start_local", "09:00")
+        raw_end = config.get("allowed_window_end_local", "16:00")
+        raw_fri = config.get("friday_cutoff_local", "13:00")
+        if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_LOCAL_TIME",
+                    message="allowed_window_start_local and allowed_window_end_local must be strings.",
+                    remediation_hint="Use 24-hour 'HH:MM' format.",
+                )
+            )
+        if raw_fri is not None and not isinstance(raw_fri, str):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_LOCAL_TIME",
+                    message="friday_cutoff_local must be a string or null.",
+                    remediation_hint="Use 24-hour 'HH:MM' format or null.",
+                )
+            )
+
+        raw_hh = config.get("happy_hour_blackouts", [])
+        if not isinstance(raw_hh, list):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_HAPPY_HOUR_WINDOW",
+                    message="happy_hour_blackouts must be a list of interval objects.",
+                    remediation_hint="Provide [{start_local, end_local, label}, ...].",
+                )
+            )
+        parsed_hh: list[HappyHourBlackout] = []
+        for idx, item in enumerate(raw_hh):
+            if not isinstance(item, dict):
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_HAPPY_HOUR_WINDOW",
+                        message=f"happy_hour_blackouts[{idx}] must be an object.",
+                        remediation_hint="Provide start_local, end_local, and label strings.",
+                    )
+                )
+            s_val = item.get("start_local")
+            e_val = item.get("end_local")
+            l_val = item.get("label")
+            if (
+                not isinstance(s_val, str)
+                or not isinstance(e_val, str)
+                or not isinstance(l_val, str)
+            ):
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_HAPPY_HOUR_WINDOW",
+                        message=(
+                            f"happy_hour_blackouts[{idx}] requires string start_local, "
+                            "end_local, and label."
+                        ),
+                        remediation_hint="Provide start_local, end_local, and label strings.",
+                    )
+                )
+            hh_res = HappyHourBlackout.create(
+                start_local=s_val,
+                end_local=e_val,
+                label=l_val,
+            )
+            if hh_res.is_err:
+                return Result.fail(hh_res.unwrap_err())
+            parsed_hh.append(hh_res.unwrap())
+
+        raw_ttl = config.get("default_command_ttl_minutes", 240)
+        raw_rate = config.get("max_commands_per_hes_per_min", 500)
+        if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, int):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_COMMAND_TTL",
+                    message="default_command_ttl_minutes must be an integer.",
+                    remediation_hint="Provide a positive integer in minutes.",
+                )
+            )
+        if isinstance(raw_rate, bool) or not isinstance(raw_rate, int):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_HES_RATE_LIMIT",
+                    message="max_commands_per_hes_per_min must be an integer.",
+                    remediation_hint="Provide a positive integer rate cap.",
+                )
+            )
+
+        bool_fields: dict[str, bool] = {}
+        for bool_key in (
+            "block_holidays",
+            "block_day_before_holiday",
+            "block_moratoriums",
+            "require_payment_recheck",
+            "block_life_support",
+            "block_critical_consumers",
+            "block_active_dispute",
+            "block_active_outage",
+            "cancel_hes_on_expiry",
+        ):
+            parsed_bool = _parse_bool_field(config, bool_key, default=True)
+            if parsed_bool.is_err:
+                return Result.fail(parsed_bool.unwrap_err())
+            bool_fields[bool_key] = parsed_bool.unwrap()
+
+        return cls.create(
+            policy_key=policy_key,
+            iana_timezone=raw_tz,
+            allowed_weekdays=weekdays_ints,
+            allowed_window_start_local=raw_start,
+            allowed_window_end_local=raw_end,
+            friday_cutoff_local=raw_fri if raw_fri and raw_fri.strip() else None,
+            happy_hour_blackouts=tuple(parsed_hh),
+            block_holidays=bool_fields["block_holidays"],
+            block_day_before_holiday=bool_fields["block_day_before_holiday"],
+            block_moratoriums=bool_fields["block_moratoriums"],
+            require_payment_recheck=bool_fields["require_payment_recheck"],
+            block_life_support=bool_fields["block_life_support"],
+            block_critical_consumers=bool_fields["block_critical_consumers"],
+            block_active_dispute=bool_fields["block_active_dispute"],
+            block_active_outage=bool_fields["block_active_outage"],
+            default_command_ttl_minutes=raw_ttl,
+            cancel_hes_on_expiry=bool_fields["cancel_hes_on_expiry"],
+            max_commands_per_hes_per_min=raw_rate,
+            updated_by=updated_by,
+            now_utc=now_utc,
+            policy_id=policy_id,
         )
 
 
@@ -353,12 +619,14 @@ class DeviceCommandBatch:
     temporal_workflow_id: str | None
     raw_event_id: str | None
     expires_at_utc: datetime
+    policy_key: str = "credit_disconnect_default"
     total_count: int = 0
     succeeded_count: int = 0
     failed_count: int = 0
     skipped_count: int = 0
     blocked_count: int = 0
     expired_count: int = 0
+    cancelled_count: int = 0
     created_at_utc: datetime = field(default_factory=lambda: datetime.now(UTC))
     completed_at_utc: datetime | None = None
 
@@ -374,6 +642,7 @@ class DeviceCommandBatch:
         callback_transport: CommandTransport,
         expires_at_utc: datetime,
         total_count: int,
+        policy_key: str = "credit_disconnect_default",
         callback_target: str | None = None,
         temporal_workflow_id: str | None = None,
         raw_event_id: str | None = None,
@@ -382,12 +651,21 @@ class DeviceCommandBatch:
     ) -> Result[DeviceCommandBatch, DomainError]:
         clean_ext = external_batch_id.strip()
         clean_src = source_system.strip().lower()
+        clean_policy_key = policy_key.strip().lower()
         if not clean_ext or not clean_src:
             return Result.fail(
                 ValidationError(
                     code="INVALID_COMMAND_BATCH",
                     message="external_batch_id and source_system must be non-empty.",
                     remediation_hint="Provide non-blank external_batch_id and source_system.",
+                )
+            )
+        if not _POLICY_KEY_RE.match(clean_policy_key):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_POLICY_KEY",
+                    message=f"policy_key '{policy_key}' must be 2-63 lowercase chars.",
+                    remediation_hint="Provide a valid registered policy_key.",
                 )
             )
         if expires_at_utc.tzinfo is None or expires_at_utc.utcoffset() is None:
@@ -444,6 +722,7 @@ class DeviceCommandBatch:
                     raw_event_id.strip() if raw_event_id and raw_event_id.strip() else None
                 ),
                 expires_at_utc=exp_utc,
+                policy_key=clean_policy_key,
                 total_count=total_count,
                 created_at_utc=ts,
             )
@@ -462,6 +741,7 @@ class DeviceCommandBatch:
         skipped_count: int | None = None,
         blocked_count: int | None = None,
         expired_count: int | None = None,
+        cancelled_count: int | None = None,
         completed_at_utc: datetime | None = None,
     ) -> Result[DeviceCommandBatch, DomainError]:
         """Advance batch lifecycle & outcome counters while enforcing terminal immutability."""
@@ -478,7 +758,8 @@ class DeviceCommandBatch:
         next_skip = self.skipped_count if skipped_count is None else skipped_count
         next_block = self.blocked_count if blocked_count is None else blocked_count
         next_exp = self.expired_count if expired_count is None else expired_count
-        counts = (next_succ, next_fail, next_skip, next_block, next_exp)
+        next_cancel = self.cancelled_count if cancelled_count is None else cancelled_count
+        counts = (next_succ, next_fail, next_skip, next_block, next_exp, next_cancel)
         if any(isinstance(c, bool) or c < 0 for c in counts) or sum(counts) > self.total_count:
             return Result.fail(
                 ValidationError(
@@ -519,6 +800,7 @@ class DeviceCommandBatch:
                 skipped_count=next_skip,
                 blocked_count=next_block,
                 expired_count=next_exp,
+                cancelled_count=next_cancel,
                 completed_at_utc=next_completed,
             )
         )

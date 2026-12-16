@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
@@ -68,6 +69,12 @@ class _FailingConsumerRepo:
         _ = account_number
         return None
 
+    async def get_by_account_numbers(
+        self, account_numbers: Sequence[str]
+    ) -> Mapping[str, Consumer]:
+        _ = account_numbers
+        return {}
+
     async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]:
         _ = consumer
         return Result.fail(_db_err())
@@ -95,6 +102,10 @@ class _FailingServicePointRepo:
     async def get_by_code(self, service_point_code: str) -> ServicePoint | None:
         _ = service_point_code
         return None
+
+    async def get_by_codes(self, service_point_codes: Sequence[str]) -> Mapping[str, ServicePoint]:
+        _ = service_point_codes
+        return {}
 
     async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]:
         _ = service_point

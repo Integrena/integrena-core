@@ -10,7 +10,10 @@ interface ConnectionDetailSearch {
 
 function validateConnectionDetailSearch(search: Record<string, unknown>): ConnectionDetailSearch {
   return {
-    tab: search.tab === 'entities' ? 'entities' : undefined,
+    tab:
+      search.tab === 'entities' || search.tab === 'inbound-routes'
+        ? search.tab
+        : undefined,
   };
 }
 

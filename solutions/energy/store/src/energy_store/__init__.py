@@ -20,7 +20,6 @@ from energy_store.models import (
     ConsumerRecord,
     DeviceCommandBatchRecord,
     DeviceCommandRecord,
-    DisconnectPolicyRecord,
     ExtractionJobRecord,
     ExtractionSliceRecord,
     GridTopologyRecord,
@@ -32,6 +31,11 @@ from energy_store.models import (
     ServicePointRecord,
     UtilityCalendarEventRecord,
     WorkOrderRecord,
+)
+from energy_store.policy_schemas import (
+    ENERGY_REMOTE_DISCONNECT_POLICY_TYPE,
+    build_energy_policy_type_registry,
+    build_remote_disconnect_policy_descriptor,
 )
 from energy_store.repositories import (
     SqlAlchemyBatchManifestRepository,
@@ -57,8 +61,6 @@ from energy_store.repositories import (
     device_command_batch_to_record,
     device_command_to_domain,
     device_command_to_record,
-    disconnect_policy_to_domain,
-    disconnect_policy_to_record,
     extraction_job_to_domain,
     extraction_job_to_record,
     extraction_slice_to_domain,
@@ -78,6 +80,7 @@ from energy_store.repositories import (
 )
 
 __all__ = [
+    "ENERGY_REMOTE_DISCONNECT_POLICY_TYPE",
     "BatchManifestRecord",
     "ConsumerRecord",
     "DatabaseProviderBatchManifestRepository",
@@ -95,7 +98,6 @@ __all__ = [
     "DatabaseProviderWorkOrderRepository",
     "DeviceCommandBatchRecord",
     "DeviceCommandRecord",
-    "DisconnectPolicyRecord",
     "ExtractionJobRecord",
     "ExtractionSliceRecord",
     "GridTopologyRecord",
@@ -123,6 +125,8 @@ __all__ = [
     "WorkOrderRecord",
     "batch_manifest_to_domain",
     "batch_manifest_to_record",
+    "build_energy_policy_type_registry",
+    "build_remote_disconnect_policy_descriptor",
     "calendar_event_to_domain",
     "calendar_event_to_record",
     "consumer_to_domain",
@@ -130,8 +134,6 @@ __all__ = [
     "device_command_batch_to_record",
     "device_command_to_domain",
     "device_command_to_record",
-    "disconnect_policy_to_domain",
-    "disconnect_policy_to_record",
     "extraction_job_to_domain",
     "extraction_job_to_record",
     "extraction_slice_to_domain",

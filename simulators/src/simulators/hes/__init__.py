@@ -1,6 +1,14 @@
 """Head-End System (HES) utility app simulators: Landis+Gyr, Itron, Siemens, and ZONOS."""
 
 from simulators.hes.base import HesComponentSimulator, HesVendorState, create_all_hes_components
+from simulators.hes.command_routes import (
+    HesCancelledCommandRecord,
+    HesCommandBehavior,
+    HesDeviceCommandState,
+    HesDispatchedCommandRecord,
+    attach_hes_device_command_routes,
+    default_command_behavior_for_vendor,
+)
 from simulators.hes.itron import (
     ItronSimulatorState,
     ItronSoapOperationRecord,
@@ -35,7 +43,11 @@ from simulators.hes.zonos import (
 )
 
 __all__ = [
+    "HesCancelledCommandRecord",
+    "HesCommandBehavior",
     "HesComponentSimulator",
+    "HesDeviceCommandState",
+    "HesDispatchedCommandRecord",
     "HesVendorState",
     "ItronSimulatorState",
     "ItronSoapOperationRecord",
@@ -49,11 +61,13 @@ __all__ = [
     "ZonosCommandRecord",
     "ZonosExtractRecord",
     "ZonosSimulatorState",
+    "attach_hes_device_command_routes",
     "create_all_hes_components",
     "create_itron_simulator_app",
     "create_landis_simulator_app",
     "create_siemens_simulator_app",
     "create_zonos_simulator_app",
+    "default_command_behavior_for_vendor",
     "generate_cmep_csv_bytes",
     "generate_energyip_ndjson_bytes",
     "generate_multispeak_xml_bytes",

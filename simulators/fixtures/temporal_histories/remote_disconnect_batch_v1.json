@@ -1,0 +1,709 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-16T15:22:40.140Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "energy.RemoteDisconnectBatchWorkflow"
+        },
+        "taskQueue": {
+          "name": "default"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6bnVsbCwiYnJvbnplX3VyaSI6bnVsbCwiY2FuY2VsX3JlYXNvbiI6bnVsbCwiY2FuY2VsX3JlcXVlc3RlZCI6ZmFsc2UsImNvcnJlbGF0aW9uX2lkIjoiY29yLWhpc3QtMSIsImRpc3BhdGNoZWRfcGhhc2VfY29tcGxldGUiOmZhbHNlLCJlbmRwb2ludF9zbHVnIjoiIiwiZXZlbnRfbmFtZSI6Im1ldGVyLnJlbW90ZV9kaXNjb25uZWN0IiwiZXhwaXJlc19hdF91dGMiOm51bGwsImhlc19zaWduYWxzX2JhY2tsb2ciOltdLCJwYXltZW50X3NpZ25hbHNfYmFja2xvZyI6W10sInBlbmRpbmdfYXN5bmNfY291bnQiOjAsInBvbGljeV9rZXkiOiJjcmVkaXRfZGlzY29ubmVjdF9kZWZhdWx0IiwicmF3X2V2ZW50X2lkIjoiaWdfcmF3X2hpc3RfMSIsInNvdXJjZV90cmFuc3BvcnQiOiJXRUJIT09LIiwidG90YWxfY291bnQiOjAsIndpbmRvd19jbG9zZXNfYXRfdXRjIjpudWxsfQ=="
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "315360000s",
+        "workflowRunTimeout": "315360000s",
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "a16e4c14-5ad1-4cbc-b256-b38cd86f8c2d",
+        "identity": "integrena-golden-worker@sanitized",
+        "firstExecutionRunId": "a16e4c14-5ad1-4cbc-b256-b38cd86f8c2d",
+        "attempt": 1,
+        "firstWorkflowTaskBackoff": "0s",
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-16T15:22:40.140Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-16T15:22:40.141Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "726"
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-16T15:22:40.172Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {
+          "coreUsedFlags": [
+            4,
+            3,
+            2,
+            1
+          ],
+          "sdkName": "temporal-python",
+          "sdkVersion": "1.37.0"
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-16T15:22:40.172Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "1",
+        "activityType": {
+          "name": "energy.init_disconnect_batch"
+        },
+        "taskQueue": {
+          "name": "default",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJicm9uemVfdXJpIjpudWxsLCJjb3JyZWxhdGlvbl9pZCI6ImNvci1oaXN0LTEiLCJlbmRwb2ludF9zbHVnIjoiIiwibm93X3V0YyI6IjIwMjYtMTItMTZUMTU6MjI6NDAuMTQxMDAwKzAwOjAwIiwicG9saWN5X2tleSI6ImNyZWRpdF9kaXNjb25uZWN0X2RlZmF1bHQiLCJyYXdfZXZlbnRfaWQiOiJpZ19yYXdfaGlzdF8xIiwic291cmNlX3RyYW5zcG9ydCI6IldFQkhPT0siLCJ3b3JrZmxvd19pZCI6InJlbW90ZV9kaXNjb25uZWN0X2JhdGNoX3YxIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "20s",
+        "workflowTaskCompletedEventId": "3",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 5
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-16T15:22:40.172Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "5",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-16T15:22:40.176Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhbHJlYWR5X3Rlcm1pbmFsIjpmYWxzZSwiYmF0Y2hfaWQiOiJpZ19jbWJfOWYyODQ2MzZiM2YzYTM1NTE2MzJlMDA0IiwiZXhwaXJlc19hdF91dGMiOiIyMDI2LTEyLTE2VDE5OjIyOjQwLjE0MTAwMCswMDowMCIsImV4dGVybmFsX2JhdGNoX2lkIjoiTURNLUhJU1QtMSIsInBvbGljeV9rZXkiOiJjcmVkaXRfZGlzY29ubmVjdF9kZWZhdWx0IiwidG90YWxfY291bnQiOjF9"
+            }
+          ]
+        },
+        "scheduledEventId": "5",
+        "startedEventId": "6",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-12-16T15:22:40.176Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "9",
+      "eventTime": "2026-12-16T15:22:40.176Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "8",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "1708"
+      }
+    },
+    {
+      "eventId": "10",
+      "eventTime": "2026-12-16T15:22:40.179Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "8",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "11",
+      "eventTime": "2026-12-16T15:22:40.179Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "2",
+        "activityType": {
+          "name": "energy.evaluate_disconnect_window"
+        },
+        "taskQueue": {
+          "name": "default",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJub3dfdXRjIjoiMjAyNi0xMi0xNlQxNToyMjo0MC4xNzYwMDArMDA6MDAiLCJwb2xpY3lfa2V5IjoiY3JlZGl0X2Rpc2Nvbm5lY3RfZGVmYXVsdCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "30s",
+        "heartbeatTimeout": "20s",
+        "workflowTaskCompletedEventId": "9",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 5
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "12",
+      "eventTime": "2026-12-16T15:22:40.179Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "11",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "13",
+      "eventTime": "2026-12-16T15:22:40.181Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJkZWNpc2lvbiI6IkFMTE9XRURfTk9XIiwiZGV0YWlsIjoiUGVybWl0dGVkIGF0IDIwMjYtMTItMTYgMTU6MjIgVVRDIHVudGlsIDIzOjU5LiIsImV4cGlyZXNfYXRfdXRjIjoiMjAyNi0xMi0xNlQxOToyMjo0MC4xNDEwMDArMDA6MDAiLCJuZXh0X29wZW5fdXRjIjpudWxsLCJyZWFzb25fY29kZSI6IkFMTE9XRURfTk9XIiwid2luZG93X2Nsb3Nlc19hdF91dGMiOiIyMDI2LTEyLTE2VDIzOjU5OjAwKzAwOjAwIn0="
+            }
+          ]
+        },
+        "scheduledEventId": "11",
+        "startedEventId": "12",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "14",
+      "eventTime": "2026-12-16T15:22:40.181Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "15",
+      "eventTime": "2026-12-16T15:22:40.181Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "14",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "2562"
+      }
+    },
+    {
+      "eventId": "16",
+      "eventTime": "2026-12-16T15:22:40.183Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "14",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "17",
+      "eventTime": "2026-12-16T15:22:40.183Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "3",
+        "activityType": {
+          "name": "energy.plan_disconnect_dispatch"
+        },
+        "taskQueue": {
+          "name": "default",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJjb3JyZWxhdGlvbl9pZCI6ImNvci1oaXN0LTEiLCJub3dfdXRjIjoiMjAyNi0xMi0xNlQxNToyMjo0MC4xODEwMDArMDA6MDAiLCJwb2xpY3lfa2V5IjoiY3JlZGl0X2Rpc2Nvbm5lY3RfZGVmYXVsdCJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "30s",
+        "workflowTaskCompletedEventId": "15",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 5
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "18",
+      "eventTime": "2026-12-16T15:22:40.183Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "17",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "19",
+      "eventTime": "2026-12-16T15:22:40.185Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJjaHVua19zaXplIjo1MCwiZWxpZ2libGVfY291bnQiOjEsImdyb3VwcyI6W3siaGVzX2Nvbm5lY3Rpb25faWQiOm51bGwsImhlc192ZW5kb3IiOiJsYW5kaXNfZ3lyIiwibWF4X2NvbW1hbmRzX3Blcl9taW4iOjUwMCwicGVuZGluZ19jb3VudCI6MX1dLCJwcmVfdGVybWluYWxfY291bnQiOjB9"
+            }
+          ]
+        },
+        "scheduledEventId": "17",
+        "startedEventId": "18",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "20",
+      "eventTime": "2026-12-16T15:22:40.185Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "21",
+      "eventTime": "2026-12-16T15:22:40.185Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "20",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "3376"
+      }
+    },
+    {
+      "eventId": "22",
+      "eventTime": "2026-12-16T15:22:40.188Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "20",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "23",
+      "eventTime": "2026-12-16T15:22:40.188Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "4",
+        "activityType": {
+          "name": "energy.dispatch_hes_command_chunk"
+        },
+        "taskQueue": {
+          "name": "egress.landis_gyr",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJjb21tYW5kX2lkcyI6W10sImNvcnJlbGF0aW9uX2lkIjoiY29yLWhpc3QtMSIsImhlc19jb25uZWN0aW9uX2lkIjpudWxsLCJoZXNfdmVuZG9yIjoibGFuZGlzX2d5ciIsImxpbWl0Ijo1MCwibm93X3V0YyI6IjIwMjYtMTItMTZUMTU6MjI6NDAuMTg1MDAwKzAwOjAwIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "30s",
+        "workflowTaskCompletedEventId": "21",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 4
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "24",
+      "eventTime": "2026-12-16T15:22:40.188Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "23",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "25",
+      "eventTime": "2026-12-16T15:22:40.190Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhc3luY19kaXNwYXRjaGVkX2NvdW50IjowLCJmYWlsZWRfY291bnQiOjAsImhhc19tb3JlIjpmYWxzZSwicHJvY2Vzc2VkX2NvdW50IjoxLCJzeW5jX3Rlcm1pbmFsX2NvdW50IjoxfQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "23",
+        "startedEventId": "24",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "26",
+      "eventTime": "2026-12-16T15:22:40.190Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "27",
+      "eventTime": "2026-12-16T15:22:40.190Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "26",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "4177"
+      }
+    },
+    {
+      "eventId": "28",
+      "eventTime": "2026-12-16T15:22:40.193Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "26",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "29",
+      "eventTime": "2026-12-16T15:22:40.193Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "5",
+        "activityType": {
+          "name": "energy.process_disconnect_signals_batch"
+        },
+        "taskQueue": {
+          "name": "default",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJjb3JyZWxhdGlvbl9pZCI6ImNvci1oaXN0LTEiLCJoZXNfc2lnbmFscyI6W10sIm5vd191dGMiOiIyMDI2LTEyLTE2VDE1OjIyOjQwLjE5MDAwMCswMDowMCIsInBheW1lbnRfc2lnbmFscyI6W119"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "20s",
+        "workflowTaskCompletedEventId": "27",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 5
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "30",
+      "eventTime": "2026-12-16T15:22:40.193Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "29",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "31",
+      "eventTime": "2026-12-16T15:22:40.194Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJwcm9jZXNzZWRfaGVzX3NpZ25hbHMiOjAsInByb2Nlc3NlZF9wYXltZW50X3NpZ25hbHMiOjAsInJlbWFpbmluZ19hc3luY19jb3VudCI6MH0="
+            }
+          ]
+        },
+        "scheduledEventId": "29",
+        "startedEventId": "30",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "32",
+      "eventTime": "2026-12-16T15:22:40.194Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "33",
+      "eventTime": "2026-12-16T15:22:40.194Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "32",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "4908"
+      }
+    },
+    {
+      "eventId": "34",
+      "eventTime": "2026-12-16T15:22:40.196Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "32",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "35",
+      "eventTime": "2026-12-16T15:22:40.196Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "6",
+        "activityType": {
+          "name": "energy.finalize_disconnect_batch"
+        },
+        "taskQueue": {
+          "name": "default",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJjYW5jZWxfcmVhc29uIjpudWxsLCJjb3JyZWxhdGlvbl9pZCI6ImNvci1oaXN0LTEiLCJmaW5hbGl6YXRpb25fcmVhc29uIjoiQ09NUExFVEVEIiwibm93X3V0YyI6IjIwMjYtMTItMTZUMTU6MjI6NDAuMTk0MDAwKzAwOjAwIiwicG9saWN5X2tleSI6ImNyZWRpdF9kaXNjb25uZWN0X2RlZmF1bHQifQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "600s",
+        "heartbeatTimeout": "30s",
+        "workflowTaskCompletedEventId": "33",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "30s",
+          "maximumAttempts": 5
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "36",
+      "eventTime": "2026-12-16T15:22:40.196Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "35",
+        "identity": "integrena-golden-worker@sanitized",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "37",
+      "eventTime": "2026-12-16T15:22:40.199Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJibG9ja2VkX2NvdW50IjowLCJjYWxsYmFja19kZWxpdmVyZWQiOnRydWUsImNhbGxiYWNrX2RlbGl2ZXJ5X2xlZGdlcl9pZCI6ImlnX2Rsdl9jYl8wMDAxIiwiY2FuY2VsbGVkX2NvdW50IjowLCJleHBpcmVkX2NvdW50IjowLCJleHRlcm5hbF9iYXRjaF9pZCI6Ik1ETS1ISVNULTEiLCJmYWlsZWRfY291bnQiOjAsInNraXBwZWRfY291bnQiOjAsInN0YXR1cyI6IkNPTVBMRVRFRCIsInN1Y2NlZWRlZF9jb3VudCI6MSwidG90YWxfY291bnQiOjF9"
+            }
+          ]
+        },
+        "scheduledEventId": "35",
+        "startedEventId": "36",
+        "identity": "integrena-golden-worker@sanitized"
+      }
+    },
+    {
+      "eventId": "38",
+      "eventTime": "2026-12-16T15:22:40.199Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "default"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "39",
+      "eventTime": "2026-12-16T15:22:40.199Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "38",
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "5911"
+      }
+    },
+    {
+      "eventId": "40",
+      "eventTime": "2026-12-16T15:22:40.201Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "38",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "bd7a89cf6c8bd4ed901bfc0523df1538",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "41",
+      "eventTime": "2026-12-16T15:22:40.201Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+      "workflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiYXRjaF9pZCI6ImlnX2NtYl85ZjI4NDYzNmIzZjNhMzU1MTYzMmUwMDQiLCJibG9ja2VkX2NvdW50IjowLCJjYWxsYmFja19kZWxpdmVyZWQiOnRydWUsImNhbGxiYWNrX2RlbGl2ZXJ5X2xlZGdlcl9pZCI6ImlnX2Rsdl9jYl8wMDAxIiwiY2FuY2VsbGVkX2NvdW50IjowLCJleHBpcmVkX2NvdW50IjowLCJleHRlcm5hbF9iYXRjaF9pZCI6Ik1ETS1ISVNULTEiLCJmYWlsZWRfY291bnQiOjAsInNraXBwZWRfY291bnQiOjAsInN0YXR1cyI6IkNPTVBMRVRFRCIsInN1Y2NlZWRlZF9jb3VudCI6MSwidG90YWxfY291bnQiOjF9"
+            }
+          ]
+        },
+        "workflowTaskCompletedEventId": "39"
+      }
+    }
+  ]
+}

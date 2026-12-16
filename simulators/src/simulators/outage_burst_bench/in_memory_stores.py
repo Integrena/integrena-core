@@ -198,6 +198,17 @@ class InMemoryOutageStore:
     async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
         return self._by_external_id.get(external_outage_id.strip())
 
+    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+        targets = {s.strip() for s in meter_serials if s.strip()}
+        if not targets:
+            return frozenset()
+        return frozenset(
+            rec.meter_serial
+            for rec in self._by_external_id.values()
+            if rec.meter_serial in targets
+            and rec.status in (OutageStatus.OPEN, OutageStatus.ESCALATING, OutageStatus.ESCALATED)
+        )
+
     async def bulk_upsert(
         self, records: Sequence[OutageRecord]
     ) -> Result[tuple[OutageRecord, ...], DomainError]:

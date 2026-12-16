@@ -30,6 +30,7 @@ from energy_canonical import (
     CanonicalSyncEntityType,
     ConnectionCategory,
     Consumer,
+    DeviceCommand,
     GridTopology,
     MeterAsset,
     MeterHesBinding,
@@ -291,6 +292,36 @@ _ENTITY_SPECS: tuple[CanonicalEntitySpec, ...] = (
             EntityColumnSpec(
                 "restored_at_utc",
                 "Restored At",
+                ColumnDataType.TIMESTAMP,
+                hidden_by_default=True,
+            ),
+        ),
+    ),
+    CanonicalEntitySpec(
+        entity_key=DataExplorerEntityKey.DEVICE_COMMANDS,
+        label="Device Commands",
+        canonical_entity_type=None,
+        type_code_override="DEVICE_COMMAND",
+        primary_key="external_command_id",
+        storage_tier=EntityStorageTier.POSTGRES,
+        pii_protected=True,
+        columns=(
+            EntityColumnSpec(
+                "external_command_id", "External Command ID", ColumnDataType.STRING, primary=True
+            ),
+            EntityColumnSpec("meter_serial", "Meter Serial", ColumnDataType.STRING),
+            EntityColumnSpec("account_number", "Account Number", ColumnDataType.STRING, pii=True),
+            EntityColumnSpec("hes_vendor", "HES Vendor", ColumnDataType.ENUM),
+            EntityColumnSpec("hes_transport", "HES Transport", ColumnDataType.ENUM),
+            EntityColumnSpec("hes_dispatch_mode", "Dispatch Mode", ColumnDataType.ENUM),
+            EntityColumnSpec("status", "Status", ColumnDataType.BADGE),
+            EntityColumnSpec("outcome_reason_code", "Reason Code", ColumnDataType.BADGE),
+            EntityColumnSpec("outcome_detail", "Outcome Detail", ColumnDataType.STRING),
+            EntityColumnSpec("dispatched_at_utc", "Dispatched At", ColumnDataType.TIMESTAMP),
+            EntityColumnSpec("completed_at_utc", "Completed At", ColumnDataType.TIMESTAMP),
+            EntityColumnSpec(
+                "expires_at_utc",
+                "Expires At",
                 ColumnDataType.TIMESTAMP,
                 hidden_by_default=True,
             ),
@@ -571,6 +602,57 @@ def _serialize_outage(item: OutageRecord) -> DataRecordRowDto:
     )
 
 
+_NON_PII_LINEAGE_PAYLOAD_ENTITIES: frozenset[DataExplorerEntityKey] = frozenset(
+    {
+        DataExplorerEntityKey.OUTAGES,
+        DataExplorerEntityKey.METER_ASSETS,
+        DataExplorerEntityKey.METER_HES_BINDINGS,
+        DataExplorerEntityKey.GRID_TOPOLOGY,
+    }
+)
+
+
+def _serialize_device_command(
+    item: DeviceCommand,
+    *,
+    visibility_mode: PiiVisibilityMode,
+) -> DataRecordRowDto:
+    unmasked = visibility_mode is PiiVisibilityMode.UNMASKED
+    return _row(
+        ("id", item.id),
+        ("batch_id", item.batch_id),
+        ("external_command_id", item.external_command_id),
+        ("meter_serial", item.meter_serial),
+        ("service_point_code", item.service_point_code),
+        ("account_number", item.account_number if unmasked else None),
+        ("hes_vendor", item.hes_vendor),
+        ("hes_connection_id", item.hes_connection_id),
+        ("hes_transport", item.hes_transport.value if item.hes_transport else None),
+        ("hes_device_id", item.hes_device_id),
+        ("hes_command_id", item.hes_command_id),
+        ("hes_dispatch_mode", item.hes_dispatch_mode.value if item.hes_dispatch_mode else None),
+        ("status", item.status.value),
+        (
+            "outcome_reason_code",
+            item.outcome_reason_code.value if item.outcome_reason_code else None,
+        ),
+        ("outcome_detail", item.outcome_detail),
+        ("rule_evaluation_json", item.rule_evaluation_json if unmasked else None),
+        ("late_callback_json", item.late_callback_json if unmasked else None),
+        ("hes_delivery_ledger_id", item.hes_delivery_ledger_id),
+        ("mdm_callback_delivery_id", item.mdm_callback_delivery_id),
+        (
+            "dispatched_at_utc",
+            item.dispatched_at_utc.isoformat() if item.dispatched_at_utc else None,
+        ),
+        ("expires_at_utc", item.expires_at_utc.isoformat()),
+        (
+            "completed_at_utc",
+            item.completed_at_utc.isoformat() if item.completed_at_utc else None,
+        ),
+    )
+
+
 def _to_json_scalar(val: object) -> JsonValue:
     if val is None or isinstance(val, (str, int, float, bool)):
         return val
@@ -668,6 +750,7 @@ class DataEntityRecordLineageDto:
     hes_binding: MeterHesBinding | None = None
     grid_topology: GridTopology | None = None
     outage: OutageRecord | None = None
+    device_command: DeviceCommand | None = None
     raw_event: RawEventAudit | None = None
     batches: tuple[BatchManifest, ...] = ()
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
@@ -976,6 +1059,57 @@ class ListDataEntityRecordsUseCase:
                     rows=tuple(_serialize_outage(item) for item in page_out.items),
                 )
             )
+        if spec.entity_key is DataExplorerEntityKey.DEVICE_COMMANDS:
+            page_cmd = await self._ops_store.list_device_commands(
+                query=query.query,
+                status=query.status,
+                hes_vendor=query.hes_vendor,
+                batch_id=query.batch_id,
+                limit=safe_limit,
+                offset=safe_offset,
+            )
+            cmd_pii_masked = query.visibility_mode is not PiiVisibilityMode.UNMASKED
+            if not cmd_pii_masked and page_cmd.items:
+                if operator is None:
+                    return Result.fail(
+                        AuthorizationError(
+                            code="PII_AUDIT_OPERATOR_REQUIRED",
+                            message="Authenticated operator context is required for unmasked PII access.",
+                            remediation_hint="Pass AuthenticatedOperator when requesting UNMASKED PII.",
+                        )
+                    )
+                cmd_meta = operator.audit_context_metadata()
+                cmd_meta["entity_key"] = spec.entity_key.value
+                cmd_meta["access_mode"] = "list"
+                cmd_meta["row_count"] = str(len(page_cmd.items))
+                cmd_audit_res = await self._ops_store.append_audit_log(
+                    OperatorAuditEntry.create(
+                        actor_subject=operator.subject,
+                        action=PlatformAuditAction.PII_RECORD_VIEW.value,
+                        resource_type=f"data:{spec.entity_key.value}",
+                        resource_id=f"list:{safe_offset}:{safe_limit}",
+                        reason=(
+                            f"Operator listed {len(page_cmd.items)} unmasked "
+                            f"{spec.entity_key.value} records."
+                        ),
+                        metadata=cmd_meta,
+                    )
+                )
+                if cmd_audit_res.is_err:
+                    return Result.fail(cmd_audit_res.unwrap_err())
+            return Result.ok(
+                ListDataEntityRecordsResultDto(
+                    spec=spec,
+                    total_count=page_cmd.total_count,
+                    limit=safe_limit,
+                    offset=safe_offset,
+                    pii_masked=cmd_pii_masked,
+                    rows=tuple(
+                        _serialize_device_command(item, visibility_mode=query.visibility_mode)
+                        for item in page_cmd.items
+                    ),
+                )
+            )
 
         # Lakehouse Silver Parquet: interval_readings
         if self._silver_query is None:
@@ -1149,6 +1283,14 @@ def _serialize_detail_record(
         return _serialize_work_order(snapshot.work_order)
     if spec.entity_key is DataExplorerEntityKey.OUTAGES and snapshot.outage is not None:
         return _serialize_outage(snapshot.outage)
+    if (
+        spec.entity_key is DataExplorerEntityKey.DEVICE_COMMANDS
+        and snapshot.device_command is not None
+    ):
+        return _serialize_device_command(
+            snapshot.device_command,
+            visibility_mode=visibility_mode,
+        )
     return DataRecordRowDto(fields=())
 
 
@@ -1288,6 +1430,7 @@ class GetDataEntityRecordDetailUseCase:
                     hes_binding=snapshot.hes_binding,
                     grid_topology=snapshot.grid_topology,
                     outage=snapshot.outage,
+                    device_command=snapshot.device_command,
                     raw_event=snapshot.raw_event,
                     batches=snapshot.batches,
                     deliveries=snapshot.deliveries,

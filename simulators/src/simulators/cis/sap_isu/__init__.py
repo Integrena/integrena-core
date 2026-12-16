@@ -1,6 +1,8 @@
 """SAP IS-U CIS / ERP simulator package."""
 
 from simulators.cis.sap_isu.server import (
+    CisBillingStatusOverride,
+    CisBillingStatusRequestRecord,
     SapEntityRecord,
     SapIsuCisComponent,
     SapIsuSimulatorState,
@@ -8,6 +10,8 @@ from simulators.cis.sap_isu.server import (
 )
 
 __all__ = [
+    "CisBillingStatusOverride",
+    "CisBillingStatusRequestRecord",
     "SapEntityRecord",
     "SapIsuCisComponent",
     "SapIsuSimulatorState",

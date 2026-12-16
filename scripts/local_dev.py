@@ -67,7 +67,7 @@ REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
     "notification_deliveries",
     "webhook_endpoints",
     "webhook_event_routes",
-    "disconnect_policies",
+    "policies",
     "utility_calendar_events",
     "device_command_batches",
     "device_commands",

@@ -15,7 +15,7 @@ function safeDecodePathParam(raw: string): string | null {
 }
 
 export type ConnectionsHubTab = 'catalog' | 'active';
-export type ConnectionDetailTab = 'connection' | 'entities';
+export type ConnectionDetailTab = 'connection' | 'entities' | 'inbound-routes';
 
 export type CockpitNavTarget =
   | { readonly to: '/' }
@@ -101,8 +101,8 @@ export function cockpitTargetToHref(target: CockpitNavTarget): string {
         ? `/connections/new?vendor=${encodeURIComponent(target.vendor)}`
         : '/connections/new';
     case '/connections/$connectionId':
-      return target.tab === 'entities'
-        ? `/connections/${encodeURIComponent(target.connectionId)}?tab=entities`
+      return target.tab === 'entities' || target.tab === 'inbound-routes'
+        ? `/connections/${encodeURIComponent(target.connectionId)}?tab=${target.tab}`
         : `/connections/${encodeURIComponent(target.connectionId)}`;
     case '/connections/$connectionId/entities/$entityId':
       return `/connections/${encodeURIComponent(target.connectionId)}/entities/${encodeURIComponent(target.entityId)}`;
@@ -233,8 +233,8 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
     const connectionId = safeDecodePathParam(pathname.slice('/connections/'.length));
     if (!connectionId) return null;
     const tab = params.get('tab');
-    return tab === 'entities'
-      ? { to: '/connections/$connectionId', connectionId, tab: 'entities' }
+    return tab === 'entities' || tab === 'inbound-routes'
+      ? { to: '/connections/$connectionId', connectionId, tab }
       : { to: '/connections/$connectionId', connectionId };
   }
   if (pathname === '/workflows') {

@@ -132,6 +132,7 @@ class DeliveryReceipt:
     was_idempotent_replay: bool = False
     outbound_payload_uri: str | None = None
     delivered_at_utc: datetime | None = None
+    response_payload_json: JsonDict | None = None
 
 
 @dataclass(frozen=True)

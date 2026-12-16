@@ -10,7 +10,11 @@ import type {
   ConnectionSpec,
   ConnectionTestResult,
   ConnectorCatalogItem,
+  CreateCalendarEventCommand,
   CreateConnectionCommand,
+  CreatePolicyCommand,
+  CreateWebhookEndpointCommand,
+  CreateWebhookEventRouteCommand,
   DataEntityCatalogItem,
   DataEntityColumn,
   DataEntityRecordDetail,
@@ -34,6 +38,8 @@ import type {
   OpsPage,
   OrphanQualityReport,
   PipelineSummary,
+  PolicyRecord,
+  PolicyTypeDescriptor,
   QuarantinePage,
   RawSnippet,
   ReplayExecuteCommand,
@@ -42,6 +48,7 @@ import type {
   ReplayPreviewResult,
   ReprocessQuarantineResult,
   RetryNotificationDeliveryResult,
+  RotateWebhookSecretCommand,
   SaveConnectionEntityInput,
   SendTestNotificationResult,
   SliceReplayResult,
@@ -49,7 +56,12 @@ import type {
   SyncRun,
   SyncStrategyValue,
   UpdateConnectionCommand,
+  UpdatePolicyCommand,
+  UpdateWebhookEndpointCommand,
   UpsertNotificationRouteCommand,
+  UtilityCalendarEvent,
+  WebhookEndpoint,
+  WebhookEventRoute,
   WorkflowActionResult,
   WorkflowCatalogItem,
   WorkflowExecutionDetail,
@@ -60,12 +72,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListCalendarEventsParams,
   ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
   ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
+  ListPoliciesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -85,6 +99,8 @@ import {
   DataEntitiesCatalogWireSchema,
   DataEntityRecordDetailWireSchema,
   DataEntityRecordsWireSchema,
+  DeleteCalendarEventWireSchema,
+  DeletePolicyWireSchema,
   DeliveriesListWireSchema,
   DeliveryDetailWireSchema,
   DeliveryReplayWireSchema,
@@ -109,6 +125,10 @@ import {
   LineageSearchWireSchema,
   OrphanQualityWireSchema,
   PipelinesListWireSchema,
+  PolicyListWireSchema,
+  PolicyTypeListWireSchema,
+  PolicyTypeWireSchema,
+  PolicyWireSchema,
   QuarantinePageWireSchema,
   RawSnippetWireSchema,
   ReplayExecuteWireSchema,
@@ -118,6 +138,11 @@ import {
   StopEntitySyncWireSchema,
   SyncRunsListWireSchema,
   SyncRunWireSchema,
+  UtilityCalendarEventListWireSchema,
+  UtilityCalendarEventWireSchema,
+  WebhookEndpointListWireSchema,
+  WebhookEndpointWireSchema,
+  WebhookEventRouteWireSchema,
 } from './schemas';
 
 export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
@@ -2077,5 +2102,390 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       'PUT /api/v1/notifications/preferences',
       this.logger,
     );
+  }
+
+  private mapPolicyType(
+    w: ReturnType<typeof PolicyTypeWireSchema.parse>,
+  ): PolicyTypeDescriptor {
+    return {
+      policyType: w.policy_type,
+      displayName: w.display_name,
+      description: w.description,
+      category: w.category,
+      defaultConfig: w.default_config,
+      fields: w.fields.map((f) => ({
+        key: f.key,
+        label: f.label,
+        fieldType: f.field_type,
+        section: f.section,
+        description: f.description,
+        required: f.required,
+        defaultValue: f.default_value,
+        minValue: f.min_value,
+        maxValue: f.max_value,
+        placeholder: f.placeholder,
+        options: f.options,
+      })),
+    };
+  }
+
+  private mapPolicyRecord(w: ReturnType<typeof PolicyWireSchema.parse>): PolicyRecord {
+    return {
+      id: w.id,
+      policyKey: w.policy_key,
+      name: w.name,
+      policyType: w.policy_type,
+      description: w.description,
+      scopeJson: w.scope_json,
+      configJson: w.config_json,
+      version: w.version,
+      isActive: w.is_active,
+      updatedBy: w.updated_by,
+      createdAtUtc: w.created_at_utc,
+      updatedAtUtc: w.updated_at_utc,
+    };
+  }
+
+  private mapCalendarEvent(
+    ev: ReturnType<typeof UtilityCalendarEventWireSchema.parse>,
+  ): UtilityCalendarEvent {
+    return {
+      id: ev.id,
+      eventDate: ev.event_date,
+      kind: ev.kind,
+      name: ev.name,
+      scopeFeederId: ev.scope_feeder_id,
+      isActive: ev.is_active,
+      createdAtUtc: ev.created_at_utc,
+    };
+  }
+
+  private mapWebhookRoute(
+    r: ReturnType<typeof WebhookEventRouteWireSchema.parse>,
+  ): WebhookEventRoute {
+    return {
+      id: r.id,
+      endpointId: r.endpoint_id,
+      eventPattern: r.event_pattern,
+      payloadSemantic: r.payload_semantic,
+      dispatchMode: r.dispatch_mode,
+      targetRef: r.target_ref,
+      correlationKeyPath: r.correlation_key_path,
+      priority: r.priority,
+      isActive: r.is_active,
+      createdAtUtc: r.created_at_utc,
+    };
+  }
+
+  private mapWebhookEndpoint(
+    ep: ReturnType<typeof WebhookEndpointWireSchema.parse>,
+  ): WebhookEndpoint {
+    return {
+      id: ep.id,
+      endpointSlug: ep.endpoint_slug,
+      ingressPath: ep.ingress_path,
+      name: ep.name,
+      description: ep.description,
+      verificationStrategy: ep.verification_strategy,
+      primarySecretRef: ep.primary_secret_ref,
+      secondarySecretRef: ep.secondary_secret_ref,
+      allowedMtlsSubject: ep.allowed_mtls_subject,
+      secretRotatedAtUtc: ep.secret_rotated_at_utc,
+      boundConnectionId: ep.bound_connection_id,
+      isActive: ep.is_active,
+      eventRoutes: ep.event_routes.map((r) => this.mapWebhookRoute(r)),
+      createdAtUtc: ep.created_at_utc,
+      updatedAtUtc: ep.updated_at_utc,
+    };
+  }
+
+  public async listPolicyTypes(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly PolicyTypeDescriptor[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/policies/types', { signal });
+    return parseAndMapResult(
+      raw,
+      PolicyTypeListWireSchema,
+      (w) => w.items.map((t) => this.mapPolicyType(t)),
+      'GET /api/v1/policies/types',
+      this.logger,
+    );
+  }
+
+  public async listPolicies(
+    params?: ListPoliciesParams,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly PolicyRecord[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/policies', {
+      signal,
+      params: {
+        policy_type: params?.policyType,
+        active_only: params?.activeOnly,
+      },
+    });
+    return parseAndMapResult(
+      raw,
+      PolicyListWireSchema,
+      (w) => w.items.map((p) => this.mapPolicyRecord(p)),
+      'GET /api/v1/policies',
+      this.logger,
+    );
+  }
+
+  public async createPolicy(
+    command: CreatePolicyCommand,
+  ): Promise<Result<PolicyRecord, ApiProblem>> {
+    const raw = await this.http.post<unknown>('/api/v1/policies', {
+      policy_key: command.policyKey,
+      name: command.name,
+      policy_type: command.policyType,
+      description: command.description ?? '',
+      scope_json: command.scopeJson ?? {},
+      config_json: command.configJson,
+      is_active: command.isActive ?? true,
+      reason: command.reason,
+    });
+    return parseAndMapResult(
+      raw,
+      PolicyWireSchema,
+      (w) => this.mapPolicyRecord(w),
+      'POST /api/v1/policies',
+      this.logger,
+      201,
+    );
+  }
+
+  public async updatePolicy(
+    command: UpdatePolicyCommand,
+  ): Promise<Result<PolicyRecord, ApiProblem>> {
+    const body: Record<string, unknown> = { reason: command.reason };
+    if (command.name !== undefined) body.name = command.name;
+    if (command.description !== undefined) body.description = command.description;
+    if (command.scopeJson !== undefined) body.scope_json = command.scopeJson;
+    if (command.configJson !== undefined) body.config_json = command.configJson;
+    if (command.isActive !== undefined) body.is_active = command.isActive;
+    const raw = await this.http.put<unknown>(
+      `/api/v1/policies/${encodeURIComponent(command.policyId)}`,
+      body,
+    );
+    return parseAndMapResult(
+      raw,
+      PolicyWireSchema,
+      (w) => this.mapPolicyRecord(w),
+      'PUT /api/v1/policies/{id}',
+      this.logger,
+    );
+  }
+
+  public async deletePolicy(policyId: string, reason: string): Promise<Result<void, ApiProblem>> {
+    const raw = await this.http.delete<unknown>(
+      `/api/v1/policies/${encodeURIComponent(policyId)}`,
+      { params: { reason } },
+    );
+    return parseAndMapResult(
+      raw,
+      DeletePolicyWireSchema,
+      () => undefined,
+      'DELETE /api/v1/policies/{id}',
+      this.logger,
+    );
+  }
+
+  public async listCalendarEvents(
+    params?: ListCalendarEventsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly UtilityCalendarEvent[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/energy/calendar', {
+      signal,
+      params: {
+        start_date: params?.startDate,
+        end_date: params?.endDate,
+        active_only: params?.activeOnly,
+      },
+    });
+    return parseAndMapResult(
+      raw,
+      UtilityCalendarEventListWireSchema,
+      (w) => w.items.map((ev) => this.mapCalendarEvent(ev)),
+      'GET /api/v1/energy/calendar',
+      this.logger,
+    );
+  }
+
+  public async createCalendarEvent(
+    command: CreateCalendarEventCommand,
+  ): Promise<Result<UtilityCalendarEvent, ApiProblem>> {
+    const raw = await this.http.post<unknown>('/api/v1/energy/calendar', {
+      event_date: command.eventDate,
+      kind: command.kind,
+      name: command.name,
+      scope_feeder_id: command.scopeFeederId ?? null,
+      is_active: command.isActive ?? true,
+      reason: command.reason,
+    });
+    return parseAndMapResult(
+      raw,
+      UtilityCalendarEventWireSchema,
+      (w) => this.mapCalendarEvent(w),
+      'POST /api/v1/energy/calendar',
+      this.logger,
+      201,
+    );
+  }
+
+  public async deleteCalendarEvent(
+    eventId: string,
+    reason: string,
+  ): Promise<Result<void, ApiProblem>> {
+    const raw = await this.http.delete<unknown>(
+      `/api/v1/energy/calendar/${encodeURIComponent(eventId)}`,
+      { params: { reason } },
+    );
+    return parseAndMapResult(
+      raw,
+      DeleteCalendarEventWireSchema,
+      () => undefined,
+      'DELETE /api/v1/energy/calendar/{id}',
+      this.logger,
+    );
+  }
+
+  public async listWebhookEndpoints(
+    boundConnectionId?: string,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly WebhookEndpoint[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/webhook-endpoints', {
+      signal,
+      params: {
+        bound_connection_id: boundConnectionId,
+      },
+    });
+    return parseAndMapResult(
+      raw,
+      WebhookEndpointListWireSchema,
+      (w) => w.items.map((ep) => this.mapWebhookEndpoint(ep)),
+      'GET /api/v1/webhook-endpoints',
+      this.logger,
+    );
+  }
+
+  public async createWebhookEndpoint(
+    command: CreateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const raw = await this.http.post<unknown>('/api/v1/webhook-endpoints', {
+      endpoint_slug: command.endpointSlug,
+      name: command.name,
+      verification_strategy: command.verificationStrategy,
+      primary_secret_ref: command.primarySecretRef ?? null,
+      allowed_mtls_subject: command.allowedMtlsSubject ?? null,
+      description: command.description ?? '',
+      bound_connection_id: command.boundConnectionId ?? null,
+    });
+    return parseAndMapResult(
+      raw,
+      WebhookEndpointWireSchema,
+      (w) => this.mapWebhookEndpoint(w),
+      'POST /api/v1/webhook-endpoints',
+      this.logger,
+      201,
+    );
+  }
+
+  public async updateWebhookEndpoint(
+    endpointId: string,
+    command: UpdateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const body: Record<string, unknown> = {};
+    if (command.name !== undefined) body.name = command.name;
+    if (command.description !== undefined) body.description = command.description;
+    if (command.verificationStrategy !== undefined) {
+      body.verification_strategy = command.verificationStrategy;
+    }
+    if (command.primarySecretRef !== undefined) {
+      body.primary_secret_ref = command.primarySecretRef;
+    }
+    if (command.allowedMtlsSubject !== undefined) {
+      body.allowed_mtls_subject = command.allowedMtlsSubject;
+    }
+    if (command.boundConnectionId !== undefined) {
+      body.bound_connection_id = command.boundConnectionId;
+    }
+    if (command.isActive !== undefined) body.is_active = command.isActive;
+    const raw = await this.http.put<unknown>(
+      `/api/v1/webhook-endpoints/${encodeURIComponent(endpointId)}`,
+      body,
+    );
+    return parseAndMapResult(
+      raw,
+      WebhookEndpointWireSchema,
+      (w) => this.mapWebhookEndpoint(w),
+      'PUT /api/v1/webhook-endpoints/{id}',
+      this.logger,
+    );
+  }
+
+  public async rotateWebhookSecret(
+    endpointId: string,
+    command: RotateWebhookSecretCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>> {
+    const raw = await this.http.post<unknown>(
+      `/api/v1/webhook-endpoints/${encodeURIComponent(endpointId)}/rotate-secret`,
+      {
+        new_primary_secret_ref: command.newPrimarySecretRef,
+        reason: command.reason,
+      },
+    );
+    return parseAndMapResult(
+      raw,
+      WebhookEndpointWireSchema,
+      (w) => this.mapWebhookEndpoint(w),
+      'POST /api/v1/webhook-endpoints/{id}/rotate-secret',
+      this.logger,
+    );
+  }
+
+  public async deleteWebhookEndpoint(endpointId: string): Promise<Result<void, ApiProblem>> {
+    const raw = await this.http.delete<unknown>(
+      `/api/v1/webhook-endpoints/${encodeURIComponent(endpointId)}`,
+    );
+    if (!raw.ok) return raw;
+    return { ok: true, value: undefined };
+  }
+
+  public async createWebhookEventRoute(
+    endpointId: string,
+    command: CreateWebhookEventRouteCommand,
+  ): Promise<Result<WebhookEventRoute, ApiProblem>> {
+    const raw = await this.http.post<unknown>(
+      `/api/v1/webhook-endpoints/${encodeURIComponent(endpointId)}/routes`,
+      {
+        event_pattern: command.eventPattern,
+        payload_semantic: command.payloadSemantic,
+        dispatch_mode: command.dispatchMode,
+        target_ref: command.targetRef,
+        correlation_key_path: command.correlationKeyPath ?? null,
+        priority: command.priority ?? 100,
+        is_active: command.isActive ?? true,
+      },
+    );
+    return parseAndMapResult(
+      raw,
+      WebhookEventRouteWireSchema,
+      (w) => this.mapWebhookRoute(w),
+      'POST /api/v1/webhook-endpoints/{id}/routes',
+      this.logger,
+      201,
+    );
+  }
+
+  public async deleteWebhookEventRoute(
+    endpointId: string,
+    routeId: string,
+  ): Promise<Result<void, ApiProblem>> {
+    const raw = await this.http.delete<unknown>(
+      `/api/v1/webhook-endpoints/${encodeURIComponent(endpointId)}/routes/${encodeURIComponent(routeId)}`,
+    );
+    if (!raw.ok) return raw;
+    return { ok: true, value: undefined };
   }
 }

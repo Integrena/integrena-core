@@ -21,6 +21,7 @@ source_roots = [
     "platform/delivery_ledger/src",
     "platform/entity_map/src",
     "platform/webhooks/src",
+    "platform/policies/src",
     "platform/storage/src",
     "platform/sftp/src",
     "platform/http_client/src",
@@ -574,6 +575,27 @@ depends_on = ["seedwork", "database", "webhooks.domain", "webhooks.models", "web
 path = "webhooks"
 depends_on = ["webhooks.domain", "webhooks.ports", "webhooks.models", "webhooks.adapters"]
 
+# Policies (Industry-agnostic named Policy Registry & IoC PolicyTypeRegistry)
+[[modules]]
+path = "policies.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "policies.ports"
+depends_on = ["seedwork", "policies.domain"]
+
+[[modules]]
+path = "policies.models"
+depends_on = ["seedwork", "database"]
+
+[[modules]]
+path = "policies.adapters"
+depends_on = ["seedwork", "database", "policies.domain", "policies.models", "policies.ports"]
+
+[[modules]]
+path = "policies"
+depends_on = ["policies.domain", "policies.ports", "policies.models", "policies.adapters"]
+
 # Storage (Pure ObjectStoragePort at top level; PyArrow codecs, Claim Check, obstore/fs adapters explicit)
 [[modules]]
 path = "storage.ports"
@@ -672,6 +694,11 @@ depends_on = [
     "delivery_ledger",
     "delivery_ledger.models",
     "delivery_ledger.adapters",
+    "policies",
+    "policies.domain",
+    "policies.models",
+    "policies.adapters",
+    "policies.ports",
     "energy_canonical",
 ]
 
@@ -815,6 +842,7 @@ depends_on = [
     "delivery_ledger",
     "entity_map",
     "webhooks",
+    "policies",
     "storage",
     "storage.ports",
     "storage.codecs",
@@ -848,6 +876,7 @@ depends_on = [
     "storage.claim_check",
     "storage.adapters",
     "http_client",
+    "energy_canonical",
     "energy_store",
     "energy_connectors",
     "energy_connectors.discovery",

@@ -20,6 +20,7 @@ dependencies = [
     "delivery-ledger",
     "entity-map",
     "webhooks",
+    "policies",
     "http-client",
     "storage",
     "energy-canonical",
@@ -48,6 +49,7 @@ connections = { workspace = true }
 delivery-ledger = { workspace = true }
 entity-map = { workspace = true }
 webhooks = { workspace = true }
+policies = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }
 energy-canonical = { workspace = true }

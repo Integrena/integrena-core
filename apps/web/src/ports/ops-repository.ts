@@ -10,7 +10,11 @@ import type {
   ConnectionSpec,
   ConnectionTestResult,
   ConnectorCatalogItem,
+  CreateCalendarEventCommand,
   CreateConnectionCommand,
+  CreatePolicyCommand,
+  CreateWebhookEndpointCommand,
+  CreateWebhookEventRouteCommand,
   DataEntityCatalogItem,
   DataEntityRecordDetail,
   DataEntityRecordsPage,
@@ -34,6 +38,8 @@ import type {
   OpsPage,
   OrphanQualityReport,
   PipelineSummary,
+  PolicyRecord,
+  PolicyTypeDescriptor,
   QuarantinePage,
   RawSnippet,
   ReplayExecuteCommand,
@@ -42,6 +48,7 @@ import type {
   ReplayPreviewResult,
   ReprocessQuarantineResult,
   RetryNotificationDeliveryResult,
+  RotateWebhookSecretCommand,
   SaveConnectionEntityInput,
   SendTestNotificationResult,
   SliceReplayResult,
@@ -49,7 +56,12 @@ import type {
   SyncRun,
   SyncStrategyValue,
   UpdateConnectionCommand,
+  UpdatePolicyCommand,
+  UpdateWebhookEndpointCommand,
   UpsertNotificationRouteCommand,
+  UtilityCalendarEvent,
+  WebhookEndpoint,
+  WebhookEventRoute,
   WorkflowActionResult,
   WorkflowCatalogItem,
   WorkflowCategoryValue,
@@ -341,6 +353,58 @@ export interface OpsCockpitRepositoryPort {
     readonly channel: NotificationChannelValue;
     readonly enabled: boolean;
   }): Promise<Result<NotificationPreferenceItem, ApiProblem>>;
+
+  listPolicyTypes(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly PolicyTypeDescriptor[], ApiProblem>>;
+  listPolicies(
+    params?: ListPoliciesParams,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly PolicyRecord[], ApiProblem>>;
+  createPolicy(command: CreatePolicyCommand): Promise<Result<PolicyRecord, ApiProblem>>;
+  updatePolicy(command: UpdatePolicyCommand): Promise<Result<PolicyRecord, ApiProblem>>;
+  deletePolicy(policyId: string, reason: string): Promise<Result<void, ApiProblem>>;
+  listCalendarEvents(
+    params?: ListCalendarEventsParams,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly UtilityCalendarEvent[], ApiProblem>>;
+  createCalendarEvent(
+    command: CreateCalendarEventCommand,
+  ): Promise<Result<UtilityCalendarEvent, ApiProblem>>;
+  deleteCalendarEvent(eventId: string, reason: string): Promise<Result<void, ApiProblem>>;
+
+  listWebhookEndpoints(
+    boundConnectionId?: string,
+    signal?: AbortSignal,
+  ): Promise<Result<readonly WebhookEndpoint[], ApiProblem>>;
+  createWebhookEndpoint(
+    command: CreateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>>;
+  updateWebhookEndpoint(
+    endpointId: string,
+    command: UpdateWebhookEndpointCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>>;
+  rotateWebhookSecret(
+    endpointId: string,
+    command: RotateWebhookSecretCommand,
+  ): Promise<Result<WebhookEndpoint, ApiProblem>>;
+  deleteWebhookEndpoint(endpointId: string): Promise<Result<void, ApiProblem>>;
+  createWebhookEventRoute(
+    endpointId: string,
+    command: CreateWebhookEventRouteCommand,
+  ): Promise<Result<WebhookEventRoute, ApiProblem>>;
+  deleteWebhookEventRoute(endpointId: string, routeId: string): Promise<Result<void, ApiProblem>>;
+}
+
+export interface ListPoliciesParams {
+  readonly policyType?: string;
+  readonly activeOnly?: boolean;
+}
+
+export interface ListCalendarEventsParams {
+  readonly startDate?: string;
+  readonly endDate?: string;
+  readonly activeOnly?: boolean;
 }
 
 export interface ListWorkflowsParams {

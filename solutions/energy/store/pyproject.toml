@@ -9,6 +9,7 @@ dependencies = [
     "audit",
     "connections",
     "delivery-ledger",
+    "policies",
     "energy-canonical",
     "sqlalchemy[asyncio]>=2.0.36",
 ]
@@ -19,6 +20,7 @@ database = { workspace = true }
 audit = { workspace = true }
 connections = { workspace = true }
 delivery-ledger = { workspace = true }
+policies = { workspace = true }
 energy-canonical = { workspace = true }
 
 [build-system]

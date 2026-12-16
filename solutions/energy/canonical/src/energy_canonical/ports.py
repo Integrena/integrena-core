@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Protocol
 
-from energy_canonical.enums import ExtractionSliceStatus
+from energy_canonical.enums import DeviceCommandStatus, ExtractionSliceStatus
 from energy_canonical.models.batch_manifest import BatchManifest
 from energy_canonical.models.consumer import Consumer
 from energy_canonical.models.disconnect import (
@@ -59,6 +59,10 @@ class ConsumerRepositoryPort(Protocol):
 
     async def get_by_account_number(self, account_number: str) -> Consumer | None: ...
 
+    async def get_by_account_numbers(
+        self, account_numbers: Sequence[str]
+    ) -> Mapping[str, Consumer]: ...
+
     async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]: ...
 
 
@@ -78,6 +82,10 @@ class ServicePointRepositoryPort(Protocol):
     async def get_by_id(self, service_point_id: str) -> ServicePoint | None: ...
 
     async def get_by_code(self, service_point_code: str) -> ServicePoint | None: ...
+
+    async def get_by_codes(
+        self, service_point_codes: Sequence[str]
+    ) -> Mapping[str, ServicePoint]: ...
 
     async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]: ...
 
@@ -182,6 +190,11 @@ class OutageRepositoryPort(Protocol):
         restored_at_utc: datetime,
     ) -> Result[OutageRecord, DomainError]: ...
 
+    async def list_open_outage_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+    ) -> frozenset[str]: ...
+
 
 class ExtractionJobRepositoryPort(Protocol):
     """Port for multi-HES MDM scatter-gather ExtractionJob and ExtractionSlice tracking."""
@@ -269,11 +282,21 @@ class DeviceCommandRepositoryPort(Protocol):
         self, batch: DeviceCommandBatch
     ) -> Result[DeviceCommandBatch, DomainError]: ...
 
+    async def create_batch_with_commands(
+        self,
+        batch: DeviceCommandBatch,
+        commands: Sequence[DeviceCommand],
+    ) -> Result[tuple[DeviceCommandBatch, tuple[DeviceCommand, ...]], DomainError]: ...
+
     async def save_commands(
         self, commands: Sequence[DeviceCommand]
     ) -> Result[tuple[DeviceCommand, ...], DomainError]: ...
 
     async def get_command_by_id(self, command_id: str) -> DeviceCommand | None: ...
+
+    async def get_commands_by_ids(
+        self, command_ids: Sequence[str]
+    ) -> tuple[DeviceCommand, ...]: ...
 
     async def get_command_by_hes_command_id(
         self, *, hes_vendor: str, hes_command_id: str
@@ -286,6 +309,34 @@ class DeviceCommandRepositoryPort(Protocol):
         limit: int = 5000,
         offset: int = 0,
     ) -> tuple[DeviceCommand, ...]: ...
+
+    async def list_commands_by_batch_and_status(
+        self,
+        batch_id: str,
+        statuses: Sequence[DeviceCommandStatus],
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ) -> tuple[DeviceCommand, ...]: ...
+
+    async def list_pending_commands_for_hes(
+        self,
+        batch_id: str,
+        *,
+        hes_vendor: str,
+        hes_connection_id: str | None = None,
+        limit: int = 50,
+    ) -> tuple[DeviceCommand, ...]: ...
+
+    async def list_commands_by_batch_and_accounts(
+        self,
+        batch_id: str,
+        account_numbers: Sequence[str],
+    ) -> tuple[DeviceCommand, ...]: ...
+
+    async def count_commands_by_status(
+        self, batch_id: str
+    ) -> Mapping[DeviceCommandStatus, int]: ...
 
     async def list_active_commands_by_account(
         self, account_number: str

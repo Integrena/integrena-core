@@ -29,6 +29,7 @@ from energy_canonical import (
     DisconnectReasonCode,
     HappyHourBlackout,
     MeterAsset,
+    ServicePoint,
     UtilityCalendarEvent,
 )
 from energy_store import (
@@ -36,7 +37,9 @@ from energy_store import (
     SqlAlchemyDeviceCommandRepository,
     SqlAlchemyDisconnectPolicyRepository,
     SqlAlchemyMeterAssetRepository,
+    SqlAlchemyServicePointRepository,
 )
+from policies import Policy, SqlAlchemyPolicyRepository
 from webhooks import (
     PayloadSemantic,
     SqlAlchemyWebhookEndpointRepository,
@@ -317,3 +320,138 @@ async def test_webhook_and_policy_repo_conflicts_and_lookups_pg(
     rename_err = await pol_repo.save_policy(replace(saved_pol, policy_key="renamed_key"))
     assert rename_err.is_err and rename_err.unwrap_err().code == "DISCONNECT_POLICY_KEY_IMMUTABLE"
     assert (await pol_repo.delete_calendar_event("ig_cal_missing")).unwrap() is False
+
+    # Updating a non-disconnect policy through DisconnectPolicyRepository fails closed
+    generic_repo = SqlAlchemyPolicyRepository(db_session)
+    other_pol = Policy.create(
+        policy_key="other_domain_policy",
+        name="Other Policy",
+        policy_type="billing.late_fee",
+        config_json={"grace_days": 5},
+        updated_by="admin@utility.local",
+    ).unwrap()
+    saved_other = (await generic_repo.save(other_pol)).unwrap()
+    wrong_type_err = await pol_repo.save_policy(
+        replace(saved_pol, id=saved_other.id, policy_key=saved_other.policy_key)
+    )
+    assert wrong_type_err.is_err and wrong_type_err.unwrap_err().code == "POLICY_TYPE_MISMATCH"
+
+
+@pytest.mark.asyncio
+async def test_device_command_bulk_queries_pg(db_session: AsyncSession) -> None:
+    cmd_repo = SqlAlchemyDeviceCommandRepository(db_session)
+    consumer_repo = SqlAlchemyConsumerRepository(db_session)
+    sp_repo = SqlAlchemyServicePointRepository(db_session)
+
+    now = datetime.now(UTC)
+    c1 = Consumer.create(account_number="ACC-BULK-1", full_name="Alice").unwrap()
+    c2 = Consumer.create(account_number="ACC-BULK-2", full_name="Bob").unwrap()
+    (await consumer_repo.upsert(c1)).unwrap()
+    (await consumer_repo.upsert(c2)).unwrap()
+    found_consumers = await consumer_repo.get_by_account_numbers(
+        ("ACC-BULK-1", "ACC-BULK-2", "ACC-NONE")
+    )
+    assert set(found_consumers.keys()) == {"ACC-BULK-1", "ACC-BULK-2"}
+    assert await consumer_repo.get_by_account_numbers(()) == {}
+
+    sp1 = ServicePoint.create(
+        service_point_code="SP-BULK-1",
+        premise_code="PRM-BULK-1",
+    ).unwrap()
+    (await sp_repo.upsert(sp1)).unwrap()
+    found_sps = await sp_repo.get_by_codes(("SP-BULK-1", "SP-NONE"))
+    assert set(found_sps.keys()) == {"SP-BULK-1"}
+    assert await sp_repo.get_by_codes(()) == {}
+
+    batch = DeviceCommandBatch.create(
+        external_batch_id="MDM-BULK-PG-1",
+        source_system="oracle_mdm",
+        source_transport=CommandTransport.KAFKA,
+        command_type=DeviceCommandType.REMOTE_DISCONNECT,
+        response_mode=CommandResponseMode.AGGREGATED_FINAL,
+        callback_transport=CommandTransport.KAFKA,
+        expires_at_utc=now + timedelta(hours=3),
+        total_count=3,
+        policy_key="commercial_disconnect",
+        temporal_workflow_id="cmd-remote_disconnect_commands-MDM-BULK-PG-1",
+        now_utc=now,
+    ).unwrap()
+    cmd1 = replace(
+        DeviceCommand.create(
+            batch_id=batch.id,
+            external_command_id="EXT-B-1",
+            meter_serial="MTR-B-1",
+            account_number="ACC-BULK-1",
+            expires_at_utc=now + timedelta(hours=3),
+        ).unwrap(),
+        hes_vendor="landis_gyr",
+    )
+    cmd2 = replace(
+        DeviceCommand.create(
+            batch_id=batch.id,
+            external_command_id="EXT-B-2",
+            meter_serial="MTR-B-2",
+            account_number="ACC-BULK-2",
+            expires_at_utc=now + timedelta(hours=3),
+        ).unwrap(),
+        hes_vendor="landis_gyr",
+    )
+    cmd3 = (
+        DeviceCommand.create(
+            batch_id=batch.id,
+            external_command_id="EXT-B-3",
+            meter_serial="MTR-B-3",
+            account_number="ACC-BULK-3",
+            expires_at_utc=now + timedelta(hours=3),
+        )
+        .unwrap()
+        .mark_terminal(
+            status=DeviceCommandStatus.CANCELLED,
+            reason_code=DisconnectReasonCode.CANCELLED_BY_OPERATOR,
+            detail="Cancelled by operator",
+            completed_at_utc=now,
+        )
+        .unwrap()
+    )
+
+    saved_batch, saved_cmds = (
+        await cmd_repo.create_batch_with_commands(batch, (cmd1, cmd2, cmd3))
+    ).unwrap()
+    assert saved_batch.policy_key == "commercial_disconnect"
+    assert len(saved_cmds) == 3
+
+    by_wf = await cmd_repo.get_batch_by_workflow_id("cmd-remote_disconnect_commands-MDM-BULK-PG-1")
+    assert by_wf is not None and by_wf.id == batch.id
+
+    fetched_ids = await cmd_repo.get_commands_by_ids((cmd1.id, cmd3.id))
+    assert {c.id for c in fetched_ids} == {cmd1.id, cmd3.id}
+    assert await cmd_repo.get_commands_by_ids(()) == ()
+
+    by_status = await cmd_repo.list_commands_by_batch_and_status(
+        batch.id, (DeviceCommandStatus.CANCELLED,)
+    )
+    assert [c.id for c in by_status] == [cmd3.id]
+    assert await cmd_repo.list_commands_by_batch_and_status(batch.id, ()) == ()
+
+    pending_hes = await cmd_repo.list_pending_commands_for_hes(
+        batch.id, hes_vendor="landis_gyr", hes_connection_id=None, limit=10
+    )
+    assert {c.id for c in pending_hes} == {cmd1.id, cmd2.id}
+
+    by_accts = await cmd_repo.list_commands_by_batch_and_accounts(
+        batch.id, ("ACC-BULK-1", "ACC-BULK-3")
+    )
+    assert [c.id for c in by_accts] == [cmd1.id]
+    assert await cmd_repo.list_commands_by_batch_and_accounts(batch.id, ()) == ()
+
+    counts = await cmd_repo.count_commands_by_status(batch.id)
+    assert counts[DeviceCommandStatus.PENDING] == 2
+    assert counts[DeviceCommandStatus.CANCELLED] == 1
+
+    cancelled_batch = saved_batch.transition(
+        status=DeviceCommandBatchStatus.CANCELLED,
+        cancelled_count=3,
+        completed_at_utc=now + timedelta(seconds=10),
+    ).unwrap()
+    persisted_cancelled = (await cmd_repo.save_batch(cancelled_batch)).unwrap()
+    assert persisted_cancelled.cancelled_count == 3

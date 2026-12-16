@@ -9,7 +9,7 @@
 ## P1 — Structural Decomposition (2-Layer Topology, God-File Splits & DRY)
 
 0. **Collapse 3-Layer Layout (`platform/` + `packages/` + `solutions/`) into Strict 2-Layer Architecture (`platform/` + `solutions/`) — DONE (PR #18)**
-   - **Completed**: Deleted `packages/` completely; extracted 9 single-capability industry-agnostic platform packages (`platform/{audit,connections,delivery_ledger,entity_map,webhooks,storage,sftp,http_client,olap}`) plus moved `@integrena/ui` to `platform/ui/`; consolidated all 5 Energy vertical packages under `solutions/energy/{canonical,store,ami,connectors,workflows}/` with `tach.toml`, AST cross-package DAG enforcement in `test_architecture_guards.py`, and `Dockerfile.api` enforcing strict 2-layer and API/Worker isolation.
+   - **Completed**: Deleted `packages/` completely; extracted 10 single-capability industry-agnostic platform packages (`platform/{audit,connections,delivery_ledger,entity_map,policies,webhooks,storage,sftp,http_client,olap}`) plus moved `@integrena/ui` to `platform/ui/`; consolidated all 5 Energy vertical packages under `solutions/energy/{canonical,store,ami,connectors,workflows}/` with `tach.toml`, AST cross-package DAG enforcement in `test_architecture_guards.py`, and `Dockerfile.api` enforcing strict 2-layer and API/Worker isolation.
    - **Remaining follow-up (deferred to a dedicated IoC plugin ticket)**: Extract `solutions/energy/plugin.py` manifest registering Data Explorer schemas, Workflow catalog entries, Stream triggers, and Policy endpoints into `apps/api` and `apps/worker` so `apps/api` is 100% vertical-agnostic too.
 
 1. **Split Platform vs. Energy Read Queries (`ops_read_repository.py`)**
@@ -33,6 +33,16 @@
    - `solutions/energy/canonical/src/energy_canonical/models/meter_asset.py`: add invariant validation on `MeterAssetVeeSnapshot` and extract shared `_clean()` / pagination validator helpers across canonical models & repositories.
    - `solutions/energy/connectors/src/energy_connectors/discovery.py`: verify `DiscoveredEntitySchema.to_dict()` handles `canonical_entity_type is None` cleanly and tighten `EntityConfigInputRequest.canonical_entity_type` to `CanonicalSyncEntityType | None`.
 
+6. **Multi-Industry Connector & Multi-Broker Platform Generalization**
+   - **Promote Generic REST Discovery to `platform/`**: Move generic REST/OpenAPI discovery & pagination mechanics out of `solutions/energy/connectors/src/energy_connectors/discovery.py` into `platform/connections/` (or `platform/discovery/`), injecting an industry-specific `EntityTypeSuggesterPort` from `solutions/energy/` so horizontal SaaS/REST discovery has zero vertical coupling.
+   - **Broker-Agnostic `ack_token` in `platform/pubsub/`**: Before adding RabbitMQ (`amqp://`), JMS (`jms://`/`stomp://`), or MQTT (`mqtt://`) broker plugins inside `platform/pubsub/src/pubsub/adapters/`, generalize `ReceivedMessage` & `BatchDisposition` from Kafka-specific `(partition, offset)` coordinates to an opaque broker `ack_token` (with `kafka.py` translating `ack_token ↔ (partition, offset)` internally).
+   - **Connection-Driven External Broker Factory**: Instantiate external customer Kafka / RabbitMQ / JMS / MQTT broker publishers and consumers dynamically from `ConnectionSpec` + `secret_store` (cached per `connection_id`) rather than relying solely on cell-level `settings.kafka_bootstrap_servers`, enabling one cell to connect to its internal bus and multiple external customer brokers simultaneously.
+   - **Horizontal App Connector Rule**: Cross-industry enterprise connectors (Salesforce, QuickBooks, SAP S/4HANA Core, ServiceNow, EDI) belong in `platform/` returning generic records, while vertical solutions (`solutions/energy/connectors/`) own only industry-specific systems (Itron, Landis+Gyr, Sensus, ZONOS, Siemens EnergyIP, SAP IS-U) and thin canonical mappers.
+
+7. **Replace Dedicated `OutageRecord` / `outage_repository.py` with Canonical IEC 61968-9 `MeterEvent` (`meter_events` / `meter_event_repository.py`)**
+   - **Goal (Clean V1)**: Eliminate `outage_repository.py` and `outages` cleanly; generalize to canonical `MeterEvent` (`event_category`: `OUTAGE`, `TAMPER`, `POWER_QUALITY`, `HARDWARE`, `COMMUNICATION`; `status`: `OPEN`, `ESCALATING`, `ESCALATED`, `RESOLVED`) inside `solutions/energy/{canonical,store}` so "outage" exists strictly inside UC-01's workflow (`OutageBatchWorkflow` / `OutageEscalationSweepWorkflow`) and `MeterEventCategory.OUTAGE`.
+   - **Scope**: Replace `OutageRecord` / `OutageRepositoryPort` / `SqlAlchemyOutageRepository` / `outages` table + single V1 migration + UC-01 activities + UC-02 `list_open_event_meter_serials(..., category=MeterEventCategory.OUTAGE)` + Data Explorer `meter_events` entity + tests/simulators cleanly with zero shims.
+
 ---
 
 ## P2 — Performance, Schema & Operational Hardening
@@ -47,7 +57,7 @@
    - Regenerate `simulators/fixtures/temporal_histories/outage_batch_v1.json` so `heartbeatTimeout` reflects `10s` (matching `OutageBatchWorkflow`).
 3. **Minor Backend Polish**
    - Include `service_point`, `hes_binding`, and `grid_topology` in `has_any` check in `apps/api/src/api/application/lineage.py:160-170`.
-   - Replace `"BATCH"` magic string in `apps/api/src/api/adapters/sqlalchemy_ops_store.py:747` with `DeliverySourceRefType.BATCH`, and magic status tuple in `ops_read_repository.py:1373` with `MeterLifecycleStatus`.
+   - Replace magic status tuple in `ops_read_repository.py` with `MeterLifecycleStatus`.
    - Map `updated_at_utc` in `meter_asset_to_record` (`meter_asset_repository.py:52-70`).
    - Add `platform/notification/src/` to `_TARGETS` in `scripts/check_coverage.py` (once notification coverage >= 80%).
    - Add `__test__ = False` on `TestConnectionUseCase` (prevents pytest collection warnings if imported in tests) and tighten `OpsStorePort.get_record_detail_snapshot` typing.

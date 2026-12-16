@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
 
 from delivery_ledger import (
@@ -200,6 +200,15 @@ class InMemoryConsumerRepo:
     async def get_by_account_number(self, account_number: str) -> Consumer | None:
         return self._by_account.get(account_number.strip())
 
+    async def get_by_account_numbers(
+        self, account_numbers: Sequence[str]
+    ) -> Mapping[str, Consumer]:
+        return {
+            a.strip(): self._by_account[a.strip()]
+            for a in account_numbers
+            if a.strip() in self._by_account
+        }
+
     async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]:
         self._by_id[consumer.id] = consumer
         self._by_account[consumer.account_number] = consumer
@@ -233,6 +242,13 @@ class InMemoryServicePointRepo:
 
     async def get_by_code(self, service_point_code: str) -> ServicePoint | None:
         return self._by_code.get(service_point_code.strip())
+
+    async def get_by_codes(self, service_point_codes: Sequence[str]) -> Mapping[str, ServicePoint]:
+        return {
+            c.strip(): self._by_code[c.strip()]
+            for c in service_point_codes
+            if c.strip() in self._by_code
+        }
 
     async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]:
         self._by_id[service_point.id] = service_point
@@ -528,6 +544,17 @@ class InMemoryOutageRepo:
 
     async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
         return self.records.get(external_outage_id)
+
+    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+        targets = {s.strip() for s in meter_serials if s.strip()}
+        if not targets:
+            return frozenset()
+        return frozenset(
+            rec.meter_serial
+            for rec in self.records.values()
+            if rec.meter_serial in targets
+            and rec.status in (OutageStatus.OPEN, OutageStatus.ESCALATING, OutageStatus.ESCALATED)
+        )
 
     async def bulk_upsert(
         self, records: Sequence[OutageRecord]

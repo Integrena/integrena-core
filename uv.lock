@@ -28,6 +28,7 @@ members = [
     "notification",
     "observability",
     "olap",
+    "policies",
     "pubsub",
     "replay",
     "secret-store",
@@ -108,6 +109,7 @@ dependencies = [
     { name = "http-client" },
     { name = "notification" },
     { name = "observability" },
+    { name = "policies" },
     { name = "replay" },
     { name = "secret-store" },
     { name = "security" },
@@ -137,6 +139,7 @@ requires-dist = [
     { name = "http-client", editable = "platform/http_client" },
     { name = "notification", editable = "platform/notification" },
     { name = "observability", editable = "platform/observability" },
+    { name = "policies", editable = "platform/policies" },
     { name = "replay", editable = "platform/replay" },
     { name = "secret-store", editable = "platform/secret_store" },
     { name = "security", editable = "platform/security" },
@@ -889,6 +892,7 @@ dependencies = [
     { name = "database" },
     { name = "delivery-ledger" },
     { name = "energy-canonical" },
+    { name = "policies" },
     { name = "seedwork" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
@@ -900,6 +904,7 @@ requires-dist = [
     { name = "database", editable = "platform/database" },
     { name = "delivery-ledger", editable = "platform/delivery_ledger" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
+    { name = "policies", editable = "platform/policies" },
     { name = "seedwork", editable = "platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
@@ -2023,6 +2028,23 @@ wheels = [
 ]
 
 [[package]]
+name = "policies"
+version = "0.1.0"
+source = { editable = "platform/policies" }
+dependencies = [
+    { name = "database" },
+    { name = "seedwork" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "database", editable = "platform/database" },
+    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
+]
+
+[[package]]
 name = "prompt-toolkit"
 version = "3.0.53"
 source = { registry = "https://pypi.org/simple" }
@@ -3033,6 +3055,7 @@ dependencies = [
     { name = "connections" },
     { name = "database", extra = ["migrations"] },
     { name = "delivery-ledger" },
+    { name = "energy-canonical" },
     { name = "energy-connectors" },
     { name = "energy-store" },
     { name = "energy-workflows" },
@@ -3058,6 +3081,7 @@ requires-dist = [
     { name = "connections", editable = "platform/connections" },
     { name = "database", extras = ["migrations"], editable = "platform/database" },
     { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "energy-connectors", editable = "solutions/energy/connectors" },
     { name = "energy-store", editable = "solutions/energy/store" },
     { name = "energy-workflows", editable = "solutions/energy/workflows" },

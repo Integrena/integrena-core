@@ -113,6 +113,20 @@ class SqlAlchemyConsumerRepository(ConsumerRepositoryPort):
         record = (await self._session.execute(stmt)).scalar_one_or_none()
         return None if record is None else consumer_to_domain(record)
 
+    async def get_by_account_numbers(
+        self, account_numbers: Sequence[str]
+    ) -> Mapping[str, Consumer]:
+        cleaned = list(dict.fromkeys(a.strip() for a in account_numbers if a.strip()))
+        if not cleaned:
+            return {}
+        found: dict[str, Consumer] = {}
+        for offset in range(0, len(cleaned), _SERIAL_CHUNK_SIZE):
+            chunk = cleaned[offset : offset + _SERIAL_CHUNK_SIZE]
+            stmt = select(ConsumerRecord).where(ConsumerRecord.account_number.in_(chunk))
+            for row in (await self._session.execute(stmt)).scalars().all():
+                found[row.account_number] = consumer_to_domain(row)
+        return found
+
     async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]:
         stmt = (
             select(ConsumerRecord)
@@ -260,6 +274,20 @@ class SqlAlchemyServicePointRepository(ServicePointRepositoryPort):
         )
         record = (await self._session.execute(stmt)).scalar_one_or_none()
         return None if record is None else service_point_to_domain(record)
+
+    async def get_by_codes(self, service_point_codes: Sequence[str]) -> Mapping[str, ServicePoint]:
+        cleaned = list(dict.fromkeys(c.strip() for c in service_point_codes if c.strip()))
+        if not cleaned:
+            return {}
+        found: dict[str, ServicePoint] = {}
+        for offset in range(0, len(cleaned), _SERIAL_CHUNK_SIZE):
+            chunk = cleaned[offset : offset + _SERIAL_CHUNK_SIZE]
+            stmt = select(ServicePointRecord).where(
+                ServicePointRecord.service_point_code.in_(chunk)
+            )
+            for row in (await self._session.execute(stmt)).scalars().all():
+                found[row.service_point_code] = service_point_to_domain(row)
+        return found
 
     async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]:
         stmt = (

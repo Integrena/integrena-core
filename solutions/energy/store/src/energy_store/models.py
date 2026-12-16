@@ -646,103 +646,6 @@ class GridTopologyRecord(Base):
     )
 
 
-class DisconnectPolicyRecord(Base):
-    """DB-configurable utility rules governing credit-driven remote meter disconnection."""
-
-    __tablename__ = "disconnect_policies"
-    __table_args__ = (
-        CheckConstraint("btrim(policy_key) <> ''", name="ck_disconnect_policies_key_non_blank"),
-        CheckConstraint(
-            "allowed_window_start_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
-            "AND allowed_window_end_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
-            "AND allowed_window_end_local > allowed_window_start_local",
-            name="ck_disconnect_policies_window_valid",
-        ),
-        CheckConstraint(
-            "friday_cutoff_local IS NULL "
-            "OR friday_cutoff_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
-            name="ck_disconnect_policies_friday_cutoff_valid",
-        ),
-        CheckConstraint(
-            "jsonb_typeof(allowed_weekdays) = 'array' AND jsonb_array_length(allowed_weekdays) >= 1",
-            name="ck_disconnect_policies_weekdays_non_empty",
-        ),
-        CheckConstraint(
-            "jsonb_typeof(happy_hour_blackouts) = 'array'",
-            name="ck_disconnect_policies_blackouts_array",
-        ),
-        CheckConstraint("default_command_ttl_minutes >= 1", name="ck_disconnect_policies_ttl_pos"),
-        CheckConstraint(
-            "max_commands_per_hes_per_min >= 1", name="ck_disconnect_policies_rate_pos"
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    policy_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    iana_timezone: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="Asia/Kolkata", server_default="Asia/Kolkata"
-    )
-    allowed_weekdays: Mapped[list[int]] = mapped_column(
-        JSONB,
-        nullable=False,
-        default=lambda: [0, 1, 2, 3, 4],
-        server_default=text("'[0,1,2,3,4]'::jsonb"),
-    )
-    allowed_window_start_local: Mapped[str] = mapped_column(
-        String(5), nullable=False, default="09:00", server_default="09:00"
-    )
-    allowed_window_end_local: Mapped[str] = mapped_column(
-        String(5), nullable=False, default="16:00", server_default="16:00"
-    )
-    friday_cutoff_local: Mapped[str | None] = mapped_column(String(5), default="13:00")
-    happy_hour_blackouts: Mapped[list[JsonDict]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
-    )
-    block_holidays: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_day_before_holiday: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_moratoriums: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    require_payment_recheck: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_life_support: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_critical_consumers: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_active_dispute: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    block_active_outage: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    default_command_ttl_minutes: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=240, server_default="240"
-    )
-    cancel_hes_on_expiry: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    max_commands_per_hes_per_min: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=500, server_default="500"
-    )
-    updated_by: Mapped[str] = mapped_column(
-        String(256), nullable=False, default="SYSTEM", server_default="SYSTEM"
-    )
-    updated_at_utc: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=utc_now,
-        onupdate=utc_now,
-        server_default=text("now()"),
-    )
-
-
 class UtilityCalendarEventRecord(Base):
     """Public holidays, festivals, weather moratoriums, and utility-wide or feeder-scoped blackouts."""
 
@@ -801,11 +704,13 @@ class DeviceCommandBatchRecord(Base):
         ),
         CheckConstraint(
             "total_count >= 1 AND succeeded_count >= 0 AND failed_count >= 0 "
-            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0",
+            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0 "
+            "AND cancelled_count >= 0",
             name="ck_device_cmd_batches_counts",
         ),
         CheckConstraint(
-            "succeeded_count + failed_count + skipped_count + blocked_count + expired_count <= total_count",
+            "succeeded_count + failed_count + skipped_count + blocked_count "
+            "+ expired_count + cancelled_count <= total_count",
             name="ck_device_cmd_batches_count_sum",
         ),
         Index(
@@ -841,6 +746,12 @@ class DeviceCommandBatchRecord(Base):
         String(64), ForeignKey("raw_event_audit.id", ondelete="SET NULL"), index=True
     )
     expires_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    policy_key: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="credit_disconnect_default",
+        server_default="credit_disconnect_default",
+    )
     total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     succeeded_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -855,6 +766,9 @@ class DeviceCommandBatchRecord(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     expired_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cancelled_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
     created_at_utc: Mapped[datetime] = mapped_column(

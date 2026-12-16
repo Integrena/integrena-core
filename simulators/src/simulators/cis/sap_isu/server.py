@@ -60,6 +60,26 @@ class SapEntityRecord:
     payload: JsonDict
 
 
+@dataclass(frozen=True)
+class CisBillingStatusOverride:
+    """Configurable live CIS billing-status flags for an account number."""
+
+    account_number: str
+    is_paid_in_full: bool = False
+    is_life_support: bool = False
+    is_critical_infrastructure: bool = False
+    has_active_dispute_or_payment_plan: bool = False
+
+
+@dataclass(frozen=True)
+class CisBillingStatusRequestRecord:
+    """Recorded live billing-status lookup received by the SAP IS-U simulator."""
+
+    account_numbers: tuple[str, ...]
+    correlation_id: str
+    requested_at_utc: datetime
+
+
 @dataclass
 class SapIsuSimulatorState:
     """Inspectable per-instance state for SAP IS-U CIS/ERP simulator with bounded O(1) memory."""
@@ -69,6 +89,12 @@ class SapIsuSimulatorState:
     oauth: OAuthTokenState = field(default_factory=OAuthTokenState)
     sap_entities: OrderedDict[str, SapEntityRecord] = field(default_factory=OrderedDict)
     sap_requests_log: BoundedRingBuffer[SapEntityRecord] = field(default_factory=BoundedRingBuffer)
+    billing_overrides: OrderedDict[str, CisBillingStatusOverride] = field(
+        default_factory=OrderedDict
+    )
+    billing_status_requests: BoundedRingBuffer[CisBillingStatusRequestRecord] = field(
+        default_factory=BoundedRingBuffer
+    )
     max_sap_entities: int = DEFAULT_MAX_SAP_ENTITIES
     _entities_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -82,6 +108,23 @@ class SapIsuSimulatorState:
     def clear_entities(self) -> None:
         with self._entities_lock:
             self.sap_entities.clear()
+
+    def set_billing_override(self, override: CisBillingStatusOverride) -> None:
+        acct = override.account_number.strip()
+        if acct:
+            with self._entities_lock:
+                self.billing_overrides[acct] = override
+                self.billing_overrides.move_to_end(acct)
+                while len(self.billing_overrides) > self.max_sap_entities:
+                    self.billing_overrides.popitem(last=False)
+
+    def get_billing_override(self, account_number: str) -> CisBillingStatusOverride | None:
+        with self._entities_lock:
+            return self.billing_overrides.get(account_number.strip())
+
+    def clear_billing_overrides(self) -> None:
+        with self._entities_lock:
+            self.billing_overrides.clear()
 
     @property
     def duplicate_delivery_attempts(self) -> int:
@@ -369,6 +412,143 @@ def create_sap_isu_simulator_app(
             idempotency_key=idempotency_key,
         )
 
+    @app.post("/accounts/billing-status")
+    async def lookup_billing_status(
+        request: Request,
+        x_correlation_id: str = Header(default="", alias="X-Correlation-Id"),
+    ) -> Response:
+        auth_err = state.oauth.check_request(request)
+        if auth_err is not None:
+            return auth_err
+        fault = evaluate_rest_chaos_response(
+            state.chaos,
+            vendor_label=TargetSystem.SAP_ISU.value.upper(),
+        )
+        if fault is not None:
+            return fault
+
+        body_res = await parse_json_object(request)
+        if body_res.is_err:
+            return body_res.unwrap_err()
+        body = body_res.unwrap()
+
+        raw_accounts = body.get("account_numbers")
+        if not isinstance(raw_accounts, list) or not all(
+            isinstance(item, str) for item in raw_accounts
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_ACCOUNT_NUMBERS",
+                    "message": "Field 'account_numbers' must be a list of account strings.",
+                },
+            )
+        cleaned_accounts = tuple(
+            dict.fromkeys(
+                item.strip() for item in raw_accounts if isinstance(item, str) and item.strip()
+            )
+        )
+        state.billing_status_requests.append(
+            CisBillingStatusRequestRecord(
+                account_numbers=cleaned_accounts,
+                correlation_id=x_correlation_id.strip(),
+                requested_at_utc=datetime.now(UTC),
+            )
+        )
+
+        results: list[JsonDict] = []
+        for acct in cleaned_accounts:
+            override = state.get_billing_override(acct)
+            if override is not None:
+                results.append(
+                    {
+                        "account_number": acct,
+                        "is_paid_in_full": override.is_paid_in_full,
+                        "is_life_support": override.is_life_support,
+                        "is_critical_infrastructure": override.is_critical_infrastructure,
+                        "has_active_dispute_or_payment_plan": (
+                            override.has_active_dispute_or_payment_plan
+                        ),
+                    }
+                )
+            else:
+                results.append(
+                    {
+                        "account_number": acct,
+                        "is_paid_in_full": False,
+                        "is_life_support": False,
+                        "is_critical_infrastructure": False,
+                        "has_active_dispute_or_payment_plan": False,
+                    }
+                )
+        return JSONResponse(status_code=200, content={"accounts": results})
+
+    @app.post("/sim/billing-overrides")
+    async def configure_billing_overrides(request: Request) -> Response:
+        body_res = await parse_json_object(request)
+        if body_res.is_err:
+            return body_res.unwrap_err()
+        body = body_res.unwrap()
+        raw_list = body.get("overrides")
+        if not isinstance(raw_list, list):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_OVERRIDES",
+                    "message": "Field 'overrides' must be a list of account override objects.",
+                },
+            )
+        parsed_overrides: list[CisBillingStatusOverride] = []
+        for idx, item in enumerate(raw_list):
+            if not isinstance(item, dict):
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": "INVALID_OVERRIDES",
+                        "message": f"overrides[{idx}] must be an object.",
+                    },
+                )
+            raw_acct = item.get("account_number")
+            if not isinstance(raw_acct, str) or not raw_acct.strip():
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": "INVALID_ACCOUNT_NUMBER",
+                        "message": f"overrides[{idx}].account_number must be a non-empty string.",
+                    },
+                )
+            bool_vals: dict[str, bool] = {}
+            for bool_key in (
+                "is_paid_in_full",
+                "is_life_support",
+                "is_critical_infrastructure",
+                "has_active_dispute_or_payment_plan",
+            ):
+                raw_val = item.get(bool_key, False)
+                if not isinstance(raw_val, bool):
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "error": "INVALID_OVERRIDE_BOOLEAN",
+                            "message": f"Field '{bool_key}' for account '{raw_acct}' must be a boolean.",
+                        },
+                    )
+                bool_vals[bool_key] = raw_val
+            parsed_overrides.append(
+                CisBillingStatusOverride(
+                    account_number=raw_acct.strip(),
+                    is_paid_in_full=bool_vals["is_paid_in_full"],
+                    is_life_support=bool_vals["is_life_support"],
+                    is_critical_infrastructure=bool_vals["is_critical_infrastructure"],
+                    has_active_dispute_or_payment_plan=bool_vals[
+                        "has_active_dispute_or_payment_plan"
+                    ],
+                )
+            )
+        for ov in parsed_overrides:
+            state.set_billing_override(ov)
+        return JSONResponse(status_code=200, content={"applied": len(parsed_overrides)})
+
     @app.get("/sim/stats")
     async def stats() -> JSONResponse:
         return JSONResponse(
@@ -376,6 +556,7 @@ def create_sap_isu_simulator_app(
             content={
                 "component": "cis_sap_isu",
                 "odata_requests": state.sap_requests_log.total_count,
+                "billing_status_requests": state.billing_status_requests.total_count,
                 "duplicate_delivery_attempts": state.duplicate_delivery_attempts,
                 "oauth_tokens_issued": state.oauth.issued_count,
                 "oauth_expired_401s": state.oauth.expired_401_count,
@@ -479,7 +660,11 @@ class SapIsuCisComponent:
             batch_size=profile.batch_size,
             page_size=profile.page_size,
             emitted_total=emitted,
-            received_total=self._state.sap_requests_log.total_count + discovery_served,
+            received_total=(
+                self._state.sap_requests_log.total_count
+                + self._state.billing_status_requests.total_count
+                + discovery_served
+            ),
             duplicate_attempts=self._state.duplicate_delivery_attempts,
             fault_counts=self._state.chaos.snapshot_counts(),
             emit_errors=emit_errors,
@@ -618,6 +803,8 @@ class SapIsuCisComponent:
             self._state.oauth.reset(expire_every_n=self._profile.auth_expire_every_n)
             self._state.clear_entities()
             self._state.sap_requests_log.clear()
+            self._state.clear_billing_overrides()
+            self._state.billing_status_requests.clear()
             self._emitted_total = 0
             self._webhooks_delivered = 0
             self._emit_errors = 0

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.exceptions import DatabaseError, DuplicateEntityError, ForeignKeyViolationError
@@ -49,12 +49,14 @@ def device_command_batch_to_domain(record: DeviceCommandBatchRecord) -> DeviceCo
         temporal_workflow_id=record.temporal_workflow_id,
         raw_event_id=record.raw_event_id,
         expires_at_utc=record.expires_at_utc,
+        policy_key=record.policy_key,
         total_count=record.total_count,
         succeeded_count=record.succeeded_count,
         failed_count=record.failed_count,
         skipped_count=record.skipped_count,
         blocked_count=record.blocked_count,
         expired_count=record.expired_count,
+        cancelled_count=record.cancelled_count,
         created_at_utc=record.created_at_utc,
         completed_at_utc=record.completed_at_utc,
     )
@@ -74,12 +76,14 @@ def device_command_batch_to_record(batch: DeviceCommandBatch) -> DeviceCommandBa
         temporal_workflow_id=batch.temporal_workflow_id,
         raw_event_id=batch.raw_event_id,
         expires_at_utc=batch.expires_at_utc,
+        policy_key=batch.policy_key,
         total_count=batch.total_count,
         succeeded_count=batch.succeeded_count,
         failed_count=batch.failed_count,
         skipped_count=batch.skipped_count,
         blocked_count=batch.blocked_count,
         expired_count=batch.expired_count,
+        cancelled_count=batch.cancelled_count,
         created_at_utc=batch.created_at_utc,
         completed_at_utc=batch.completed_at_utc,
     )
@@ -255,6 +259,14 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
                             remediation_hint="Create a new command batch rather than changing total_count.",
                         )
                     )
+                if existing.policy_key != batch.policy_key:
+                    return Result.fail(
+                        ConflictError(
+                            code="COMMAND_BATCH_POLICY_IMMUTABLE",
+                            message=f"DeviceCommandBatch '{batch.id}' policy_key cannot be mutated.",
+                            remediation_hint="Create a new command batch to execute under a different policy.",
+                        )
+                    )
                 if existing_status in TERMINAL_DEVICE_COMMAND_BATCH_STATUSES and (
                     batch.status is not existing_status
                     or batch.succeeded_count != existing.succeeded_count
@@ -262,7 +274,12 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
                     or batch.skipped_count != existing.skipped_count
                     or batch.blocked_count != existing.blocked_count
                     or batch.expired_count != existing.expired_count
+                    or batch.cancelled_count != existing.cancelled_count
                     or batch.completed_at_utc != existing.completed_at_utc
+                    or batch.callback_target != existing.callback_target
+                    or batch.temporal_workflow_id != existing.temporal_workflow_id
+                    or batch.raw_event_id != existing.raw_event_id
+                    or batch.expires_at_utc != existing.expires_at_utc
                 ):
                     return Result.fail(
                         ConflictError(
@@ -284,6 +301,7 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
                 existing.skipped_count = batch.skipped_count
                 existing.blocked_count = batch.blocked_count
                 existing.expired_count = batch.expired_count
+                existing.cancelled_count = batch.cancelled_count
                 existing.completed_at_utc = batch.completed_at_utc
                 await self._session.flush()
                 return Result.ok(device_command_batch_to_domain(existing))
@@ -312,6 +330,88 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
                     code="INVALID_DEVICE_COMMAND_BATCH_STATE",
                     message=f"DeviceCommandBatch violated database constraints: {exc}",
                     remediation_hint="Verify status/completed_at_utc and batch counter invariants.",
+                )
+            )
+
+    async def create_batch_with_commands(
+        self,
+        batch: DeviceCommandBatch,
+        commands: Sequence[DeviceCommand],
+    ) -> Result[tuple[DeviceCommandBatch, tuple[DeviceCommand, ...]], DomainError]:
+        """Atomically persist a new DeviceCommandBatch and all its child DeviceCommands."""
+        if len(commands) != batch.total_count:
+            return Result.fail(
+                ValidationError(
+                    code="COMMAND_BATCH_COUNT_MISMATCH",
+                    message=(
+                        f"DeviceCommandBatch '{batch.id}' declares total_count={batch.total_count}, "
+                        f"but {len(commands)} commands were supplied."
+                    ),
+                    remediation_hint="Ensure batch.total_count matches len(commands).",
+                )
+            )
+        seen_ids: set[str] = set()
+        for cmd in commands:
+            if cmd.batch_id != batch.id:
+                return Result.fail(
+                    ValidationError(
+                        code="COMMAND_BATCH_MISMATCH",
+                        message=f"DeviceCommand '{cmd.id}' batch_id '{cmd.batch_id}' does not match '{batch.id}'.",
+                        remediation_hint="Build all child commands against the parent batch id.",
+                    )
+                )
+            if cmd.id in seen_ids:
+                return Result.fail(
+                    ValidationError(
+                        code="DUPLICATE_COMMAND_ID_IN_BATCH",
+                        message=f"Duplicate DeviceCommand id '{cmd.id}' supplied in create_batch_with_commands().",
+                        remediation_hint="Deduplicate DeviceCommand entries by id before persisting.",
+                    )
+                )
+            seen_ids.add(cmd.id)
+        try:
+            async with self._session.begin_nested(), intercept_db_errors():
+                batch_record = device_command_batch_to_record(batch)
+                self._session.add(batch_record)
+                await self._session.flush()
+                cmd_records: list[DeviceCommandRecord] = []
+                for offset in range(0, len(commands), _COMMAND_QUERY_CHUNK_SIZE):
+                    chunk = commands[offset : offset + _COMMAND_QUERY_CHUNK_SIZE]
+                    chunk_records = [device_command_to_record(cmd) for cmd in chunk]
+                    self._session.add_all(chunk_records)
+                    await self._session.flush()
+                    cmd_records.extend(chunk_records)
+                return Result.ok(
+                    (
+                        device_command_batch_to_domain(batch_record),
+                        tuple(device_command_to_domain(r) for r in cmd_records),
+                    )
+                )
+        except DuplicateEntityError:
+            return Result.fail(
+                ConflictError(
+                    code="DUPLICATE_DEVICE_COMMAND_BATCH",
+                    message=(
+                        f"Batch '{batch.external_batch_id}' from '{batch.source_system}' "
+                        "or one of its commands already exists."
+                    ),
+                    remediation_hint="Reuse the existing batch idempotently.",
+                )
+            )
+        except ForeignKeyViolationError:
+            return Result.fail(
+                NotFoundError(
+                    code="COMMAND_REFERENCE_NOT_FOUND",
+                    message="Batch or command references a missing raw_event, connection, or delivery_ledger row.",
+                    remediation_hint="Verify parent raw_event_audit and foreign keys exist.",
+                )
+            )
+        except DatabaseError as exc:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_DEVICE_COMMAND_BATCH_STATE",
+                    message=f"Atomic batch creation violated database constraints: {exc}",
+                    remediation_hint="Verify batch and command invariants.",
                 )
             )
 
@@ -427,6 +527,23 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
         record = await self._session.get(DeviceCommandRecord, command_id.strip())
         return None if record is None else device_command_to_domain(record)
 
+    async def get_commands_by_ids(self, command_ids: Sequence[str]) -> tuple[DeviceCommand, ...]:
+        cleaned = list(dict.fromkeys(cid.strip() for cid in command_ids if cid.strip()))
+        if not cleaned:
+            return ()
+        results: list[DeviceCommand] = []
+        for offset in range(0, len(cleaned), _COMMAND_QUERY_CHUNK_SIZE):
+            chunk = cleaned[offset : offset + _COMMAND_QUERY_CHUNK_SIZE]
+            stmt = (
+                select(DeviceCommandRecord)
+                .where(DeviceCommandRecord.id.in_(chunk))
+                .order_by(DeviceCommandRecord.id.asc())
+            )
+            rows = (await self._session.execute(stmt)).scalars().all()
+            results.extend(device_command_to_domain(r) for r in rows)
+        results.sort(key=lambda c: c.id)
+        return tuple(results)
+
     async def get_command_by_hes_command_id(
         self, *, hes_vendor: str, hes_command_id: str
     ) -> DeviceCommand | None:
@@ -453,6 +570,93 @@ class SqlAlchemyDeviceCommandRepository(DeviceCommandRepositoryPort):
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return tuple(device_command_to_domain(r) for r in rows)
+
+    async def list_commands_by_batch_and_status(
+        self,
+        batch_id: str,
+        statuses: Sequence[DeviceCommandStatus],
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ) -> tuple[DeviceCommand, ...]:
+        status_values = tuple(dict.fromkeys(s.value for s in statuses))
+        if not status_values:
+            return ()
+        stmt = (
+            select(DeviceCommandRecord)
+            .where(
+                DeviceCommandRecord.batch_id == batch_id.strip(),
+                DeviceCommandRecord.status.in_(status_values),
+            )
+            .order_by(DeviceCommandRecord.id.asc())
+            .limit(max(1, min(limit, 5000)))
+            .offset(max(0, offset))
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(device_command_to_domain(r) for r in rows)
+
+    async def list_pending_commands_for_hes(
+        self,
+        batch_id: str,
+        *,
+        hes_vendor: str,
+        hes_connection_id: str | None = None,
+        limit: int = 50,
+    ) -> tuple[DeviceCommand, ...]:
+        predicates = [
+            DeviceCommandRecord.batch_id == batch_id.strip(),
+            DeviceCommandRecord.hes_vendor == hes_vendor.strip().lower(),
+            DeviceCommandRecord.status.in_(
+                (DeviceCommandStatus.PENDING.value, DeviceCommandStatus.WAITING_WINDOW.value)
+            ),
+        ]
+        if hes_connection_id is not None and hes_connection_id.strip():
+            predicates.append(DeviceCommandRecord.hes_connection_id == hes_connection_id.strip())
+        else:
+            predicates.append(DeviceCommandRecord.hes_connection_id.is_(None))
+        stmt = (
+            select(DeviceCommandRecord)
+            .where(*predicates)
+            .order_by(DeviceCommandRecord.id.asc())
+            .limit(max(1, min(limit, 5000)))
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(device_command_to_domain(r) for r in rows)
+
+    async def list_commands_by_batch_and_accounts(
+        self,
+        batch_id: str,
+        account_numbers: Sequence[str],
+    ) -> tuple[DeviceCommand, ...]:
+        """Return active (non-terminal) commands in ``batch_id`` matching ``account_numbers``."""
+        cleaned = list(dict.fromkeys(a.strip() for a in account_numbers if a.strip()))
+        if not cleaned:
+            return ()
+        results: list[DeviceCommand] = []
+        for offset in range(0, len(cleaned), _COMMAND_QUERY_CHUNK_SIZE):
+            chunk = cleaned[offset : offset + _COMMAND_QUERY_CHUNK_SIZE]
+            stmt = (
+                select(DeviceCommandRecord)
+                .where(
+                    DeviceCommandRecord.batch_id == batch_id.strip(),
+                    DeviceCommandRecord.account_number.in_(chunk),
+                    DeviceCommandRecord.status.in_(_NON_TERMINAL_CMD_STATUSES),
+                )
+                .order_by(DeviceCommandRecord.id.asc())
+            )
+            rows = (await self._session.execute(stmt)).scalars().all()
+            results.extend(device_command_to_domain(r) for r in rows)
+        results.sort(key=lambda c: c.id)
+        return tuple(results)
+
+    async def count_commands_by_status(self, batch_id: str) -> Mapping[DeviceCommandStatus, int]:
+        stmt = (
+            select(DeviceCommandRecord.status, func.count(DeviceCommandRecord.id))
+            .where(DeviceCommandRecord.batch_id == batch_id.strip())
+            .group_by(DeviceCommandRecord.status)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {DeviceCommandStatus(status_str): int(cnt) for status_str, cnt in rows}
 
     async def list_active_commands_by_account(
         self, account_number: str

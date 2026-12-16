@@ -8,6 +8,8 @@ from energy_canonical.models.audit import (
 from energy_canonical.models.batch_manifest import BatchManifest
 from energy_canonical.models.consumer import Consumer
 from energy_canonical.models.disconnect import (
+    MAX_COMMAND_TTL_MINUTES,
+    MAX_COMMANDS_PER_HES_PER_MIN,
     TERMINAL_DEVICE_COMMAND_BATCH_STATUSES,
     TERMINAL_DEVICE_COMMAND_STATUSES,
     DeviceCommand,
@@ -51,6 +53,8 @@ __all__ = [
     "ALLOWED_EXTRACTION_SLICE_TRANSITIONS",
     "ALLOWED_SERVICE_ORDER_TRANSITIONS",
     "ALLOWED_WORK_ORDER_TRANSITIONS",
+    "MAX_COMMANDS_PER_HES_PER_MIN",
+    "MAX_COMMAND_TTL_MINUTES",
     "TERMINAL_DEVICE_COMMAND_BATCH_STATUSES",
     "TERMINAL_DEVICE_COMMAND_STATUSES",
     "TERMINAL_EXTRACTION_JOB_STATUSES",

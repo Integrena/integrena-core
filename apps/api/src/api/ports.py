@@ -29,6 +29,8 @@ from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
+    DeviceCommand,
+    DeviceCommandBatch,
     DeviceCommandRepositoryPort,
     DisconnectPolicyRepositoryPort,
     ExtractionJob,
@@ -64,6 +66,7 @@ from notification import (
     UpsertNotificationRouteCommand,
     UserNotificationPreference,
 )
+from policies import PolicyRepositoryPort, PolicyTypeRegistry
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
 from seedwork import DomainError, JsonDict, Result
@@ -109,6 +112,7 @@ class DataExplorerEntityKey(StrEnum):
     SERVICE_ORDERS = "service_orders"
     WORK_ORDERS = "work_orders"
     OUTAGES = "outages"
+    DEVICE_COMMANDS = "device_commands"
     INTERVAL_READINGS = "interval_readings"
 
 
@@ -159,6 +163,8 @@ class RecordDetailSnapshot:
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
     outage: OutageRecord | None = None
+    device_command: DeviceCommand | None = None
+    device_command_batch: DeviceCommandBatch | None = None
     raw_event: RawEventAudit | None = None
     batches: tuple[BatchManifest, ...] = ()
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
@@ -716,6 +722,25 @@ class OpsStorePort(Protocol):
         offset: int = 0,
     ) -> OpsPage[GridTopology]: ...
 
+    async def list_device_commands(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommand]: ...
+
+    async def list_device_command_batches(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommandBatch]: ...
+
     async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]: ...
 
     async def get_record_detail_snapshot(
@@ -765,6 +790,8 @@ class ApiRuntime:
     sync_run_repo: SyncRunRepositoryPort | None = None
     raw_event_repo: RawEventAuditRepositoryPort | None = None
     webhook_endpoint_repo: WebhookEndpointRepositoryPort | None = None
+    policy_repo: PolicyRepositoryPort | None = None
+    policy_registry: PolicyTypeRegistry | None = None
     disconnect_policy_repo: DisconnectPolicyRepositoryPort | None = None
     device_command_repo: DeviceCommandRepositoryPort | None = None
     discovery_connector: EntityDiscoveryPort | None = None

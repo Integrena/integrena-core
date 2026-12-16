@@ -2,6 +2,7 @@
 
 from simulators.mdm.oracle.server import (
     MdmBatchReceiptRecord,
+    MdmCommandCallbackRecord,
     OracleMdmComponent,
     OracleMdmSimulatorState,
     create_oracle_mdm_simulator_app,
@@ -9,6 +10,7 @@ from simulators.mdm.oracle.server import (
 
 __all__ = [
     "MdmBatchReceiptRecord",
+    "MdmCommandCallbackRecord",
     "OracleMdmComponent",
     "OracleMdmSimulatorState",
     "create_oracle_mdm_simulator_app",

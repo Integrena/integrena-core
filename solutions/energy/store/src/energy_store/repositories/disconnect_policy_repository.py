@@ -1,4 +1,4 @@
-"""Explicit SQLAlchemy Data Mapper repository for Disconnect Policies & Utility Calendar Events."""
+"""Typed Energy DisconnectPolicy adapter over generic platform/policies + Utility Calendar repository."""
 
 from __future__ import annotations
 
@@ -13,113 +13,12 @@ from energy_canonical import (
     CalendarEventKind,
     DisconnectPolicy,
     DisconnectPolicyRepositoryPort,
-    HappyHourBlackout,
     UtilityCalendarEvent,
 )
-from energy_store.models import DisconnectPolicyRecord, UtilityCalendarEventRecord
-from seedwork import ConflictError, DomainError, JsonDict, Result, ValidationError
-
-
-def _blackouts_to_domain(raw_list: list[JsonDict]) -> tuple[HappyHourBlackout, ...]:
-    items: list[HappyHourBlackout] = []
-    for idx, entry in enumerate(raw_list):
-        start_val = entry.get("start_local")
-        end_val = entry.get("end_local")
-        label_val = entry.get("label")
-        if (
-            not isinstance(start_val, str)
-            or not isinstance(end_val, str)
-            or not isinstance(label_val, str)
-        ):
-            raise ValueError(
-                f"Corrupted happy_hour_blackouts entry at index {idx}: "
-                "expected string start_local, end_local, and label."
-            )
-        created = HappyHourBlackout.create(
-            start_local=start_val,
-            end_local=end_val,
-            label=label_val,
-        )
-        if created.is_err:
-            raise ValueError(
-                f"Corrupted happy_hour_blackouts entry at index {idx}: {created.unwrap_err().message}"
-            )
-        items.append(created.unwrap())
-    return tuple(items)
-
-
-def _weekdays_to_domain(raw_days: list[int]) -> tuple[int, ...]:
-    days: list[int] = []
-    for d in raw_days:
-        if isinstance(d, bool) or not isinstance(d, int) or not (0 <= d <= 6):
-            raise ValueError(f"Corrupted allowed_weekdays entry: {d!r}")
-        days.append(d)
-    if not days:
-        raise ValueError("Corrupted disconnect_policies row: allowed_weekdays is empty.")
-    return tuple(sorted(set(days)))
-
-
-def _blackouts_to_json(blackouts: tuple[HappyHourBlackout, ...]) -> list[JsonDict]:
-    return [
-        {
-            "start_local": hh.start_local,
-            "end_local": hh.end_local,
-            "label": hh.label,
-        }
-        for hh in blackouts
-    ]
-
-
-def disconnect_policy_to_domain(record: DisconnectPolicyRecord) -> DisconnectPolicy:
-    return DisconnectPolicy(
-        id=record.id,
-        policy_key=record.policy_key,
-        iana_timezone=record.iana_timezone,
-        allowed_weekdays=_weekdays_to_domain(record.allowed_weekdays),
-        allowed_window_start_local=record.allowed_window_start_local,
-        allowed_window_end_local=record.allowed_window_end_local,
-        friday_cutoff_local=record.friday_cutoff_local,
-        happy_hour_blackouts=_blackouts_to_domain(record.happy_hour_blackouts),
-        block_holidays=record.block_holidays,
-        block_day_before_holiday=record.block_day_before_holiday,
-        block_moratoriums=record.block_moratoriums,
-        require_payment_recheck=record.require_payment_recheck,
-        block_life_support=record.block_life_support,
-        block_critical_consumers=record.block_critical_consumers,
-        block_active_dispute=record.block_active_dispute,
-        block_active_outage=record.block_active_outage,
-        default_command_ttl_minutes=record.default_command_ttl_minutes,
-        cancel_hes_on_expiry=record.cancel_hes_on_expiry,
-        max_commands_per_hes_per_min=record.max_commands_per_hes_per_min,
-        updated_by=record.updated_by,
-        updated_at_utc=record.updated_at_utc,
-    )
-
-
-def disconnect_policy_to_record(policy: DisconnectPolicy) -> DisconnectPolicyRecord:
-    return DisconnectPolicyRecord(
-        id=policy.id,
-        policy_key=policy.policy_key,
-        iana_timezone=policy.iana_timezone,
-        allowed_weekdays=list(policy.allowed_weekdays),
-        allowed_window_start_local=policy.allowed_window_start_local,
-        allowed_window_end_local=policy.allowed_window_end_local,
-        friday_cutoff_local=policy.friday_cutoff_local,
-        happy_hour_blackouts=_blackouts_to_json(policy.happy_hour_blackouts),
-        block_holidays=policy.block_holidays,
-        block_day_before_holiday=policy.block_day_before_holiday,
-        block_moratoriums=policy.block_moratoriums,
-        require_payment_recheck=policy.require_payment_recheck,
-        block_life_support=policy.block_life_support,
-        block_critical_consumers=policy.block_critical_consumers,
-        block_active_dispute=policy.block_active_dispute,
-        block_active_outage=policy.block_active_outage,
-        default_command_ttl_minutes=policy.default_command_ttl_minutes,
-        cancel_hes_on_expiry=policy.cancel_hes_on_expiry,
-        max_commands_per_hes_per_min=policy.max_commands_per_hes_per_min,
-        updated_by=policy.updated_by,
-        updated_at_utc=policy.updated_at_utc,
-    )
+from energy_store.models import UtilityCalendarEventRecord
+from energy_store.policy_schemas import ENERGY_REMOTE_DISCONNECT_POLICY_TYPE
+from policies import Policy, PolicyRecord, SqlAlchemyPolicyRepository, policy_to_domain
+from seedwork import ConflictError, DomainError, Result, ValidationError
 
 
 def calendar_event_to_domain(record: UtilityCalendarEventRecord) -> UtilityCalendarEvent:
@@ -146,30 +45,50 @@ def calendar_event_to_record(event: UtilityCalendarEvent) -> UtilityCalendarEven
     )
 
 
+def _generic_policy_to_disconnect(policy: Policy) -> DisconnectPolicy:
+    parsed = DisconnectPolicy.from_config_dict(
+        policy.config_json,
+        policy_key=policy.policy_key,
+        policy_id=policy.id,
+        updated_by=policy.updated_by,
+        now_utc=policy.updated_at_utc,
+    )
+    if parsed.is_err:
+        raise ValueError(
+            f"Corrupted remote disconnect policy '{policy.policy_key}': {parsed.unwrap_err().message}"
+        )
+    return parsed.unwrap()
+
+
 class SqlAlchemyDisconnectPolicyRepository(DisconnectPolicyRepositoryPort):
-    """PostgreSQL SQLAlchemy adapter for Disconnect Policies and Utility Calendar Events."""
+    """Typed Energy adapter reading/writing remote disconnect policies in generic `policies` table."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self._policies = SqlAlchemyPolicyRepository(session)
 
     async def get_policy(
         self, policy_key: str = "credit_disconnect_default"
     ) -> DisconnectPolicy | None:
-        stmt = select(DisconnectPolicyRecord).where(
-            DisconnectPolicyRecord.policy_key == policy_key.strip().lower()
-        )
-        record = (await self._session.execute(stmt)).scalar_one_or_none()
-        return None if record is None else disconnect_policy_to_domain(record)
+        generic = await self._policies.get_by_key(policy_key)
+        if (
+            generic is None
+            or generic.policy_type != ENERGY_REMOTE_DISCONNECT_POLICY_TYPE
+            or not generic.is_active
+        ):
+            return None
+        return _generic_policy_to_disconnect(generic)
 
     async def save_policy(self, policy: DisconnectPolicy) -> Result[DisconnectPolicy, DomainError]:
         stmt = (
-            select(DisconnectPolicyRecord)
+            select(PolicyRecord)
             .where(
                 or_(
-                    DisconnectPolicyRecord.id == policy.id,
-                    DisconnectPolicyRecord.policy_key == policy.policy_key,
+                    PolicyRecord.id == policy.id,
+                    PolicyRecord.policy_key == policy.policy_key,
                 )
             )
+            .order_by(PolicyRecord.id.asc())
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -177,67 +96,69 @@ class SqlAlchemyDisconnectPolicyRepository(DisconnectPolicyRepositoryPort):
         if len(existing_rows) > 1:
             return Result.fail(
                 ConflictError(
-                    code="DUPLICATE_DISCONNECT_POLICY",
-                    message=f"Disconnect policy '{policy.policy_key}' conflicts with an existing row.",
-                    remediation_hint="Update the existing policy without changing its policy_key.",
+                    code="DUPLICATE_POLICY",
+                    message=f"Policy '{policy.policy_key}' conflicts with an existing row.",
+                    remediation_hint="Update the existing policy without duplicating policy_key.",
                 )
             )
-        existing = existing_rows[0] if existing_rows else None
-        if existing is not None and existing.policy_key != policy.policy_key:
-            return Result.fail(
-                ConflictError(
-                    code="DISCONNECT_POLICY_KEY_IMMUTABLE",
-                    message=(
-                        f"Disconnect policy '{existing.id}' already uses policy_key "
-                        f"'{existing.policy_key}' and cannot be renamed to '{policy.policy_key}'."
-                    ),
-                    remediation_hint="Create a new DisconnectPolicy for a distinct policy_key.",
-                )
+        existing = policy_to_domain(existing_rows[0]) if existing_rows else None
+        if existing is None:
+            created_res = Policy.create(
+                policy_id=policy.id,
+                policy_key=policy.policy_key,
+                name=policy.policy_key.replace("_", " ").replace("-", " ").title(),
+                policy_type=ENERGY_REMOTE_DISCONNECT_POLICY_TYPE,
+                config_json=policy.to_config_dict(),
+                updated_by=policy.updated_by,
+                now_utc=policy.updated_at_utc,
             )
-        try:
-            async with self._session.begin_nested(), intercept_db_errors():
-                if existing is None:
-                    record = disconnect_policy_to_record(policy)
-                    self._session.add(record)
-                    await self._session.flush()
-                    return Result.ok(disconnect_policy_to_domain(record))
-                existing.iana_timezone = policy.iana_timezone
-                existing.allowed_weekdays = list(policy.allowed_weekdays)
-                existing.allowed_window_start_local = policy.allowed_window_start_local
-                existing.allowed_window_end_local = policy.allowed_window_end_local
-                existing.friday_cutoff_local = policy.friday_cutoff_local
-                existing.happy_hour_blackouts = _blackouts_to_json(policy.happy_hour_blackouts)
-                existing.block_holidays = policy.block_holidays
-                existing.block_day_before_holiday = policy.block_day_before_holiday
-                existing.block_moratoriums = policy.block_moratoriums
-                existing.require_payment_recheck = policy.require_payment_recheck
-                existing.block_life_support = policy.block_life_support
-                existing.block_critical_consumers = policy.block_critical_consumers
-                existing.block_active_dispute = policy.block_active_dispute
-                existing.block_active_outage = policy.block_active_outage
-                existing.default_command_ttl_minutes = policy.default_command_ttl_minutes
-                existing.cancel_hes_on_expiry = policy.cancel_hes_on_expiry
-                existing.max_commands_per_hes_per_min = policy.max_commands_per_hes_per_min
-                existing.updated_by = policy.updated_by
-                existing.updated_at_utc = policy.updated_at_utc
-                await self._session.flush()
-                return Result.ok(disconnect_policy_to_domain(existing))
-        except DuplicateEntityError:
-            return Result.fail(
-                ConflictError(
-                    code="DUPLICATE_DISCONNECT_POLICY",
-                    message=f"Disconnect policy '{policy.policy_key}' already exists.",
-                    remediation_hint="Retry the policy update.",
+            if created_res.is_err:
+                return Result.fail(created_res.unwrap_err())
+            target = created_res.unwrap()
+        else:
+            if existing.policy_type != ENERGY_REMOTE_DISCONNECT_POLICY_TYPE:
+                return Result.fail(
+                    ConflictError(
+                        code="POLICY_TYPE_MISMATCH",
+                        message=(
+                            f"Policy '{existing.policy_key}' has policy_type "
+                            f"'{existing.policy_type}', not '{ENERGY_REMOTE_DISCONNECT_POLICY_TYPE}'."
+                        ),
+                        remediation_hint="Use a distinct policy_key for remote disconnect policies.",
+                    )
                 )
-            )
-        except DatabaseError as exc:
-            return Result.fail(
-                ValidationError(
-                    code="INVALID_DISCONNECT_POLICY_STATE",
-                    message=f"Disconnect policy violated database constraints: {exc}",
-                    remediation_hint="Verify policy TTL, rate limit, and key values.",
+            if existing.policy_key != policy.policy_key:
+                return Result.fail(
+                    ConflictError(
+                        code="DISCONNECT_POLICY_KEY_IMMUTABLE",
+                        message=(
+                            f"Disconnect policy '{existing.id}' already uses policy_key "
+                            f"'{existing.policy_key}' and cannot be renamed to '{policy.policy_key}'."
+                        ),
+                        remediation_hint="Create a new policy for a distinct policy_key.",
+                    )
                 )
+            if not existing.is_active:
+                return Result.fail(
+                    ConflictError(
+                        code="POLICY_INACTIVE",
+                        message=f"Disconnect policy '{existing.policy_key}' is inactive and cannot be updated.",
+                        remediation_hint="Reactivate the policy explicitly via the generic Policy Registry before updating.",
+                    )
+                )
+            upd_res = existing.update(
+                config_json=policy.to_config_dict(),
+                updated_by=policy.updated_by,
+                now_utc=policy.updated_at_utc,
             )
+            if upd_res.is_err:
+                return Result.fail(upd_res.unwrap_err())
+            target = upd_res.unwrap()
+
+        saved_res = await self._policies.save(target)
+        if saved_res.is_err:
+            return Result.fail(saved_res.unwrap_err())
+        return Result.ok(_generic_policy_to_disconnect(saved_res.unwrap()))
 
     async def list_calendar_events(
         self,

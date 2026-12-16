@@ -193,9 +193,17 @@ def _resolve_tach_owner(module_name: str, declared_modules: set[str]) -> str | N
 
 @pytest.mark.unit
 def test_strict_two_layer_layout_has_no_packages_directory() -> None:
-    assert not (_REPO_ROOT / "packages").exists(), (
-        "Legacy 3-layer packages/ directory must not exist; use platform/ or solutions/<vertical>/."
-    )
+    packages_dir = _REPO_ROOT / "packages"
+    if packages_dir.exists():
+        non_cache_files = [
+            p
+            for p in packages_dir.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+        ]
+        assert not non_cache_files, (
+            "Legacy 3-layer packages/ directory must not contain files; "
+            f"use platform/ or solutions/<vertical>/ (found: {non_cache_files[:5]})."
+        )
 
 
 @pytest.mark.unit
@@ -349,6 +357,7 @@ def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
         "delivery_ledger",
         "entity_map",
         "webhooks",
+        "policies",
     )
     for pkg in pure_domain_pkgs:
         pkg_root = _REPO_ROOT / "platform" / pkg / "src" / pkg

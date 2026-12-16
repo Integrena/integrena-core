@@ -2,37 +2,48 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
+import secrets
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import structlog
+from sqlalchemy.exc import SQLAlchemyError
 from temporalio.client import Client
 
 from audit import DatabaseProviderRawEventRepository
 from config import CellEnvironment, CellSettings
 from connections import (
+    ConnectionStatus,
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderSyncRunRepository,
 )
-from database import DatabaseProvider
+from database import DatabaseError, DatabaseProvider
 from delivery_ledger import (
     DatabaseProviderDeliveryLedgerRepository,
     DeliveryExecutorPort,
     TwoPhaseDeliveryExecutor,
 )
+from energy_canonical import ConnectionCategory
 from energy_connectors.discovery import GenericRestDiscoveryConnector
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
+    ConnectionRoutedHesCommandAdapter,
     ErpConnectorRegistry,
     ItronEeMdmEgressAdapter,
+    KafkaHesDeviceCommandAdapter,
+    MdmCommandCallbackAdapter,
     MdmEgressRegistry,
     OracleMdmEgressAdapter,
+    RestCisBillingAdapter,
+    RestHesDeviceCommandAdapter,
     SapIsuErpConnector,
 )
 from energy_connectors.hes import (
@@ -44,6 +55,7 @@ from energy_connectors.hes import (
     ZonosHesConnector,
 )
 from energy_connectors.ports import (
+    CommandMessagePublisherPort,
     ErpConnectorPort,
     HesConnectorPort,
     MdmEgressPort,
@@ -51,6 +63,8 @@ from energy_connectors.ports import (
 from energy_store import (
     DatabaseProviderBatchManifestRepository,
     DatabaseProviderConsumerRepository,
+    DatabaseProviderDeviceCommandRepository,
+    DatabaseProviderDisconnectPolicyRepository,
     DatabaseProviderExtractionJobRepository,
     DatabaseProviderGridTopologyRepository,
     DatabaseProviderMeterAssetRepository,
@@ -68,11 +82,13 @@ from energy_workflows.activities import (
     MeterAssetSyncActivities,
     OutageBatchActivities,
     OutageEscalationActivities,
+    RemoteDisconnectActivities,
     ReplayActivities,
     ServiceOrderSyncActivities,
     WorkOrderSyncActivities,
     build_default_entity_ingestor_registry,
 )
+from energy_workflows.contracts import HES_COMMAND_RESPONSES_TRIGGER_NAME
 from entity_map import DatabaseProviderGlobalEntityMapRepository, GlobalEntityMapRepositoryPort
 from http_client import (
     DistributedOAuth2TokenManager,
@@ -93,16 +109,230 @@ from notification import (
     TemporalNotificationDispatchTrigger,
     build_default_channel_strategies,
 )
+from pubsub import (
+    KafkaBrokerPlugin,
+    KafkaSaslMechanism,
+    KafkaSecurityConfig,
+    KafkaSecurityProtocol,
+    MessagePublisherPort,
+    PubSubEnvelope,
+)
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
 from security.http_ssrf import build_ssrf_pinned_http_client
-from seedwork import DomainError, Result
+from seedwork import DomainError, JsonDict, Result, TransientError
 from storage import ClaimCheckPort
 from storage.adapters import ObstoreObjectStorage
 from storage.claim_check import ClaimCheckRouter
-from temporal import TemporalConnectionConfig, TemporalTlsConfig
+from temporal import TemporalConnectionConfig, TemporalTlsConfig, egress_task_queue
+from worker.stream_bridge import StreamCorrelationResolverPort, StreamSignalTarget
 
 logger = structlog.get_logger(__name__)
+
+_RESERVED_PUBSUB_HEADERS: frozenset[str] = frozenset(
+    {
+        "x-event-id",
+        "x-event-type",
+        "x-produced-at-utc",
+        "x-correlation-id",
+        "x-schema-id",
+    }
+)
+
+
+def build_kafka_security_config(
+    settings: CellSettings,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> KafkaSecurityConfig:
+    """Build validated Kafka TLS/mTLS + SASL config from environment variables."""
+    env_map = os.environ if environ is None else environ
+    default_proto = (
+        KafkaSecurityProtocol.PLAINTEXT.value
+        if settings.env is CellEnvironment.LOCAL
+        else KafkaSecurityProtocol.SSL.value
+    )
+    raw_proto = env_map.get("INTEGRENA_KAFKA_SECURITY_PROTOCOL", default_proto).strip().upper()
+    protocol = KafkaSecurityProtocol(raw_proto or default_proto)
+    raw_mech = env_map.get("INTEGRENA_KAFKA_SASL_MECHANISM", "").strip()
+    sasl_mechanism = KafkaSaslMechanism(raw_mech.upper()) if raw_mech else None
+    return KafkaSecurityConfig(
+        protocol=protocol,
+        sasl_mechanism=sasl_mechanism,
+        sasl_username=env_map.get("INTEGRENA_KAFKA_SASL_USERNAME", "").strip() or None,
+        sasl_password=env_map.get("INTEGRENA_KAFKA_SASL_PASSWORD", "").strip() or None,
+        ca_file=env_map.get("INTEGRENA_KAFKA_CA_FILE", "").strip() or None,
+        cert_file=env_map.get("INTEGRENA_KAFKA_CERT_FILE", "").strip() or None,
+        key_file=env_map.get("INTEGRENA_KAFKA_KEY_FILE", "").strip() or None,
+    )
+
+
+def _unique_client_id(prefix: str) -> str:
+    host = socket.gethostname().strip()[:32] or "worker"
+    return f"{prefix}-{host}-{os.getpid()}-{secrets.token_hex(3)}"
+
+
+class PubSubCommandMessagePublisher(CommandMessagePublisherPort):
+    """Composition-root adapter bridging ``CommandMessagePublisherPort`` onto ``platform/pubsub``."""
+
+    def __init__(self, publisher: MessagePublisherPort) -> None:
+        self._publisher = publisher
+        self._started = False
+        self._start_lock = asyncio.Lock()
+
+    async def _ensure_started(self) -> Result[None, DomainError]:
+        if self._started:
+            return Result.ok(None)
+        async with self._start_lock:
+            if not self._started:
+                try:
+                    await self._publisher.start()
+                except (OSError, TimeoutError, RuntimeError) as exc:
+                    logger.exception(
+                        "kafka_command_publisher_start_failed",
+                        error=str(exc),
+                    )
+                    return Result.fail(
+                        TransientError(
+                            code="KAFKA_PUBLISHER_START_FAILED",
+                            message=f"Failed to start Kafka command publisher: {exc}",
+                            remediation_hint=(
+                                "Verify Kafka broker connectivity, TLS configuration, and credentials."
+                            ),
+                        )
+                    )
+                self._started = True
+        return Result.ok(None)
+
+    async def publish_json(
+        self,
+        *,
+        topic: str,
+        key: str,
+        payload_bytes: bytes,
+        correlation_id: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        event_type: str = "energy.device_command",
+    ) -> Result[str, DomainError]:
+        start_res = await self._ensure_started()
+        if start_res.is_err:
+            return Result.fail(start_res.unwrap_err())
+        filtered_headers: dict[str, str] = {}
+        if headers:
+            for k, v in headers.items():
+                if k.strip().lower() not in _RESERVED_PUBSUB_HEADERS:
+                    filtered_headers[k] = v
+        env_res = PubSubEnvelope.create(
+            event_type=event_type.strip() or "energy.device_command",
+            payload_bytes=payload_bytes,
+            partition_key=key,
+            correlation_id=correlation_id,
+            headers=filtered_headers or None,
+        )
+        if env_res.is_err:
+            return Result.fail(env_res.unwrap_err())
+        dest_uri = topic if "://" in topic else f"kafka://{topic}"
+        pub_res = await self._publisher.publish(dest_uri, env_res.unwrap())
+        if pub_res.is_err:
+            return Result.fail(pub_res.unwrap_err())
+        receipt = pub_res.unwrap()
+        return Result.ok(receipt.message_id)
+
+    async def aclose(self) -> None:
+        async with self._start_lock:
+            if self._started:
+                self._started = False
+                await self._publisher.close()
+
+
+class DeviceCommandStreamCorrelationResolver(StreamCorrelationResolverPort):
+    """Resolves inbound HES Kafka callback correlation keys to running command batch workflows."""
+
+    def __init__(self, command_repo: DatabaseProviderDeviceCommandRepository) -> None:
+        self._command_repo = command_repo
+
+    async def resolve_signal_target(
+        self,
+        *,
+        correlation_key: str,
+        payload: JsonDict,
+    ) -> Result[StreamSignalTarget | None, DomainError]:
+        try:
+            cmd = await self._command_repo.get_command_by_id(correlation_key)
+            if cmd is None:
+                raw_vendor = payload.get("hes_vendor")
+                raw_hes_cmd = payload.get("hes_command_id") or correlation_key
+                if (
+                    isinstance(raw_vendor, str)
+                    and raw_vendor.strip()
+                    and isinstance(raw_hes_cmd, str)
+                    and raw_hes_cmd.strip()
+                ):
+                    cmd = await self._command_repo.get_command_by_hes_command_id(
+                        hes_vendor=raw_vendor.strip(),
+                        hes_command_id=raw_hes_cmd.strip(),
+                    )
+            if cmd is None:
+                return Result.ok(None)
+            batch = await self._command_repo.get_batch_by_id(cmd.batch_id)
+            if batch is None or not batch.temporal_workflow_id:
+                return Result.ok(None)
+            return Result.ok(
+                StreamSignalTarget(
+                    workflow_id=batch.temporal_workflow_id,
+                    record_id=cmd.id,
+                    is_terminal=cmd.is_terminal or batch.is_terminal,
+                )
+            )
+        except (DatabaseError, SQLAlchemyError, TimeoutError, ConnectionError, OSError) as exc:
+            logger.exception(
+                "stream_bridge_correlation_db_error",
+                correlation_key=correlation_key,
+                error=str(exc),
+            )
+            return Result.fail(
+                TransientError(
+                    code="STREAM_CORRELATION_DB_UNAVAILABLE",
+                    message=f"Transient database error during signal correlation lookup: {exc}",
+                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
+                )
+            )
+
+    async def record_late_signal(
+        self,
+        *,
+        record_id: str,
+        payload: JsonDict,
+    ) -> Result[None, DomainError]:
+        try:
+            cmd = await self._command_repo.get_command_by_id(record_id)
+            if cmd is None:
+                return Result.ok(None)
+            updated = cmd.record_late_callback(payload)
+            save_res = await self._command_repo.save_commands((updated,))
+            if save_res.is_err:
+                err = save_res.unwrap_err()
+                logger.error(
+                    "stream_bridge_late_signal_persist_failed",
+                    command_id=record_id,
+                    error_code=err.code,
+                    error=err.message,
+                )
+                return Result.fail(err)
+            return Result.ok(None)
+        except (DatabaseError, SQLAlchemyError, TimeoutError, ConnectionError, OSError) as exc:
+            logger.exception(
+                "stream_bridge_late_signal_db_error",
+                command_id=record_id,
+                error=str(exc),
+            )
+            return Result.fail(
+                TransientError(
+                    code="STREAM_LATE_SIGNAL_DB_UNAVAILABLE",
+                    message=f"Transient database error persisting late callback audit: {exc}",
+                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
+                )
+            )
 
 
 def resolve_mtls_config_from_dir(mtls_dir: Path | None) -> MtlsConfig | None:
@@ -243,12 +473,13 @@ def validate_worker_startup_config(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> None:
-    """Validate mTLS bundle, connector manifest, Temporal TLS, and CellSettings without sockets."""
+    """Validate mTLS bundle, connector manifest, Temporal TLS, Kafka security, and CellSettings."""
     resolve_mtls_config_from_dir(_resolve_mtls_dir(settings, environ))
     manifest_path = _resolve_manifest_path(settings, environ)
     if manifest_path is not None:
         validate_connector_manifest_file(manifest_path)
     build_temporal_connection_config(settings, environ=environ)
+    build_kafka_security_config(settings, environ=environ)
     if not settings.object_store_bucket.strip():
         raise ValueError("CellSettings.object_store_bucket must be non-empty.")
 
@@ -397,6 +628,8 @@ class WorkerDependencies:
     delivery_ledger_repo: DatabaseProviderDeliveryLedgerRepository
     service_order_repo: DatabaseProviderServiceOrderRepository
     work_order_repo: DatabaseProviderWorkOrderRepository
+    disconnect_policy_repo: DatabaseProviderDisconnectPolicyRepository
+    device_command_repo: DatabaseProviderDeviceCommandRepository
     connection_repo: DatabaseProviderConnectionRepository
     secret_provider: MountedSecretsProvider | None
     sync_run_repo: DatabaseProviderSyncRunRepository
@@ -416,10 +649,47 @@ class WorkerDependencies:
     meter_asset_activities: MeterAssetSyncActivities
     replay_activities: ReplayActivities
     connection_entity_sync_activities: ConnectionEntitySyncActivities
+    remote_disconnect_activities: RemoteDisconnectActivities
+    command_message_publisher: PubSubCommandMessagePublisher
     notification_http_client: httpx.AsyncClient
     notification_activities: NotificationActivities
     notification_retention_service: NotificationRetentionService
     mtls_configured: bool = False
+
+    async def discover_egress_slugs(self) -> tuple[str, ...]:
+        """Discover validated outbound egress queue slugs from active HES connections."""
+        slugs: set[str] = set()
+        all_conns = await self.connection_repo.list_connections()
+        for conn in all_conns:
+            if (
+                conn.status is not ConnectionStatus.ACTIVE
+                or conn.category.strip().upper() != ConnectionCategory.HES.value
+            ):
+                continue
+            candidate = conn.vendor.strip().lower()
+            if not candidate:
+                continue
+            try:
+                egress_task_queue(candidate)
+            except ValueError as exc:
+                logger.error(
+                    "worker_egress_slug_invalid_skipped",
+                    connection_id=conn.id,
+                    connection_slug=conn.slug,
+                    vendor=conn.vendor,
+                    error=str(exc),
+                )
+                continue
+            slugs.add(candidate)
+        return tuple(sorted(slugs))
+
+    def build_stream_correlation_resolvers(self) -> Mapping[str, StreamCorrelationResolverPort]:
+        """Return IoC correlation resolvers keyed by declarative ``@stream_trigger`` trigger_name."""
+        return {
+            HES_COMMAND_RESPONSES_TRIGGER_NAME: DeviceCommandStreamCorrelationResolver(
+                self.device_command_repo
+            ),
+        }
 
     def all_activity_handlers(self) -> tuple[object, ...]:
         """Return all constructed activity handler instances for declarative tier collection."""
@@ -431,6 +701,7 @@ class WorkerDependencies:
             self.meter_asset_activities,
             self.replay_activities,
             self.connection_entity_sync_activities,
+            self.remote_disconnect_activities,
             self.notification_activities,
         )
 
@@ -468,18 +739,21 @@ class WorkerDependencies:
         )
 
     async def aclose(self) -> None:
-        """Close pooled HTTP, OAuth2 IdP client, and PostgreSQL resources cleanly on shutdown."""
+        """Close pooled HTTP, Kafka publisher, OAuth2 IdP client, and PostgreSQL resources cleanly."""
         try:
-            if self.oauth2_token_manager is not None:
-                await self.oauth2_token_manager.aclose()
+            await self.command_message_publisher.aclose()
         finally:
             try:
-                await self.notification_http_client.aclose()
+                if self.oauth2_token_manager is not None:
+                    await self.oauth2_token_manager.aclose()
             finally:
                 try:
-                    await self.http_client.aclose()
+                    await self.notification_http_client.aclose()
                 finally:
-                    await self.db_provider.close()
+                    try:
+                        await self.http_client.aclose()
+                    finally:
+                        await self.db_provider.close()
 
 
 def build_worker_dependencies(
@@ -531,6 +805,8 @@ def build_worker_dependencies(
         delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
         service_order_repo = DatabaseProviderServiceOrderRepository(db_provider)
         work_order_repo = DatabaseProviderWorkOrderRepository(db_provider)
+        disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(db_provider)
+        device_command_repo = DatabaseProviderDeviceCommandRepository(db_provider)
         connection_repo = DatabaseProviderConnectionRepository(db_provider)
         sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
         raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
@@ -641,6 +917,58 @@ def build_worker_dependencies(
             oauth2_token_manager=oauth2_token_manager,
             mtls_configured=mtls_config is not None,
         )
+        kafka_plugin = KafkaBrokerPlugin(
+            bootstrap_servers=settings.kafka_bootstrap_servers,
+            security=build_kafka_security_config(settings, environ=environ),
+            client_id=_unique_client_id(f"{settings.utility_id}-worker-cmd-publisher"),
+        )
+        command_message_publisher = PubSubCommandMessagePublisher(kafka_plugin.build_publisher())
+        rest_hes_command_adapter = RestHesDeviceCommandAdapter(
+            http_client=http_client,
+            delivery_executor=delivery_executor,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+            mtls_configured=mtls_config is not None,
+        )
+        kafka_hes_command_adapter = KafkaHesDeviceCommandAdapter(
+            publisher=command_message_publisher,
+            delivery_executor=delivery_executor,
+        )
+        hes_command_adapter = ConnectionRoutedHesCommandAdapter(
+            connection_repo=connection_repo,
+            rest_adapter=rest_hes_command_adapter,
+            kafka_adapter=kafka_hes_command_adapter,
+        )
+        cis_billing_adapter = RestCisBillingAdapter(
+            connection_repo=connection_repo,
+            http_client=http_client,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+            mtls_configured=mtls_config is not None,
+        )
+        mdm_callback_adapter = MdmCommandCallbackAdapter(
+            connection_repo=connection_repo,
+            http_client=http_client,
+            kafka_publisher=command_message_publisher,
+            delivery_executor=delivery_executor,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+            mtls_configured=mtls_config is not None,
+        )
+        remote_disconnect_activities = RemoteDisconnectActivities(
+            policy_repo=disconnect_policy_repo,
+            command_repo=device_command_repo,
+            raw_event_repo=raw_event_repo,
+            object_storage=object_storage,
+            meter_asset_repo=meter_asset_repo,
+            meter_hes_binding_repo=meter_hes_binding_repo,
+            service_point_repo=service_point_repo,
+            consumer_repo=consumer_repo,
+            outage_repo=outage_repo,
+            hes_command_port=hes_command_adapter,
+            cis_billing_port=cis_billing_adapter,
+            mdm_callback_port=mdm_callback_adapter,
+        )
         notification_http_client = build_ssrf_pinned_http_client(
             ssrf_policy=ssrf_policy,
             timeout_seconds=10.0,
@@ -692,6 +1020,8 @@ def build_worker_dependencies(
         delivery_ledger_repo=delivery_ledger_repo,
         service_order_repo=service_order_repo,
         work_order_repo=work_order_repo,
+        disconnect_policy_repo=disconnect_policy_repo,
+        device_command_repo=device_command_repo,
         connection_repo=connection_repo,
         secret_provider=secret_provider,
         sync_run_repo=sync_run_repo,
@@ -711,6 +1041,8 @@ def build_worker_dependencies(
         meter_asset_activities=meter_asset_activities,
         replay_activities=replay_activities,
         connection_entity_sync_activities=connection_entity_sync_activities,
+        remote_disconnect_activities=remote_disconnect_activities,
+        command_message_publisher=command_message_publisher,
         notification_http_client=notification_http_client,
         notification_activities=notification_activities,
         notification_retention_service=notification_retention_service,

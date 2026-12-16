@@ -14,6 +14,7 @@ from energy_canonical import (
     DeviceCommand,
     DeviceCommandBatch,
     DeviceCommandRepositoryPort,
+    DeviceCommandStatus,
     DisconnectPolicy,
     DisconnectPolicyRepositoryPort,
     ExtractionJob,
@@ -193,6 +194,15 @@ class DatabaseProviderOutageRepository(OutageRepositoryPort):
             ),
         )
 
+    async def list_open_outage_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+    ) -> frozenset[str]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyOutageRepository(s).list_open_outage_meter_serials(meter_serials),
+        )
+
 
 class DatabaseProviderExtractionJobRepository(ExtractionJobRepositoryPort):
     """Session-per-operation ExtractionJobRepositoryPort backed by DatabaseProvider."""
@@ -364,6 +374,14 @@ class DatabaseProviderConsumerRepository(ConsumerRepositoryPort):
             lambda s: SqlAlchemyConsumerRepository(s).get_by_account_number(account_number),
         )
 
+    async def get_by_account_numbers(
+        self, account_numbers: Sequence[str]
+    ) -> Mapping[str, Consumer]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyConsumerRepository(s).get_by_account_numbers(account_numbers),
+        )
+
     async def upsert(self, consumer: Consumer) -> Result[Consumer, DomainError]:
         return await run_db_write_result(
             self._db, lambda s: SqlAlchemyConsumerRepository(s).upsert(consumer)
@@ -406,6 +424,12 @@ class DatabaseProviderServicePointRepository(ServicePointRepositoryPort):
     async def get_by_code(self, service_point_code: str) -> ServicePoint | None:
         return await run_db_read(
             self._db, lambda s: SqlAlchemyServicePointRepository(s).get_by_code(service_point_code)
+        )
+
+    async def get_by_codes(self, service_point_codes: Sequence[str]) -> Mapping[str, ServicePoint]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyServicePointRepository(s).get_by_codes(service_point_codes),
         )
 
     async def upsert(self, service_point: ServicePoint) -> Result[ServicePoint, DomainError]:
@@ -562,6 +586,18 @@ class DatabaseProviderDeviceCommandRepository(DeviceCommandRepositoryPort):
             self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).save_batch(batch)
         )
 
+    async def create_batch_with_commands(
+        self,
+        batch: DeviceCommandBatch,
+        commands: Sequence[DeviceCommand],
+    ) -> Result[tuple[DeviceCommandBatch, tuple[DeviceCommand, ...]], DomainError]:
+        return await run_db_write_result(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).create_batch_with_commands(
+                batch, commands
+            ),
+        )
+
     async def save_commands(
         self, commands: Sequence[DeviceCommand]
     ) -> Result[tuple[DeviceCommand, ...], DomainError]:
@@ -572,6 +608,12 @@ class DatabaseProviderDeviceCommandRepository(DeviceCommandRepositoryPort):
     async def get_command_by_id(self, command_id: str) -> DeviceCommand | None:
         return await run_db_read(
             self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).get_command_by_id(command_id)
+        )
+
+    async def get_commands_by_ids(self, command_ids: Sequence[str]) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).get_commands_by_ids(command_ids),
         )
 
     async def get_command_by_hes_command_id(
@@ -592,6 +634,57 @@ class DatabaseProviderDeviceCommandRepository(DeviceCommandRepositoryPort):
             lambda s: SqlAlchemyDeviceCommandRepository(s).list_commands_by_batch(
                 batch_id, limit=limit, offset=offset
             ),
+        )
+
+    async def list_commands_by_batch_and_status(
+        self,
+        batch_id: str,
+        statuses: Sequence[DeviceCommandStatus],
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).list_commands_by_batch_and_status(
+                batch_id, statuses, limit=limit, offset=offset
+            ),
+        )
+
+    async def list_pending_commands_for_hes(
+        self,
+        batch_id: str,
+        *,
+        hes_vendor: str,
+        hes_connection_id: str | None = None,
+        limit: int = 50,
+    ) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).list_pending_commands_for_hes(
+                batch_id,
+                hes_vendor=hes_vendor,
+                hes_connection_id=hes_connection_id,
+                limit=limit,
+            ),
+        )
+
+    async def list_commands_by_batch_and_accounts(
+        self,
+        batch_id: str,
+        account_numbers: Sequence[str],
+    ) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).list_commands_by_batch_and_accounts(
+                batch_id, account_numbers
+            ),
+        )
+
+    async def count_commands_by_status(self, batch_id: str) -> Mapping[DeviceCommandStatus, int]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).count_commands_by_status(batch_id),
         )
 
     async def list_active_commands_by_account(

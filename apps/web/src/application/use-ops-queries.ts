@@ -29,10 +29,14 @@ import {
   type OpsPage,
   type OrphanQualityReport,
   type PipelineSummary,
+  type PolicyRecord,
+  type PolicyTypeDescriptor,
   type QuarantinePage,
   type RawSnippet,
   type SyncRun,
   SyncRunStatus,
+  type UtilityCalendarEvent,
+  type WebhookEndpoint,
   type WorkflowCatalogItem,
   type WorkflowExecutionDetail,
   type WorkflowExecutionPage,
@@ -43,12 +47,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListCalendarEventsParams,
   ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
   ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
+  ListPoliciesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -678,6 +684,62 @@ export function useNotificationPreferences(): PlatformResultQueryView<
   const query = useQuery<Result<readonly NotificationPreferenceItem[], ApiProblem>>({
     queryKey: opsQueryKeys.notificationPreferences(orgUnitId, subject),
     queryFn: canQuery ? ({ signal }) => repo.listNotificationPreferences(signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function usePolicyTypes(): PlatformResultQueryView<readonly PolicyTypeDescriptor[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly PolicyTypeDescriptor[], ApiProblem>>({
+    queryKey: opsQueryKeys.policyTypes(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listPolicyTypes(signal) : skipToken,
+    staleTime: resultQueryStaleTime(60_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function usePolicies(
+  params?: ListPoliciesParams,
+): PlatformResultQueryView<readonly PolicyRecord[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly PolicyRecord[], ApiProblem>>({
+    queryKey: opsQueryKeys.policiesList(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listPolicies(params, signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useCalendarEvents(
+  params?: ListCalendarEventsParams,
+): PlatformResultQueryView<readonly UtilityCalendarEvent[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly UtilityCalendarEvent[], ApiProblem>>({
+    queryKey: opsQueryKeys.calendarEvents(orgUnitId, subject, params),
+    queryFn: canQuery ? ({ signal }) => repo.listCalendarEvents(params, signal) : skipToken,
+    staleTime: resultQueryStaleTime(15_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useWebhookEndpoints(
+  boundConnectionId?: string,
+): PlatformResultQueryView<readonly WebhookEndpoint[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly WebhookEndpoint[], ApiProblem>>({
+    queryKey: opsQueryKeys.webhookEndpoints(orgUnitId, subject, boundConnectionId),
+    queryFn: canQuery
+      ? ({ signal }) => repo.listWebhookEndpoints(boundConnectionId, signal)
+      : skipToken,
     staleTime: resultQueryStaleTime(15_000),
   });
   return projectPlatformResultQuery(query);

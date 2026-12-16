@@ -36,6 +36,8 @@ from energy_canonical import (
     BatchStatus,
     Consumer,
     DeliverySourceRefType,
+    DeviceCommand,
+    DeviceCommandBatch,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -89,6 +91,38 @@ def _delivery_contains_outage(
             continue
         if item.get("outageId") == outage_id or item.get("externalOutageId") == external_outage_id:
             return True
+    return False
+
+
+def _delivery_contains_device_command(
+    delivery: DeliveryLedgerEntry,
+    *,
+    command_id: str,
+    external_command_id: str,
+    hes_delivery_ledger_id: str | None,
+    mdm_callback_delivery_id: str | None,
+) -> bool:
+    """Return True only if a delivery ledger entry explicitly targeted this meter command (fail-closed)."""
+    if delivery.id in (hes_delivery_ledger_id, mdm_callback_delivery_id):
+        return True
+    payload = delivery.request_payload_json
+    if not isinstance(payload, dict):
+        return False
+    if (
+        payload.get("command_id") == command_id
+        or payload.get("external_command_id") == external_command_id
+    ):
+        return True
+    cmds_list = payload.get("commands")
+    if isinstance(cmds_list, list):
+        for item in cmds_list:
+            if not isinstance(item, dict):
+                continue
+            if (
+                item.get("command_id") == command_id
+                or item.get("external_command_id") == external_command_id
+            ):
+                return True
     return False
 
 
@@ -794,6 +828,51 @@ class SqlAlchemyOpsStore(OpsStorePort):
             )
             return OpsPage(items=items, total_count=total)
 
+    async def list_device_commands(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommand]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_device_commands(
+                query=query,
+                status=status,
+                hes_vendor=hes_vendor,
+                batch_id=batch_id,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_device_commands(
+                query=query,
+                status=status,
+                hes_vendor=hes_vendor,
+                batch_id=batch_id,
+            )
+            return OpsPage(items=items, total_count=total)
+
+    async def list_device_command_batches(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommandBatch]:
+        async with self._read_only_snapshot_session() as session:
+            repo = SqlAlchemyOpsReadRepository(session)
+            items = await repo.list_device_command_batches(
+                status=status,
+                limit=limit,
+                offset=offset,
+            )
+            total = await repo.count_device_command_batches(status=status)
+            return OpsPage(items=items, total_count=total)
+
     async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]:
         async with self._read_only_snapshot_session() as session:
             return await SqlAlchemyOpsReadRepository(session).get_orphan_quality_checks()
@@ -819,6 +898,8 @@ class SqlAlchemyOpsStore(OpsStorePort):
             DataExplorerEntityKey.WORK_ORDERS.value: DataExplorerEntityKey.WORK_ORDERS,
             "outage": DataExplorerEntityKey.OUTAGES,
             DataExplorerEntityKey.OUTAGES.value: DataExplorerEntityKey.OUTAGES,
+            "device_command": DataExplorerEntityKey.DEVICE_COMMANDS,
+            DataExplorerEntityKey.DEVICE_COMMANDS.value: DataExplorerEntityKey.DEVICE_COMMANDS,
         }
         clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
@@ -839,6 +920,8 @@ class SqlAlchemyOpsStore(OpsStorePort):
             service_order: ServiceOrder | None = None
             work_order: WorkOrder | None = None
             outage: OutageRecord | None = None
+            device_command: DeviceCommand | None = None
+            device_command_batch: DeviceCommandBatch | None = None
             raw_event: RawEventAudit | None = None
             gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
             deliveries_map: dict[str, DeliveryLedgerEntry] = {}
@@ -1051,6 +1134,67 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     resolved_workflow_id = outage.escalation_group_workflow_id
                 elif first_dlv is not None and first_dlv.correlation_id:
                     resolved_workflow_id = f"stream-outage_telemetry-{first_dlv.correlation_id}"
+            elif clean_type is DataExplorerEntityKey.DEVICE_COMMANDS:
+                device_command = await ops_repo.get_device_command_by_id_or_external(clean_id)
+                if device_command is None:
+                    return None
+                resolved_id = device_command.id
+                device_command_batch = await ops_repo.get_device_command_batch_by_id(
+                    device_command.batch_id
+                )
+                meter = await ops_repo.get_meter_asset_by_id_or_serial(device_command.meter_serial)
+                hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
+                    device_command.meter_serial
+                )
+                sp_code = device_command.service_point_code or (
+                    meter.service_point_code if meter is not None else None
+                )
+                if sp_code:
+                    service_point = await ops_repo.get_service_point_by_id_or_code(sp_code)
+                    grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(sp_code)
+                if service_point is not None and service_point.premise_code:
+                    premise = await ops_repo.get_premise_by_id_or_code(service_point.premise_code)
+                acct_num = device_command.account_number or (
+                    service_point.account_number if service_point is not None else None
+                )
+                if acct_num:
+                    consumer = await ops_repo.get_consumer_by_id_or_account(acct_num)
+                if device_command_batch is not None:
+                    if device_command_batch.raw_event_id:
+                        raw_event = await raw_repo.get_by_id(device_command_batch.raw_event_id)
+                    resolved_workflow_id = device_command_batch.temporal_workflow_id
+                dlv_ids = [
+                    d_id
+                    for d_id in (
+                        device_command.hes_delivery_ledger_id,
+                        device_command.mdm_callback_delivery_id,
+                    )
+                    if d_id and d_id.strip()
+                ]
+                if dlv_ids:
+                    for dlv in await ops_repo.get_deliveries_by_ids(dlv_ids):
+                        deliveries_map[dlv.id] = dlv
+                for dlv in await ops_repo.find_deliveries_matching_queries(
+                    (
+                        device_command.id,
+                        device_command.batch_id,
+                        device_command.external_command_id,
+                    ),
+                    limit=25,
+                ):
+                    if _delivery_contains_device_command(
+                        dlv,
+                        command_id=device_command.id,
+                        external_command_id=device_command.external_command_id,
+                        hes_delivery_ledger_id=device_command.hes_delivery_ledger_id,
+                        mdm_callback_delivery_id=device_command.mdm_callback_delivery_id,
+                    ):
+                        deliveries_map[dlv.id] = dlv
+                correlation_key = (
+                    raw_event.correlation_id
+                    if raw_event is not None and raw_event.correlation_id
+                    else device_command.batch_id
+                )
 
             traces: tuple[TraceLineageItemDTO, ...] = ()
             if correlation_key:
@@ -1069,6 +1213,8 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 service_order=service_order,
                 work_order=work_order,
                 outage=outage,
+                device_command=device_command,
+                device_command_batch=device_command_batch,
                 raw_event=raw_event,
                 batches=tuple(batches_map.values()),
                 deliveries=tuple(deliveries_map.values()),
@@ -1087,6 +1233,72 @@ class SqlAlchemyOpsStore(OpsStorePort):
         corr_id = _extract_workflow_correlation_id(clean_wf)
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
+            raw_repo = SqlAlchemyRawEventAuditRepository(session)
+            cmd_batch = await ops_repo.get_device_command_batch_by_workflow_id(clean_wf)
+            if cmd_batch is not None:
+                raw_event = (
+                    await raw_repo.get_by_id(cmd_batch.raw_event_id)
+                    if cmd_batch.raw_event_id
+                    else await ops_repo.get_raw_event_by_correlation_id(corr_id)
+                )
+                query_keys = [cmd_batch.id, clean_wf]
+                if raw_event is not None and raw_event.correlation_id:
+                    query_keys.append(raw_event.correlation_id)
+                candidate_deliveries = await ops_repo.find_deliveries_matching_queries(
+                    tuple(query_keys), limit=100
+                )
+                deliveries = tuple(
+                    d
+                    for d in candidate_deliveries
+                    if d.source_ref_type == DeliverySourceRefType.DEVICE_COMMAND_BATCH
+                    and d.source_ref_id == cmd_batch.id
+                )
+                commands = await ops_repo.list_device_commands(
+                    batch_id=cmd_batch.id,
+                    limit=_MAX_WORKFLOW_BATCH_RECORDS,
+                    offset=0,
+                )
+                dlv_status_by_id: dict[str, str] = {d.id: d.status.value for d in deliveries}
+                missing_dlv_ids = [
+                    cmd.hes_delivery_ledger_id
+                    for cmd in commands
+                    if cmd.hes_delivery_ledger_id is not None
+                    and cmd.hes_delivery_ledger_id not in dlv_status_by_id
+                ]
+                if missing_dlv_ids:
+                    for dlv in await ops_repo.get_deliveries_by_ids(missing_dlv_ids):
+                        dlv_status_by_id[dlv.id] = dlv.status.value
+                cmd_records = tuple(
+                    WorkflowPipelineBatchRecord(
+                        entity_key=DataExplorerEntityKey.DEVICE_COMMANDS.value,
+                        record_id=cmd.id,
+                        display_key=cmd.meter_serial,
+                        meter_serial=cmd.meter_serial,
+                        summary=(
+                            cmd.outcome_detail
+                            or (cmd.outcome_reason_code.value if cmd.outcome_reason_code else None)
+                        ),
+                        status=cmd.status.value,
+                        delivery_status=(
+                            dlv_status_by_id.get(cmd.hes_delivery_ledger_id, "UNKNOWN")
+                            if cmd.hes_delivery_ledger_id is not None
+                            else ("SKIPPED" if cmd.is_terminal else "PENDING")
+                        ),
+                    )
+                    for cmd in commands
+                )
+                effective_corr = (
+                    raw_event.correlation_id
+                    if raw_event is not None and raw_event.correlation_id
+                    else corr_id
+                )
+                return WorkflowPipelineContext(
+                    correlation_id=effective_corr,
+                    raw_event=raw_event,
+                    deliveries=deliveries,
+                    batch_records=cmd_records,
+                )
+
             if clean_wf.startswith("sync:"):
                 sync_corr = await ops_repo.get_sync_run_correlation_id_by_workflow_id(clean_wf)
                 if sync_corr and sync_corr.strip():

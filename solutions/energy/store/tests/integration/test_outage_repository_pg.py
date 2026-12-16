@@ -136,3 +136,39 @@ async def test_outage_repository_two_phase_escalation_lease_lifecycle(
         )
     ).unwrap()
     assert second_restore.restored_at_utc == first_restore
+
+
+@pytest.mark.narrow_integration
+@pytest.mark.asyncio
+async def test_list_open_outage_meter_serials_excludes_restored_pg(
+    db_session: AsyncSession,
+) -> None:
+    repo = SqlAlchemyOutageRepository(db_session)
+    now = datetime.now(UTC)
+
+    open_rec = OutageRecord.open_from_event(
+        OutageEvent(
+            "pg-open-1",
+            "MTR-OPEN-1",
+            "landis_gyr",
+            now - timedelta(minutes=10),
+            OutageSeverity.SINGLE_METER,
+        )
+    )
+    restored_rec = OutageRecord.open_from_event(
+        OutageEvent(
+            "pg-restored-1",
+            "MTR-RESTORED-1",
+            "landis_gyr",
+            now - timedelta(minutes=20),
+            OutageSeverity.SINGLE_METER,
+        )
+    )
+    (await repo.bulk_upsert([open_rec, restored_rec])).unwrap()
+    (await repo.mark_restored(external_outage_id="pg-restored-1", restored_at_utc=now)).unwrap()
+
+    found = await repo.list_open_outage_meter_serials(
+        ("MTR-OPEN-1", "MTR-RESTORED-1", "MTR-UNKNOWN", "  ")
+    )
+    assert found == frozenset({"MTR-OPEN-1"})
+    assert await repo.list_open_outage_meter_serials(()) == frozenset()
