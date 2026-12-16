@@ -16,7 +16,7 @@ from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
 from energy_canonical import TargetSystem
-from seedwork import DomainError, Result
+from seedwork import DomainError, JsonDict, Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.discovery_routes import (
     BoundedRingBuffer,
@@ -67,6 +67,22 @@ class MdmBatchReceiptRecord:
     claim_check_verified: bool = False
 
 
+@dataclass(frozen=True)
+class MdmCommandCallbackRecord:
+    """Recorded UC-02 remote command callback received by the Oracle MDM simulator."""
+
+    ack_id: str
+    idempotency_key: str
+    event_kind: str
+    batch_id: str
+    external_batch_id: str
+    status: str
+    command_count: int
+    correlation_id: str
+    payload: JsonDict
+    received_at_utc: datetime
+
+
 @dataclass
 class OracleMdmSimulatorState:
     """Inspectable per-instance state for Oracle MDM simulator."""
@@ -74,6 +90,9 @@ class OracleMdmSimulatorState:
     chaos: ChaosEngine = field(default_factory=ChaosEngine)
     idempotency: IdempotencyTracker = field(default_factory=IdempotencyTracker)
     mdm_batches: BoundedRingBuffer[MdmBatchReceiptRecord] = field(default_factory=BoundedRingBuffer)
+    recorded_command_callbacks: BoundedRingBuffer[MdmCommandCallbackRecord] = field(
+        default_factory=BoundedRingBuffer
+    )
 
     @property
     def duplicate_delivery_attempts(self) -> int:
@@ -400,6 +419,148 @@ def create_oracle_mdm_simulator_app(
             content={"ackId": reservation.ack_id, "status": "ACCEPTED"},
         )
 
+    @app.post("/command-callbacks")
+    async def receive_command_callback(
+        request: Request,
+        idempotency_key: str = Header(default="", alias=IDEMPOTENCY_KEY_HEADER),
+        x_correlation_id: str = Header(default="", alias="X-Correlation-Id"),
+    ) -> Response:
+        fault = evaluate_rest_chaos_response(
+            state.chaos,
+            vendor_label=TargetSystem.ORACLE_MDM.value.upper(),
+        )
+        if fault is not None:
+            return fault
+
+        body_res = await parse_json_object(request)
+        if body_res.is_err:
+            return body_res.unwrap_err()
+        body = body_res.unwrap()
+
+        raw_event_kind = body.get("event_kind")
+        if not isinstance(raw_event_kind, str) or not raw_event_kind.strip():
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_EVENT_KIND",
+                    "message": "Field 'event_kind' is required.",
+                },
+            )
+        event_kind = raw_event_kind.strip()
+        for field_name in ("batch_id", "external_batch_id", "status", "correlation_id"):
+            field_val = body.get(field_name)
+            if field_val is not None and not isinstance(field_val, str):
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": "INVALID_CALLBACK_FIELD",
+                        "message": f"Field '{field_name}' must be a string when provided.",
+                    },
+                )
+        raw_commands = body.get("commands")
+        if raw_commands is not None and not isinstance(raw_commands, list):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_CALLBACK_FIELD",
+                    "message": "Field 'commands' must be a list when provided.",
+                },
+            )
+        raw_batch_id = body.get("batch_id")
+        batch_id = raw_batch_id.strip() if isinstance(raw_batch_id, str) else ""
+        raw_ext_batch = body.get("external_batch_id")
+        external_batch_id = raw_ext_batch.strip() if isinstance(raw_ext_batch, str) else ""
+        raw_status = body.get("status")
+        status_str = raw_status.strip() if isinstance(raw_status, str) else ""
+        command_count = len(raw_commands) if isinstance(raw_commands, list) else 0
+        raw_corr = body.get("correlation_id")
+        corr_id = (
+            raw_corr.strip()
+            if isinstance(raw_corr, str) and raw_corr.strip()
+            else x_correlation_id.strip()
+        )
+
+        reservation = await state.idempotency.reserve(
+            idempotency_key=idempotency_key,
+            prefix="mdm-cb",
+        )
+        if reservation.is_duplicate:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "ackId": reservation.ack_id,
+                    "status": "RECEIVED",
+                    "event_kind": event_kind,
+                    "duplicate": True,
+                },
+            )
+
+        try:
+            state.recorded_command_callbacks.append(
+                MdmCommandCallbackRecord(
+                    ack_id=reservation.ack_id,
+                    idempotency_key=idempotency_key,
+                    event_kind=event_kind,
+                    batch_id=batch_id,
+                    external_batch_id=external_batch_id,
+                    status=status_str,
+                    command_count=command_count,
+                    correlation_id=corr_id,
+                    payload=body,
+                    received_at_utc=datetime.now(UTC),
+                )
+            )
+            await state.idempotency.commit(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+                generation=reservation.generation,
+            )
+        except BaseException:
+            await state.idempotency.release_on_failure(
+                idempotency_key=idempotency_key,
+                ack_id=reservation.ack_id,
+                generation=reservation.generation,
+            )
+            raise
+
+        logger.info(
+            "mdm_oracle_sim_command_callback_received",
+            ack_id=reservation.ack_id,
+            batch_id=batch_id,
+            event_kind=event_kind,
+            command_count=command_count,
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ackId": reservation.ack_id,
+                "status": "RECEIVED",
+                "event_kind": event_kind,
+            },
+        )
+
+    @app.get("/sim/command-callbacks")
+    async def list_command_callbacks() -> JSONResponse:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "count": state.recorded_command_callbacks.total_count,
+                "callbacks": [
+                    {
+                        "ack_id": rec.ack_id,
+                        "event_kind": rec.event_kind,
+                        "batch_id": rec.batch_id,
+                        "external_batch_id": rec.external_batch_id,
+                        "status": rec.status,
+                        "command_count": rec.command_count,
+                        "correlation_id": rec.correlation_id,
+                        "received_at_utc": rec.received_at_utc.isoformat(),
+                    }
+                    for rec in state.recorded_command_callbacks.snapshot()
+                ],
+            },
+        )
+
     @app.get("/sim/stats")
     async def stats() -> JSONResponse:
         return JSONResponse(
@@ -407,6 +568,7 @@ def create_oracle_mdm_simulator_app(
             content={
                 "component": "mdm_oracle",
                 "batches": state.mdm_batches.total_count,
+                "command_callbacks": state.recorded_command_callbacks.total_count,
                 "duplicate_delivery_attempts": state.duplicate_delivery_attempts,
                 "chaos": state.chaos.snapshot_counts(),
             },
@@ -488,7 +650,10 @@ class OracleMdmComponent:
             batch_size=profile.batch_size,
             page_size=profile.page_size,
             emitted_total=emitted,
-            received_total=self._state.mdm_batches.total_count,
+            received_total=(
+                self._state.mdm_batches.total_count
+                + self._state.recorded_command_callbacks.total_count
+            ),
             duplicate_attempts=self._state.duplicate_delivery_attempts,
             fault_counts=self._state.chaos.snapshot_counts(),
             emit_errors=emit_errors,
@@ -588,6 +753,7 @@ class OracleMdmComponent:
             self._state.chaos.reset(self._profile.chaos_policy)
             self._state.idempotency.reset()
             self._state.mdm_batches.clear()
+            self._state.recorded_command_callbacks.clear()
             self._emitted_total = 0
             self._emit_errors = 0
             self._tick_seq = 0

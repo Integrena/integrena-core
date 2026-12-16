@@ -81,10 +81,10 @@ from energy_canonical import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
+from energy_store import ENERGY_REMOTE_DISCONNECT_POLICY_TYPE
 from energy_store.models import (
     BatchManifestRecord,
     ConsumerRecord,
-    DisconnectPolicyRecord,
     ExtractionJobRecord,
     ExtractionSliceRecord,
     GridTopologyRecord,
@@ -103,6 +103,7 @@ from notification.models import (
     NotificationRecordOrm,
     NotificationRouteRecord,
 )
+from policies import PolicyRecord
 from simulators.common.world import (
     DEFAULT_LOCAL_SIMULATOR_SCALE,
     DEFAULT_LOCAL_SIMULATOR_SEED,
@@ -1940,32 +1941,39 @@ async def _seed_default_platform_config(session: AsyncSession) -> None:
     default_disconnect_policy = {
         "id": "ig_pol_default_credit_disconnect",
         "policy_key": "credit_disconnect_default",
-        "iana_timezone": "Asia/Kolkata",
-        "allowed_weekdays": [0, 1, 2, 3, 4],
-        "allowed_window_start_local": "09:00",
-        "allowed_window_end_local": "16:00",
-        "friday_cutoff_local": "13:00",
-        "happy_hour_blackouts": [
-            {"start_local": "13:00", "end_local": "14:00", "label": "Midday Peak Happy Hour"}
-        ],
-        "block_holidays": True,
-        "block_day_before_holiday": True,
-        "block_moratoriums": True,
-        "require_payment_recheck": True,
-        "block_life_support": True,
-        "block_critical_consumers": True,
-        "block_active_dispute": True,
-        "block_active_outage": True,
-        "default_command_ttl_minutes": 240,
-        "cancel_hes_on_expiry": True,
-        "max_commands_per_hes_per_min": 500,
+        "name": "Residential Credit Disconnect",
+        "policy_type": ENERGY_REMOTE_DISCONNECT_POLICY_TYPE,
+        "description": "Default credit-driven remote meter disconnection policy.",
+        "scope_json": {"tariff_class": "RESIDENTIAL"},
+        "config_json": {
+            "iana_timezone": "Asia/Kolkata",
+            "allowed_weekdays": [0, 1, 2, 3, 4],
+            "allowed_window_start_local": "09:00",
+            "allowed_window_end_local": "16:00",
+            "friday_cutoff_local": "13:00",
+            "happy_hour_blackouts": [
+                {"start_local": "13:00", "end_local": "14:00", "label": "Midday Peak Happy Hour"}
+            ],
+            "block_holidays": True,
+            "block_day_before_holiday": True,
+            "block_moratoriums": True,
+            "require_payment_recheck": True,
+            "block_life_support": True,
+            "block_critical_consumers": True,
+            "block_active_dispute": True,
+            "block_active_outage": True,
+            "default_command_ttl_minutes": 240,
+            "cancel_hes_on_expiry": True,
+            "max_commands_per_hes_per_min": 500,
+        },
+        "version": 1,
+        "is_active": True,
         "updated_by": "SYSTEM",
+        "created_at_utc": now,
         "updated_at_utc": now,
     }
     await session.execute(
-        pg_insert(DisconnectPolicyRecord)
-        .values([default_disconnect_policy])
-        .on_conflict_do_nothing()
+        pg_insert(PolicyRecord).values([default_disconnect_policy]).on_conflict_do_nothing()
     )
 
 

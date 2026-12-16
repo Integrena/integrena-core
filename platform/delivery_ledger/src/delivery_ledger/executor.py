@@ -269,6 +269,11 @@ class TwoPhaseDeliveryExecutor(DeliveryExecutorPort):
                     was_idempotent_replay=True,
                     outbound_payload_uri=entry.outbound_payload_uri,
                     delivered_at_utc=entry.delivered_at_utc,
+                    response_payload_json=(
+                        dict(entry.response_payload_json)
+                        if entry.response_payload_json is not None
+                        else None
+                    ),
                 )
             )
 
@@ -501,5 +506,10 @@ class TwoPhaseDeliveryExecutor(DeliveryExecutorPort):
                 was_idempotent_replay=False,
                 outbound_payload_uri=persisted.outbound_payload_uri,
                 delivered_at_utc=persisted.delivered_at_utc,
+                response_payload_json=(
+                    dict(persisted.response_payload_json)
+                    if persisted.response_payload_json is not None
+                    else None
+                ),
             )
         )

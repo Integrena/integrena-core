@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -46,6 +46,7 @@ from energy_canonical import (
     DeviceCommand,
     DeviceCommandBatch,
     DeviceCommandRepositoryPort,
+    DeviceCommandStatus,
     DeviceCommandType,
 )
 from secret_store import SecretProviderPort
@@ -380,6 +381,16 @@ class _MemDeviceCommandRepo(DeviceCommandRepositoryPort):
         self.batches[batch.id] = batch
         return Result.ok(batch)
 
+    async def create_batch_with_commands(
+        self,
+        batch: DeviceCommandBatch,
+        commands: Sequence[DeviceCommand],
+    ) -> Result[tuple[DeviceCommandBatch, tuple[DeviceCommand, ...]], DomainError]:
+        self.batches[batch.id] = batch
+        for c in commands:
+            self.commands[c.id] = c
+        return Result.ok((batch, tuple(commands)))
+
     async def save_commands(
         self, commands: Sequence[DeviceCommand]
     ) -> Result[tuple[DeviceCommand, ...], DomainError]:
@@ -389,6 +400,9 @@ class _MemDeviceCommandRepo(DeviceCommandRepositoryPort):
 
     async def get_command_by_id(self, command_id: str) -> DeviceCommand | None:
         return self.commands.get(command_id)
+
+    async def get_commands_by_ids(self, command_ids: Sequence[str]) -> tuple[DeviceCommand, ...]:
+        return tuple(self.commands[cid] for cid in command_ids if cid in self.commands)
 
     async def get_command_by_hes_command_id(
         self, *, hes_vendor: str, hes_command_id: str
@@ -407,6 +421,53 @@ class _MemDeviceCommandRepo(DeviceCommandRepositoryPort):
     ) -> tuple[DeviceCommand, ...]:
         _ = (limit, offset)
         return tuple(c for c in self.commands.values() if c.batch_id == batch_id)
+
+    async def list_commands_by_batch_and_status(
+        self,
+        batch_id: str,
+        statuses: Sequence[DeviceCommandStatus],
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ) -> tuple[DeviceCommand, ...]:
+        allowed = set(statuses)
+        rows = [c for c in self.commands.values() if c.batch_id == batch_id and c.status in allowed]
+        return tuple(rows[offset : offset + limit])
+
+    async def list_pending_commands_for_hes(
+        self,
+        batch_id: str,
+        *,
+        hes_vendor: str,
+        hes_connection_id: str | None = None,
+        limit: int = 50,
+    ) -> tuple[DeviceCommand, ...]:
+        rows = [
+            c
+            for c in self.commands.values()
+            if c.batch_id == batch_id
+            and c.hes_vendor == hes_vendor
+            and c.hes_connection_id == hes_connection_id
+            and c.status in (DeviceCommandStatus.PENDING, DeviceCommandStatus.WAITING_WINDOW)
+        ]
+        return tuple(rows[:limit])
+
+    async def list_commands_by_batch_and_accounts(
+        self, batch_id: str, account_numbers: Sequence[str]
+    ) -> tuple[DeviceCommand, ...]:
+        accts = set(account_numbers)
+        return tuple(
+            c
+            for c in self.commands.values()
+            if c.batch_id == batch_id and c.account_number in accts and not c.is_terminal
+        )
+
+    async def count_commands_by_status(self, batch_id: str) -> Mapping[DeviceCommandStatus, int]:
+        counts: dict[DeviceCommandStatus, int] = {}
+        for c in self.commands.values():
+            if c.batch_id == batch_id:
+                counts[c.status] = counts.get(c.status, 0) + 1
+        return counts
 
     async def list_active_commands_by_account(
         self, account_number: str
@@ -1604,3 +1665,83 @@ async def test_webhook_mtls_trusted_proxy_and_kafka_probe_error_paths() -> None:
     k_probe = client.post(f"/api/v1/connections/{k_conn.json()['id']}/test", headers=op_headers)
     assert k_probe.status_code == 200
     assert k_probe.json()["status"] == "UNREACHABLE"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None:
+    wh_repo = _MemWebhookRepo()
+    raw_repo = _MemRawEventRepo()
+    conn_repo = _MemConnRepo()
+    cmd_repo = _MemDeviceCommandRepo()
+    dispatcher = _FakeIngressDispatcher(signal_delivered=True)
+    secrets = _MemSecretProvider({"cis-wh-secret": "top-secret-cis"})
+
+    now = datetime.now(UTC)
+    batch = DeviceCommandBatch.create(
+        external_batch_id="MDM-PAY-1",
+        source_system="oracle_mdm",
+        source_transport=CommandTransport.WEBHOOK,
+        command_type=DeviceCommandType.REMOTE_DISCONNECT,
+        response_mode=CommandResponseMode.AGGREGATED_FINAL,
+        callback_transport=CommandTransport.WEBHOOK,
+        expires_at_utc=now + timedelta(hours=2),
+        total_count=1,
+        temporal_workflow_id="cmd-remote_disconnect_commands-MDM-PAY-1",
+        now_utc=now,
+    ).unwrap()
+    cmd = DeviceCommand.create(
+        batch_id=batch.id,
+        external_command_id="EXT-PAY-1",
+        meter_serial="MTR-PAY-1",
+        account_number="ACC-PAY-1",
+        expires_at_utc=now + timedelta(hours=2),
+    ).unwrap()
+    cmd_repo.batches[batch.id] = batch
+    cmd_repo.commands[cmd.id] = cmd
+
+    ep = WebhookEndpoint.create(
+        endpoint_slug="cis-payments",
+        name="CIS Payments",
+        verification_strategy=VerificationStrategy.BEARER_TOKEN,
+        primary_secret_ref="cis-wh-secret",
+    ).unwrap()
+    await wh_repo.save_endpoint(ep)
+    await wh_repo.save_route(
+        WebhookEventRoute.create(
+            endpoint_id=ep.id,
+            event_pattern="cis.payment.posted",
+            payload_semantic=PayloadSemantic.COMMAND,
+            dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
+            target_ref="payment_cleared",
+            correlation_key_path="account_number",
+            priority=10,
+        ).unwrap()
+    )
+
+    uc = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=wh_repo,
+        raw_event_repo=raw_repo,
+        connection_repo=conn_repo,
+        device_command_repo=cmd_repo,
+        ingress_dispatcher=dispatcher,
+        secret_provider=secrets,
+    )
+    res = await uc.execute(
+        ReceiveIngressWebhookCommand(
+            endpoint_slug="cis-payments",
+            raw_body=json.dumps({"account_number": "ACC-PAY-1", "payment_id": "PAY-99"}).encode(),
+            headers={
+                "Authorization": "Bearer top-secret-cis",
+                "X-Event-Type": "cis.payment.posted",
+            },
+            query_params={},
+        )
+    )
+    assert res.is_ok
+    assert len(dispatcher.signaled) == 1
+    wf_id, sig_name, sig_payload = dispatcher.signaled[0]
+    assert wf_id == "cmd-remote_disconnect_commands-MDM-PAY-1"
+    assert sig_name == "payment_cleared"
+    assert sig_payload["correlation_key"] == "ACC-PAY-1"
+    assert isinstance(sig_payload["raw_event_id"], str)

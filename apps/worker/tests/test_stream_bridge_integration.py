@@ -81,6 +81,12 @@ class _MinimalOutageRepo:
     async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
         return self.records.get(external_outage_id)
 
+    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+        targets = {s.strip() for s in meter_serials if s.strip()}
+        return frozenset(
+            rec.meter_serial for rec in self.records.values() if rec.meter_serial in targets
+        )
+
     async def bulk_upsert(
         self, records: Sequence[OutageRecord]
     ) -> Result[tuple[OutageRecord, ...], DomainError]:

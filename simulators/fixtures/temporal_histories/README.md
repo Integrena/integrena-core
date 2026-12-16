@@ -11,6 +11,7 @@ built-in Energy workflow in `solutions/energy/workflows` and platform notificati
 - `work_order_sync_v1.json` (`energy.WorkOrderSyncWorkflow`)
 - `meter_asset_sync_v1.json` (`energy.MeterAssetSyncWorkflow`)
 - `connection_entity_sync.json` (`energy.ConnectionEntitySyncWorkflow`)
+- `remote_disconnect_batch_v1.json` (`energy.RemoteDisconnectBatchWorkflow`)
 - `replay.json` (`energy.ReplayWorkflow`)
 - `notification_dispatch.json` (`platform.NotificationDispatchWorkflow`)
 - `critical_notification_dispatch.json` (`platform.CriticalNotificationDispatchWorkflow`)

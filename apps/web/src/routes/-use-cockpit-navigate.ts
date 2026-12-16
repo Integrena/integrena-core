@@ -76,7 +76,10 @@ export function useCockpitNavigate(): CockpitNavigateFn {
           void navigate({
             to: '/connections/$connectionId',
             params: { connectionId: target.connectionId },
-            search: target.tab === 'entities' ? { tab: 'entities' } : {},
+            search:
+              target.tab === 'entities' || target.tab === 'inbound-routes'
+                ? { tab: target.tab }
+                : {},
           });
           return;
         case '/connections/$connectionId/entities/$entityId':

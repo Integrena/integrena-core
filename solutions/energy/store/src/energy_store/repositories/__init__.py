@@ -16,8 +16,6 @@ from energy_store.repositories.disconnect_policy_repository import (
     SqlAlchemyDisconnectPolicyRepository,
     calendar_event_to_domain,
     calendar_event_to_record,
-    disconnect_policy_to_domain,
-    disconnect_policy_to_record,
 )
 from energy_store.repositories.extraction_job_repository import (
     SqlAlchemyExtractionJobRepository,
@@ -82,8 +80,6 @@ __all__ = [
     "device_command_batch_to_record",
     "device_command_to_domain",
     "device_command_to_record",
-    "disconnect_policy_to_domain",
-    "disconnect_policy_to_record",
     "extraction_job_to_domain",
     "extraction_job_to_record",
     "extraction_slice_to_domain",

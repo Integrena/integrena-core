@@ -53,6 +53,8 @@ from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
+    DeviceCommand,
+    DeviceCommandBatch,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -243,6 +245,8 @@ class InMemoryOpsStore:
         self.grid_topology = {gt.service_point_code: gt for gt in grid_topology}
         self.service_orders = {s.id: s for s in service_orders}
         self.work_orders = {w.id: w for w in work_orders}
+        self.device_commands: dict[str, DeviceCommand] = {}
+        self.device_command_batches: dict[str, DeviceCommandBatch] = {}
         self.raw_events = {r.id: r for r in raw_events}
         self.traces = list(traces)
         self.audit_entries: list[OperatorAuditEntry] = []
@@ -318,6 +322,7 @@ class InMemoryOpsStore:
             "service_orders": len(self.service_orders),
             "work_orders": len(self.work_orders),
             "outages": len(self.outages),
+            "device_commands": len(self.device_commands),
             "interval_readings": await self.sum_silver_interval_rows(),
         }
 
@@ -722,6 +727,47 @@ class InMemoryOpsStore:
             ]
         return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
 
+    async def list_device_commands(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        hes_vendor: str | None = None,
+        batch_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommand]:
+        items = list(self.device_commands.values())
+        if status and status.strip():
+            items = [c for c in items if c.status.value == status.strip().upper()]
+        if hes_vendor and hes_vendor.strip():
+            items = [c for c in items if c.hes_vendor == hes_vendor.strip().lower()]
+        if batch_id and batch_id.strip():
+            items = [c for c in items if c.batch_id == batch_id.strip()]
+        if query and query.strip():
+            q = query.strip().lower()
+            items = [
+                c
+                for c in items
+                if q in c.id.lower()
+                or q in c.external_command_id.lower()
+                or q in c.meter_serial.lower()
+                or (c.account_number is not None and q in c.account_number.lower())
+            ]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
+    async def list_device_command_batches(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeviceCommandBatch]:
+        items = list(self.device_command_batches.values())
+        if status and status.strip():
+            items = [b for b in items if b.status.value == status.strip().upper()]
+        return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
+
     async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]:
         missing_sp = [
             m.meter_serial
@@ -866,6 +912,8 @@ class InMemoryOpsStore:
             "work_orders": "work_orders",
             "outage": "outages",
             "outages": "outages",
+            "device_command": "device_commands",
+            "device_commands": "device_commands",
         }
         clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
@@ -1037,6 +1085,38 @@ class InMemoryOpsStore:
                 record_id=wo.id,
                 work_order=wo,
                 deliveries=dlvs,
+            )
+        if clean_type == "device_commands":
+            dc = next(
+                (
+                    c
+                    for c in self.device_commands.values()
+                    if c.id == clean_id or c.external_command_id == clean_id
+                ),
+                None,
+            )
+            if dc is None:
+                return None
+            batch = self.device_command_batches.get(dc.batch_id)
+            raw_ev = (
+                self.raw_events.get(batch.raw_event_id)
+                if batch is not None and batch.raw_event_id is not None
+                else None
+            )
+            dlvs = tuple(
+                d
+                for d in self.deliveries.values()
+                if d.id in (dc.hes_delivery_ledger_id, dc.mdm_callback_delivery_id)
+                or d.source_ref_id == dc.batch_id
+            )
+            return RecordDetailSnapshot(
+                entity_type=clean_type,
+                record_id=dc.id,
+                device_command=dc,
+                device_command_batch=batch,
+                raw_event=raw_ev,
+                deliveries=dlvs,
+                workflow_id=batch.temporal_workflow_id if batch is not None else None,
             )
         if clean_type == "outages":
             outage = next(

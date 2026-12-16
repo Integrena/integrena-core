@@ -81,6 +81,7 @@ ALLOWED_WEBHOOK_COMMAND_WORKFLOWS: frozenset[str] = frozenset(
 
 _ACCOUNT_SIGNAL_NAMES: frozenset[str] = frozenset(
     {
+        "payment_cleared",
         "payment_received",
         "account_payment_posted",
     }
@@ -582,7 +583,7 @@ class ReceiveIngressWebhookUseCase:
                         remediation_hint="Generate a fresh timestamp and signature for distinct deliveries.",
                     )
                 )
-        if explicit_dedup:
+        elif explicit_dedup:
             existing_dup = await self._raw_events.get_by_dedup_key(
                 source_system=endpoint.endpoint_slug,
                 event_type=resolved_event_type,
@@ -920,6 +921,9 @@ class ReceiveIngressWebhookUseCase:
                 "event_name": event_name or route.event_pattern,
                 "bronze_uri": saved_raw.bronze_uri,
             }
+            extracted_policy_key = _extract_dotted_value(parsed_dict, "policy_key")
+            if extracted_policy_key:
+                claim_check_payload["policy_key"] = extracted_policy_key
             start_res = await self._dispatcher.start_command_workflow(
                 workflow_type=route.target_ref,
                 workflow_id=wf_id,
@@ -1088,7 +1092,7 @@ class ReceiveIngressWebhookUseCase:
                     )
                     return Result.fail(save_err)
                 late_recorded = True
-                logger.warning(
+                logger.info(
                     "late_command_callback_audited",
                     command_id=matched_command_id,
                     endpoint_slug=endpoint.endpoint_slug,

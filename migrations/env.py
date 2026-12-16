@@ -17,6 +17,7 @@ import delivery_ledger.models  # noqa: F401  # Registers delivery_ledger on Base
 import energy_store.models  # noqa: F401  # Registers Energy vertical tables on Base.metadata
 import entity_map.models  # noqa: F401  # Registers global_entity_map on Base.metadata
 import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
+import policies.models  # noqa: F401  # Registers generic platform policies table on Base.metadata
 import replay.models  # noqa: F401  # Registers replay_ledger on Base.metadata
 import strace.models  # noqa: F401  # Registers trace_events on Base.metadata
 import webhooks.models  # noqa: F401  # Registers webhook_endpoints & routes on Base.metadata

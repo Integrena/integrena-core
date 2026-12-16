@@ -15,6 +15,7 @@ from temporalio.common import RawValue
 
 from temporal import (
     ActivityQueueTarget,
+    StreamDispatchMode,
     WorkflowCatalog,
     WorkflowTaskQueue,
     activity_tier,
@@ -22,7 +23,7 @@ from temporal import (
     discover_workflow_catalog,
     get_activity_tiers,
     get_workflow_required_activities,
-    get_workflow_stream_trigger,
+    get_workflow_stream_triggers,
     get_workflow_tier,
     resolve_activity_name,
     resolve_workflow_type_name,
@@ -567,8 +568,9 @@ class _DupTwoWorkflow:
 
 @pytest.mark.unit
 def test_stream_trigger_registers_and_validates_on_workflow_catalog() -> None:
-    spec = get_workflow_stream_trigger(_MeterBurstWorkflow)
-    assert spec is not None
+    specs = get_workflow_stream_triggers(_MeterBurstWorkflow)
+    assert len(specs) == 1
+    spec = specs[0]
     assert spec.trigger_name == "meter_burst"
     assert spec.topic == "utility.meter.burst.v1"
     assert spec.consumer_group == "integrena-meter-burst-workers"
@@ -585,7 +587,104 @@ def test_stream_trigger_registers_and_validates_on_workflow_catalog() -> None:
 @pytest.mark.unit
 def test_stream_trigger_rejects_duplicate_and_missing_tier() -> None:
     with pytest.raises(ValueError, match="@workflow_tier"):
-        get_workflow_stream_trigger(_MissingTierStreamWorkflow)
+        get_workflow_stream_triggers(_MissingTierStreamWorkflow)
 
     with pytest.raises(ValueError, match="Duplicate stream trigger_name"):
         WorkflowCatalog.from_workflows((_DupOneWorkflow, _DupTwoWorkflow))
+
+
+@stream_trigger(
+    trigger_name="cmd_start",
+    topic="demo.commands.inbound",
+    consumer_group="g-cmd-start",
+    dispatch_mode=StreamDispatchMode.START_ASYNC,
+)
+@stream_trigger(
+    trigger_name="cmd_signal",
+    topic="demo.downstream.responses",
+    consumer_group="g-cmd-signal",
+    dispatch_mode=StreamDispatchMode.SIGNAL_WORKFLOW,
+    signal_name="downstream_command_result",
+    correlation_key_path="command_id",
+    fallback_correlation_key_paths=("external_command_id",),
+)
+@workflow_tier(WorkflowTaskQueue.DEFAULT)
+@workflow.defn(name="test.DualTriggerWorkflow")
+class _DualTriggerWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "ok"
+
+
+@pytest.mark.unit
+def test_stream_trigger_supports_multiple_distinct_triggers_on_one_workflow() -> None:
+    triggers = get_workflow_stream_triggers(_DualTriggerWorkflow)
+    assert len(triggers) == 2
+    by_name = {t.trigger_name: t for t in triggers}
+    assert by_name["cmd_start"].dispatch_mode is StreamDispatchMode.START_ASYNC
+    assert by_name["cmd_start"].signal_name is None
+    assert by_name["cmd_signal"].dispatch_mode is StreamDispatchMode.SIGNAL_WORKFLOW
+    assert by_name["cmd_signal"].signal_name == "downstream_command_result"
+    assert by_name["cmd_signal"].correlation_key_path == "command_id"
+    assert by_name["cmd_signal"].fallback_correlation_key_paths == ("external_command_id",)
+
+    catalog = WorkflowCatalog.from_workflows((_DualTriggerWorkflow,))
+    assert len(catalog.stream_triggers()) == 2
+    assert catalog.stream_trigger("cmd_start") == by_name["cmd_start"]
+    assert catalog.stream_trigger("cmd_signal") == by_name["cmd_signal"]
+
+
+@pytest.mark.unit
+def test_stream_trigger_rejects_bare_string_fallback_correlation_paths() -> None:
+    with pytest.raises(TypeError, match="fallback_correlation_key_paths"):
+        stream_trigger(
+            trigger_name="bad_fallbacks",
+            topic="demo.downstream.responses",
+            consumer_group="g-bad",
+            dispatch_mode=StreamDispatchMode.SIGNAL_WORKFLOW,
+            signal_name="downstream_command_result",
+            correlation_key_path="command_id",
+            fallback_correlation_key_paths="external_command_id",
+        )
+
+
+@pytest.mark.unit
+def test_stream_trigger_rejects_duplicate_name_on_same_workflow() -> None:
+    with pytest.raises(ValueError, match="duplicate trigger_name"):
+
+        @stream_trigger(trigger_name="same_trig", topic="t1", consumer_group="g1")
+        @stream_trigger(trigger_name="same_trig", topic="t2", consumer_group="g2")
+        class _SameTriggerTwice:
+            pass
+
+
+@pytest.mark.unit
+def test_stream_trigger_requires_signal_fields_for_signal_workflow_mode() -> None:
+    with pytest.raises(ValueError, match="signal_name"):
+        stream_trigger(
+            trigger_name="bad_sig_one",
+            topic="t1",
+            consumer_group="g1",
+            dispatch_mode=StreamDispatchMode.SIGNAL_WORKFLOW,
+            correlation_key_path="command_id",
+        )
+    with pytest.raises(ValueError, match="correlation_key_path"):
+        stream_trigger(
+            trigger_name="bad_sig_two",
+            topic="t1",
+            consumer_group="g1",
+            dispatch_mode=StreamDispatchMode.SIGNAL_WORKFLOW,
+            signal_name="hes_command_result",
+        )
+
+
+@pytest.mark.unit
+def test_stream_trigger_forbids_signal_fields_on_non_signal_modes() -> None:
+    with pytest.raises(ValueError, match="only valid when dispatch_mode is SIGNAL_WORKFLOW"):
+        stream_trigger(
+            trigger_name="bad_start",
+            topic="t1",
+            consumer_group="g1",
+            dispatch_mode=StreamDispatchMode.START_ASYNC,
+            signal_name="unexpected",
+        )

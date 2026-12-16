@@ -42,6 +42,7 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("delivery-ledger", "platform/delivery_ledger/src/", 80.0),
     PackageCoverageTarget("entity-map", "platform/entity_map/src/", 80.0),
     PackageCoverageTarget("webhooks", "platform/webhooks/src/", 80.0),
+    PackageCoverageTarget("policies", "platform/policies/src/", 80.0),
     PackageCoverageTarget("storage", "platform/storage/src/", 80.0),
     PackageCoverageTarget("sftp", "platform/sftp/src/", 80.0),
     PackageCoverageTarget("http-client", "platform/http_client/src/", 80.0),

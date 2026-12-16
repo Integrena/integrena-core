@@ -19,6 +19,7 @@ dependencies = [
     "entity-map",
     "http-client",
     "storage",
+    "energy-canonical",
     "energy-store",
     "energy-connectors",
     "energy-workflows",
@@ -43,6 +44,7 @@ delivery-ledger = { workspace = true }
 entity-map = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }
+energy-canonical = { workspace = true }
 energy-store = { workspace = true }
 energy-connectors = { workspace = true }
 energy-workflows = { workspace = true }

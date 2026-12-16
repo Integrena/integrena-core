@@ -2,12 +2,14 @@ import type {
   GetRawSnippetParams,
   ListAuditLogParams,
   ListBatchesParams,
+  ListCalendarEventsParams,
   ListConnectionEntityRecordsParams,
   ListDeliveriesParams,
   ListEntityRecordsParams,
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
+  ListPoliciesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -135,4 +137,25 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'notifications', 'routes'] as const,
   notificationPreferences: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'notifications', 'preferences'] as const,
+  policiesPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'policies'] as const,
+  policyTypes: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'policies', 'types'] as const,
+  policiesList: (orgUnitId: string, subject: string, params?: ListPoliciesParams) =>
+    ['integrena-ops', orgUnitId, subject, 'policies', 'list', params ?? {}] as const,
+  calendarEventsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'calendar'] as const,
+  calendarEvents: (orgUnitId: string, subject: string, params?: ListCalendarEventsParams) =>
+    ['integrena-ops', orgUnitId, subject, 'calendar', 'list', params ?? {}] as const,
+  webhookEndpointsPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'webhook-endpoints'] as const,
+  webhookEndpoints: (orgUnitId: string, subject: string, boundConnectionId?: string) =>
+    [
+      'integrena-ops',
+      orgUnitId,
+      subject,
+      'webhook-endpoints',
+      'list',
+      boundConnectionId ?? 'all',
+    ] as const,
 };

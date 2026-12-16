@@ -583,3 +583,30 @@ class SqlAlchemyOutageRepository(OutageRepositoryPort):
             existing.restored_at_utc = restored_norm
             await self._session.flush()
             return Result.ok(outage_to_domain(existing))
+
+    async def list_open_outage_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+    ) -> frozenset[str]:
+        cleaned = list(dict.fromkeys(s.strip() for s in meter_serials if s.strip()))
+        if not cleaned:
+            return frozenset()
+        active_statuses = (
+            OutageStatus.OPEN.value,
+            OutageStatus.ESCALATING.value,
+            OutageStatus.ESCALATED.value,
+        )
+        found: set[str] = set()
+        for start in range(0, len(cleaned), _ID_LIST_CHUNK_SIZE):
+            chunk = cleaned[start : start + _ID_LIST_CHUNK_SIZE]
+            stmt = (
+                select(OutageRecordOrm.meter_serial)
+                .where(
+                    OutageRecordOrm.meter_serial.in_(chunk),
+                    OutageRecordOrm.status.in_(active_statuses),
+                )
+                .distinct()
+            )
+            rows = (await self._session.scalars(stmt)).all()
+            found.update(rows)
+        return frozenset(found)

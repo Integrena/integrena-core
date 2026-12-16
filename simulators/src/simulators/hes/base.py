@@ -34,6 +34,11 @@ from simulators.common.operating_mode import (
 from simulators.common.payload_spec import ErrorInjectionProfile, IntervalGenerationSpec
 from simulators.common.ports import OutageBusPublisherPort
 from simulators.common.world import UtilityAssetRegistry
+from simulators.hes.command_routes import (
+    HesDeviceCommandState,
+    attach_hes_device_command_routes,
+    default_command_behavior_for_vendor,
+)
 from simulators.hes.itron import (
     ItronSimulatorState,
     create_itron_simulator_app,
@@ -218,6 +223,12 @@ class HesComponentSimulator:
             hes_vendor=self._hes_vendor,
             on_request_served=self._record_discovery_served,
         )
+        self._command_state: HesDeviceCommandState = attach_hes_device_command_routes(
+            self._app,
+            hes_vendor=self._hes_vendor,
+            chaos=self._chaos(),
+            idempotency=self._idempotency(),
+        )
 
     def _build_vendor_app(self) -> tuple[FastAPI, HesVendorState]:
         if self._hes_vendor is HesVendor.LANDIS_GYR:
@@ -251,16 +262,22 @@ class HesComponentSimulator:
         return self._vendor_state.idempotency
 
     def _received_vendor_requests(self) -> int:
+        cmd_count = (
+            self._command_state.dispatched_commands.total_count
+            + self._command_state.cancelled_commands.total_count
+        )
         if isinstance(self._vendor_state, LandisSimulatorState):
             return (
                 self._vendor_state.extract_requests.total_count
                 + self._vendor_state.command_requests.total_count
+                + cmd_count
             )
         if isinstance(self._vendor_state, ItronSimulatorState):
-            return self._vendor_state.operations.total_count
+            return self._vendor_state.operations.total_count + cmd_count
         return (
             self._vendor_state.extract_requests.total_count
             + self._vendor_state.command_requests.total_count
+            + cmd_count
         )
 
     def _record_discovery_served(self, count: int) -> None:
@@ -290,6 +307,10 @@ class HesComponentSimulator:
     @property
     def vendor_state(self) -> HesVendorState:
         return self._vendor_state
+
+    @property
+    def command_state(self) -> HesDeviceCommandState:
+        return self._command_state
 
     def get_status(self) -> ComponentStatusSnapshot:
         with self._lock:
@@ -531,6 +552,9 @@ class HesComponentSimulator:
             else:
                 self._vendor_state.extract_requests.clear()
                 self._vendor_state.command_requests.clear()
+            self._command_state.reset(
+                default_behavior=default_command_behavior_for_vendor(self._hes_vendor)
+            )
             self._emitted_total = 0
             self._outages_emitted = 0
             self._bronze_drops_total = 0

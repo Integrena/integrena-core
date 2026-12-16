@@ -1546,97 +1546,48 @@ def _create_unified_ingress_and_command_tables() -> None:
     )
 
     op.create_table(
-        "disconnect_policies",
+        "policies",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("policy_key", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("name", sa.String(length=160), nullable=False),
+        sa.Column("policy_type", sa.String(length=96), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False, server_default=""),
         sa.Column(
-            "iana_timezone", sa.String(length=64), nullable=False, server_default="Asia/Kolkata"
-        ),
-        sa.Column(
-            "allowed_weekdays",
+            "scope_json",
             postgresql.JSONB(astext_type=sa.Text()),
             nullable=False,
-            server_default=sa.text("'[0,1,2,3,4]'::jsonb"),
+            server_default=sa.text("'{}'::jsonb"),
         ),
         sa.Column(
-            "allowed_window_start_local",
-            sa.String(length=5),
-            nullable=False,
-            server_default="09:00",
-        ),
-        sa.Column(
-            "allowed_window_end_local",
-            sa.String(length=5),
-            nullable=False,
-            server_default="16:00",
-        ),
-        sa.Column("friday_cutoff_local", sa.String(length=5), nullable=True),
-        sa.Column(
-            "happy_hour_blackouts",
+            "config_json",
             postgresql.JSONB(astext_type=sa.Text()),
             nullable=False,
-            server_default=sa.text("'[]'::jsonb"),
+            server_default=sa.text("'{}'::jsonb"),
         ),
-        sa.Column("block_holidays", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("updated_by", sa.String(length=128), nullable=False, server_default="SYSTEM"),
         sa.Column(
-            "block_day_before_holiday", sa.Boolean(), nullable=False, server_default=sa.text("true")
+            "created_at_utc",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
         ),
-        sa.Column(
-            "block_moratoriums", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "require_payment_recheck", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "block_life_support", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "block_critical_consumers", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "block_active_dispute", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "block_active_outage", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "default_command_ttl_minutes", sa.Integer(), nullable=False, server_default="240"
-        ),
-        sa.Column(
-            "cancel_hes_on_expiry", sa.Boolean(), nullable=False, server_default=sa.text("true")
-        ),
-        sa.Column(
-            "max_commands_per_hes_per_min", sa.Integer(), nullable=False, server_default="500"
-        ),
-        sa.Column("updated_by", sa.String(length=256), nullable=False, server_default="SYSTEM"),
         _updated_at_column(),
-        sa.CheckConstraint("btrim(policy_key) <> ''", name="ck_disconnect_policies_key_non_blank"),
+        sa.CheckConstraint("btrim(policy_key) <> ''", name="ck_policies_key_non_blank"),
+        sa.CheckConstraint("btrim(name) <> ''", name="ck_policies_name_non_blank"),
+        sa.CheckConstraint("btrim(policy_type) <> ''", name="ck_policies_type_non_blank"),
+        sa.CheckConstraint("version >= 1", name="ck_policies_version_pos"),
         sa.CheckConstraint(
-            "allowed_window_start_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
-            "AND allowed_window_end_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' "
-            "AND allowed_window_end_local > allowed_window_start_local",
-            name="ck_disconnect_policies_window_valid",
+            "jsonb_typeof(scope_json) = 'object'",
+            name="ck_policies_scope_object",
         ),
         sa.CheckConstraint(
-            "friday_cutoff_local IS NULL "
-            "OR friday_cutoff_local ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
-            name="ck_disconnect_policies_friday_cutoff_valid",
-        ),
-        sa.CheckConstraint(
-            "jsonb_typeof(allowed_weekdays) = 'array' AND jsonb_array_length(allowed_weekdays) >= 1",
-            name="ck_disconnect_policies_weekdays_non_empty",
-        ),
-        sa.CheckConstraint(
-            "jsonb_typeof(happy_hour_blackouts) = 'array'",
-            name="ck_disconnect_policies_blackouts_array",
-        ),
-        sa.CheckConstraint(
-            "default_command_ttl_minutes >= 1", name="ck_disconnect_policies_ttl_pos"
-        ),
-        sa.CheckConstraint(
-            "max_commands_per_hes_per_min >= 1", name="ck_disconnect_policies_rate_pos"
+            "jsonb_typeof(config_json) = 'object'",
+            name="ck_policies_config_object",
         ),
     )
+    op.create_index("ix_policies_type_active", "policies", ["policy_type", "is_active"])
 
     op.create_table(
         "utility_calendar_events",
@@ -1691,12 +1642,19 @@ def _create_unified_ingress_and_command_tables() -> None:
             nullable=True,
         ),
         sa.Column("expires_at_utc", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "policy_key",
+            sa.String(length=64),
+            nullable=False,
+            server_default="credit_disconnect_default",
+        ),
         sa.Column("total_count", sa.Integer(), nullable=False),
         sa.Column("succeeded_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("failed_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("skipped_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("blocked_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("expired_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("cancelled_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column(
             "created_at_utc",
             sa.DateTime(timezone=True),
@@ -1731,11 +1689,13 @@ def _create_unified_ingress_and_command_tables() -> None:
         ),
         sa.CheckConstraint(
             "total_count >= 1 AND succeeded_count >= 0 AND failed_count >= 0 "
-            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0",
+            "AND skipped_count >= 0 AND blocked_count >= 0 AND expired_count >= 0 "
+            "AND cancelled_count >= 0",
             name="ck_device_cmd_batches_counts",
         ),
         sa.CheckConstraint(
-            "succeeded_count + failed_count + skipped_count + blocked_count + expired_count <= total_count",
+            "succeeded_count + failed_count + skipped_count + blocked_count "
+            "+ expired_count + cancelled_count <= total_count",
             name="ck_device_cmd_batches_count_sum",
         ),
     )
@@ -1910,7 +1870,7 @@ def downgrade() -> None:
     op.drop_table("device_commands", if_exists=True)
     op.drop_table("device_command_batches", if_exists=True)
     op.drop_table("utility_calendar_events", if_exists=True)
-    op.drop_table("disconnect_policies", if_exists=True)
+    op.drop_table("policies", if_exists=True)
     op.drop_table("webhook_event_routes", if_exists=True)
     op.drop_table("webhook_endpoints", if_exists=True)
     op.drop_table("grid_topology", if_exists=True)

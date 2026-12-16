@@ -174,6 +174,18 @@ export const OperatorAuditAction = {
   NOTIFICATION_TEST_SEND: 'NOTIFICATION_TEST_SEND',
   NOTIFICATION_PREFERENCE_UPDATE: 'NOTIFICATION_PREFERENCE_UPDATE',
   PII_RECORD_VIEW: 'PII_RECORD_VIEW',
+  POLICY_CREATE: 'POLICY_CREATE',
+  POLICY_UPDATE: 'POLICY_UPDATE',
+  POLICY_DELETE: 'POLICY_DELETE',
+  CALENDAR_EVENT_CREATE: 'CALENDAR_EVENT_CREATE',
+  CALENDAR_EVENT_DELETE: 'CALENDAR_EVENT_DELETE',
+  DISCONNECT_BATCH_CANCEL: 'DISCONNECT_BATCH_CANCEL',
+  WEBHOOK_ENDPOINT_CREATE: 'WEBHOOK_ENDPOINT_CREATE',
+  WEBHOOK_ENDPOINT_UPDATE: 'WEBHOOK_ENDPOINT_UPDATE',
+  WEBHOOK_ENDPOINT_DELETE: 'WEBHOOK_ENDPOINT_DELETE',
+  WEBHOOK_SECRET_ROTATE: 'WEBHOOK_SECRET_ROTATE',
+  WEBHOOK_ROUTE_CREATE: 'WEBHOOK_ROUTE_CREATE',
+  WEBHOOK_ROUTE_DELETE: 'WEBHOOK_ROUTE_DELETE',
 } as const;
 
 export type OperatorAuditActionValue =
@@ -202,6 +214,7 @@ export const KnownDataEntityKey = {
   SERVICE_ORDERS: 'service_orders',
   WORK_ORDERS: 'work_orders',
   OUTAGES: 'outages',
+  DEVICE_COMMANDS: 'device_commands',
   INTERVAL_READINGS: 'interval_readings',
 } as const;
 
@@ -492,3 +505,51 @@ export const AlertCategory = {
 } as const;
 
 export type AlertCategoryValue = (typeof AlertCategory)[keyof typeof AlertCategory];
+
+export const CalendarEventKind = {
+  PUBLIC_HOLIDAY: 'PUBLIC_HOLIDAY',
+  FESTIVAL: 'FESTIVAL',
+  WEATHER_MORATORIUM: 'WEATHER_MORATORIUM',
+  UTILITY_BLACKOUT: 'UTILITY_BLACKOUT',
+} as const;
+
+export type CalendarEventKindValue = (typeof CalendarEventKind)[keyof typeof CalendarEventKind];
+
+export const PolicyFieldType = {
+  STRING: 'STRING',
+  INTEGER: 'INTEGER',
+  BOOLEAN: 'BOOLEAN',
+  TIME_HHMM: 'TIME_HHMM',
+  WEEKDAYS: 'WEEKDAYS',
+  TIME_RANGES: 'TIME_RANGES',
+  SELECT: 'SELECT',
+} as const;
+
+export type PolicyFieldTypeValue = (typeof PolicyFieldType)[keyof typeof PolicyFieldType];
+
+export const WebhookVerificationStrategy = {
+  HMAC_SHA256: 'HMAC_SHA256',
+  BEARER_TOKEN: 'BEARER_TOKEN',
+  SHARED_HEADER_SECRET: 'SHARED_HEADER_SECRET',
+  MUTUAL_TLS: 'MUTUAL_TLS',
+} as const;
+
+export type WebhookVerificationStrategyValue =
+  (typeof WebhookVerificationStrategy)[keyof typeof WebhookVerificationStrategy];
+
+export const WebhookPayloadSemantic = {
+  DATA: 'DATA',
+  COMMAND: 'COMMAND',
+} as const;
+
+export type WebhookPayloadSemanticValue =
+  (typeof WebhookPayloadSemantic)[keyof typeof WebhookPayloadSemantic];
+
+export const WebhookDispatchMode = {
+  SYNC_ENTITY: 'SYNC_ENTITY',
+  START_WORKFLOW: 'START_WORKFLOW',
+  SIGNAL_WORKFLOW: 'SIGNAL_WORKFLOW',
+} as const;
+
+export type WebhookDispatchModeValue =
+  (typeof WebhookDispatchMode)[keyof typeof WebhookDispatchMode];

@@ -35,6 +35,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  ShieldCheck,
   Workflow,
   Zap,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ import {
   useWorkflowSchedules,
 } from '../../application';
 import {
+  canExecuteReplay,
   canOperateCockpit,
   type WorkflowCatalogItem,
   WorkflowCategory,
@@ -68,6 +70,7 @@ import {
   formatDurationCompact,
   mapOpsStatusTone,
 } from '../shared';
+import { PoliciesRegistryTab } from '../components/workflows/PoliciesRegistryTab';
 
 export interface WorkflowsPageProps {
   readonly onNavigate: CockpitNavigateFn;
@@ -137,11 +140,12 @@ function formatTriggerKindLabel(kind: WorkflowTriggerKindValue): string {
 export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Element {
   const { capabilities, orgUnitId, subject } = useOperatorSession();
   const canOperate = canOperateCockpit(capabilities);
+  const canAdmin = canExecuteReplay(capabilities);
   const statusSelectId = useId();
   const queueSelectId = useId();
   const workflowSelectId = useId();
 
-  const [mainTab, setMainTab] = useState<'runs' | 'catalog' | 'schedules'>('runs');
+  const [mainTab, setMainTab] = useState<'runs' | 'catalog' | 'schedules' | 'policies'>('runs');
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_VALUE);
   const [statusFilter, setStatusFilter] = useState<string>(ALL_VALUE);
   const [queueFilter, setQueueFilter] = useState<string>(ALL_VALUE);
@@ -646,7 +650,15 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
       <Tabs
         value={mainTab}
         onValueChange={(val) =>
-          setMainTab(val === 'catalog' ? 'catalog' : val === 'schedules' ? 'schedules' : 'runs')
+          setMainTab(
+            val === 'catalog'
+              ? 'catalog'
+              : val === 'schedules'
+                ? 'schedules'
+                : val === 'policies'
+                  ? 'policies'
+                  : 'runs',
+          )
         }
         className="space-y-4"
       >
@@ -662,6 +674,10 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
           <TabsTrigger value="schedules" variant="underline" className="gap-1.5">
             <CalendarClock aria-hidden="true" className="h-4 w-4" />
             <span>Schedules ({schedules.length})</span>
+          </TabsTrigger>
+          <TabsTrigger value="policies" variant="underline" className="gap-1.5">
+            <ShieldCheck aria-hidden="true" className="h-4 w-4" />
+            <span>Policies</span>
           </TabsTrigger>
         </TabsList>
 
@@ -903,6 +919,10 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps): React.JSX.Ele
               </div>
             </div>
           ) : null}
+        </TabsContent>
+
+        <TabsContent value="policies" className="mt-0 space-y-4">
+          <PoliciesRegistryTab canOperate={canOperate} canAdmin={canAdmin} />
         </TabsContent>
       </Tabs>
 

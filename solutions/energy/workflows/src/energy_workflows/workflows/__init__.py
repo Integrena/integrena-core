@@ -8,6 +8,7 @@ from energy_workflows.workflows.mdm_hes_extract import (
 from energy_workflows.workflows.meter_asset_sync import MeterAssetSyncWorkflow
 from energy_workflows.workflows.outage_batch import OutageBatchWorkflow
 from energy_workflows.workflows.outage_escalation_sweep import OutageEscalationSweepWorkflow
+from energy_workflows.workflows.remote_disconnect_batch import RemoteDisconnectBatchWorkflow
 from energy_workflows.workflows.replay import ReplayWorkflow
 from energy_workflows.workflows.service_order_sync import ServiceOrderSyncWorkflow
 from energy_workflows.workflows.work_order_sync import WorkOrderSyncWorkflow
@@ -25,6 +26,7 @@ __all__ = [
     "MeterAssetSyncWorkflow",
     "OutageBatchWorkflow",
     "OutageEscalationSweepWorkflow",
+    "RemoteDisconnectBatchWorkflow",
     "ReplayWorkflow",
     "ServiceOrderSyncWorkflow",
     "WorkOrderSyncWorkflow",

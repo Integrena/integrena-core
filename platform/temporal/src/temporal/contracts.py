@@ -42,6 +42,14 @@ class WorkflowTaskQueue(StrEnum):
     BATCH = "batch"
 
 
+class StreamDispatchMode(StrEnum):
+    """How the platform stream bridge dispatches Kafka/broker frames into a Temporal workflow."""
+
+    EXECUTE_SYNC = "EXECUTE_SYNC"
+    START_ASYNC = "START_ASYNC"
+    SIGNAL_WORKFLOW = "SIGNAL_WORKFLOW"
+
+
 def egress_task_queue(connection_slug: str) -> str:
     """Resolve a dedicated rate-limited outbound egress queue for a connection slug."""
     normalized = connection_slug.strip().lower()

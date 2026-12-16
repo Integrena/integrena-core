@@ -117,7 +117,7 @@ WORKFLOW_CATALOG: tuple[WorkflowCatalogDefinition, ...] = (
         display_name="Credit-Driven Remote Disconnection",
         category=WorkflowCategory.BUSINESS,
         trigger_kind=WorkflowTriggerKind.WEBHOOK,
-        task_queue="critical",
+        task_queue="default",
         description=(
             "Evaluates regulatory windows, Happy Hours, holidays, moratoriums, life-support safety, "
             "and live CIS billing before dispatching remote disconnects to HES."
@@ -321,6 +321,29 @@ class WorkflowPresentationResolver:
                 category=category,
                 trigger_label="Scheduled",
                 target_summary=f"Feeder {scope}" if scope else None,
+            )
+
+        if wf_id.startswith("cmd:"):
+            parts = wf_id.split(":", 2)
+            endpoint_slug = parts[1].strip() if len(parts) >= 2 and parts[1].strip() else "webhook"
+            short_hash = parts[2][:10] if len(parts) == 3 and parts[2].strip() else ""
+            return ResolvedWorkflowPresentation(
+                display_name=base_name,
+                category=category,
+                trigger_label="Webhook",
+                target_summary=f"{endpoint_slug} · Batch {short_hash}"
+                if short_hash
+                else endpoint_slug,
+            )
+
+        if wf_id.startswith("cmd-remote_disconnect_commands-"):
+            batch_hash = wf_id.removeprefix("cmd-remote_disconnect_commands-")
+            short_hash = batch_hash[:10] if len(batch_hash) > 10 else batch_hash
+            return ResolvedWorkflowPresentation(
+                display_name=base_name,
+                category=category,
+                trigger_label="Stream",
+                target_summary=f"energy.commands.inbound · Batch {short_hash}",
             )
 
         if wf_id.startswith("mdm-extract:"):

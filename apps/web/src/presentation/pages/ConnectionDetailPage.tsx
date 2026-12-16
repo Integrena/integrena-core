@@ -114,6 +114,7 @@ import {
   serializeScheduleDraft,
   SyncSchedulePicker,
 } from '../shared';
+import { ConnectionInboundRoutesTab } from '../components/connections/ConnectionInboundRoutesTab';
 
 export interface ConnectionDetailPageProps {
   readonly connectionId: string;
@@ -1484,7 +1485,13 @@ export function ConnectionDetailPage({
         <Tabs
           value={activeTab}
           onValueChange={(value) =>
-            handleTabChange(value === 'entities' ? 'entities' : 'connection')
+            handleTabChange(
+              value === 'entities'
+                ? 'entities'
+                : value === 'inbound-routes'
+                  ? 'inbound-routes'
+                  : 'connection',
+            )
           }
         >
           <TabsList variant="underline">
@@ -1493,6 +1500,10 @@ export function ConnectionDetailPage({
             </TabsTrigger>
             <TabsTrigger value="entities" variant="underline">
               Entities ({entities.length})
+            </TabsTrigger>
+            <TabsTrigger value="inbound-routes" variant="underline" className="gap-1.5">
+              <Webhook aria-hidden="true" className="h-3.5 w-3.5" />
+              <span>Inbound Routes</span>
             </TabsTrigger>
           </TabsList>
 
@@ -1941,6 +1952,17 @@ export function ConnectionDetailPage({
                 ) : null}
               </div>
             )}
+          </TabsContent>
+
+          <TabsContent value="inbound-routes" className="mt-5 space-y-6">
+            <ConnectionInboundRoutesTab
+              connectionId={conn.id}
+              connectionSlug={conn.slug}
+              connectionName={conn.name}
+              entities={entities}
+              canOperate={canOperate}
+              canAdmin={canAdmin}
+            />
           </TabsContent>
         </Tabs>
       ) : null}

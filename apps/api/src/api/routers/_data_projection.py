@@ -13,6 +13,7 @@ from api.application import (
     DataEntityRecordDetailDto,
     ListDataEntityRecordsResultDto,
 )
+from api.application.data_explorer import _NON_PII_LINEAGE_PAYLOAD_ENTITIES
 from api.auth import extract_bearer_token, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode
 from api.routers.errors import raise_http_for_domain_error
@@ -296,6 +297,14 @@ def build_entity_record_detail_response(
 ) -> EntityRecordDetailResponse:
     """Map an SSOT single-record + lineage DTO to its wire response model."""
     lin = dto.lineage
+    lineage_payload_visibility = (
+        PiiVisibilityMode.UNMASKED
+        if (
+            not dto.pii_masked
+            and (dto.spec.pii_protected or dto.spec.entity_key in _NON_PII_LINEAGE_PAYLOAD_ENTITIES)
+        )
+        else PiiVisibilityMode.MASKED
+    )
     return EntityRecordDetailResponse(
         entity_key=dto.spec.entity_key.value,
         record_id=dto.record_id,
@@ -307,9 +316,13 @@ def build_entity_record_detail_response(
                 lin.meter_asset.meter_serial
                 if lin.meter_asset is not None
                 else (
-                    lin.outage.meter_serial
-                    if lin.outage is not None
-                    else (lin.hes_binding.meter_serial if lin.hes_binding is not None else None)
+                    lin.device_command.meter_serial
+                    if lin.device_command is not None
+                    else (
+                        lin.outage.meter_serial
+                        if lin.outage is not None
+                        else (lin.hes_binding.meter_serial if lin.hes_binding is not None else None)
+                    )
                 )
             ),
             service_point_code=(
@@ -318,13 +331,29 @@ def build_entity_record_detail_response(
                 else (
                     lin.meter_asset.service_point_code
                     if lin.meter_asset is not None and lin.meter_asset.service_point_code
-                    else (lin.outage.service_point_id if lin.outage is not None else None)
+                    else (
+                        lin.device_command.service_point_code
+                        if lin.device_command is not None and lin.device_command.service_point_code
+                        else (lin.outage.service_point_id if lin.outage is not None else None)
+                    )
                 )
             ),
             account_number=(
                 lin.consumer.account_number
                 if lin.consumer is not None
-                else (lin.service_point.account_number if lin.service_point is not None else None)
+                else (
+                    lin.service_point.account_number
+                    if lin.service_point is not None and lin.service_point.account_number
+                    else (
+                        None
+                        if dto.pii_masked
+                        else (
+                            lin.device_command.account_number
+                            if lin.device_command is not None
+                            else None
+                        )
+                    )
+                )
             ),
             premise_code=(
                 lin.premise.premise_code
@@ -334,12 +363,20 @@ def build_entity_record_detail_response(
             hes_vendor=(
                 lin.hes_binding.hes_vendor
                 if lin.hes_binding is not None
-                else (lin.outage.hes_vendor if lin.outage is not None else None)
+                else (
+                    lin.device_command.hes_vendor
+                    if lin.device_command is not None and lin.device_command.hes_vendor
+                    else (lin.outage.hes_vendor if lin.outage is not None else None)
+                )
             ),
             hes_endpoint_key=(
                 lin.hes_binding.hes_endpoint_key if lin.hes_binding is not None else None
             ),
-            hes_device_id=lin.hes_binding.hes_device_id if lin.hes_binding is not None else None,
+            hes_device_id=(
+                lin.hes_binding.hes_device_id
+                if lin.hes_binding is not None
+                else (lin.device_command.hes_device_id if lin.device_command is not None else None)
+            ),
             substation_id=(
                 lin.grid_topology.substation_id if lin.grid_topology is not None else None
             ),
@@ -357,9 +394,7 @@ def build_entity_record_detail_response(
             raw_event=(
                 serialize_raw_event_lineage(
                     lin.raw_event,
-                    visibility_mode=(
-                        PiiVisibilityMode.MASKED if dto.pii_masked else PiiVisibilityMode.UNMASKED
-                    ),
+                    visibility_mode=lineage_payload_visibility,
                 )
                 if lin.raw_event is not None
                 else None
@@ -381,9 +416,7 @@ def build_entity_record_detail_response(
             deliveries=[
                 serialize_delivery_lineage(
                     d,
-                    visibility_mode=(
-                        PiiVisibilityMode.MASKED if dto.pii_masked else PiiVisibilityMode.UNMASKED
-                    ),
+                    visibility_mode=lineage_payload_visibility,
                 )
                 for d in lin.deliveries
             ],

@@ -27,19 +27,17 @@ import structlog
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from config import CellEnvironment, CellSettings
+from config import CellSettings
 from observability import ObservabilityContainer, install_process_exception_hooks
 from pubsub import (
     BatchConsumerPort,
     BrokerTransportRegistry,
     KafkaBrokerPlugin,
-    KafkaSaslMechanism,
-    KafkaSecurityConfig,
-    KafkaSecurityProtocol,
     MessagePublisherPort,
     dlq_topic_for,
 )
 from temporal import (
+    StreamDispatchMode,
     WorkflowCatalog,
     WorkflowStreamTriggerSpec,
     WorkflowTaskQueue,
@@ -56,11 +54,17 @@ from worker.catalog import (
 )
 from worker.dependencies import (
     WorkerDependencies,
+    build_kafka_security_config,
     build_temporal_connection_config,
     build_worker_dependencies,
     validate_worker_startup_config,
 )
-from worker.stream_bridge import TemporalStreamBridge, build_temporal_client_dispatcher
+from worker.stream_bridge import (
+    TemporalStreamBridge,
+    build_temporal_async_start_dispatcher,
+    build_temporal_client_dispatcher,
+    build_temporal_signal_dispatcher,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -243,40 +247,6 @@ def _resolve_temporal_role_name(options: WorkerCliOptions) -> str:
     return f"tier-{options.tier.value}"
 
 
-def _opt_env(env_map: Mapping[str, str], key: str) -> str | None:
-    raw = env_map.get(key, "").strip()
-    return raw or None
-
-
-def build_kafka_security_config(
-    settings: CellSettings,
-    *,
-    environ: Mapping[str, str] | None = None,
-) -> KafkaSecurityConfig:
-    """Build validated Kafka TLS/mTLS + SASL config from environment variables."""
-    env_map = os.environ if environ is None else environ
-    default_proto = (
-        KafkaSecurityProtocol.PLAINTEXT.value
-        if settings.env is CellEnvironment.LOCAL
-        else KafkaSecurityProtocol.SSL.value
-    )
-    raw_proto = env_map.get("INTEGRENA_KAFKA_SECURITY_PROTOCOL", default_proto).strip().upper()
-    protocol = KafkaSecurityProtocol(raw_proto or default_proto)
-
-    raw_mech = _opt_env(env_map, "INTEGRENA_KAFKA_SASL_MECHANISM")
-    sasl_mechanism = KafkaSaslMechanism(raw_mech.upper()) if raw_mech is not None else None
-
-    return KafkaSecurityConfig(
-        protocol=protocol,
-        sasl_mechanism=sasl_mechanism,
-        sasl_username=_opt_env(env_map, "INTEGRENA_KAFKA_SASL_USERNAME"),
-        sasl_password=_opt_env(env_map, "INTEGRENA_KAFKA_SASL_PASSWORD"),
-        ca_file=_opt_env(env_map, "INTEGRENA_KAFKA_CA_FILE"),
-        cert_file=_opt_env(env_map, "INTEGRENA_KAFKA_CERT_FILE"),
-        key_file=_opt_env(env_map, "INTEGRENA_KAFKA_KEY_FILE"),
-    )
-
-
 def _unique_process_identity(prefix: str) -> str:
     """Build a collision-free Temporal worker/client or Kafka client identity per replica."""
     host = socket.gethostname().strip()[:32] or "worker"
@@ -309,6 +279,7 @@ def _build_temporal_workers(
     options: WorkerCliOptions,
     deps: WorkerDependencies,
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
+    extra_egress_slugs: Sequence[str] = (),
 ) -> tuple[list[Worker], list[str]]:
     workers: list[Worker] = []
     task_queues: list[str] = []
@@ -375,7 +346,13 @@ def _build_temporal_workers(
         task_queues.append(WorkflowTaskQueue.BATCH.value)
 
     if options.tier is WorkerTierOption.ALL:
-        for slug in deps.hes_registry.registered_vendors:
+        egress_slugs = sorted(
+            {
+                *deps.hes_registry.registered_vendors,
+                *(s.strip().lower() for s in extra_egress_slugs if s.strip()),
+            }
+        )
+        for slug in egress_slugs:
             queue_name = egress_task_queue(slug)
             workers.append(
                 build_egress_worker(
@@ -501,12 +478,17 @@ async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions)
                 )
                 shutdown_event.set()
 
+            extra_egress_slugs: Sequence[str] = (
+                await deps.discover_egress_slugs() if options.tier is WorkerTierOption.ALL else ()
+            )
+
             workers, task_queues = _build_temporal_workers(
                 client=client,
                 settings=settings,
                 options=options,
                 deps=deps,
                 on_fatal_error=_on_fatal_error,
+                extra_egress_slugs=extra_egress_slugs,
             )
             logger.info(
                 "worker_task_queues_registered",
@@ -601,10 +583,11 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
     role_name = (
         f"stream-{resolved_specs[0][0].trigger_name}" if len(resolved_specs) == 1 else "stream-all"
     )
-    deps: WorkerDependencies | None = (
-        build_worker_dependencies(settings) if options.enable_critical_worker else None
+    needs_deps = options.enable_critical_worker or any(
+        spec.dispatch_mode is not StreamDispatchMode.EXECUTE_SYNC for spec, _, _ in resolved_specs
     )
-    dlq_publishers: list[MessagePublisherPort] = []
+    deps: WorkerDependencies | None = build_worker_dependencies(settings) if needs_deps else None
+    dlq_publisher: MessagePublisherPort | None = None
     try:
         temporal_client = await connect_temporal_client(
             build_temporal_connection_config(
@@ -613,24 +596,63 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
             )
         )
         security = build_kafka_security_config(settings)
-        registry = BrokerTransportRegistry(
-            (
-                KafkaBrokerPlugin(
-                    bootstrap_servers=settings.kafka_bootstrap_servers,
-                    security=security,
-                    client_id=_unique_process_identity(f"{settings.utility_id}-{role_name}"),
-                ),
-            )
+        dlq_plugin = KafkaBrokerPlugin(
+            bootstrap_servers=settings.kafka_bootstrap_servers,
+            security=security,
+            client_id=_unique_process_identity(f"{settings.utility_id}-{role_name}-dlq"),
         )
+        dlq_publisher = dlq_plugin.build_publisher()
         consumer_bindings: list[tuple[WorkflowStreamTriggerSpec, str, str, BatchConsumerPort]] = []
         for spec, topic, group_id in resolved_specs:
-            bridge = TemporalStreamBridge(
-                trigger=spec,
-                dispatch_workflow=build_temporal_client_dispatcher(temporal_client, spec),
-            )
+            if spec.dispatch_mode is StreamDispatchMode.EXECUTE_SYNC:
+                bridge = TemporalStreamBridge(
+                    trigger=spec,
+                    dispatch_workflow=build_temporal_client_dispatcher(temporal_client, spec),
+                )
+            elif spec.dispatch_mode is StreamDispatchMode.START_ASYNC:
+                if deps is None:
+                    raise RuntimeError(
+                        "WorkerDependencies must be initialized for START_ASYNC triggers."
+                    )
+                bridge = TemporalStreamBridge(
+                    trigger=spec,
+                    start_workflow=build_temporal_async_start_dispatcher(temporal_client, spec),
+                    raw_event_repo=deps.raw_event_repo,
+                    object_storage=deps.object_storage,
+                )
+            else:
+                if deps is None:
+                    raise RuntimeError(
+                        "WorkerDependencies must be initialized for SIGNAL_WORKFLOW triggers."
+                    )
+                resolvers = deps.build_stream_correlation_resolvers()
+                resolver = resolvers.get(spec.trigger_name)
+                if resolver is None:
+                    raise RuntimeError(
+                        f"No StreamCorrelationResolverPort registered for SIGNAL_WORKFLOW "
+                        f"trigger '{spec.trigger_name}'."
+                    )
+                bridge = TemporalStreamBridge(
+                    trigger=spec,
+                    signal_workflow=build_temporal_signal_dispatcher(temporal_client),
+                    raw_event_repo=deps.raw_event_repo,
+                    object_storage=deps.object_storage,
+                    correlation_resolver=resolver,
+                )
             source_uri = f"kafka://{topic}"
             dlq_uri = f"kafka://{dlq_topic_for(topic)}"
-            plugin_res = registry.resolve_plugin(source_uri)
+            trigger_registry = BrokerTransportRegistry(
+                (
+                    KafkaBrokerPlugin(
+                        bootstrap_servers=settings.kafka_bootstrap_servers,
+                        security=security,
+                        client_id=_unique_process_identity(
+                            f"{settings.utility_id}-stream-{spec.trigger_name}"
+                        ),
+                    ),
+                )
+            )
+            plugin_res = trigger_registry.resolve_plugin(source_uri)
             if plugin_res.is_err:
                 err = plugin_res.unwrap_err()
                 logger.error(
@@ -641,13 +663,11 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
                 )
                 raise ValueError(f"Unable to resolve broker for '{source_uri}': {err.message}")
             plugin, _ = plugin_res.unwrap()
-            dlq_pub = plugin.build_publisher()
-            dlq_publishers.append(dlq_pub)
             consumer = plugin.build_consumer(
                 source_uri=source_uri,
                 group_id=group_id,
                 handler=bridge.handle_batch,
-                dlq_publisher=dlq_pub,
+                dlq_publisher=dlq_publisher,
                 dlq_destination_uri=dlq_uri,
                 max_batch_size=spec.max_batch_size,
                 max_batch_wait_ms=spec.max_batch_wait_ms,
@@ -680,9 +700,9 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
                     )
                     await stack.enter_async_context(critical_worker)
 
-                for dlq_pub in dlq_publishers:
-                    await dlq_pub.start()
-                    stack.push_async_callback(dlq_pub.close)
+                if dlq_publisher is not None:
+                    await dlq_publisher.start()
+                    stack.push_async_callback(dlq_publisher.close)
 
                 loop_tasks: list[asyncio.Task[None]] = []
                 try:

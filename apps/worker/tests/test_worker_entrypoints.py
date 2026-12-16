@@ -20,6 +20,7 @@ from connections import (
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionStatus,
+    DatabaseProviderConnectionRepository,
 )
 from delivery_ledger import (
     DeliveryExecutionRequest,
@@ -69,15 +70,16 @@ from worker import __main__ as worker_main
 from worker import runner as worker_runner
 from worker.catalog import default_cell_workflow_catalog
 from worker.dependencies import (
+    build_kafka_security_config,
     build_temporal_connection_config,
     build_worker_dependencies,
     load_connector_registries_from_manifest,
     resolve_mtls_config_from_dir,
+    validate_worker_startup_config,
 )
 from worker.runner import (
     WorkerMode,
     WorkerTierOption,
-    build_kafka_security_config,
     parse_worker_cli_args,
     run_stream_consumer_loop,
     run_until_shutdown,
@@ -788,10 +790,10 @@ async def test_build_temporal_workers_egress_cli_max_rps_overrides_manifest(
 
 
 @pytest.mark.unit
-def test_default_cell_workflow_catalog_discovers_all_11_tiered_workflows() -> None:
+def test_default_cell_workflow_catalog_discovers_all_12_tiered_workflows() -> None:
     catalog = default_cell_workflow_catalog()
     names = catalog.workflow_type_names()
-    assert len(catalog.all_workflows()) == 11
+    assert len(catalog.all_workflows()) == 12
     assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.CRITICAL)} == {
         "energy.OutageBatchWorkflow",
         "energy.OutageEscalationSweepWorkflow",
@@ -802,6 +804,7 @@ def test_default_cell_workflow_catalog_discovers_all_11_tiered_workflows() -> No
         "energy.HesVendorExtractChildWorkflow",
         "energy.MdmHesExtractWorkflow",
         "energy.MeterAssetSyncWorkflow",
+        "energy.RemoteDisconnectBatchWorkflow",
         "energy.ReplayWorkflow",
         "energy.ServiceOrderSyncWorkflow",
         "energy.WorkOrderSyncWorkflow",
@@ -1007,9 +1010,15 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
         ]
         assert default_names == [
             "energy.check_parent_gem_link",
+            "energy.dispatch_hes_command_chunk",
+            "energy.evaluate_disconnect_window",
             "energy.execute_connection_entity_sync",
             "energy.execute_replay",
+            "energy.finalize_disconnect_batch",
             "energy.finalize_extraction_job",
+            "energy.init_disconnect_batch",
+            "energy.plan_disconnect_dispatch",
+            "energy.process_disconnect_signals_batch",
             "energy.resolve_and_plan_hes_slices",
             "energy.sync_meter_asset",
             "energy.sync_service_order",
@@ -1021,7 +1030,10 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             "energy.deliver_consolidated_batches_to_mdm",
             "energy.deliver_silver_slice_to_mdm",
         ]
-        assert egress_names == ["energy.dispatch_hes_extract_slice"]
+        assert egress_names == [
+            "energy.dispatch_hes_command_chunk",
+            "energy.dispatch_hes_extract_slice",
+        ]
     finally:
         await deps.aclose()
 
@@ -1191,3 +1203,76 @@ def test_build_kafka_security_config_parses_sasl_and_ssl_fields() -> None:
     assert cfg.protocol is KafkaSecurityProtocol.SASL_SSL
     assert cfg.sasl_mechanism is KafkaSaslMechanism.SCRAM_SHA_256
     assert cfg.sasl_username == "svc-stream"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_worker_dependencies_discover_egress_slugs_returns_valid_active_hes_only() -> None:
+    now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://egress-discover-test",
+        }
+    )
+    deps = build_worker_dependencies(settings)
+    try:
+        stub_conns = (
+            ConnectionSpec(
+                id="ig_con_hes_ok",
+                slug="lg-hes",
+                name="Landis+Gyr",
+                category=ConnectionCategory.HES,
+                vendor="landis_gyr",
+                protocol=ConnectionProtocol.REST,
+                endpoint_url="http://127.0.0.1:9101",
+                auth_type=ConnectionAuthType.NONE,
+                status=ConnectionStatus.ACTIVE,
+                created_at_utc=now,
+                updated_at_utc=now,
+            ),
+            ConnectionSpec(
+                id="ig_con_hes_bad",
+                slug="bad-hes",
+                name="Bad Vendor",
+                category=ConnectionCategory.HES,
+                vendor="bad vendor!!",
+                protocol=ConnectionProtocol.REST,
+                endpoint_url="http://127.0.0.1:9102",
+                auth_type=ConnectionAuthType.NONE,
+                status=ConnectionStatus.ACTIVE,
+                created_at_utc=now,
+                updated_at_utc=now,
+            ),
+            ConnectionSpec(
+                id="ig_con_mdm_skip",
+                slug="oracle-mdm",
+                name="Oracle MDM",
+                category=ConnectionCategory.MDM,
+                vendor="oracle_mdm",
+                protocol=ConnectionProtocol.REST,
+                endpoint_url="http://127.0.0.1:9103",
+                auth_type=ConnectionAuthType.NONE,
+                status=ConnectionStatus.ACTIVE,
+                created_at_utc=now,
+                updated_at_utc=now,
+            ),
+        )
+        deps.connection_repo = cast(
+            "DatabaseProviderConnectionRepository",
+            _StubConnectionRepo(stub_conns),
+        )
+        slugs = await deps.discover_egress_slugs()
+        assert slugs == ("landis_gyr",)
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+def test_validate_worker_startup_config_rejects_invalid_kafka_security_protocol() -> None:
+    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    with pytest.raises(ValueError, match="BOGUS_PROTO"):
+        validate_worker_startup_config(
+            settings,
+            environ={"INTEGRENA_KAFKA_SECURITY_PROTOCOL": "BOGUS_PROTO"},
+        )
