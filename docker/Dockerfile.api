@@ -30,6 +30,7 @@ COPY platform/connections/pyproject.toml ./platform/connections/pyproject.toml
 COPY platform/delivery_ledger/pyproject.toml ./platform/delivery_ledger/pyproject.toml
 COPY platform/entity_map/pyproject.toml ./platform/entity_map/pyproject.toml
 COPY platform/webhooks/pyproject.toml ./platform/webhooks/pyproject.toml
+COPY platform/policies/pyproject.toml ./platform/policies/pyproject.toml
 COPY platform/storage/pyproject.toml ./platform/storage/pyproject.toml
 COPY platform/sftp/pyproject.toml ./platform/sftp/pyproject.toml
 COPY platform/http_client/pyproject.toml ./platform/http_client/pyproject.toml
@@ -63,6 +64,7 @@ COPY platform/connections/ ./platform/connections/
 COPY platform/delivery_ledger/ ./platform/delivery_ledger/
 COPY platform/entity_map/ ./platform/entity_map/
 COPY platform/webhooks/ ./platform/webhooks/
+COPY platform/policies/ ./platform/policies/
 COPY platform/storage/ ./platform/storage/
 COPY platform/http_client/ ./platform/http_client/
 COPY solutions/energy/canonical/ ./solutions/energy/canonical/
@@ -99,7 +101,7 @@ COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
 # Enforce strict API/Worker & test/prod isolation at image build time.
-RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators', 'energy_workflows', 'worker', 'pubsub', 'sftp', 'olap', 'alembic'); required = ('seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'temporal', 'strace', 'replay', 'notification', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'storage', 'http_client', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/platform/ui', '/app/platform/pubsub', '/app/platform/sftp', '/app/platform/olap', '/app/solutions/energy/workflows') if pathlib.Path(p).exists()]; sys.exit(1 if bad or bad_dirs else 0)"
+RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators', 'energy_workflows', 'worker', 'pubsub', 'sftp', 'olap', 'alembic'); required = ('seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'temporal', 'strace', 'replay', 'notification', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'storage', 'http_client', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/platform/ui', '/app/platform/pubsub', '/app/platform/sftp', '/app/platform/olap', '/app/solutions/energy/workflows') if pathlib.Path(p).exists()]; sys.exit(1 if bad or bad_dirs else 0)"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
