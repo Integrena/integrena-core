@@ -10,6 +10,7 @@ import io
 import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -49,6 +50,7 @@ from canonical import (
     OperatorAuditAction,
     OutageSeverity,
     OutageStatus,
+    PayloadSemantic,
     PhaseConfiguration,
     PremiseType,
     ProfileType,
@@ -63,6 +65,8 @@ from canonical import (
     SyncRunStatus,
     SyncStrategy,
     SyncTriggerType,
+    VerificationStrategy,
+    WebhookDispatchMode,
     WorkOrderPriority,
     WorkOrderStatus,
 )
@@ -76,6 +80,7 @@ from energy_store.models import (
     ConnectionRecord,
     ConsumerRecord,
     DeliveryLedgerRecord,
+    DisconnectPolicyRecord,
     ExtractionJobRecord,
     ExtractionSliceRecord,
     GridTopologyRecord,
@@ -86,6 +91,8 @@ from energy_store.models import (
     ServiceOrderRecord,
     ServicePointRecord,
     SyncRunRecord,
+    WebhookEndpointRecord,
+    WebhookEventRouteRecord,
     WorkOrderRecord,
 )
 from notification.domain import AlertCategory, NotificationChannel, NotificationSeverity
@@ -482,7 +489,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "name": "Landis+Gyr Gridstream HES",
             "category": ConnectionCategory.HES.value,
             "vendor": HesVendor.LANDIS_GYR.value,
-            "protocol": ConnectionProtocol.SFTP.value,
+            "protocol": ConnectionProtocol.REST.value,
             "endpoint_url": "http://localhost:9100/hes/landis-gyr",
             "auth_type": ConnectionAuthType.NONE.value,
             "secret_ref": None,
@@ -535,7 +542,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "slug": "maximo-eam-local",
             "name": "IBM Maximo EAM / WMS",
             "category": ConnectionCategory.EAM.value,
-            "vendor": "maximo_eam",
+            "vendor": "ibm_maximo",
             "protocol": ConnectionProtocol.REST.value,
             "endpoint_url": "http://localhost:9100/eam/maximo",
             "auth_type": ConnectionAuthType.NONE.value,
@@ -607,7 +614,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "slug": "oms-core-local",
             "name": "OMS Core (Outage Receiver)",
             "category": ConnectionCategory.OMS.value,
-            "vendor": "oms_core",
+            "vendor": "utility_oms",
             "protocol": ConnectionProtocol.REST.value,
             "endpoint_url": "http://localhost:9100/oms/core",
             "auth_type": ConnectionAuthType.NONE.value,
@@ -1351,7 +1358,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "account_number",
                 "fields": [
@@ -1381,7 +1387,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "premise_code",
                 "fields": [
@@ -1410,7 +1415,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "service_point_code",
                 "fields": [
@@ -1439,7 +1443,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "meter_serial",
                 "cursor_field": "updated_at_utc",
@@ -1470,7 +1473,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "external_work_order_id",
                 "cursor_field": "updated_at_utc",
@@ -1503,7 +1505,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": None,
             "temporal_schedule_id": None,
-            "webhook_secret_ref": "sap_isu_webhook_hmac",
             "schema_json": {
                 "primary_key": "external_order_id",
                 "cursor_field": "requested_at_utc",
@@ -1533,7 +1534,6 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "sync_from_at_utc": None,
             "schedule_interval": "1h",
             "temporal_schedule_id": None,
-            "webhook_secret_ref": None,
             "schema_json": {
                 "primary_key": "service_point_code",
                 "fields": [
@@ -1573,90 +1573,100 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
     ]
     await session.execute(pg_insert(SyncRunRecord).values(sync_run_rows).on_conflict_do_nothing())
 
-    notification_route_rows: list[dict[str, object]] = [
+    webhook_endpoint_rows = [
         {
-            "id": "nrt_local_outage_inapp",
-            "name": "Outage Escalations (In-App)",
-            "event_type": "energy.outage.escalated",
-            "channel": NotificationChannel.IN_APP.value,
-            "min_severity": NotificationSeverity.HIGH.value,
-            "target_audiences": ["*"],
-            "endpoint_url": None,
-            "secret_ref": None,
-            "channel_config_json": {},
-            "cooldown_seconds": 300,
-            "non_suppressible": True,
-            "enabled": True,
-            "created_at": now - timedelta(days=7),
-            "updated_at": now - timedelta(days=7),
+            "id": "ig_whk_local_sap_isu",
+            "endpoint_slug": "sap-isu",
+            "name": "SAP IS-U Inbound Webhook Gateway",
+            "description": "Signed inbound webhook gateway for SAP IS-U transactional data updates.",
+            "verification_strategy": VerificationStrategy.HMAC_SHA256.value,
+            "primary_secret_ref": "sap_isu_webhook_hmac",
+            "secondary_secret_ref": None,
+            "allowed_mtls_subject": None,
+            "secret_rotated_at_utc": None,
+            "bound_connection_id": "ig_con_local_sap_isu",
+            "is_active": True,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(hours=1),
         },
         {
-            "id": "nrt_local_outage_sink",
-            "name": "Outage Escalations (Local Dev Sink)",
-            "event_type": "energy.outage.escalated",
-            "channel": NotificationChannel.LOCAL_SINK.value,
-            "min_severity": NotificationSeverity.CRITICAL.value,
-            "target_audiences": ["*"],
-            "endpoint_url": None,
-            "secret_ref": None,
-            "channel_config_json": {},
-            "cooldown_seconds": 300,
-            "non_suppressible": True,
-            "enabled": True,
-            "created_at": now - timedelta(days=7),
-            "updated_at": now - timedelta(days=7),
+            "id": "ig_whk_local_oracle_mdm",
+            "endpoint_slug": "oracle-mdm",
+            "name": "Oracle MDM Command & Data Gateway",
+            "description": "Multiplexed DATA + COMMAND ingress endpoint for Oracle Utilities MDM.",
+            "verification_strategy": VerificationStrategy.HMAC_SHA256.value,
+            "primary_secret_ref": "oracle_mdm_webhook_hmac",
+            "secondary_secret_ref": None,
+            "allowed_mtls_subject": None,
+            "secret_rotated_at_utc": None,
+            "bound_connection_id": "ig_con_local_oracle_mdm",
+            "is_active": True,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(hours=1),
         },
         {
-            "id": "nrt_local_quarantine_inapp",
-            "name": "Quarantine Threshold Breach (In-App)",
-            "event_type": "energy.quarantine.threshold_breached",
-            "channel": NotificationChannel.IN_APP.value,
-            "min_severity": NotificationSeverity.WARNING.value,
-            "target_audiences": ["*"],
-            "endpoint_url": None,
-            "secret_ref": None,
-            "channel_config_json": {},
-            "cooldown_seconds": 900,
-            "non_suppressible": False,
-            "enabled": True,
-            "created_at": now - timedelta(days=7),
-            "updated_at": now - timedelta(days=7),
+            "id": "ig_whk_local_maximo_eam",
+            "endpoint_slug": "maximo-eam",
+            "name": "IBM Maximo EAM Webhook Gateway",
+            "description": "Signed inbound webhook gateway for IBM Maximo work orders and meter assets.",
+            "verification_strategy": VerificationStrategy.HMAC_SHA256.value,
+            "primary_secret_ref": "maximo_eam_webhook_hmac",
+            "secondary_secret_ref": None,
+            "allowed_mtls_subject": None,
+            "secret_rotated_at_utc": None,
+            "bound_connection_id": "ig_con_local_maximo_eam",
+            "is_active": True,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(hours=1),
         },
         {
-            "id": "nrt_local_sync_failed_inapp",
-            "name": "Connection Sync Failures (In-App)",
-            "event_type": "energy.sync.failed",
-            "channel": NotificationChannel.IN_APP.value,
-            "min_severity": NotificationSeverity.HIGH.value,
-            "target_audiences": ["*"],
-            "endpoint_url": None,
-            "secret_ref": None,
-            "channel_config_json": {},
-            "cooldown_seconds": 600,
-            "non_suppressible": False,
-            "enabled": True,
-            "created_at": now - timedelta(days=7),
-            "updated_at": now - timedelta(days=7),
-        },
-        {
-            "id": "nrt_local_replay_inapp",
-            "name": "Replay Completions (In-App)",
-            "event_type": "energy.replay.completed",
-            "channel": NotificationChannel.IN_APP.value,
-            "min_severity": NotificationSeverity.INFO.value,
-            "target_audiences": ["*"],
-            "endpoint_url": None,
-            "secret_ref": None,
-            "channel_config_json": {},
-            "cooldown_seconds": 60,
-            "non_suppressible": False,
-            "enabled": True,
-            "created_at": now - timedelta(days=7),
-            "updated_at": now - timedelta(days=7),
+            "id": "ig_whk_local_esri_gis",
+            "endpoint_slug": "esri-gis",
+            "name": "Esri ArcGIS Topology Webhook Gateway",
+            "description": "Signed inbound webhook gateway for Esri ArcGIS grid topology updates.",
+            "verification_strategy": VerificationStrategy.HMAC_SHA256.value,
+            "primary_secret_ref": "esri_gis_webhook_hmac",
+            "secondary_secret_ref": None,
+            "allowed_mtls_subject": None,
+            "secret_rotated_at_utc": None,
+            "bound_connection_id": "ig_con_local_esri_gis",
+            "is_active": True,
+            "created_at_utc": now - timedelta(days=7),
+            "updated_at_utc": now - timedelta(hours=1),
         },
     ]
     await session.execute(
-        pg_insert(NotificationRouteRecord).values(notification_route_rows).on_conflict_do_nothing()
+        pg_insert(WebhookEndpointRecord).values(webhook_endpoint_rows).on_conflict_do_nothing()
+    )
+    webhook_route_rows = [
+        {
+            "id": "ig_whr_local_sap_so",
+            "endpoint_id": "ig_whk_local_sap_isu",
+            "event_pattern": "*",
+            "payload_semantic": PayloadSemantic.DATA.value,
+            "dispatch_mode": WebhookDispatchMode.SYNC_ENTITY.value,
+            "target_ref": "ig_ent_local_service_orders",
+            "correlation_key_path": None,
+            "priority": 100,
+            "is_active": True,
+            "created_at_utc": now - timedelta(days=7),
+        },
+        {
+            # Staged inactive until energy.RemoteDisconnectBatchWorkflow is registered in UC-02 Phase 2.
+            "id": "ig_whr_local_mdm_disconnect",
+            "endpoint_id": "ig_whk_local_oracle_mdm",
+            "event_pattern": "meter.remote_disconnect",
+            "payload_semantic": PayloadSemantic.COMMAND.value,
+            "dispatch_mode": WebhookDispatchMode.START_WORKFLOW.value,
+            "target_ref": "energy.RemoteDisconnectBatchWorkflow",
+            "correlation_key_path": None,
+            "priority": 10,
+            "is_active": False,
+            "created_at_utc": now - timedelta(days=7),
+        },
+    ]
+    await session.execute(
+        pg_insert(WebhookEventRouteRecord).values(webhook_route_rows).on_conflict_do_nothing()
     )
 
     notification_record_rows = [
@@ -1671,7 +1681,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "idempotency_key": "seed-ntf-outage-001",
             "source_service": "energy.OutageEscalationSweepWorkflow",
             "correlation_id": "outage-esc:FDR-NORTH-12",
-            "deep_link_path": "/outages?feederId=FDR-NORTH-12",
+            "deep_link_path": "/explorer?entityKey=outages&q=FDR-NORTH-12",
             "payload_json": {"feeder_id": "FDR-NORTH-12", "transformer_id": "TX-401"},
             "target_audiences": ["*"],
             "recipient_subject": None,
@@ -1811,17 +1821,174 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
     )
 
 
-async def seed_local_cell(settings: CellSettings) -> Path:
-    """Seed mTLS certs, RustFS Bronze/Quarantine/Silver objects, and PostgreSQL tables idempotently."""
+class BootstrapMode(StrEnum):
+    """Explicit mode separating Day-0 platform config bootstrap from opt-in demo data seeding."""
+
+    CONFIG = "config"
+    DEMO = "demo"
+
+
+_LOCAL_DEV_WEBHOOK_SECRETS: dict[str, str] = {
+    "sap_isu_webhook_hmac": "local-dev-sap-webhook-hmac-secret",
+    "maximo_eam_webhook_hmac": "local-dev-maximo-webhook-hmac-secret",
+    "esri_gis_webhook_hmac": "local-dev-esri-webhook-hmac-secret",
+    "oracle_mdm_webhook_hmac": "local-dev-oracle-mdm-webhook-hmac-secret",
+}
+
+
+async def _seed_default_platform_config(session: AsyncSession) -> None:
+    """Insert idempotent Day-0 platform configuration (default alert rules; zero business data)."""
+    now = datetime.now(UTC)
+    notification_route_rows: list[dict[str, object]] = [
+        {
+            "id": "nrt_local_outage_inapp",
+            "name": "Outage Escalations (In-App)",
+            "event_type": "energy.outage.escalated",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.HIGH.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 300,
+            "non_suppressible": True,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_outage_sink",
+            "name": "Outage Escalations (Local Dev Sink)",
+            "event_type": "energy.outage.escalated",
+            "channel": NotificationChannel.LOCAL_SINK.value,
+            "min_severity": NotificationSeverity.CRITICAL.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 300,
+            "non_suppressible": True,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_quarantine_inapp",
+            "name": "Quarantine Threshold Breach (In-App)",
+            "event_type": "energy.quarantine.threshold_breached",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.WARNING.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 900,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_sync_failed_inapp",
+            "name": "Connection Sync Failures (In-App)",
+            "event_type": "energy.sync.failed",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.HIGH.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 600,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+        {
+            "id": "nrt_local_replay_inapp",
+            "name": "Replay Completions (In-App)",
+            "event_type": "energy.replay.completed",
+            "channel": NotificationChannel.IN_APP.value,
+            "min_severity": NotificationSeverity.INFO.value,
+            "target_audiences": ["*"],
+            "endpoint_url": None,
+            "secret_ref": None,
+            "channel_config_json": {},
+            "cooldown_seconds": 60,
+            "non_suppressible": False,
+            "enabled": True,
+            "created_at": now - timedelta(days=7),
+            "updated_at": now - timedelta(days=7),
+        },
+    ]
+    await session.execute(
+        pg_insert(NotificationRouteRecord).values(notification_route_rows).on_conflict_do_nothing()
+    )
+    default_disconnect_policy = {
+        "id": "ig_pol_default_credit_disconnect",
+        "policy_key": "credit_disconnect_default",
+        "iana_timezone": "Asia/Kolkata",
+        "allowed_weekdays": [0, 1, 2, 3, 4],
+        "allowed_window_start_local": "09:00",
+        "allowed_window_end_local": "16:00",
+        "friday_cutoff_local": "13:00",
+        "happy_hour_blackouts": [
+            {"start_local": "13:00", "end_local": "14:00", "label": "Midday Peak Happy Hour"}
+        ],
+        "block_holidays": True,
+        "block_day_before_holiday": True,
+        "block_moratoriums": True,
+        "require_payment_recheck": True,
+        "block_life_support": True,
+        "block_critical_consumers": True,
+        "block_active_dispute": True,
+        "block_active_outage": True,
+        "default_command_ttl_minutes": 240,
+        "cancel_hes_on_expiry": True,
+        "max_commands_per_hes_per_min": 500,
+        "updated_by": "SYSTEM",
+        "updated_at_utc": now,
+    }
+    await session.execute(
+        pg_insert(DisconnectPolicyRecord)
+        .values([default_disconnect_policy])
+        .on_conflict_do_nothing()
+    )
+
+
+async def bootstrap_local_cell_config(settings: CellSettings) -> Path:
+    """Initialize Day-0 local cell config: mTLS certs, webhook secrets, empty S3 bucket & default alert rules."""
     mtls_dir = settings.mtls_dir or (settings.secrets_dir / "mtls")
     cert_path = await asyncio.to_thread(
         build_dev_mtls_bundle, mtls_dir, utility_id=settings.utility_id
     )
     if settings.secrets_dir is not None:
         settings.secrets_dir.mkdir(parents=True, exist_ok=True)
-        wh_secret_file = settings.secrets_dir / "sap_isu_webhook_hmac"
-        if not wh_secret_file.is_file():
-            wh_secret_file.write_text("local-dev-sap-webhook-hmac-secret", encoding="utf-8")
+        for key_name, secret_val in _LOCAL_DEV_WEBHOOK_SECRETS.items():
+            wh_secret_file = settings.secrets_dir / key_name
+            if not wh_secret_file.is_file():
+                wh_secret_file.write_text(secret_val, encoding="utf-8")
+    await _ensure_s3_bucket_exists(settings)
+
+    db_provider = DatabaseProvider.from_url(settings.database_url)
+    try:
+        async with db_provider.session() as session:
+            await _seed_default_platform_config(session)
+            await session.commit()
+    finally:
+        await db_provider.close()
+
+    logger.info(
+        "local_cell_config_bootstrapped",
+        utility_id=settings.utility_id,
+        mtls_cert_path=str(cert_path),
+    )
+    return cert_path
+
+
+async def seed_local_cell(settings: CellSettings) -> Path:
+    """Seed Day-0 platform config plus opt-in demo connections, S3 artifacts, and utility records."""
+    cert_path = await bootstrap_local_cell_config(settings)
     digests = await _seed_object_storage(settings)
 
     db_provider = DatabaseProvider.from_url(settings.database_url)
@@ -1842,13 +2009,32 @@ async def seed_local_cell(settings: CellSettings) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint seeding the local Integrena Utility Cell cleanly."""
-    parser = argparse.ArgumentParser(description="Seed local Integrena Utility Cell sample data.")
-    _ = parser.parse_args(argv)
+    """CLI entrypoint initializing Day-0 platform config or seeding opt-in demo data."""
+    parser = argparse.ArgumentParser(
+        description="Bootstrap Day-0 platform config or seed opt-in demo data for the local Utility Cell."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=[m.value for m in BootstrapMode],
+        default=BootstrapMode.DEMO.value,
+        help="config: Day-0 certs/bucket/default alert routes (0 business rows); demo (default for db:seed): also load demo connections & data.",
+    )
+    parsed = parser.parse_args(argv)
+    mode = BootstrapMode(str(parsed.mode))
     settings = CellSettings.from_env()
+    if mode is BootstrapMode.CONFIG:
+        cert_path = asyncio.run(bootstrap_local_cell_config(settings))
+        sys.stdout.write(
+            "Local Utility Cell Day-0 platform config bootstrapped (0 connections, 0 business rows).\n"
+            f"- mTLS dev cert: {cert_path}\n"
+            f"- Webhook secrets: {', '.join(sorted(_LOCAL_DEV_WEBHOOK_SECRETS))}\n"
+            "- Default notification routes: 5 platform alert rules initialized\n"
+            "- Opt-in demo data: run `pnpm db:seed` if you want sample connections and records\n"
+        )
+        return 0
     cert_path = asyncio.run(seed_local_cell(settings))
     sys.stdout.write(
-        "Local Utility Cell seeded cleanly.\n"
+        "Local Utility Cell demo data seeded cleanly.\n"
         f"- mTLS dev cert: {cert_path}\n"
         "- Batches: ig_bat_local_001 (NORMALIZED + 3 quarantine rows), ig_bat_local_002 (DELIVERED + gzip)\n"
         "- Extraction Jobs: ig_job_local_001 (PARTIAL_SLA, failed slice ig_slc_local_003), ig_job_local_002 (COMPLETED)\n"

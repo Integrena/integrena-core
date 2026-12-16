@@ -54,10 +54,10 @@ export function useCockpitNavigate(): CockpitNavigateFn {
             search: target.correlationId ? { correlationId: target.correlationId } : {},
           });
           return;
-        case '/outages':
+        case '/deliveries/$deliveryId':
           void navigate({
-            to: '/outages',
-            search: target.feederId ? { feederId: target.feederId } : {},
+            to: '/deliveries/$deliveryId',
+            params: { deliveryId: target.deliveryId },
           });
           return;
         case '/connections':

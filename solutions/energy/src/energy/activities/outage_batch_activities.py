@@ -13,18 +13,24 @@ from datetime import UTC, datetime
 import structlog
 from temporalio import activity
 
+from ami import ObjectStoragePort, StorageLayer
 from canonical import (
+    INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES,
     MeterAssetRepositoryPort,
     OutageEvent,
     OutageRecord,
     OutageRepositoryPort,
     OutageSeverity,
     OutageStatus,
+    RawEventAudit,
+    RawEventAuditRepositoryPort,
+    RawEventStatus,
 )
 from connectors.ports import OmsPublisherPort
 from energy.activities._errors import raise_for_domain_error
 from energy.contracts import ACTIVITY_PROCESS_OUTAGE_BATCH
-from seedwork import DomainError, Result, ValidationError
+from security import scrub_json_dict
+from seedwork import ConflictError, DomainError, JsonDict, JsonValue, Result, ValidationError
 from temporal import (
     ActivityQueueTarget,
     StreamBatchMessageDto,
@@ -41,7 +47,16 @@ _MAX_ID_LENGTH = 128
 _MAX_VENDOR_LENGTH = 64
 _UPSERT_CHUNK_SIZE = 1000
 _UNMAPPED_OMS_CHUNK_SIZE = 100
+_STORAGE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_storage_segment(raw: str, fallback: str) -> str:
+    cleaned = _STORAGE_SEGMENT_RE.sub("_", raw.strip()).strip("._-")
+    return cleaned[:120] if cleaned else fallback
+
+
 _OMS_PUBLISH_CONCURRENCY = 16
+_RAW_AUDIT_INLINE_BUDGET_BYTES = INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES - 8_192
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _SEVERITY_RANK: dict[OutageSeverity, int] = {
@@ -244,10 +259,14 @@ class OutageBatchActivities:
         meter_asset_repo: MeterAssetRepositoryPort,
         outage_repo: OutageRepositoryPort,
         oms_publisher: OmsPublisherPort,
+        raw_event_repo: RawEventAuditRepositoryPort | None = None,
+        object_storage: ObjectStoragePort | None = None,
     ) -> None:
         self._meter_asset_repo = meter_asset_repo
         self._outage_repo = outage_repo
         self._oms_publisher = oms_publisher
+        self._raw_event_repo = raw_event_repo
+        self._object_storage = object_storage
 
     @activity_tier(ActivityQueueTarget.CRITICAL)
     @activity.defn(name=ACTIVITY_PROCESS_OUTAGE_BATCH)
@@ -255,7 +274,11 @@ class OutageBatchActivities:
         self, cmd: StreamBatchWorkflowInput
     ) -> StreamBatchWorkflowOutcome:
         """Temporal activity entrypoint executing one micro-batched outage ingestion step."""
-        outcome, domain_err = await self._execute_batch(cmd.messages)
+        outcome, domain_err = await self._execute_batch(
+            cmd.messages,
+            correlation_id=cmd.batch_id,
+            source_topic=cmd.source_topic,
+        )
         if domain_err is not None:
             raise_for_domain_error(domain_err)
         if outcome.nack_batch:
@@ -267,27 +290,253 @@ class OutageBatchActivities:
         return outcome
 
     async def process_batch_messages(
-        self, messages: Sequence[StreamBatchMessageDto]
+        self,
+        messages: Sequence[StreamBatchMessageDto],
+        *,
+        correlation_id: str | None = None,
+        source_topic: str | None = None,
     ) -> StreamBatchWorkflowOutcome:
         """Validate, deduplicate, enrich, bulk-upsert, and fan-out one outage micro-batch."""
-        outcome, _ = await self._execute_batch(messages)
+        outcome, _ = await self._execute_batch(
+            messages,
+            correlation_id=correlation_id,
+            source_topic=source_topic,
+        )
         return outcome
 
+    async def _persist_initial_batch_audit(
+        self,
+        *,
+        correlation_id: str | None,
+        source_topic: str,
+        source_system: str,
+        inbound_events: Sequence[JsonDict],
+        received_count: int,
+        rejected_count: int,
+        received_at_utc: datetime,
+    ) -> RawEventAudit | None:
+        if self._raw_event_repo is None or not correlation_id:
+            return None
+        event_type = f"stream:{source_topic}"
+        existing = await self._raw_event_repo.get_by_dedup_key(
+            source_system=source_system,
+            event_type=event_type,
+            external_dedup_key=correlation_id,
+        )
+        if existing is not None:
+            return existing
+
+        scrubbed_events: list[JsonValue] = [scrub_json_dict(item) for item in inbound_events]
+        full_payload: JsonDict = {
+            "topic": source_topic,
+            "batchId": correlation_id,
+            "receivedCount": received_count,
+            "rejectedCount": rejected_count,
+            "truncated": False,
+            "events": scrubbed_events,
+        }
+        full_encoded = json.dumps(full_payload, sort_keys=True).encode("utf-8")
+        digest = hashlib.sha256(full_encoded).hexdigest()
+        payload_bytes = len(full_encoded)
+
+        request_payload_json: JsonDict | None = full_payload
+        bronze_uri: str | None = None
+        stored_payload_bytes = payload_bytes
+        if payload_bytes > INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES:
+            if self._object_storage is not None:
+                spill_res = await self._object_storage.put_partitioned(
+                    layer=StorageLayer.BRONZE,
+                    stream_name=_safe_storage_segment(
+                        f"outage-stream-{source_system}", "outage-stream"
+                    ),
+                    batch_id=_safe_storage_segment(correlation_id, digest[:32]),
+                    data=full_encoded,
+                    extension="json",
+                    content_type="application/json",
+                    partition_date_utc=received_at_utc,
+                )
+                if spill_res.is_ok:
+                    bronze_uri = spill_res.unwrap()
+                    request_payload_json = None
+                else:
+                    logger.error(
+                        "outage_batch_raw_audit_spill_failed",
+                        correlation_id=correlation_id,
+                        error_code=spill_res.unwrap_err().code,
+                    )
+            if bronze_uri is None:
+                # Fallback bounded summary only when object storage is unavailable/failed
+                sample_events: list[JsonValue] = []
+                used_bytes = 512
+                for scrubbed_item in scrubbed_events:
+                    item_bytes = len(json.dumps(scrubbed_item, sort_keys=True).encode("utf-8")) + 2
+                    if used_bytes + item_bytes > _RAW_AUDIT_INLINE_BUDGET_BYTES:
+                        break
+                    sample_events.append(scrubbed_item)
+                    used_bytes += item_bytes
+                request_payload_json = {
+                    "topic": source_topic,
+                    "batchId": correlation_id,
+                    "receivedCount": received_count,
+                    "rejectedCount": rejected_count,
+                    "originalPayloadBytes": payload_bytes,
+                    "truncated": True,
+                    "events": sample_events,
+                }
+                truncated_encoded = json.dumps(request_payload_json, sort_keys=True).encode("utf-8")
+                stored_payload_bytes = len(truncated_encoded)
+                logger.error(
+                    "outage_batch_raw_audit_truncated_inline",
+                    correlation_id=correlation_id,
+                    original_payload_bytes=payload_bytes,
+                    stored_payload_bytes=stored_payload_bytes,
+                    sampled_events=len(sample_events),
+                )
+
+        created_res = RawEventAudit.received(
+            source_system=source_system,
+            event_type=event_type,
+            payload_sha256=digest,
+            payload_bytes=stored_payload_bytes,
+            received_at_utc=received_at_utc,
+            external_dedup_key=correlation_id,
+            correlation_id=correlation_id,
+            http_status_code=202 if inbound_events else 422,
+            request_payload_json=request_payload_json,
+            bronze_uri=bronze_uri,
+        )
+        if created_res.is_err:
+            logger.error(
+                "outage_batch_raw_audit_build_failed",
+                correlation_id=correlation_id,
+                error_code=created_res.unwrap_err().code,
+            )
+            return None
+        audit_entry = created_res.unwrap()
+        save_res = await self._raw_event_repo.save(audit_entry)
+        if save_res.is_err:
+            err = save_res.unwrap_err()
+            if isinstance(err, ConflictError):
+                return await self._raw_event_repo.get_by_dedup_key(
+                    source_system=source_system,
+                    event_type=event_type,
+                    external_dedup_key=correlation_id,
+                )
+            logger.error(
+                "outage_batch_raw_audit_save_failed",
+                correlation_id=correlation_id,
+                error_code=err.code,
+                error=err.message,
+            )
+            return None
+        return save_res.unwrap()
+
+    async def _finalize_batch_audit(
+        self,
+        audit_entry: RawEventAudit | None,
+        *,
+        correlation_id: str | None,
+        received_count: int,
+        processed_count: int,
+        rejected_count: int,
+        published_count: int,
+        received_at_utc: datetime,
+        failure_error: DomainError | None = None,
+    ) -> None:
+        if self._raw_event_repo is None or audit_entry is None:
+            return
+        if audit_entry.status is RawEventStatus.NORMALIZED:
+            return
+        now_utc = max(datetime.now(UTC), received_at_utc)
+        if failure_error is not None:
+            if audit_entry.status is RawEventStatus.FAILED:
+                return
+            response_payload: JsonDict = {
+                "status": "FAILED",
+                "receivedCount": received_count,
+                "processedCount": processed_count,
+                "rejectedCount": rejected_count,
+                "publishedCount": published_count,
+                "errorCode": failure_error.code,
+            }
+            fail_res = audit_entry.mark_failed(
+                error_code=failure_error.code[:64],
+                processed_at_utc=now_utc,
+                http_status_code=None,
+                response_payload_json=response_payload,
+            )
+            if fail_res.is_err:
+                logger.error(
+                    "outage_batch_raw_audit_finalize_failed",
+                    correlation_id=correlation_id,
+                    error_code=fail_res.unwrap_err().code,
+                )
+                return
+            save_res = await self._raw_event_repo.save(fail_res.unwrap())
+        else:
+            response_payload = {
+                "status": "NORMALIZED" if processed_count > 0 else "QUARANTINED",
+                "receivedCount": received_count,
+                "processedCount": processed_count,
+                "rejectedCount": rejected_count,
+                "publishedCount": published_count,
+            }
+            final_res = (
+                audit_entry.mark_normalized(
+                    processed_at_utc=now_utc,
+                    http_status_code=200,
+                    response_payload_json=response_payload,
+                )
+                if processed_count > 0
+                else audit_entry.mark_quarantined(
+                    reason_code="INVALID_OUTAGE_PAYLOAD",
+                    processed_at_utc=now_utc,
+                    http_status_code=422,
+                    response_payload_json=response_payload,
+                )
+            )
+            if final_res.is_err:
+                logger.error(
+                    "outage_batch_raw_audit_finalize_failed",
+                    correlation_id=correlation_id,
+                    error_code=final_res.unwrap_err().code,
+                )
+                return
+            save_res = await self._raw_event_repo.save(final_res.unwrap())
+
+        if save_res.is_err:
+            err = save_res.unwrap_err()
+            if not isinstance(err, ConflictError):
+                logger.error(
+                    "outage_batch_raw_audit_update_failed",
+                    correlation_id=correlation_id,
+                    error_code=err.code,
+                    error=err.message,
+                )
+
     async def _execute_batch(
-        self, messages: Sequence[StreamBatchMessageDto]
+        self,
+        messages: Sequence[StreamBatchMessageDto],
+        *,
+        correlation_id: str | None = None,
+        source_topic: str | None = None,
     ) -> tuple[StreamBatchWorkflowOutcome, DomainError | None]:
         if not messages:
             return (StreamBatchWorkflowOutcome(received_count=0, processed_count=0), None)
 
+        received_at_utc = datetime.now(UTC)
+        resolved_topic = source_topic or messages[0].topic
         rejected: list[StreamMessageCoordinateDto] = []
         parsed_events: list[OutageEvent] = []
+        inbound_event_snapshots: list[JsonDict] = []
 
         for msg in messages:
             try:
                 raw_bytes = msg.decode_payload_bytes()
             except ValueError as exc:
-                logger.error(
+                logger.exception(
                     "outage_telemetry_payload_rejected",
+                    correlation_id=correlation_id,
                     message_id=msg.message_id,
                     topic=msg.topic,
                     error=str(exc),
@@ -302,6 +551,7 @@ class OutageBatchActivities:
                 err = parsed_res.unwrap_err()
                 logger.error(
                     "outage_telemetry_payload_rejected",
+                    correlation_id=correlation_id,
                     message_id=msg.message_id,
                     topic=msg.topic,
                     error_code=err.code,
@@ -311,10 +561,44 @@ class OutageBatchActivities:
                     StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset)
                 )
                 continue
-            parsed_events.append(parsed_res.unwrap())
+            ev = parsed_res.unwrap()
+            parsed_events.append(ev)
+            inbound_event_snapshots.append(
+                {
+                    "messageId": msg.message_id,
+                    "partition": msg.partition,
+                    "offset": msg.offset,
+                    "externalOutageId": ev.external_outage_id,
+                    "meterSerial": ev.meter_serial,
+                    "hesVendor": ev.hes_vendor,
+                    "severity": ev.severity.value,
+                    "detectedAtUtc": ev.detected_at_utc.isoformat(),
+                    "servicePointId": ev.service_point_id,
+                    "transformerId": ev.transformer_id,
+                    "feederId": ev.feeder_id,
+                }
+            )
 
         rejected_tuple = tuple(rejected)
         if not parsed_events:
+            quarantined_audit = await self._persist_initial_batch_audit(
+                correlation_id=correlation_id,
+                source_topic=resolved_topic,
+                source_system="hes_stream",
+                inbound_events=(),
+                received_count=len(messages),
+                rejected_count=len(rejected_tuple),
+                received_at_utc=received_at_utc,
+            )
+            await self._finalize_batch_audit(
+                quarantined_audit,
+                correlation_id=correlation_id,
+                received_count=len(messages),
+                processed_count=0,
+                rejected_count=len(rejected_tuple),
+                published_count=0,
+                received_at_utc=received_at_utc,
+            )
             return (
                 StreamBatchWorkflowOutcome(
                     received_count=len(messages),
@@ -323,6 +607,21 @@ class OutageBatchActivities:
                 ),
                 None,
             )
+
+        distinct_vendors = sorted({ev.hes_vendor for ev in parsed_events})
+        batch_source_system = (
+            distinct_vendors[0] if len(distinct_vendors) == 1 else "hes_multi_vendor"
+        )
+        # Persist RawEventAudit BEFORE OMS fan-out so operators always see inbound payload on OMS failures.
+        initial_audit = await self._persist_initial_batch_audit(
+            correlation_id=correlation_id,
+            source_topic=resolved_topic,
+            source_system=batch_source_system,
+            inbound_events=inbound_event_snapshots,
+            received_count=len(messages),
+            rejected_count=len(rejected_tuple),
+            received_at_utc=received_at_utc,
+        )
 
         deduped_events = _deduplicate_events(parsed_events)
         serials_needing_topology = sorted(
@@ -367,9 +666,20 @@ class OutageBatchActivities:
                 upsert_err = upsert_res.unwrap_err()
                 logger.error(
                     "outage_telemetry_bulk_upsert_failed",
+                    correlation_id=correlation_id,
                     batch_size=len(chunk),
                     error_code=upsert_err.code,
                     error=upsert_err.message,
+                )
+                await self._finalize_batch_audit(
+                    initial_audit,
+                    correlation_id=correlation_id,
+                    received_count=len(messages),
+                    processed_count=0,
+                    rejected_count=len(rejected_tuple),
+                    published_count=0,
+                    received_at_utc=received_at_utc,
+                    failure_error=upsert_err,
                 )
                 return (
                     StreamBatchWorkflowOutcome(
@@ -425,6 +735,7 @@ class OutageBatchActivities:
                 pub_res = await self._oms_publisher.publish_outages(
                     batch_records,
                     idempotency_key=_deterministic_group_idempotency_key(group_key, batch_records),
+                    correlation_id=correlation_id,
                     cluster_ref_id=cluster_ref,
                 )
                 completed_groups += 1
@@ -434,6 +745,7 @@ class OutageBatchActivities:
                     err = pub_res.unwrap_err()
                     logger.error(
                         "outage_telemetry_oms_publish_failed",
+                        correlation_id=correlation_id,
                         group_key=group_key,
                         group_size=len(batch_records),
                         error_code=err.code,
@@ -450,6 +762,16 @@ class OutageBatchActivities:
         published_count = sum(cnt for err, cnt in outcomes if err is None)
         first_err = next((err for err, _ in outcomes if err is not None), None)
         if first_err is not None:
+            await self._finalize_batch_audit(
+                initial_audit,
+                correlation_id=correlation_id,
+                received_count=len(messages),
+                processed_count=len(persisted),
+                rejected_count=len(rejected_tuple),
+                published_count=published_count,
+                received_at_utc=received_at_utc,
+                failure_error=first_err,
+            )
             return (
                 StreamBatchWorkflowOutcome(
                     received_count=len(messages),
@@ -461,8 +783,18 @@ class OutageBatchActivities:
                 first_err,
             )
 
+        await self._finalize_batch_audit(
+            initial_audit,
+            correlation_id=correlation_id,
+            received_count=len(messages),
+            processed_count=len(persisted),
+            rejected_count=len(rejected_tuple),
+            published_count=published_count,
+            received_at_utc=received_at_utc,
+        )
         logger.info(
             "outage_telemetry_micro_batch_processed",
+            correlation_id=correlation_id,
             received_count=len(messages),
             upserted_count=len(persisted),
             published_count=published_count,

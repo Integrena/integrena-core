@@ -6,7 +6,22 @@
 
 ---
 
-## P1 — Structural Decomposition (God-File Splits & DRY)
+## P1 — Structural Decomposition (2-Layer Topology, God-File Splits & DRY)
+
+0. **Collapse 3-Layer Layout (`platform/` + `packages/` + `solutions/`) into Strict 2-Layer Architecture (`platform/` + `solutions/`)**
+   - **Goal**: Eliminate the ambiguous middle `packages/` folder so every module belongs cleanly to either **Layer 1 (`platform/`)** or **Layer 2 (`solutions/`)**, with `apps/` serving strictly as thin deployment shells (Composition Roots).
+   - **Move generic iPaaS primitives to `platform/`**:
+     - Extract industry-agnostic integration models/enums (`ConnectionSpec`, `ConnectionEntityConfig`, `SyncRun`, `WebhookEndpoint`, `WebhookEventRoute`, `RawEventAudit`, `DeliveryLedgerEntry`, `GlobalEntityMapEntry`, `OperatorAuditEntry`) out of `packages/canonical` into `platform/integration/` (with persistence under `platform/integration_store/` or `platform/integration/adapters/`).
+     - Move generic React design-system primitives (`packages/ui` → `platform/ui/`).
+   - **Consolidate all Energy vertical & use-case code under `solutions/energy/`**:
+     - `solutions/energy/canonical/` — IEC 61968 CIM entities (`Consumer`, `Premise`, `ServicePoint`, `MeterAsset`, `MeterHesBinding`, `GridTopology`, `ServiceOrder`, `WorkOrder`, `OutageRecord`, `DeviceCommandBatch`, `DeviceCommand`, `DisconnectPolicy`, `UtilityCalendarEvent`) and use-case rules (`rules/disconnect_rules.py`).
+     - `solutions/energy/store/` — Energy PostgreSQL ORM models & repositories (`packages/energy_store`).
+     - `solutions/energy/ami/` — High-volume Arrow/Parquet AMI engine (`packages/ami`).
+     - `solutions/energy/connectors/` — Utility vendor adapters (`packages/connectors`).
+     - `solutions/energy/workflows/` — Temporal workflows & activities (Worker-only).
+     - `solutions/energy/plugin.py` — IoC manifest registering Data Explorer schemas, Workflow catalog entries, Stream triggers, and Policy endpoints into `apps/api` and `apps/worker`.
+   - **Enforce via `tach.toml`**: `platform/*` MUST NEVER import `solutions/*`; `apps/api` may import `solutions/energy/{canonical,store,connectors,plugin}` but MUST NEVER import `solutions/energy/workflows`; `apps/worker` loads `solutions/energy/*`.
+   - **Execution**: Ship as a dedicated Clean V1 structural refactor PR (zero shims or re-export facades) right after the 133-file audit remediation baseline is committed.
 
 1. **Split Frontend God Pages (`<250` LOC per component)**
    - `apps/web/src/presentation/pages/ConnectionDetailPage.tsx` (~1,800 LOC): extract `ConnectionSettingsTab`, `ConnectionEntitiesTab`, `DiscoverEntitiesDialog`, `WebhookSecretDialog`, and `CustomSyncFromDialog` into `apps/web/src/presentation/pages/connections/`.

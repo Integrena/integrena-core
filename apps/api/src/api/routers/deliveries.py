@@ -9,16 +9,34 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import AwareDatetime, BaseModel, Field
 
 from api.application import (
+    GetDeliveryDetailQuery,
+    GetDeliveryDetailUseCase,
     ListDeliveriesQuery,
     ListDeliveriesUseCase,
     ReplayDeliveryCommand,
     ReplayDeliveryUseCase,
 )
 from api.auth import RequireCapability, get_api_runtime
-from api.ports import AuthenticatedOperator
+from api.ports import AuthenticatedOperator, PiiVisibilityMode
+from api.routers._data_projection import resolve_resource_pii_visibility_mode
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
-from canonical import DeliveryStatus
+from canonical import (
+    DeliverySourceRefType,
+    DeliveryStatus,
+    OperatorAuditAction,
+    OperatorAuditEntry,
+)
+from seedwork import JsonDict
+
+_NON_PII_DELIVERY_SOURCE_TYPES: frozenset[DeliverySourceRefType] = frozenset(
+    {
+        DeliverySourceRefType.OUTAGE,
+        DeliverySourceRefType.OUTAGE_CLUSTER,
+        DeliverySourceRefType.BATCH,
+        DeliverySourceRefType.EXTRACTION_SLICE,
+    }
+)
 
 router = APIRouter(prefix="/api/v1/deliveries", tags=["deliveries"])
 
@@ -42,6 +60,13 @@ class DeliveryLedgerResponse(BaseModel):
     record_count: int
     created_at_utc: datetime
     delivered_at_utc: datetime | None = None
+
+
+class DeliveryDetailResponse(DeliveryLedgerResponse):
+    request_payload_json: JsonDict | None = None
+    response_payload_json: JsonDict | None = None
+    updated_at_utc: datetime
+    workflow_id: str | None = None
 
 
 class DeliveriesListResponse(BaseModel):
@@ -80,7 +105,7 @@ async def list_deliveries(
 ) -> DeliveriesListResponse:
     runtime = get_api_runtime(request)
     ops_store = require_ops_store(runtime)
-    page = await ListDeliveriesUseCase(ops_store=ops_store).execute(
+    page_res = await ListDeliveriesUseCase(ops_store=ops_store).execute(
         ListDeliveriesQuery(
             target_system=target_system,
             status=status,
@@ -92,6 +117,9 @@ async def list_deliveries(
             offset=offset,
         )
     )
+    if page_res.is_err:
+        raise_http_for_domain_error(page_res.unwrap_err())
+    page = page_res.unwrap()
     return DeliveriesListResponse(
         items=[
             DeliveryLedgerResponse(
@@ -117,6 +145,80 @@ async def list_deliveries(
             for e in page.items
         ],
         total_count=page.total_count,
+    )
+
+
+@router.get("/{delivery_id}", response_model=DeliveryDetailResponse)
+async def get_delivery_detail(
+    delivery_id: str,
+    request: Request,
+    operator: Annotated[
+        AuthenticatedOperator,
+        Depends(
+            RequireCapability(
+                UtilityCapability.OPS_VIEWER,
+                resource_type="delivery_ledger",
+                resource_id_param="delivery_id",
+            )
+        ),
+    ],
+) -> DeliveryDetailResponse:
+    runtime = get_api_runtime(request)
+    ops_store = require_ops_store(runtime)
+    res = await GetDeliveryDetailUseCase(ops_store=ops_store).execute(
+        GetDeliveryDetailQuery(delivery_id=delivery_id)
+    )
+    if res.is_err:
+        raise_http_for_domain_error(res.unwrap_err())
+    detail = res.unwrap()
+    e = detail.entry
+    redact_payloads = True
+    if e.source_ref_type in _NON_PII_DELIVERY_SOURCE_TYPES:
+        redact_payloads = False
+    else:
+        pii_mode = await resolve_resource_pii_visibility_mode(
+            request,
+            operator=operator,
+            resource_type=f"delivery_ledger:{e.source_ref_type.value.lower()}",
+            resource_id=e.id,
+        )
+        if pii_mode is PiiVisibilityMode.UNMASKED:
+            audit_res = await ops_store.append_audit_log(
+                OperatorAuditEntry.create(
+                    actor_subject=operator.subject,
+                    action=OperatorAuditAction.PII_RECORD_VIEW.value,
+                    resource_type="delivery_ledger",
+                    resource_id=e.id,
+                    reason="Viewed unmasked outbound delivery payload",
+                    metadata=operator.audit_context_metadata(),
+                )
+            )
+            if audit_res.is_err:
+                raise_http_for_domain_error(audit_res.unwrap_err())
+            redact_payloads = False
+    return DeliveryDetailResponse(
+        id=e.id,
+        idempotency_key=e.idempotency_key,
+        target_system=e.target_system,
+        transport=e.transport.value,
+        source_ref_type=e.source_ref_type.value,
+        source_ref_id=e.source_ref_id,
+        correlation_id=e.correlation_id,
+        status=e.status.value,
+        attempt_count=e.attempt_count,
+        http_status_code=e.http_status_code,
+        external_ack_id=e.external_ack_id,
+        payload_sha256=e.payload_sha256,
+        outbound_payload_uri=e.outbound_payload_uri,
+        error_code=e.error_code,
+        error_detail=e.error_detail,
+        record_count=e.record_count,
+        created_at_utc=e.created_at_utc,
+        updated_at_utc=e.updated_at_utc,
+        delivered_at_utc=e.delivered_at_utc,
+        request_payload_json=None if redact_payloads else e.request_payload_json,
+        response_payload_json=None if redact_payloads else e.response_payload_json,
+        workflow_id=detail.workflow_id,
     )
 
 

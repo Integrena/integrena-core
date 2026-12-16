@@ -160,6 +160,55 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
       </svg>
     ),
   },
+  kafka: {
+    surfaceClass: 'bg-slate-900 dark:bg-zinc-900 ring-1 ring-slate-700/80 shadow-2xs',
+    render: (className) => (
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
+        <circle cx="15" cy="20" r="3.4" stroke="#FFFFFF" strokeWidth="2.4" />
+        <circle cx="15" cy="10.5" r="2.6" stroke="#FFFFFF" strokeWidth="2.2" />
+        <circle cx="15" cy="29.5" r="2.6" stroke="#FFFFFF" strokeWidth="2.2" />
+        <circle cx="26.5" cy="14" r="2.6" stroke="#38BDF8" strokeWidth="2.2" />
+        <circle cx="26.5" cy="26" r="2.6" stroke="#38BDF8" strokeWidth="2.2" />
+        <path
+          d="M15 13.2v3.3M15 23.5v3.3M18 18.5l5.8-3.3M18 21.5l5.8 3.3"
+          stroke="#CBD5E1"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  sftp: {
+    surfaceClass: 'bg-teal-50 dark:bg-teal-950/60 ring-1 ring-teal-200/80 dark:ring-teal-500/30 shadow-2xs',
+    render: (className) => (
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
+        <rect x="7" y="10" width="26" height="20" rx="4" stroke="#0F766E" strokeWidth="2.4" />
+        <path
+          d="M13 17h14M13 22.5h9M25 22.5l3 2.5-3 2.5"
+          stroke="#0D9488"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+  },
+  webhook: {
+    surfaceClass: 'bg-indigo-50 dark:bg-indigo-950/60 ring-1 ring-indigo-200/80 dark:ring-indigo-500/30 shadow-2xs',
+    render: (className) => (
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
+        <circle cx="20" cy="12" r="3.2" stroke="#4338CA" strokeWidth="2.4" />
+        <circle cx="12.5" cy="26.5" r="3.2" stroke="#4338CA" strokeWidth="2.4" />
+        <circle cx="27.5" cy="26.5" r="3.2" stroke="#4338CA" strokeWidth="2.4" />
+        <path
+          d="M18.3 15l-4.2 8.4M21.7 15l4.2 8.4M15.8 26.5h8.4"
+          stroke="#6366F1"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
   generic_rest: {
     surfaceClass: 'bg-violet-50 dark:bg-violet-950/60 ring-1 ring-violet-200/80 dark:ring-violet-500/30 shadow-2xs',
     render: (className) => (
@@ -182,7 +231,10 @@ const BRAND_MATCHERS: readonly (readonly [RegExp, string])[] = [
   [/\bzonos\b/, 'zonos'],
   [/\b(?:sensus|flexnet)\b/, 'sensus'],
   [/\b(?:oms|utility_oms|outage)\b/, 'utility_oms'],
-  [/\b(?:rest|generic_rest|webhook|generic)\b/, 'generic_rest'],
+  [/\b(?:kafka|redpanda|eventhub)\b/, 'kafka'],
+  [/\b(?:sftp|ftp|ssh)\b/, 'sftp'],
+  [/\b(?:webhook|ingress)\b/, 'webhook'],
+  [/\b(?:rest|generic_rest|generic)\b/, 'generic_rest'],
 ];
 
 function resolveBrandMark(connectorType: string, label?: string): BrandMarkDefinition | null {
@@ -234,9 +286,9 @@ export interface ConnectorIconProps {
 }
 
 const SIZE_TOKENS = {
-  sm: { container: 'h-8 w-8 rounded-lg', graphic: 'h-5 w-5' },
-  md: { container: 'h-11 w-11 rounded-xl', graphic: 'h-7 w-7' },
-  lg: { container: 'h-12 w-12 rounded-2xl', graphic: 'h-8 w-8' },
+  sm: { container: 'h-8 w-8 rounded-md', graphic: 'h-5 w-5' },
+  md: { container: 'h-11 w-11 rounded-lg', graphic: 'h-7 w-7' },
+  lg: { container: 'h-12 w-12 rounded-lg', graphic: 'h-8 w-8' },
 } as const;
 
 export function ConnectorIcon({

@@ -29,3 +29,8 @@ class IdPrefix(StrEnum):
     METER_HES_BINDING = "ig_mhb"
     GRID_TOPOLOGY = "ig_gtp"
     REPLAY = "ig_rpl"
+    POLICY = "ig_pol"
+    CALENDAR_EVENT = "ig_cal"
+    DEVICE_COMMAND_BATCH = "ig_cmb"
+    WEBHOOK_ENDPOINT = "ig_whk"
+    WEBHOOK_EVENT_ROUTE = "ig_whr"

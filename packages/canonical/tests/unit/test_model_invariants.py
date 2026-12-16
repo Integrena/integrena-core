@@ -203,19 +203,6 @@ def test_connection_spec_with_updates_applies_valid_endpoint_url() -> None:
     assert res.unwrap().endpoint_url == "https://sap-v2.utility.local"
 
 
-def test_connection_entity_create_rejects_invalid_webhook_secret_ref() -> None:
-    res = ConnectionEntityConfig.create(
-        connection_id="ig_con_1",
-        source_entity_name="premises",
-        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
-        sync_mode=SyncMode.WEBHOOK,
-        webhook_secret_ref="invalid secret ref!",
-    )
-
-    assert res.is_err
-    assert res.unwrap_err().code == "INVALID_SECRET_REF"
-
-
 def test_connection_entity_create_requires_date_for_custom_sync_from() -> None:
     res = ConnectionEntityConfig.create(
         connection_id="ig_con_1",
@@ -275,41 +262,10 @@ def test_connection_entity_with_policy_requires_interval_for_scheduled() -> None
         is_enabled=True,
         sync_mode=SyncMode.SCHEDULED,
         schedule_interval="  ",
-        webhook_secret_ref=None,
     )
 
     assert res.is_err
     assert res.unwrap_err().code == "MISSING_SCHEDULE_INTERVAL"
-
-
-def test_connection_entity_with_policy_rejects_invalid_webhook_secret_ref() -> None:
-    entity = _make_base_entity("ig_con_1")
-
-    res = entity.with_policy(
-        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
-        is_enabled=True,
-        sync_mode=SyncMode.WEBHOOK,
-        schedule_interval=None,
-        webhook_secret_ref="bad webhook secret!",
-    )
-
-    assert res.is_err
-    assert res.unwrap_err().code == "INVALID_SECRET_REF"
-
-
-def test_connection_entity_with_policy_requires_webhook_secret_for_webhook_mode() -> None:
-    entity = _make_base_entity("ig_con_1")
-
-    res = entity.with_policy(
-        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
-        is_enabled=True,
-        sync_mode=SyncMode.WEBHOOK,
-        schedule_interval=None,
-        webhook_secret_ref=None,
-    )
-
-    assert res.is_err
-    assert res.unwrap_err().code == "MISSING_WEBHOOK_SECRET_REF"
 
 
 def test_connection_entity_with_policy_requires_date_for_custom_window() -> None:
@@ -320,7 +276,6 @@ def test_connection_entity_with_policy_requires_date_for_custom_window() -> None
         is_enabled=True,
         sync_mode=SyncMode.MANUAL,
         schedule_interval=None,
-        webhook_secret_ref=None,
         sync_from=SyncFromWindow.CUSTOM,
     )
 
@@ -336,7 +291,6 @@ def test_connection_entity_with_policy_rejects_naive_custom_window_date() -> Non
         is_enabled=True,
         sync_mode=SyncMode.MANUAL,
         schedule_interval=None,
-        webhook_secret_ref=None,
         sync_from=SyncFromWindow.CUSTOM,
         sync_from_at_utc=datetime(2026, 4, 1, 0, 0),
     )
@@ -353,7 +307,6 @@ def test_connection_entity_with_policy_rejects_naive_now_utc() -> None:
         is_enabled=True,
         sync_mode=SyncMode.MANUAL,
         schedule_interval=None,
-        webhook_secret_ref=None,
         sync_from=SyncFromWindow.CUSTOM,
         sync_from_at_utc=datetime(2026, 4, 1, 0, 0, tzinfo=UTC),
         now_utc=datetime(2026, 6, 1, 0, 0),

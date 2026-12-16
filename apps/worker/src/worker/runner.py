@@ -2,11 +2,11 @@
 
 Invoked via ``python -m worker``:
     python -m worker temporal --tier all [--check-config]
-    python -m worker temporal --tier critical [--oms-endpoint-url <url>]
+    python -m worker temporal --tier critical
     python -m worker temporal --tier default
     python -m worker temporal --tier batch
     python -m worker temporal --egress <connection_slug> [--max-rps 10]
-    python -m worker stream --trigger outage_telemetry [--topic <topic>] [--consumer-group <group>]
+    python -m worker stream [--trigger <name>] [--topic <topic>] [--consumer-group <group>]
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ import asyncio
 import contextlib
 import math
 import os
+import secrets
 import signal
+import socket
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -26,12 +28,9 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from config import CellEnvironment, CellSettings
-from connectors.enterprise import OmsHttpPublisher
-from energy.activities import OutageBatchActivities, OutageEscalationActivities
-from energy.contracts import OUTAGE_TELEMETRY_TRIGGER_NAME
-from notification import TemporalNotificationDispatchTrigger
 from observability import ObservabilityContainer, install_process_exception_hooks
 from pubsub import (
+    BatchConsumerPort,
     BrokerTransportRegistry,
     KafkaBrokerPlugin,
     KafkaSaslMechanism,
@@ -40,7 +39,6 @@ from pubsub import (
     MessagePublisherPort,
     dlq_topic_for,
 )
-from seedwork import DomainError, Result
 from temporal import (
     WorkflowCatalog,
     WorkflowStreamTriggerSpec,
@@ -57,7 +55,6 @@ from worker.catalog import (
     default_cell_workflow_catalog,
 )
 from worker.dependencies import (
-    DEFAULT_LOCAL_OMS_ENDPOINT,
     WorkerDependencies,
     build_temporal_connection_config,
     build_worker_dependencies,
@@ -66,6 +63,10 @@ from worker.dependencies import (
 from worker.stream_bridge import TemporalStreamBridge, build_temporal_client_dispatcher
 
 logger = structlog.get_logger(__name__)
+
+
+_STREAM_ERROR_BACKOFF_INITIAL_SECONDS = 0.25
+_STREAM_ERROR_BACKOFF_MAX_SECONDS = 5.0
 
 
 class WorkerMode(StrEnum):
@@ -96,20 +97,14 @@ class WorkerCliOptions:
     stream_trigger: str | None = None
     stream_topic: str | None = None
     stream_consumer_group: str | None = None
-    oms_endpoint_url: str | None = None
-    enable_critical_worker: bool = True
+    enable_critical_worker: bool = False
 
 
-def _add_shared_oms_args(parser: argparse.ArgumentParser, env_map: Mapping[str, str]) -> None:
+def _add_shared_check_config_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--check-config",
         action="store_true",
         help="Validate CellSettings and exit 0 without opening external sockets.",
-    )
-    parser.add_argument(
-        "--oms-endpoint-url",
-        default=env_map.get("INTEGRENA_OMS_ENDPOINT_URL", "").strip() or None,
-        help="Target utility OMS HTTP endpoint URL for outage alerts and escalations.",
     )
 
 
@@ -126,7 +121,7 @@ def parse_worker_cli_args(
     temporal_p = subparsers.add_parser(
         "temporal", help="Run Temporal tier or egress worker pool(s)."
     )
-    _add_shared_oms_args(temporal_p, env_map)
+    _add_shared_check_config_arg(temporal_p)
     temporal_p.add_argument(
         "--tier",
         choices=[t.value for t in WorkerTierOption],
@@ -146,43 +141,40 @@ def parse_worker_cli_args(
     )
 
     stream_p = subparsers.add_parser(
-        "stream", help="Run a generic Pub/Sub bridge for a @stream_trigger Temporal workflow."
+        "stream", help="Run generic Pub/Sub bridge(s) for registered @stream_trigger workflows."
     )
-    _add_shared_oms_args(stream_p, env_map)
+    _add_shared_check_config_arg(stream_p)
     stream_p.add_argument(
         "--trigger",
-        default=env_map.get("INTEGRENA_STREAM_TRIGGER", "").strip()
-        or OUTAGE_TELEMETRY_TRIGGER_NAME,
-        help="Registered @stream_trigger name (e.g., outage_telemetry).",
+        default=env_map.get("INTEGRENA_STREAM_TRIGGER", "").strip() or None,
+        help="Specific @stream_trigger name to run (omit to run all registered triggers).",
     )
     stream_p.add_argument(
         "--topic",
         default=env_map.get("INTEGRENA_STREAM_TOPIC", "").strip() or None,
-        help="Optional override for the subscribed stream topic.",
+        help="Optional override for the subscribed stream topic (requires single trigger).",
     )
     stream_p.add_argument(
         "--consumer-group",
         default=env_map.get("INTEGRENA_STREAM_CONSUMER_GROUP", "").strip() or None,
-        help="Optional override for the Kafka consumer group ID.",
+        help="Optional override for the Kafka consumer group ID (requires single trigger).",
     )
     stream_p.add_argument(
-        "--disable-critical-worker",
+        "--enable-critical-worker",
         action="store_true",
-        help="Disable the co-hosted Temporal critical-tier worker alongside the stream consumer.",
+        help="Optionally co-host a Temporal critical-tier worker alongside the stream bridge.",
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     mode = WorkerMode(str(args.mode))
-    oms_url = (
-        args.oms_endpoint_url.strip()
-        if isinstance(args.oms_endpoint_url, str) and args.oms_endpoint_url.strip()
-        else None
-    )
 
     if mode is WorkerMode.STREAM:
-        trigger_name = str(args.trigger).strip().lower()
-        if not trigger_name:
-            raise ValueError("--trigger must be a non-empty @stream_trigger name.")
+        raw_trigger = args.trigger
+        trigger_name = (
+            raw_trigger.strip().lower()
+            if isinstance(raw_trigger, str) and raw_trigger.strip()
+            else None
+        )
         topic_override = (
             args.topic.strip() if isinstance(args.topic, str) and args.topic.strip() else None
         )
@@ -197,8 +189,7 @@ def parse_worker_cli_args(
             stream_trigger=trigger_name,
             stream_topic=topic_override,
             stream_consumer_group=group_override,
-            oms_endpoint_url=oms_url,
-            enable_critical_worker=not bool(args.disable_critical_worker),
+            enable_critical_worker=bool(args.enable_critical_worker),
         )
 
     explicit_tier = args.tier is not None
@@ -243,18 +234,6 @@ def parse_worker_cli_args(
         tier=tier,
         egress_slug=egress_slug,
         max_rps=max_rps,
-        oms_endpoint_url=oms_url,
-    )
-
-
-def _resolve_oms_endpoint_url(settings: CellSettings, options: WorkerCliOptions) -> str:
-    if options.oms_endpoint_url is not None:
-        return options.oms_endpoint_url
-    if settings.env is CellEnvironment.LOCAL:
-        return DEFAULT_LOCAL_OMS_ENDPOINT
-    raise ValueError(
-        "INTEGRENA_OMS_ENDPOINT_URL (or --oms-endpoint-url) is required for non-local "
-        "critical/outage worker execution."
     )
 
 
@@ -298,45 +277,27 @@ def build_kafka_security_config(
     )
 
 
-def _build_critical_escalation_worker(
+def _unique_process_identity(prefix: str) -> str:
+    """Build a collision-free Temporal worker/client or Kafka client identity per replica."""
+    host = socket.gethostname().strip()[:32] or "worker"
+    return f"{prefix}-{host}-{os.getpid()}-{secrets.token_hex(3)}"
+
+
+def _build_critical_tier_worker(
     *,
     client: Client,
     settings: CellSettings,
     deps: WorkerDependencies,
-    oms_url: str,
+    identity: str | None = None,
     workflow_catalog: WorkflowCatalog | None = None,
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
 ) -> Worker:
-    oms_publisher = OmsHttpPublisher(
-        endpoint_url=oms_url,
-        http_client=deps.http_client,
-        delivery_executor=deps.delivery_executor,
-    )
-
-    async def _resolve_client() -> Result[Client, DomainError]:
-        return Result.ok(client)
-
-    notification_trigger = TemporalNotificationDispatchTrigger(client_resolver=_resolve_client)
-    escalation_activities = OutageEscalationActivities(
-        outage_repo=deps.outage_repo,
-        oms_publisher=oms_publisher,
-        notification_trigger=notification_trigger,
-    )
-    outage_batch_activities = OutageBatchActivities(
-        meter_asset_repo=deps.meter_asset_repo,
-        outage_repo=deps.outage_repo,
-        oms_publisher=oms_publisher,
-    )
     return build_critical_worker(
         client=client,
         workflow_catalog=workflow_catalog or default_cell_workflow_catalog(),
-        activity_handlers=(
-            *deps.all_activity_handlers(),
-            escalation_activities,
-            outage_batch_activities,
-        ),
+        activity_handlers=deps.build_critical_activity_handlers(temporal_client=client),
         passthrough_modules=CELL_PASSTHROUGH_MODULES,
-        identity=f"{settings.utility_id}-critical-worker",
+        identity=identity or _unique_process_identity(f"{settings.utility_id}-critical-worker"),
         on_fatal_error=on_fatal_error,
     )
 
@@ -366,7 +327,7 @@ def _build_temporal_workers(
                 activity_handlers=handlers,
                 passthrough_modules=CELL_PASSTHROUGH_MODULES,
                 max_requests_per_second=rate_limit,
-                identity=f"{settings.utility_id}-{queue_name}-worker",
+                identity=_unique_process_identity(f"{settings.utility_id}-{queue_name}-worker"),
                 on_fatal_error=on_fatal_error,
             )
         )
@@ -376,13 +337,11 @@ def _build_temporal_workers(
     workflow_catalog = default_cell_workflow_catalog()
 
     if options.tier in (WorkerTierOption.CRITICAL, WorkerTierOption.ALL):
-        oms_url = _resolve_oms_endpoint_url(settings, options)
         workers.append(
-            _build_critical_escalation_worker(
+            _build_critical_tier_worker(
                 client=client,
                 settings=settings,
                 deps=deps,
-                oms_url=oms_url,
                 workflow_catalog=workflow_catalog,
                 on_fatal_error=on_fatal_error,
             )
@@ -396,7 +355,7 @@ def _build_temporal_workers(
                 workflow_catalog=workflow_catalog,
                 activity_handlers=handlers,
                 passthrough_modules=CELL_PASSTHROUGH_MODULES,
-                identity=f"{settings.utility_id}-default-worker",
+                identity=_unique_process_identity(f"{settings.utility_id}-default-worker"),
                 on_fatal_error=on_fatal_error,
             )
         )
@@ -409,7 +368,7 @@ def _build_temporal_workers(
                 workflow_catalog=workflow_catalog,
                 activity_handlers=handlers,
                 passthrough_modules=CELL_PASSTHROUGH_MODULES,
-                identity=f"{settings.utility_id}-batch-worker",
+                identity=_unique_process_identity(f"{settings.utility_id}-batch-worker"),
                 on_fatal_error=on_fatal_error,
             )
         )
@@ -425,7 +384,7 @@ def _build_temporal_workers(
                     activity_handlers=handlers,
                     passthrough_modules=CELL_PASSTHROUGH_MODULES,
                     max_requests_per_second=deps.egress_rate_limits.get(slug),
-                    identity=f"{settings.utility_id}-{queue_name}-worker",
+                    identity=_unique_process_identity(f"{settings.utility_id}-{queue_name}-worker"),
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -481,33 +440,52 @@ async def run_until_shutdown(
         )
 
 
-def _resolve_stream_spec(options: WorkerCliOptions) -> tuple[WorkflowStreamTriggerSpec, str, str]:
+def _resolve_stream_specs(
+    options: WorkerCliOptions,
+) -> tuple[tuple[WorkflowStreamTriggerSpec, str, str], ...]:
     catalog = default_cell_workflow_catalog()
-    trigger_name = options.stream_trigger or ""
-    spec = catalog.stream_trigger(trigger_name)
-    if spec is None:
-        registered = ", ".join(item.trigger_name for item in catalog.stream_triggers()) or "none"
-        raise ValueError(f"Unknown stream trigger '{trigger_name}' (registered: {registered}).")
-    topic = options.stream_topic or spec.topic
-    group_id = options.stream_consumer_group or spec.consumer_group
-    return spec, topic, group_id
+    if options.stream_trigger is not None:
+        spec = catalog.stream_trigger(options.stream_trigger)
+        if spec is None:
+            registered = (
+                ", ".join(item.trigger_name for item in catalog.stream_triggers()) or "none"
+            )
+            raise ValueError(
+                f"Unknown stream trigger '{options.stream_trigger}' (registered: {registered})."
+            )
+        topic = options.stream_topic or spec.topic
+        group_id = options.stream_consumer_group or spec.consumer_group
+        return ((spec, topic, group_id),)
+
+    all_triggers = catalog.stream_triggers()
+    if not all_triggers:
+        raise ValueError("No @stream_trigger workflows are registered in the workflow catalog.")
+    if len(all_triggers) > 1 and (
+        options.stream_topic is not None or options.stream_consumer_group is not None
+    ):
+        raise ValueError(
+            "--topic and --consumer-group overrides require --trigger when multiple stream "
+            "triggers are registered."
+        )
+    return tuple(
+        (
+            spec,
+            options.stream_topic or spec.topic,
+            options.stream_consumer_group or spec.consumer_group,
+        )
+        for spec in all_triggers
+    )
 
 
 async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions) -> None:
     """Connect Temporal client and serve the selected workload tier(s) until shutdown."""
     role_name = _resolve_temporal_role_name(options)
-    if options.egress_slug is None and options.tier in (
-        WorkerTierOption.CRITICAL,
-        WorkerTierOption.ALL,
-    ):
-        _resolve_oms_endpoint_url(settings, options)
-
     deps = build_worker_dependencies(settings)
     try:
         client = await connect_temporal_client(
             build_temporal_connection_config(
                 settings,
-                identity=f"{settings.utility_id}-{role_name}-client",
+                identity=_unique_process_identity(f"{settings.utility_id}-{role_name}-client"),
             )
         )
         fatal_errors: list[BaseException] = []
@@ -545,28 +523,94 @@ async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions)
         if fatal_errors:
             raise fatal_errors[0]
     finally:
-        await deps.aclose()
+        if deps is not None:
+            await deps.aclose()
+
+
+async def run_stream_consumer_loop(
+    consumer: BatchConsumerPort,
+    *,
+    trigger_name: str,
+    topic: str,
+    group_id: str,
+    shutdown_event: asyncio.Event,
+    on_fatal_error: Callable[[BaseException], Awaitable[None]],
+    initial_backoff_seconds: float = _STREAM_ERROR_BACKOFF_INITIAL_SECONDS,
+    max_backoff_seconds: float = _STREAM_ERROR_BACKOFF_MAX_SECONDS,
+) -> None:
+    """Continuously drain micro-batches from one started BatchConsumerPort until shutdown."""
+    consecutive_errors = 0
+    while not shutdown_event.is_set():
+        try:
+            healthy = await consumer.health_check()
+            if not healthy:
+                err = RuntimeError(
+                    f"Stream consumer for trigger '{trigger_name}' (topic='{topic}') reported unhealthy."
+                )
+                logger.error(
+                    "stream_consumer_unhealthy",
+                    trigger_name=trigger_name,
+                    topic=topic,
+                    group_id=group_id,
+                )
+                await on_fatal_error(err)
+                return
+
+            res = await consumer.consume_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # Boundary supervisor guard to prevent silent zombie tasks
+            logger.exception(
+                "stream_consumer_loop_crashed",
+                trigger_name=trigger_name,
+                topic=topic,
+                group_id=group_id,
+                error=str(exc),
+            )
+            await on_fatal_error(exc)
+            return
+
+        if res.is_ok:
+            consecutive_errors = 0
+            await asyncio.sleep(0)
+            continue
+
+        consecutive_errors += 1
+        domain_err = res.unwrap_err()
+        backoff_s = min(
+            max_backoff_seconds,
+            initial_backoff_seconds * (2 ** min(consecutive_errors - 1, 6)),
+        )
+        logger.error(
+            "stream_consumer_batch_failed",
+            trigger_name=trigger_name,
+            topic=topic,
+            group_id=group_id,
+            error_code=domain_err.code,
+            error=domain_err.message,
+            consecutive_errors=consecutive_errors,
+            retry_backoff_seconds=backoff_s,
+        )
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(shutdown_event.wait(), timeout=backoff_s)
 
 
 async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -> None:
-    """Run a generic Pub/Sub micro-batch bridge into a ``@stream_trigger`` Temporal workflow."""
-    spec, topic, group_id = _resolve_stream_spec(options)
-    oms_url = (
-        _resolve_oms_endpoint_url(settings, options) if options.enable_critical_worker else None
+    """Run generic Pub/Sub micro-batch bridge(s) for registered ``@stream_trigger`` workflows."""
+    resolved_specs = _resolve_stream_specs(options)
+    role_name = (
+        f"stream-{resolved_specs[0][0].trigger_name}" if len(resolved_specs) == 1 else "stream-all"
     )
-    role_name = f"stream-{spec.trigger_name}"
-    deps = build_worker_dependencies(settings)
-    dlq_publisher: MessagePublisherPort | None = None
+    deps: WorkerDependencies | None = (
+        build_worker_dependencies(settings) if options.enable_critical_worker else None
+    )
+    dlq_publishers: list[MessagePublisherPort] = []
     try:
         temporal_client = await connect_temporal_client(
             build_temporal_connection_config(
                 settings,
-                identity=f"{settings.utility_id}-{role_name}-client",
+                identity=_unique_process_identity(f"{settings.utility_id}-{role_name}-client"),
             )
-        )
-        bridge = TemporalStreamBridge(
-            trigger=spec,
-            dispatch_workflow=build_temporal_client_dispatcher(temporal_client, spec),
         )
         security = build_kafka_security_config(settings)
         registry = BrokerTransportRegistry(
@@ -574,33 +618,41 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
                 KafkaBrokerPlugin(
                     bootstrap_servers=settings.kafka_bootstrap_servers,
                     security=security,
-                    client_id=f"{settings.utility_id}-{role_name}",
+                    client_id=_unique_process_identity(f"{settings.utility_id}-{role_name}"),
                 ),
             )
         )
-        source_uri = f"kafka://{topic}"
-        dlq_uri = f"kafka://{dlq_topic_for(topic)}"
-        plugin_res = registry.resolve_plugin(source_uri)
-        if plugin_res.is_err:
-            err = plugin_res.unwrap_err()
-            logger.error(
-                "stream_worker_broker_resolve_failed",
-                source_uri=source_uri,
-                error_code=err.code,
-                error=err.message,
+        consumer_bindings: list[tuple[WorkflowStreamTriggerSpec, str, str, BatchConsumerPort]] = []
+        for spec, topic, group_id in resolved_specs:
+            bridge = TemporalStreamBridge(
+                trigger=spec,
+                dispatch_workflow=build_temporal_client_dispatcher(temporal_client, spec),
             )
-            raise ValueError(f"Unable to resolve broker for '{source_uri}': {err.message}")
-        plugin, _ = plugin_res.unwrap()
-        dlq_publisher = plugin.build_publisher()
-        consumer = plugin.build_consumer(
-            source_uri=source_uri,
-            group_id=group_id,
-            handler=bridge.handle_batch,
-            dlq_publisher=dlq_publisher,
-            dlq_destination_uri=dlq_uri,
-            max_batch_size=spec.max_batch_size,
-            max_batch_wait_ms=spec.max_batch_wait_ms,
-        )
+            source_uri = f"kafka://{topic}"
+            dlq_uri = f"kafka://{dlq_topic_for(topic)}"
+            plugin_res = registry.resolve_plugin(source_uri)
+            if plugin_res.is_err:
+                err = plugin_res.unwrap_err()
+                logger.error(
+                    "stream_worker_broker_resolve_failed",
+                    source_uri=source_uri,
+                    error_code=err.code,
+                    error=err.message,
+                )
+                raise ValueError(f"Unable to resolve broker for '{source_uri}': {err.message}")
+            plugin, _ = plugin_res.unwrap()
+            dlq_pub = plugin.build_publisher()
+            dlq_publishers.append(dlq_pub)
+            consumer = plugin.build_consumer(
+                source_uri=source_uri,
+                group_id=group_id,
+                handler=bridge.handle_batch,
+                dlq_publisher=dlq_pub,
+                dlq_destination_uri=dlq_uri,
+                max_batch_size=spec.max_batch_size,
+                max_batch_wait_ms=spec.max_batch_wait_ms,
+            )
+            consumer_bindings.append((spec, topic, group_id, consumer))
 
         fatal_errors: list[BaseException] = []
 
@@ -616,30 +668,59 @@ async def run_stream_worker(settings: CellSettings, options: WorkerCliOptions) -
                 shutdown_event.set()
 
             async with contextlib.AsyncExitStack() as stack:
-                if options.enable_critical_worker and oms_url is not None:
-                    escalation_worker = _build_critical_escalation_worker(
+                if options.enable_critical_worker and deps is not None:
+                    critical_worker = _build_critical_tier_worker(
                         client=temporal_client,
                         settings=settings,
                         deps=deps,
-                        oms_url=oms_url,
+                        identity=_unique_process_identity(
+                            f"{settings.utility_id}-{role_name}-critical-worker"
+                        ),
                         on_fatal_error=_on_fatal_error,
                     )
-                    await stack.enter_async_context(escalation_worker)
+                    await stack.enter_async_context(critical_worker)
 
-                await consumer.start()
+                for dlq_pub in dlq_publishers:
+                    await dlq_pub.start()
+                    stack.push_async_callback(dlq_pub.close)
+
+                loop_tasks: list[asyncio.Task[None]] = []
                 try:
+                    for spec, topic, group_id, consumer in consumer_bindings:
+                        await consumer.start()
+                        stack.push_async_callback(consumer.stop)
+                        loop_tasks.append(
+                            asyncio.create_task(
+                                run_stream_consumer_loop(
+                                    consumer,
+                                    trigger_name=spec.trigger_name,
+                                    topic=topic,
+                                    group_id=group_id,
+                                    shutdown_event=shutdown_event,
+                                    on_fatal_error=_on_fatal_error,
+                                ),
+                                name=f"stream-consumer:{spec.trigger_name}",
+                            )
+                        )
+                    logger.info(
+                        "stream_consumers_started",
+                        role=role_name,
+                        utility_id=settings.utility_id,
+                        triggers=[spec.trigger_name for spec, _, _, _ in consumer_bindings],
+                        topics=[topic for _, topic, _, _ in consumer_bindings],
+                        consumer_groups=[group_id for _, _, group_id, _ in consumer_bindings],
+                    )
                     await shutdown_event.wait()
                 finally:
-                    await consumer.stop()
+                    shutdown_event.set()
+                    if loop_tasks:
+                        await asyncio.gather(*loop_tasks, return_exceptions=True)
 
         await run_until_shutdown(_serve, role_name=role_name, settings=settings)
         if fatal_errors:
             raise fatal_errors[0]
     finally:
-        try:
-            if dlq_publisher is not None:
-                await dlq_publisher.close()
-        finally:
+        if deps is not None:
             await deps.aclose()
 
 
@@ -650,23 +731,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     _obs = ObservabilityContainer.from_env(service_name=f"integrena-worker-{options.mode.value}")
     install_process_exception_hooks()
     if options.mode is WorkerMode.STREAM:
-        spec, topic, group_id = _resolve_stream_spec(options)
-        role_name = f"stream-{spec.trigger_name}"
+        resolved_specs = _resolve_stream_specs(options)
+        role_name = (
+            f"stream-{resolved_specs[0][0].trigger_name}"
+            if len(resolved_specs) == 1
+            else "stream-all"
+        )
         if options.check_config:
             validate_worker_startup_config(settings)
-            if options.enable_critical_worker:
-                _resolve_oms_endpoint_url(settings, options)
             security = build_kafka_security_config(settings)
             logger.info(
                 "worker_config_validated",
                 role=role_name,
-                trigger=spec.trigger_name,
-                workflow_type=spec.workflow_type_name,
-                task_queue=spec.task_queue.value,
+                triggers=[spec.trigger_name for spec, _, _ in resolved_specs],
+                workflow_types=[spec.workflow_type_name for spec, _, _ in resolved_specs],
+                kafka_topics=[topic for _, topic, _ in resolved_specs],
+                consumer_groups=[group_id for _, _, group_id in resolved_specs],
                 utility_id=settings.utility_id,
                 env=settings.env.value,
-                kafka_topic=topic,
-                consumer_group=group_id,
                 kafka_protocol=security.protocol.value,
                 critical_worker_enabled=options.enable_critical_worker,
             )
@@ -677,11 +759,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     role_name = _resolve_temporal_role_name(options)
     if options.check_config:
         validate_worker_startup_config(settings)
-        if options.egress_slug is None and options.tier in (
-            WorkerTierOption.CRITICAL,
-            WorkerTierOption.ALL,
-        ):
-            _resolve_oms_endpoint_url(settings, options)
         logger.info(
             "worker_config_validated",
             role=role_name,

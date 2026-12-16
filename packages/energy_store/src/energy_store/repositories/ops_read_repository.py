@@ -25,6 +25,7 @@ from canonical import (
     OutageRecord,
     OutageStatus,
     Premise,
+    RawEventAudit,
     ServiceOrder,
     ServicePoint,
     WorkOrder,
@@ -40,8 +41,10 @@ from energy_store.models import (
     MeterHesBindingRecord,
     OutageRecordOrm,
     PremiseRecord,
+    RawEventAuditRecord,
     ServiceOrderRecord,
     ServicePointRecord,
+    SyncRunRecord,
     WorkOrderRecord,
 )
 from energy_store.repositories._validation import validate_aware_utc
@@ -61,6 +64,7 @@ from energy_store.repositories.meter_asset_repository import meter_asset_to_doma
 from energy_store.repositories.outage_repository import outage_to_domain
 from energy_store.repositories.transactional_repositories import (
     delivery_ledger_to_domain,
+    raw_event_audit_to_domain,
     service_order_to_domain,
     work_order_to_domain,
 )
@@ -406,7 +410,9 @@ def _build_delivery_predicates(
 
 def _build_outage_predicates(
     *,
+    query: str | None = None,
     status: OutageStatus | str | None = None,
+    hes_vendor: str | None = None,
     feeder_id: str | None = None,
     transformer_id: str | None = None,
     meter_serial: str | None = None,
@@ -414,10 +420,25 @@ def _build_outage_predicates(
     to_utc: datetime | None = None,
 ) -> list[ColumnElement[bool]]:
     predicates: list[ColumnElement[bool]] = []
+    if query and query.strip():
+        pattern = _escape_ilike(query.strip())
+        predicates.append(
+            or_(
+                OutageRecordOrm.id.ilike(pattern, escape="\\"),
+                OutageRecordOrm.external_outage_id.ilike(pattern, escape="\\"),
+                OutageRecordOrm.meter_serial.ilike(pattern, escape="\\"),
+                OutageRecordOrm.feeder_id.ilike(pattern, escape="\\"),
+                OutageRecordOrm.transformer_id.ilike(pattern, escape="\\"),
+                OutageRecordOrm.service_point_id.ilike(pattern, escape="\\"),
+                OutageRecordOrm.hes_vendor.ilike(pattern, escape="\\"),
+            )
+        )
     if status is not None:
         status_val = status.value if isinstance(status, OutageStatus) else status.strip().upper()
         if status_val:
             predicates.append(OutageRecordOrm.status == status_val)
+    if hes_vendor and hes_vendor.strip():
+        predicates.append(func.lower(OutageRecordOrm.hes_vendor) == hes_vendor.strip().lower())
     if feeder_id and feeder_id.strip():
         predicates.append(OutageRecordOrm.feeder_id == feeder_id.strip())
     if transformer_id and transformer_id.strip():
@@ -556,6 +577,7 @@ class SqlAlchemyOpsReadRepository:
             select(func.count(GridTopologyRecord.id)).scalar_subquery().label("grid_topology"),
             select(func.count(ServiceOrderRecord.id)).scalar_subquery().label("service_orders"),
             select(func.count(WorkOrderRecord.id)).scalar_subquery().label("work_orders"),
+            select(func.count(OutageRecordOrm.id)).scalar_subquery().label("outages"),
             select(func.coalesce(func.sum(BatchManifestRecord.valid_row_count), 0))
             .where(BatchManifestRecord.silver_uri.is_not(None))
             .scalar_subquery()
@@ -716,7 +738,9 @@ class SqlAlchemyOpsReadRepository:
     async def list_outages(
         self,
         *,
+        query: str | None = None,
         status: OutageStatus | str | None = None,
+        hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
         meter_serial: str | None = None,
@@ -727,7 +751,9 @@ class SqlAlchemyOpsReadRepository:
     ) -> tuple[OutageRecord, ...]:
         safe_limit, safe_offset = _validate_pagination(limit, offset)
         predicates = _build_outage_predicates(
+            query=query,
             status=status,
+            hes_vendor=hes_vendor,
             feeder_id=feeder_id,
             transformer_id=transformer_id,
             meter_serial=meter_serial,
@@ -747,7 +773,9 @@ class SqlAlchemyOpsReadRepository:
     async def count_outages(
         self,
         *,
+        query: str | None = None,
         status: OutageStatus | str | None = None,
+        hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
         meter_serial: str | None = None,
@@ -755,7 +783,9 @@ class SqlAlchemyOpsReadRepository:
         to_utc: datetime | None = None,
     ) -> int:
         predicates = _build_outage_predicates(
+            query=query,
             status=status,
+            hes_vendor=hes_vendor,
             feeder_id=feeder_id,
             transformer_id=transformer_id,
             meter_serial=meter_serial,
@@ -764,6 +794,60 @@ class SqlAlchemyOpsReadRepository:
         )
         stmt = select(func.count(OutageRecordOrm.id)).where(*predicates)
         return int((await self._session.execute(stmt)).scalar_one())
+
+    async def get_outage_by_id_or_external(self, query: str) -> OutageRecord | None:
+        clean = query.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(OutageRecordOrm)
+            .where(
+                or_(
+                    OutageRecordOrm.id == clean,
+                    OutageRecordOrm.external_outage_id == clean,
+                )
+            )
+            .order_by(desc(OutageRecordOrm.detected_at_utc))
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return outage_to_domain(row) if row is not None else None
+
+    async def get_raw_event_by_correlation_id(self, correlation_id: str) -> RawEventAudit | None:
+        clean = correlation_id.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(RawEventAuditRecord)
+            .where(RawEventAuditRecord.correlation_id == clean)
+            .order_by(desc(RawEventAuditRecord.received_at_utc), desc(RawEventAuditRecord.id))
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return raw_event_audit_to_domain(row) if row is not None else None
+
+    async def find_deliveries_matching_queries(
+        self, queries: Sequence[str], *, limit: int = 100
+    ) -> tuple[DeliveryLedgerEntry, ...]:
+        safe_limit, _ = _validate_pagination(limit, 0)
+        cleaned = sorted({q.strip() for q in queries if q and q.strip()})
+        if not cleaned:
+            return ()
+        stmt = (
+            select(DeliveryLedgerRecord)
+            .where(
+                or_(
+                    DeliveryLedgerRecord.id.in_(cleaned),
+                    DeliveryLedgerRecord.correlation_id.in_(cleaned),
+                    DeliveryLedgerRecord.source_ref_id.in_(cleaned),
+                    DeliveryLedgerRecord.external_ack_id.in_(cleaned),
+                )
+            )
+            .order_by(desc(DeliveryLedgerRecord.created_at_utc), desc(DeliveryLedgerRecord.id))
+            .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(delivery_ledger_to_domain(r) for r in rows)
 
     async def find_deliveries_matching_query(
         self, query: str, *, limit: int = 25
@@ -1394,6 +1478,31 @@ class SqlAlchemyOpsReadRepository:
             orphan_count=orphan_count,
             sample_keys=samples,
         )
+
+    async def get_sync_run_correlation_id_by_workflow_id(
+        self, temporal_workflow_id: str
+    ) -> str | None:
+        clean = temporal_workflow_id.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(SyncRunRecord.correlation_id)
+            .where(SyncRunRecord.temporal_workflow_id == clean)
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def list_batches_by_ids(self, batch_ids: Sequence[str]) -> tuple[BatchManifest, ...]:
+        cleaned = list(dict.fromkeys(b.strip() for b in batch_ids if b.strip()))
+        if not cleaned:
+            return ()
+        stmt = (
+            select(BatchManifestRecord)
+            .where(BatchManifestRecord.id.in_(cleaned))
+            .order_by(desc(BatchManifestRecord.received_at_utc), desc(BatchManifestRecord.id))
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(batch_manifest_to_domain(r) for r in rows)
 
     async def get_orphan_quality_checks(self) -> tuple[OrphanCheckSummary, ...]:
         """Compute non-blocking business-key referential checks across canonical entities."""

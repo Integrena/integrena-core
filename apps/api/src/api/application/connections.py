@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -20,6 +21,7 @@ from api.ports import (
     OpsStorePort,
 )
 from canonical import (
+    CONNECTION_UNSET,
     CanonicalSyncEntityType,
     ConnectionAuthType,
     ConnectionCategory,
@@ -29,6 +31,7 @@ from canonical import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
+    ConnectionUnsetType,
     IdPrefix,
     OAuth2TokenStorePort,
     OperatorAuditAction,
@@ -37,9 +40,9 @@ from canonical import (
     SyncMode,
     SyncRun,
     SyncRunRepositoryPort,
-    SyncRunStatus,
     SyncStrategy,
     SyncTriggerType,
+    validate_connection_endpoint_format,
 )
 from connectors.discovery import (
     DiscoveredEntitySchema,
@@ -48,12 +51,20 @@ from connectors.discovery import (
     resolve_connection_auth,
 )
 from connectors.transports import (
-    DistributedOAuth2TokenManager,
     HttpAuthExpiredError,
+    OAuth2TokenManagerPort,
     validate_endpoint_url_format,
 )
 from secret_store import SecretProviderPort
-from security import SsrfPolicy, evaluate_ip_ssrf_policy, scrub_string_value
+from security import (
+    AsyncSystemDnsResolver,
+    IpAddress,
+    SsrfPolicy,
+    evaluate_ip_ssrf_policy,
+    is_ambiguous_numeric_hostname,
+    normalize_hostname_ascii,
+    scrub_string_value,
+)
 from seedwork import (
     ConflictError,
     DomainError,
@@ -191,12 +202,45 @@ CONNECTOR_DIRECTORY_CATALOG: tuple[ConnectorCatalogItemDto, ...] = (
     ),
     ConnectorCatalogItemDto(
         vendor="generic_rest",
-        name="Generic Utility REST / Webhook Endpoint",
+        name="HTTP / REST API",
         category=ConnectionCategory.GENERIC,
         protocol=ConnectionProtocol.REST,
-        description="Connect any custom CIS, GIS, or partner system via REST discovery or HMAC webhooks.",
+        description="Connect any custom CIS, GIS, or partner system via REST API and entity discovery.",
         default_auth_type=ConnectionAuthType.API_KEY,
         sample_endpoint_url="https://api.utility.internal",
+    ),
+    ConnectorCatalogItemDto(
+        vendor="kafka",
+        name="Apache Kafka / Redpanda",
+        category=ConnectionCategory.MESSAGING,
+        protocol=ConnectionProtocol.KAFKA,
+        description="Distributed event streaming broker for high-throughput outage telemetry and async MDM/HES command buses.",
+        default_auth_type=ConnectionAuthType.NONE,
+        supports_discovery=False,
+        supports_webhooks=False,
+        sample_endpoint_url="redpanda:9092",
+    ),
+    ConnectorCatalogItemDto(
+        vendor="sftp",
+        name="SFTP File Gateway",
+        category=ConnectionCategory.GATEWAY,
+        protocol=ConnectionProtocol.SFTP,
+        description="Secure SSH File Transfer Protocol gateway for utility batch drops, billing extracts, and interval files.",
+        default_auth_type=ConnectionAuthType.BASIC,
+        supports_discovery=False,
+        supports_webhooks=False,
+        sample_endpoint_url="sftp://files.utility.internal:22/drops",
+    ),
+    ConnectorCatalogItemDto(
+        vendor="webhook",
+        name="Webhook Gateway",
+        category=ConnectionCategory.GATEWAY,
+        protocol=ConnectionProtocol.WEBHOOK,
+        description="Passive inbound HTTP ingress gateway receiving multiplexed DATA sync pushes and COMMAND workflow triggers.",
+        default_auth_type=ConnectionAuthType.HMAC,
+        supports_discovery=False,
+        supports_webhooks=True,
+        sample_endpoint_url="https://api.utility.internal/api/v1/ingress/partner",
     ),
 )
 
@@ -261,8 +305,8 @@ class UpdateConnectionCommand:
     name: str | None = None
     endpoint_url: str | None = None
     auth_type: ConnectionAuthType | None = None
-    secret_ref: str | None = None
-    mtls_cert_path: str | None = None
+    secret_ref: str | ConnectionUnsetType | None = CONNECTION_UNSET
+    mtls_cert_path: str | ConnectionUnsetType | None = CONNECTION_UNSET
     status: ConnectionStatus | None = None
     public_config_json: JsonDict | None = None
 
@@ -277,7 +321,6 @@ class UpsertConnectionEntityInput:
     sync_from: SyncFromWindow | None = None
     sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
-    webhook_secret_ref: str | None = None
     schema_json: JsonDict | None = None
 
 
@@ -343,7 +386,71 @@ class ListEntityRunsQuery:
     offset: int = 0
 
 
-def _validate_connection_url(url: str, *, allow_http: bool) -> Result[str, DomainError]:
+def _check_ssrf_hostname(host: str, *, allow_http: bool = False) -> DomainError | None:
+    norm_res = normalize_hostname_ascii(host)
+    if norm_res.is_err:
+        return norm_res.unwrap_err()
+    clean_host = norm_res.unwrap()
+    if not allow_http and (clean_host == "localhost" or clean_host.endswith(".localhost")):
+        return ValidationError(
+            code="SSRF_BLOCKED",
+            message=f"Loopback hostname '{clean_host}' is forbidden in non-local Utility Cells.",
+            remediation_hint="Use the utility's routable internal/VPC hostname.",
+        )
+    try:
+        literal_ip = ipaddress.ip_address(clean_host)
+    except ValueError:
+        literal_ip = None
+    if literal_ip is None and is_ambiguous_numeric_hostname(clean_host):
+        return ValidationError(
+            code="SSRF_BLOCKED",
+            message=f"Ambiguous non-standard numeric IP literal '{clean_host}' is forbidden.",
+            remediation_hint="Use canonical dotted-quad IPv4, RFC 5952 IPv6, or a DNS hostname.",
+        )
+    if literal_ip is not None:
+        violation = evaluate_ip_ssrf_policy(
+            literal_ip,
+            SsrfPolicy(
+                allow_private_ips=allow_http,
+                allow_loopback=allow_http,
+                allow_http=allow_http,
+            ),
+        )
+        if violation is not None:
+            return ValidationError(
+                code="SSRF_BLOCKED",
+                message=f"Endpoint IP '{literal_ip}' is forbidden ({violation.value}).",
+                remediation_hint="Do not target loopback, link-local, or cloud metadata IPs.",
+            )
+    return None
+
+
+def _validate_connection_url(
+    url: str,
+    *,
+    allow_http: bool,
+    protocol: ConnectionProtocol = ConnectionProtocol.REST,
+) -> Result[str, DomainError]:
+    if protocol in (ConnectionProtocol.KAFKA, ConnectionProtocol.SFTP):
+        fmt_res = validate_connection_endpoint_format(protocol, url)
+        if fmt_res.is_err:
+            return Result.fail(fmt_res.unwrap_err())
+        cleaned = fmt_res.unwrap()
+        if protocol is ConnectionProtocol.KAFKA:
+            for broker in cleaned.split(","):
+                host = broker.rsplit(":", 1)[0]
+                ssrf_err = _check_ssrf_hostname(host, allow_http=allow_http)
+                if ssrf_err is not None:
+                    return Result.fail(ssrf_err)
+        else:
+            parsed_sftp = urlparse(
+                cleaned if cleaned.lower().startswith("sftp://") else f"sftp://{cleaned}"
+            )
+            ssrf_err = _check_ssrf_hostname(parsed_sftp.hostname or "", allow_http=allow_http)
+            if ssrf_err is not None:
+                return Result.fail(ssrf_err)
+        return Result.ok(cleaned)
+
     try:
         cleaned = validate_endpoint_url_format(url, field_name="endpoint_url")
     except ValueError as exc:
@@ -362,35 +469,121 @@ def _validate_connection_url(url: str, *, allow_http: bool) -> Result[str, Domai
                 remediation_hint="Change the endpoint scheme from http:// to https://.",
             )
         )
-    if not allow_http:
-        parsed = urlparse(cleaned)
-        host = (parsed.hostname or "").strip().lower().rstrip(".")
-        if host == "localhost" or host.endswith(".localhost"):
+    parsed = urlparse(cleaned)
+    ssrf_err = _check_ssrf_hostname(parsed.hostname or "", allow_http=allow_http)
+    if ssrf_err is not None:
+        return Result.fail(ssrf_err)
+    return Result.ok(cleaned)
+
+
+async def _probe_tcp_endpoint(
+    host: str,
+    port: int,
+    *,
+    allow_http: bool = False,
+    timeout_seconds: float = 5.0,
+) -> Result[str, DomainError]:
+    """Perform an SSRF-checked, DNS-pinned non-blocking TCP connectivity probe for Kafka or SFTP."""
+    norm_res = normalize_hostname_ascii(host)
+    if norm_res.is_err:
+        return Result.fail(norm_res.unwrap_err())
+    clean_host = norm_res.unwrap()
+    if not allow_http and (clean_host == "localhost" or clean_host.endswith(".localhost")):
+        return Result.fail(
+            ValidationError(
+                code="SSRF_BLOCKED",
+                message=f"Loopback hostname '{clean_host}' is forbidden in non-local Utility Cells.",
+                remediation_hint="Target a routable internal/VPC host.",
+            )
+        )
+    ssrf_policy = SsrfPolicy(
+        allow_private_ips=allow_http,
+        allow_loopback=allow_http,
+        allow_http=allow_http,
+        dns_timeout_seconds=timeout_seconds,
+    )
+    resolved_ips: tuple[IpAddress, ...]
+    try:
+        literal_ip = ipaddress.ip_address(clean_host)
+        resolved_ips = (literal_ip,)
+    except ValueError:
+        if is_ambiguous_numeric_hostname(clean_host):
             return Result.fail(
                 ValidationError(
                     code="SSRF_BLOCKED",
-                    message=f"Loopback hostname '{host}' is forbidden in non-local Utility Cells.",
-                    remediation_hint="Use the utility's routable internal/VPC HTTPS hostname.",
+                    message=f"Ambiguous non-standard numeric IP literal '{clean_host}' is forbidden.",
+                    remediation_hint="Use canonical dotted-quad IPv4, IPv6, or a DNS hostname.",
                 )
             )
         try:
-            literal_ip = ipaddress.ip_address(host)
-        except ValueError:
-            literal_ip = None
-        if literal_ip is not None:
-            violation = evaluate_ip_ssrf_policy(
-                literal_ip,
-                SsrfPolicy(allow_private_ips=True, allow_loopback=False, allow_http=False),
+            resolved_ips = await AsyncSystemDnsResolver(
+                timeout_seconds=timeout_seconds
+            ).resolve_ips(clean_host)
+        except (TimeoutError, OSError, ValueError) as exc:
+            logger.exception(
+                "tcp_probe_dns_resolution_failed",
+                host=clean_host,
+                port=port,
+                error=scrub_string_value(str(exc)),
             )
-            if violation is not None:
-                return Result.fail(
-                    ValidationError(
-                        code="SSRF_BLOCKED",
-                        message=f"Endpoint IP '{literal_ip}' is forbidden ({violation.value}).",
-                        remediation_hint="Do not target loopback, link-local, or cloud metadata IPs.",
-                    )
+            return Result.fail(
+                TransientError(
+                    code="TCP_DNS_RESOLUTION_FAILED",
+                    message=f"DNS resolution failed for {clean_host}:{port}.",
+                    remediation_hint="Verify internal DNS records and host connectivity.",
                 )
-    return Result.ok(cleaned)
+            )
+    if not resolved_ips:
+        return Result.fail(
+            TransientError(
+                code="TCP_DNS_RESOLUTION_FAILED",
+                message=f"DNS returned zero IP addresses for '{clean_host}'.",
+                remediation_hint="Verify DNS A/AAAA records for the endpoint.",
+            )
+        )
+    for resolved_ip in resolved_ips:
+        violation = evaluate_ip_ssrf_policy(resolved_ip, ssrf_policy)
+        if violation is not None:
+            logger.error(
+                "tcp_probe_ssrf_blocked",
+                host=clean_host,
+                port=port,
+                reason=violation.value,
+            )
+            return Result.fail(
+                ValidationError(
+                    code="SSRF_BLOCKED",
+                    message=(
+                        f"TCP probe target '{clean_host}' resolved to a restricted IP "
+                        f"({violation.value})."
+                    ),
+                    remediation_hint="Do not target cloud metadata, link-local, or disallowed IPs.",
+                )
+            )
+    pinned_ip = str(resolved_ips[0])
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(pinned_ip, port),
+            timeout=timeout_seconds,
+        )
+        _ = reader
+        writer.close()
+        await writer.wait_closed()
+        return Result.ok(f"TCP reachability verified for {clean_host}:{port}.")
+    except (OSError, TimeoutError) as exc:
+        logger.exception(
+            "tcp_probe_connect_failed",
+            host=clean_host,
+            port=port,
+            error=scrub_string_value(str(exc)),
+        )
+        return Result.fail(
+            TransientError(
+                code="TCP_ENDPOINT_UNREACHABLE",
+                message=f"Could not connect to {clean_host}:{port}.",
+                remediation_hint="Verify host, port, firewall rules, and broker/SFTP service status.",
+            )
+        )
 
 
 def _validate_cert_root_containment(
@@ -447,9 +640,15 @@ async def _append_audit(
     reason: str,
     metadata: Mapping[str, str] | None = None,
     now: datetime,
-) -> None:
+) -> Result[None, DomainError]:
     if ops_store is None:
-        return
+        return Result.fail(
+            TransientError(
+                code="AUDIT_STORE_UNAVAILABLE",
+                message="Audit log store is unavailable; refusing unaudited connection mutation.",
+                remediation_hint="Wire OpsStorePort on ApiRuntime before mutating connections.",
+            )
+        )
     entry = OperatorAuditEntry.create(
         actor_subject=operator.subject,
         action=action,
@@ -470,6 +669,8 @@ async def _append_audit(
             error_code=audit_err.code,
             error_message=scrub_string_value(audit_err.message),
         )
+        return Result.fail(audit_err)
+    return Result.ok(None)
 
 
 class ListConnectorCatalogUseCase:
@@ -596,7 +797,11 @@ class CreateConnectionUseCase:
         if self._repo is None:
             return Result.fail(_store_unavailable())
 
-        url_res = _validate_connection_url(cmd.endpoint_url, allow_http=self._allow_http)
+        url_res = _validate_connection_url(
+            cmd.endpoint_url,
+            allow_http=self._allow_http,
+            protocol=cmd.protocol,
+        )
         if url_res.is_err:
             return Result.fail(url_res.unwrap_err())
 
@@ -636,22 +841,23 @@ class CreateConnectionUseCase:
         if cert_root_res.is_err:
             return Result.fail(cert_root_res.unwrap_err())
 
-        saved_res = await self._repo.save_connection(spec)
-        if saved_res.is_err:
-            return Result.fail(saved_res.unwrap_err())
-        saved = saved_res.unwrap()
-
-        await _append_audit(
+        audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
             action=OperatorAuditAction.CONNECTION_CREATE,
             resource_type="connection",
-            resource_id=saved.id,
-            reason=f"Created {saved.category.value} connection '{saved.name}' ({saved.vendor})",
-            metadata={"slug": saved.slug, "vendor": saved.vendor},
+            resource_id=spec.id,
+            reason=f"Created {spec.category.value} connection '{spec.name}' ({spec.vendor})",
+            metadata={"slug": spec.slug, "vendor": spec.vendor},
             now=now,
         )
-        return Result.ok(saved)
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
+        saved_res = await self._repo.save_connection(spec)
+        if saved_res.is_err:
+            return Result.fail(saved_res.unwrap_err())
+        return Result.ok(saved_res.unwrap())
 
 
 class UpdateConnectionUseCase:
@@ -693,7 +899,11 @@ class UpdateConnectionUseCase:
             )
         next_url = existing.endpoint_url
         if cmd.endpoint_url is not None:
-            url_res = _validate_connection_url(cmd.endpoint_url, allow_http=self._allow_http)
+            url_res = _validate_connection_url(
+                cmd.endpoint_url,
+                allow_http=self._allow_http,
+                protocol=existing.protocol,
+            )
             if url_res.is_err:
                 return Result.fail(url_res.unwrap_err())
             next_url = url_res.unwrap()
@@ -720,6 +930,18 @@ class UpdateConnectionUseCase:
         )
         if cert_root_res.is_err:
             return Result.fail(cert_root_res.unwrap_err())
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_UPDATE,
+            resource_type="connection",
+            resource_id=updated.id,
+            reason=f"Updated connection '{updated.name}'",
+            now=now,
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
         saved_res = await self._repo.save_connection(updated)
         if saved_res.is_err:
             return Result.fail(saved_res.unwrap_err())
@@ -736,15 +958,6 @@ class UpdateConnectionUseCase:
                     error_code=evict_res.unwrap_err().code,
                 )
 
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_UPDATE,
-            resource_type="connection",
-            resource_id=saved.id,
-            reason=f"Updated connection '{saved.name}'",
-            now=now,
-        )
         return Result.ok(saved)
 
 
@@ -781,6 +994,21 @@ class DeleteConnectionUseCase:
                     remediation_hint="Verify the connection ID.",
                 )
             )
+        del_now_res = _require_aware_now(self._clock)
+        if del_now_res.is_err:
+            return Result.fail(del_now_res.unwrap_err())
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_DELETE,
+            resource_type="connection",
+            resource_id=existing.id,
+            reason=f"Deleted connection '{existing.name}' ({existing.slug})",
+            now=del_now_res.unwrap(),
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
         entities = await self._repo.list_entities(existing.id)
         if self._orchestrator is not None:
             for ent in entities:
@@ -803,19 +1031,6 @@ class DeleteConnectionUseCase:
         del_res = await self._repo.delete_connection(existing.id)
         if del_res.is_err:
             return Result.fail(del_res.unwrap_err())
-
-        del_now_res = _require_aware_now(self._clock)
-        if del_now_res.is_err:
-            return Result.fail(del_now_res.unwrap_err())
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_DELETE,
-            resource_type="connection",
-            resource_id=existing.id,
-            reason=f"Deleted connection '{existing.name}' ({existing.slug})",
-            now=del_now_res.unwrap(),
-        )
         return Result.ok(None)
 
 
@@ -837,7 +1052,7 @@ def _translate_outbound_error(err: DomainError) -> DomainError:
 async def _run_with_oauth2_retry[T](
     *,
     resolved_auth: ResolvedConnectionAuth,
-    oauth2_tokens: DistributedOAuth2TokenManager | None,
+    oauth2_tokens: OAuth2TokenManagerPort | None,
     operation: Callable[[Mapping[str, str] | None], Awaitable[Result[T, DomainError]]],
 ) -> Result[T, DomainError]:
     """Execute a discovery/probe HTTP call with single-flight OAuth2 token refresh on expiry."""
@@ -868,34 +1083,26 @@ async def _run_with_oauth2_retry[T](
 class TestConnectionUseCase:
     """Execute a live probe against a connection's endpoint and persist test status."""
 
-    __test__ = False
-
     def __init__(
         self,
         *,
         connection_repo: ConnectionRepositoryPort | None,
         discovery_connector: EntityDiscoveryPort | None,
         secret_provider: SecretProviderPort | None = None,
-        oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
+        oauth2_token_manager: OAuth2TokenManagerPort | None = None,
+        allow_http_endpoints: bool = False,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
         self._discovery = discovery_connector
         self._secrets = secret_provider
         self._oauth2_tokens = oauth2_token_manager
+        self._allow_http = allow_http_endpoints
         self._clock = clock
 
     async def execute(self, connection_id: str) -> Result[ConnectionTestResultDto, DomainError]:
         if self._repo is None:
             return Result.fail(_store_unavailable())
-        if self._discovery is None:
-            return Result.fail(
-                TransientError(
-                    code="DISCOVERY_CONNECTOR_UNAVAILABLE",
-                    message="Entity discovery HTTP client is not configured on this runtime.",
-                    remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
-                )
-            )
         conn = await self._repo.get_by_id(connection_id)
         if conn is None:
             return Result.fail(
@@ -905,26 +1112,118 @@ class TestConnectionUseCase:
                     remediation_hint="Verify the connection ID.",
                 )
             )
-        auth_res = await resolve_connection_auth(
-            connection_id=conn.id,
-            auth_type=conn.auth_type,
-            secret_ref=conn.secret_ref,
-            secret_provider=self._secrets,
-            oauth2_token_manager=self._oauth2_tokens,
-        )
-        if auth_res.is_err:
-            return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
-        resolved_auth = auth_res.unwrap()
         now_res = _require_aware_now(self._clock)
         if now_res.is_err:
             return Result.fail(now_res.unwrap_err())
         now = now_res.unwrap()
-        discovery = self._discovery
-        probe_res = await _run_with_oauth2_retry(
-            resolved_auth=resolved_auth,
-            oauth2_tokens=self._oauth2_tokens,
-            operation=lambda h: discovery.test_connection(conn.endpoint_url, headers=h),
-        )
+
+        if conn.protocol is ConnectionProtocol.KAFKA:
+            brokers = [part.strip() for part in conn.endpoint_url.split(",") if part.strip()]
+            parsed_brokers: list[tuple[str, int]] = []
+            parse_err: DomainError | None = None
+            for broker in brokers:
+                if ":" not in broker:
+                    parse_err = ValidationError(
+                        code="INVALID_KAFKA_BOOTSTRAP_SERVERS",
+                        message=f"Invalid Kafka broker '{broker}'.",
+                        remediation_hint="Use host:port format for Kafka brokers.",
+                    )
+                    break
+                host, port_s = broker.rsplit(":", 1)
+                try:
+                    port_num = int(port_s)
+                except ValueError:
+                    parse_err = ValidationError(
+                        code="INVALID_KAFKA_PORT",
+                        message=f"Invalid Kafka broker port in '{broker}'.",
+                        remediation_hint="Specify a valid TCP port between 1 and 65535.",
+                    )
+                    break
+                parsed_brokers.append((host, port_num))
+            if parse_err is not None:
+                probe_res: Result[str, DomainError] = Result.fail(parse_err)
+            else:
+                broker_results = await asyncio.gather(
+                    *(
+                        _probe_tcp_endpoint(host, port_num, allow_http=self._allow_http)
+                        for host, port_num in parsed_brokers
+                    )
+                )
+                reachable_msgs: list[str] = []
+                last_err: DomainError | None = None
+                for b_res in broker_results:
+                    if b_res.is_ok:
+                        reachable_msgs.append(b_res.unwrap())
+                    else:
+                        err = b_res.unwrap_err()
+                        if err.code == "SSRF_BLOCKED":
+                            last_err = err
+                            reachable_msgs.clear()
+                            break
+                        last_err = err
+                if reachable_msgs:
+                    probe_res = Result.ok(
+                        f"Kafka cluster reachable ({len(reachable_msgs)}/{len(brokers)} brokers): "
+                        + reachable_msgs[0]
+                    )
+                else:
+                    probe_res = Result.fail(
+                        last_err
+                        or TransientError(
+                            code="TCP_ENDPOINT_UNREACHABLE",
+                            message="No Kafka bootstrap brokers are reachable.",
+                            remediation_hint="Verify bootstrap server addresses and broker status.",
+                        )
+                    )
+        elif conn.protocol is ConnectionProtocol.SFTP:
+            parsed_sftp = urlparse(
+                conn.endpoint_url
+                if conn.endpoint_url.startswith("sftp://")
+                else f"sftp://{conn.endpoint_url}"
+            )
+            try:
+                sftp_port = parsed_sftp.port or 22
+            except ValueError:
+                probe_res = Result.fail(
+                    ValidationError(
+                        code="INVALID_SFTP_PORT",
+                        message=f"SFTP endpoint '{conn.endpoint_url}' has an invalid TCP port.",
+                        remediation_hint="Specify a valid TCP port between 1 and 65535.",
+                    )
+                )
+            else:
+                probe_res = await _probe_tcp_endpoint(
+                    parsed_sftp.hostname or "",
+                    sftp_port,
+                    allow_http=self._allow_http,
+                )
+        elif conn.protocol is ConnectionProtocol.WEBHOOK:
+            probe_res = Result.ok("Passive inbound webhook gateway configuration verified.")
+        else:
+            if self._discovery is None:
+                return Result.fail(
+                    TransientError(
+                        code="DISCOVERY_CONNECTOR_UNAVAILABLE",
+                        message="Entity discovery HTTP client is not configured on this runtime.",
+                        remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
+                    )
+                )
+            auth_res = await resolve_connection_auth(
+                connection_id=conn.id,
+                auth_type=conn.auth_type,
+                secret_ref=conn.secret_ref,
+                secret_provider=self._secrets,
+                oauth2_token_manager=self._oauth2_tokens,
+            )
+            if auth_res.is_err:
+                return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
+            resolved_auth = auth_res.unwrap()
+            discovery = self._discovery
+            probe_res = await _run_with_oauth2_retry(
+                resolved_auth=resolved_auth,
+                oauth2_tokens=self._oauth2_tokens,
+                operation=lambda h: discovery.test_connection(conn.endpoint_url, headers=h),
+            )
         if probe_res.is_ok:
             status = ConnectionTestStatus.HEALTHY
             detail = probe_res.unwrap()
@@ -964,7 +1263,7 @@ class DiscoverConnectionEntitiesUseCase:
         connection_repo: ConnectionRepositoryPort | None,
         discovery_connector: EntityDiscoveryPort | None,
         secret_provider: SecretProviderPort | None = None,
-        oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
+        oauth2_token_manager: OAuth2TokenManagerPort | None = None,
     ) -> None:
         self._repo = connection_repo
         self._discovery = discovery_connector
@@ -976,14 +1275,6 @@ class DiscoverConnectionEntitiesUseCase:
     ) -> Result[tuple[DiscoveredEntitySelectionDto, ...], DomainError]:
         if self._repo is None:
             return Result.fail(_store_unavailable())
-        if self._discovery is None:
-            return Result.fail(
-                TransientError(
-                    code="DISCOVERY_CONNECTOR_UNAVAILABLE",
-                    message="Entity discovery HTTP client is not configured on this runtime.",
-                    remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
-                )
-            )
         conn = await self._repo.get_by_id(connection_id)
         if conn is None:
             return Result.fail(
@@ -991,6 +1282,30 @@ class DiscoverConnectionEntitiesUseCase:
                     code="CONNECTION_NOT_FOUND",
                     message=f"Connection '{connection_id}' was not found.",
                     remediation_hint="Verify the connection ID.",
+                )
+            )
+        if conn.protocol in (
+            ConnectionProtocol.KAFKA,
+            ConnectionProtocol.SFTP,
+            ConnectionProtocol.WEBHOOK,
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="DISCOVERY_NOT_SUPPORTED",
+                    message=(
+                        f"Entity discovery is not supported for '{conn.protocol.value}' connections."
+                    ),
+                    remediation_hint=(
+                        "Configure stream topics, SFTP paths, or webhook event routes directly instead."
+                    ),
+                )
+            )
+        if self._discovery is None:
+            return Result.fail(
+                TransientError(
+                    code="DISCOVERY_CONNECTOR_UNAVAILABLE",
+                    message="Entity discovery HTTP client is not configured on this runtime.",
+                    remediation_hint="Wire EntityDiscoveryPort on ApiRuntime.",
                 )
             )
         auth_res = await resolve_connection_auth(
@@ -1104,7 +1419,6 @@ class SaveConnectionEntitiesUseCase:
                     sync_from=item.sync_from or SyncFromWindow.ALL,
                     sync_from_at_utc=item.sync_from_at_utc,
                     schedule_interval=item.schedule_interval,
-                    webhook_secret_ref=item.webhook_secret_ref,
                     schema_json=item.schema_json,
                     now_utc=now,
                 )
@@ -1117,13 +1431,25 @@ class SaveConnectionEntitiesUseCase:
                     sync_from=item.sync_from,
                     sync_from_at_utc=item.sync_from_at_utc,
                     schedule_interval=item.schedule_interval,
-                    webhook_secret_ref=item.webhook_secret_ref,
                     schema_json=item.schema_json,
                     now_utc=now,
                 )
             if candidate_res.is_err:
                 return Result.fail(candidate_res.unwrap_err())
             validated_candidates.append(candidate_res.unwrap())
+
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_ENTITY_UPDATE,
+            resource_type="connection",
+            resource_id=conn.id,
+            reason=f"Configured {len(validated_candidates)} sync entity(ies) on '{conn.name}'",
+            metadata={"entity_names": ",".join(e.source_entity_name for e in validated_candidates)},
+            now=now,
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
 
         # Phase 2: Persist ALL entities in PostgreSQL first so Temporal Schedules never orphan.
         persisted_entities: list[ConnectionEntityConfig] = []
@@ -1191,16 +1517,6 @@ class SaveConnectionEntitiesUseCase:
             else:
                 reconciled_entities.append(persisted)
 
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_ENTITY_UPDATE,
-            resource_type="connection",
-            resource_id=conn.id,
-            reason=f"Configured {len(reconciled_entities)} sync entity(ies) on '{conn.name}'",
-            metadata={"entity_names": ",".join(e.source_entity_name for e in reconciled_entities)},
-            now=now,
-        )
         return Result.ok(tuple(await self._repo.list_entities(conn.id)))
 
 
@@ -1270,6 +1586,23 @@ class TriggerEntitySyncUseCase:
             correlation_id=correlation_id,
             now_utc=now,
         )
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_SYNC_TRIGGER,
+            resource_type="connection_entity",
+            resource_id=entity.id,
+            reason=f"Triggered manual sync of '{entity.source_entity_name}' on '{conn.name}'",
+            metadata={
+                "connection_id": conn.id,
+                "sync_run_id": run.id,
+                "correlation_id": correlation_id,
+            },
+            now=now,
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
         save_res = await self._runs.save_run(run)
         if save_res.is_err:
             return Result.fail(save_res.unwrap_err())
@@ -1308,23 +1641,7 @@ class TriggerEntitySyncUseCase:
                 error_message=scrub_string_value(save_err.message),
             )
             return Result.fail(save_err)
-        result_run = final_save.unwrap()
-
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_SYNC_TRIGGER,
-            resource_type="connection_entity",
-            resource_id=entity.id,
-            reason=f"Triggered manual sync of '{entity.source_entity_name}' on '{conn.name}'",
-            metadata={
-                "connection_id": conn.id,
-                "sync_run_id": result_run.id,
-                "temporal_workflow_id": result_run.temporal_workflow_id or "",
-            },
-            now=now,
-        )
-        return Result.ok(result_run)
+        return Result.ok(final_save.unwrap())
 
 
 class ResetEntityCheckpointUseCase:
@@ -1374,12 +1691,7 @@ class ResetEntityCheckpointUseCase:
         if now_res.is_err:
             return Result.fail(now_res.unwrap_err())
         now = now_res.unwrap()
-        reset_entity = replace(entity, checkpoint_cursor=None, updated_at_utc=now)
-        save_res = await self._repo.save_entity(reset_entity)
-        if save_res.is_err:
-            return Result.fail(save_res.unwrap_err())
-
-        await _append_audit(
+        audit_res = await _append_audit(
             self._ops_store,
             operator=operator,
             action=OperatorAuditAction.CONNECTION_CHECKPOINT_RESET,
@@ -1389,6 +1701,13 @@ class ResetEntityCheckpointUseCase:
             metadata={"connection_id": cmd.connection_id},
             now=now,
         )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
+        reset_entity = replace(entity, checkpoint_cursor=None, updated_at_utc=now)
+        save_res = await self._repo.save_entity(reset_entity)
+        if save_res.is_err:
+            return Result.fail(save_res.unwrap_err())
         return Result.ok(save_res.unwrap())
 
 
@@ -1497,6 +1816,25 @@ class RemoveConnectionEntityUseCase:
                     remediation_hint="Verify connection_id and entity_id.",
                 )
             )
+        rm_now_res = _require_aware_now(self._clock)
+        if rm_now_res.is_err:
+            return Result.fail(rm_now_res.unwrap_err())
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_ENTITY_REMOVE,
+            resource_type="connection_entity",
+            resource_id=entity.id,
+            reason=f"Removed entity '{entity.source_entity_name}' from connection '{cmd.connection_id}'",
+            metadata={
+                "connection_id": cmd.connection_id,
+                "source_entity_name": entity.source_entity_name,
+            },
+            now=rm_now_res.unwrap(),
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
+
         if entity.temporal_schedule_id and self._orchestrator is not None:
             sched_res = await self._orchestrator.delete_sync_schedule(
                 schedule_id=entity.temporal_schedule_id
@@ -1517,23 +1855,6 @@ class RemoveConnectionEntityUseCase:
         del_res = await self._repo.delete_entity(entity.id)
         if del_res.is_err:
             return Result.fail(del_res.unwrap_err())
-
-        rm_now_res = _require_aware_now(self._clock)
-        if rm_now_res.is_err:
-            return Result.fail(rm_now_res.unwrap_err())
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_ENTITY_REMOVE,
-            resource_type="connection_entity",
-            resource_id=entity.id,
-            reason=f"Removed entity '{entity.source_entity_name}' from connection '{cmd.connection_id}'",
-            metadata={
-                "connection_id": cmd.connection_id,
-                "source_entity_name": entity.source_entity_name,
-            },
-            now=rm_now_res.unwrap(),
-        )
         return Result.ok(None)
 
 
@@ -1580,19 +1901,23 @@ class StopEntitySyncUseCase:
         if now_res.is_err:
             return Result.fail(now_res.unwrap_err())
         now = now_res.unwrap()
-        active_runs: list[SyncRun] = []
-        page_size = 100
-        page_offset = 0
-        while True:
-            batch = await self._runs.list_runs_by_entity(
-                entity.id, limit=page_size, offset=page_offset
-            )
-            active_runs.extend(
-                run for run in batch if run.status in {SyncRunStatus.QUEUED, SyncRunStatus.RUNNING}
-            )
-            if len(batch) < page_size:
-                break
-            page_offset += page_size
+        active_runs = list(await self._runs.list_active_runs_by_entity(entity.id))
+        audit_res = await _append_audit(
+            self._ops_store,
+            operator=operator,
+            action=OperatorAuditAction.CONNECTION_SYNC_STOP,
+            resource_type="connection_entity",
+            resource_id=entity.id,
+            reason=f"Stopped sync for entity '{entity.source_entity_name}'",
+            metadata={
+                "connection_id": cmd.connection_id,
+                "active_run_count": str(len(active_runs)),
+                "scope": cmd.scope.value,
+            },
+            now=now,
+        )
+        if audit_res.is_err:
+            return Result.fail(audit_res.unwrap_err())
         canceled_ids: list[str] = []
         for run in active_runs:
             if run.temporal_workflow_id and self._orchestrator is not None:
@@ -1655,20 +1980,6 @@ class StopEntitySyncUseCase:
             updated_entity = save_entity_res.unwrap()
             schedule_cleared = True
 
-        await _append_audit(
-            self._ops_store,
-            operator=operator,
-            action=OperatorAuditAction.CONNECTION_SYNC_STOP,
-            resource_type="connection_entity",
-            resource_id=entity.id,
-            reason=f"Stopped sync for entity '{entity.source_entity_name}'",
-            metadata={
-                "connection_id": cmd.connection_id,
-                "canceled_run_count": str(len(canceled_ids)),
-                "schedule_cleared": str(schedule_cleared).lower(),
-            },
-            now=now,
-        )
         return Result.ok(
             StopEntitySyncResultDto(
                 entity=updated_entity,

@@ -482,3 +482,19 @@ def test_scrubber_runs_in_linear_time_on_adversarial_pem_xml_inputs() -> None:
     elapsed_xml = time.monotonic() - t1
     assert elapsed_xml < 0.25
     assert REDACTED_VALUE in res_xml
+
+
+@pytest.mark.unit
+def test_sanitize_url_for_logging_handles_schemeless_kafka_and_sftp_endpoints() -> None:
+    assert (
+        sanitize_url_for_logging("redpanda:9092,redpanda-2:9093") == "redpanda:9092,redpanda-2:9093"
+    )
+    assert (
+        sanitize_url_for_logging("sftp://ops:topsecret@files.utility.internal:22/drops?token=abc")
+        == "sftp://files.utility.internal:22/drops"
+    )
+    assert (
+        sanitize_url_for_logging("files.utility.internal:22/drops?secret=1")
+        == "files.utility.internal:22/drops"
+    )
+    assert sanitize_url_for_logging("not-a-url") == "<invalid-url>"

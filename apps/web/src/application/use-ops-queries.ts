@@ -15,6 +15,7 @@ import {
   type DataEntityCatalogItem,
   type DataEntityRecordDetail,
   type DataEntityRecordsPage,
+  type DeliveryLedgerDetail,
   type DeliveryLedgerItem,
   type ExtractionJob,
   type ExtractionJobDetail,
@@ -27,11 +28,12 @@ import {
   type NotificationRouteItem,
   type OpsPage,
   type OrphanQualityReport,
-  type OutageItem,
   type PipelineSummary,
   type QuarantinePage,
   type RawSnippet,
   type SyncRun,
+  SyncRunStatus,
+  type WorkflowCatalogItem,
   type WorkflowExecutionDetail,
   type WorkflowExecutionPage,
   WorkflowExecutionStatus,
@@ -47,7 +49,6 @@ import type {
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
-  ListOutagesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -56,9 +57,16 @@ import { useOperatorSession, useOpsRepository } from './providers';
 import { opsQueryKeys } from './query-keys';
 
 const HEALTH_POLL_MS = 15_000;
-const OUTAGE_POLL_MS = 15_000;
 const ACTIVE_EXTRACTION_POLL_MS = 5_000;
+const ACTIVE_SYNC_RUN_POLL_MS = 2_000;
+const SCHEDULED_RUNS_POLL_MS = 10_000;
 const NOTIFICATION_UNREAD_POLL_MS = 30_000;
+
+function hasActiveSyncRuns(runs: readonly SyncRun[]): boolean {
+  return runs.some(
+    (run) => run.status === SyncRunStatus.QUEUED || run.status === SyncRunStatus.RUNNING,
+  );
+}
 
 function isTerminalAuthProblem<T>(data: Result<T, ApiProblem> | undefined): boolean {
   if (!data || data.ok) {
@@ -236,19 +244,17 @@ export function useDeliveries(
   return projectPlatformResultQuery(query);
 }
 
-export function useOutages(
-  params?: ListOutagesParams,
-): PlatformResultQueryView<OpsPage<OutageItem>> {
+export function useDeliveryDetail(
+  deliveryId: string,
+): PlatformResultQueryView<DeliveryLedgerDetail> {
   const repo = useOpsRepository();
   const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
-  const canQuery = isAuthenticated && !isLoading;
-  const query = useQuery<Result<OpsPage<OutageItem>, ApiProblem>>({
-    queryKey: opsQueryKeys.outages(orgUnitId, subject, params),
-    queryFn: canQuery ? ({ signal }) => repo.listOutages(params, signal) : skipToken,
+  const cleanId = deliveryId.trim();
+  const canQuery = isAuthenticated && !isLoading && cleanId.length > 0;
+  const query = useQuery<Result<DeliveryLedgerDetail, ApiProblem>>({
+    queryKey: opsQueryKeys.deliveryDetail(orgUnitId, subject, cleanId),
+    queryFn: canQuery ? ({ signal }) => repo.getDeliveryDetail(cleanId, signal) : skipToken,
     staleTime: resultQueryStaleTime(10_000),
-    placeholderData: keepPreviousWithinScope<OpsPage<OutageItem>>(orgUnitId, subject),
-    refetchInterval: (q) => (isTerminalAuthProblem(q.state.data) ? false : OUTAGE_POLL_MS),
-    refetchIntervalInBackground: false,
   });
   return projectPlatformResultQuery(query);
 }
@@ -392,6 +398,17 @@ export function useConnectionDetail(
     queryKey: opsQueryKeys.connectionDetail(orgUnitId, subject, trimmed),
     queryFn: canQuery ? ({ signal }) => repo.getConnectionDetail(trimmed, signal) : skipToken,
     staleTime: resultQueryStaleTime(5_000),
+    refetchInterval: (q) => {
+      const current = q.state.data;
+      if (isTerminalAuthProblem(current)) {
+        return false;
+      }
+      if (current?.ok && hasActiveSyncRuns(current.value.recentRuns)) {
+        return ACTIVE_SYNC_RUN_POLL_MS;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
   return projectPlatformResultQuery(query);
 }
@@ -407,6 +424,17 @@ export function useConnectionRuns(
     queryKey: opsQueryKeys.connectionRuns(orgUnitId, subject, trimmed),
     queryFn: canQuery ? ({ signal }) => repo.listConnectionRuns(trimmed, signal) : skipToken,
     staleTime: resultQueryStaleTime(5_000),
+    refetchInterval: (q) => {
+      const current = q.state.data;
+      if (isTerminalAuthProblem(current)) {
+        return false;
+      }
+      if (current?.ok && hasActiveSyncRuns(current.value)) {
+        return ACTIVE_SYNC_RUN_POLL_MS;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
   return projectPlatformResultQuery(query);
 }
@@ -414,18 +442,34 @@ export function useConnectionRuns(
 export function useEntityRuns(
   connectionId: string,
   entityId: string,
+  options?: { readonly watchSchedule?: boolean },
 ): PlatformResultQueryView<readonly SyncRun[]> {
   const repo = useOpsRepository();
   const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
   const cleanConn = connectionId.trim();
   const cleanEnt = entityId.trim();
   const canQuery = isAuthenticated && !isLoading && cleanConn.length > 0 && cleanEnt.length > 0;
+  const watchSchedule = options?.watchSchedule ?? false;
   const query = useQuery<Result<readonly SyncRun[], ApiProblem>>({
     queryKey: opsQueryKeys.entityRuns(orgUnitId, subject, cleanConn, cleanEnt),
     queryFn: canQuery
       ? ({ signal }) => repo.listEntityRuns(cleanConn, cleanEnt, signal)
       : skipToken,
     staleTime: resultQueryStaleTime(5_000),
+    refetchInterval: (q) => {
+      const current = q.state.data;
+      if (isTerminalAuthProblem(current)) {
+        return false;
+      }
+      if (current?.ok && hasActiveSyncRuns(current.value)) {
+        return ACTIVE_SYNC_RUN_POLL_MS;
+      }
+      if (watchSchedule) {
+        return SCHEDULED_RUNS_POLL_MS;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
   return projectPlatformResultQuery(query);
 }
@@ -487,6 +531,18 @@ export function useConnectionEntityRecordDetail(
           repo.getConnectionEntityRecordDetail(cleanConn, cleanEnt, cleanRec, signal)
       : skipToken,
     staleTime: resultQueryStaleTime(10_000),
+  });
+  return projectPlatformResultQuery(query);
+}
+
+export function useWorkflowCatalog(): PlatformResultQueryView<readonly WorkflowCatalogItem[]> {
+  const repo = useOpsRepository();
+  const { orgUnitId, subject, isAuthenticated, isLoading } = useOperatorSession();
+  const canQuery = isAuthenticated && !isLoading;
+  const query = useQuery<Result<readonly WorkflowCatalogItem[], ApiProblem>>({
+    queryKey: opsQueryKeys.workflowCatalog(orgUnitId, subject),
+    queryFn: canQuery ? ({ signal }) => repo.listWorkflowCatalog(signal) : skipToken,
+    staleTime: resultQueryStaleTime(30_000),
   });
   return projectPlatformResultQuery(query);
 }

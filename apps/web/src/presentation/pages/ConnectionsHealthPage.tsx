@@ -1,5 +1,6 @@
 import {
   Button,
+  Card,
   ConfirmActionDialog,
   Input,
   PageHeader,
@@ -45,6 +46,8 @@ const CATEGORY_ORDER: readonly ConnectionCategoryValue[] = [
   ConnectionCategory.OMS,
   ConnectionCategory.GIS,
   ConnectionCategory.EAM,
+  ConnectionCategory.MESSAGING,
+  ConnectionCategory.GATEWAY,
   ConnectionCategory.GENERIC,
 ];
 
@@ -55,6 +58,8 @@ const CATEGORY_LABELS: Record<ConnectionCategoryValue, string> = {
   OMS: 'OMS',
   GIS: 'GIS',
   EAM: 'EAM',
+  MESSAGING: 'Messaging',
+  GATEWAY: 'Gateways',
   GENERIC: 'API & REST',
 };
 
@@ -181,7 +186,7 @@ export function ConnectionsHealthPage({
                 variant={categoryFilter === 'ALL' ? 'default' : 'outline'}
                 aria-pressed={categoryFilter === 'ALL'}
                 onClick={() => setCategoryFilter('ALL')}
-                className="h-8 rounded-lg text-xs"
+                className="h-8 rounded-md text-xs"
               >
                 All
               </Button>
@@ -195,7 +200,7 @@ export function ConnectionsHealthPage({
                     variant={isSelected ? 'default' : 'outline'}
                     aria-pressed={isSelected}
                     onClick={() => setCategoryFilter(category)}
-                    className="h-8 rounded-lg text-xs"
+                    className="h-8 rounded-md text-xs"
                   >
                     {CATEGORY_LABELS[category]}
                   </Button>
@@ -215,11 +220,11 @@ export function ConnectionsHealthPage({
           {catalogQuery.isLoading ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }, (_, idx) => (
-                <Skeleton key={idx} className="h-44 w-full rounded-2xl" />
+                <Skeleton key={idx} className="h-44 w-full rounded-lg" />
               ))}
             </div>
           ) : filteredCatalog.length === 0 ? (
-            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/15 p-8 text-center">
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/15 p-8 text-center">
               <h3 className="text-sm font-semibold text-foreground">No Connectors Found</h3>
               <Button
                 type="button"
@@ -240,9 +245,9 @@ export function ConnectionsHealthPage({
                 const connectedCount = connectedCountsByVendor.get(item.vendor.toLowerCase()) ?? 0;
                 const isConnected = connectedCount > 0;
                 return (
-                  <div
+                  <Card
                     key={item.vendor}
-                    className="flex flex-col justify-between rounded-2xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-md"
+                    className="flex flex-col justify-between p-5 transition-all hover:border-primary/50 hover:shadow-md"
                   >
                     <div>
                       <div className="flex items-start gap-3">
@@ -283,7 +288,7 @@ export function ConnectionsHealthPage({
                         </Button>
                       ) : null}
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
@@ -318,11 +323,11 @@ export function ConnectionsHealthPage({
           {connectionsQuery.isLoading ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 3 }, (_, idx) => (
-                <Skeleton key={idx} className="h-40 w-full rounded-2xl" />
+                <Skeleton key={idx} className="h-40 w-full rounded-lg" />
               ))}
             </div>
           ) : filteredActiveConnections.length === 0 ? (
-            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/15 p-8 text-center">
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/15 p-8 text-center">
               <h3 className="text-sm font-semibold text-foreground">No Active Connections</h3>
               <Button
                 type="button"
@@ -346,7 +351,7 @@ export function ConnectionsHealthPage({
                 return (
                   <article
                     key={conn.id}
-                    className="relative flex flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left shadow-xs transition-all hover:border-primary/50 hover:shadow-md has-[.card-primary-action:focus-visible]:ring-2 has-[.card-primary-action:focus-visible]:ring-ring"
+                    className="relative flex flex-col justify-between rounded-lg border border-border bg-card p-5 text-left shadow-xs transition-all hover:border-primary/50 hover:shadow-md has-[.card-primary-action:focus-visible]:ring-2 has-[.card-primary-action:focus-visible]:ring-ring"
                   >
                     <header className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3">

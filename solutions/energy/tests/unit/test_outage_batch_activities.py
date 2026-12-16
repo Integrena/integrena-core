@@ -16,6 +16,7 @@ from canonical import (
     OutageRecord,
     OutageSeverity,
     OutageStatus,
+    RawEventAudit,
 )
 from energy import workflows as energy_workflows
 from energy.activities import OutageBatchActivities, parse_outage_event_bytes
@@ -25,6 +26,7 @@ from energy.contracts import (
     UtilityTopic,
 )
 from energy.workflows import OutageBatchWorkflow
+from seedwork import DomainError, Result
 from temporal import (
     StreamBatchMessageDto,
     StreamBatchWorkflowInput,
@@ -362,3 +364,212 @@ async def test_outage_batch_activities_nacks_and_raises_retryable_on_db_or_oms_f
     )
     oms_outcome = await failing_oms.process_batch_messages(messages)
     assert oms_outcome.nack_batch is True
+
+
+class _InMemoryRawEventRepo:
+    def __init__(self) -> None:
+        self.recorded: list[RawEventAudit] = []
+
+    async def get_by_id(self, event_id: str) -> RawEventAudit | None:
+        return next((r for r in self.recorded if r.id == event_id), None)
+
+    async def get_by_sha256(self, payload_sha256: str) -> RawEventAudit | None:
+        return next((r for r in self.recorded if r.payload_sha256 == payload_sha256), None)
+
+    async def get_by_dedup_key(
+        self,
+        *,
+        source_system: str,
+        event_type: str,
+        external_dedup_key: str,
+    ) -> RawEventAudit | None:
+        return next(
+            (
+                r
+                for r in self.recorded
+                if r.source_system == source_system
+                and r.event_type == event_type
+                and r.external_dedup_key == external_dedup_key
+            ),
+            None,
+        )
+
+    async def get_by_source_and_dedup_key(
+        self,
+        *,
+        source_system: str,
+        external_dedup_key: str,
+    ) -> RawEventAudit | None:
+        return next(
+            (
+                r
+                for r in self.recorded
+                if r.source_system == source_system and r.external_dedup_key == external_dedup_key
+            ),
+            None,
+        )
+
+    async def save(self, event: RawEventAudit) -> Result[RawEventAudit, DomainError]:
+        self.recorded = [r for r in self.recorded if r.id != event.id]
+        self.recorded.append(event)
+        return Result.ok(event)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_persists_inbound_raw_event_audit() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(),
+        raw_event_repo=raw_repo,
+    )
+    payload = json.dumps(
+        {
+            "external_outage_id": "out-audit-1",
+            "meter_serial": "M-AUDIT-1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "FEEDER",
+            "feeder_id": "FDR-AUDIT",
+        }
+    ).encode("utf-8")
+    outcome = await activities.process_outage_batch(
+        StreamBatchWorkflowInput(
+            batch_id="batch-audit-1",
+            source_topic=UtilityTopic.OUTAGES_REALTIME.value,
+            messages=_to_stream_messages([(0, 42, payload, "M-AUDIT-1")]),
+        )
+    )
+    assert outcome.processed_count == 1
+    assert len(raw_repo.recorded) == 1
+    audit = raw_repo.recorded[0]
+    assert audit.correlation_id == "batch-audit-1"
+    assert audit.source_system == "landis_gyr"
+    assert audit.request_payload_json is not None
+    assert audit.request_payload_json["receivedCount"] == 1
+    assert audit.response_payload_json is not None
+    assert audit.response_payload_json["processedCount"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_audits_before_oms_failure_and_labels_multi_vendor() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(fail_publish=True),
+        raw_event_repo=raw_repo,
+    )
+    p1 = json.dumps(
+        {
+            "external_outage_id": "out-mv-1",
+            "meter_serial": "M-MV-1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "FEEDER",
+            "feeder_id": "FDR-MV",
+        }
+    ).encode("utf-8")
+    p2 = json.dumps(
+        {
+            "external_outage_id": "out-mv-2",
+            "meter_serial": "M-MV-2",
+            "hes_vendor": "itron",
+            "detected_at_utc": "2026-06-01T10:00:01+00:00",
+            "severity": "FEEDER",
+            "feeder_id": "FDR-MV",
+        }
+    ).encode("utf-8")
+    outcome = await activities.process_batch_messages(
+        _to_stream_messages([(0, 1, p1, "M-MV-1"), (0, 2, p2, "M-MV-2")]),
+        correlation_id="batch-mv-fail",
+        source_topic=UtilityTopic.OUTAGES_REALTIME.value,
+    )
+    assert outcome.nack_batch is True
+    assert len(raw_repo.recorded) == 1
+    audit = raw_repo.recorded[0]
+    assert audit.source_system == "hes_multi_vendor"
+    assert audit.status.value == "FAILED"
+    assert audit.quarantine_reason_code == "OMS_UNAVAILABLE"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_persists_truncated_inline_audit_above_100kib() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(),
+        raw_event_repo=raw_repo,
+        object_storage=None,  # Force inline bounded summary fallback
+    )
+    large_msgs: list[tuple[int, int, bytes, str]] = []
+    for idx in range(450):
+        payload = json.dumps(
+            {
+                "external_outage_id": f"out-big-{idx:04d}",
+                "meter_serial": f"M-BIG-{idx:04d}",
+                "hes_vendor": "landis_gyr",
+                "detected_at_utc": "2026-06-01T10:00:00+00:00",
+                "severity": "FEEDER",
+                "feeder_id": "FDR-BIG-1",
+                "note": "x" * 220,
+            }
+        ).encode("utf-8")
+        large_msgs.append((0, idx, payload, f"M-BIG-{idx:04d}"))
+
+    outcome = await activities.process_batch_messages(
+        _to_stream_messages(large_msgs),
+        correlation_id="batch:oversized/1",
+        source_topic=UtilityTopic.OUTAGES_REALTIME.value,
+    )
+    assert outcome.processed_count == 450
+    assert len(raw_repo.recorded) == 1
+    audit = raw_repo.recorded[0]
+    assert audit.status.value == "NORMALIZED"
+    assert audit.request_payload_json is not None
+    assert audit.request_payload_json["truncated"] is True
+    assert isinstance(audit.request_payload_json["originalPayloadBytes"], int)
+    assert audit.request_payload_json["originalPayloadBytes"] > 100 * 1024
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_outage_batch_activities_never_downgrades_terminal_normalized_audit() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    ok_activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(),
+        raw_event_repo=raw_repo,
+    )
+    payload = json.dumps(
+        {
+            "external_outage_id": "out-idem-norm",
+            "meter_serial": "M-NORM-1",
+            "hes_vendor": "landis_gyr",
+            "detected_at_utc": "2026-06-01T10:00:00+00:00",
+            "severity": "SINGLE_METER",
+        }
+    ).encode("utf-8")
+    msgs = _to_stream_messages([(0, 1, payload, "M-NORM-1")])
+    await ok_activities.process_batch_messages(
+        msgs, correlation_id="batch-norm-1", source_topic=UtilityTopic.OUTAGES_REALTIME.value
+    )
+    assert raw_repo.recorded[0].status.value == "NORMALIZED"
+
+    # Replaying the exact same batch when OMS is later down must NEVER downgrade NORMALIZED -> FAILED
+    failing_activities = OutageBatchActivities(
+        meter_asset_repo=InMemoryMeterAssetRepo(),
+        outage_repo=InMemoryOutageRepo(),
+        oms_publisher=FakeOmsPublisher(fail_publish=True),
+        raw_event_repo=raw_repo,
+    )
+    await failing_activities.process_batch_messages(
+        msgs, correlation_id="batch-norm-1", source_topic=UtilityTopic.OUTAGES_REALTIME.value
+    )
+    assert raw_repo.recorded[0].status.value == "NORMALIZED"

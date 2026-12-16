@@ -32,6 +32,7 @@ class MeterAsset:
     multiplier: Decimal = Decimal("1")
     register_digits: int = 5
     is_solar_bidirectional: bool = False
+    has_disconnect_relay: bool = True
     lifecycle_status: MeterLifecycleStatus = MeterLifecycleStatus.ENERGIZED
     source_connection_id: str | None = None
     source_event_id: str | None = None
@@ -50,6 +51,7 @@ class MeterAsset:
         multiplier: Decimal = Decimal("1"),
         register_digits: int = 5,
         is_solar_bidirectional: bool = False,
+        has_disconnect_relay: bool = True,
         lifecycle_status: MeterLifecycleStatus = MeterLifecycleStatus.ENERGIZED,
         source_connection_id: str | None = None,
         source_event_id: str | None = None,
@@ -140,6 +142,7 @@ class MeterAsset:
                 multiplier=multiplier,
                 register_digits=register_digits,
                 is_solar_bidirectional=is_solar_bidirectional,
+                has_disconnect_relay=has_disconnect_relay,
                 lifecycle_status=lifecycle_status,
                 source_connection_id=(
                     source_connection_id.strip()
@@ -164,6 +167,7 @@ class MeterAsset:
             and self.multiplier == other.multiplier
             and self.register_digits == other.register_digits
             and self.is_solar_bidirectional == other.is_solar_bidirectional
+            and self.has_disconnect_relay == other.has_disconnect_relay
             and self.lifecycle_status is other.lifecycle_status
         )
 

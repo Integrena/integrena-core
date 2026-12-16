@@ -8,7 +8,6 @@ import type {
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
-  ListOutagesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -40,10 +39,8 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'deliveries'] as const,
   deliveries: (orgUnitId: string, subject: string, params?: ListDeliveriesParams) =>
     ['integrena-ops', orgUnitId, subject, 'deliveries', 'list', params ?? {}] as const,
-  outagesPrefix: (orgUnitId: string, subject: string) =>
-    ['integrena-ops', orgUnitId, subject, 'outages'] as const,
-  outages: (orgUnitId: string, subject: string, params?: ListOutagesParams) =>
-    ['integrena-ops', orgUnitId, subject, 'outages', 'list', params ?? {}] as const,
+  deliveryDetail: (orgUnitId: string, subject: string, deliveryId: string) =>
+    ['integrena-ops', orgUnitId, subject, 'deliveries', 'detail', deliveryId] as const,
   lineagePrefix: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'lineage'] as const,
   lineageSearch: (orgUnitId: string, subject: string, query: string) =>
@@ -96,6 +93,8 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'audit-log'] as const,
   auditLog: (orgUnitId: string, subject: string, params?: ListAuditLogParams) =>
     ['integrena-ops', orgUnitId, subject, 'audit-log', 'list', params ?? {}] as const,
+  dataPrefix: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'data'] as const,
   dataEntities: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'data', 'entities'] as const,
   dataRecordsPrefix: (orgUnitId: string, subject: string) =>
@@ -112,6 +111,8 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'data', 'quality', 'orphans'] as const,
   workflowsPrefix: (orgUnitId: string, subject: string) =>
     ['integrena-ops', orgUnitId, subject, 'workflows'] as const,
+  workflowCatalog: (orgUnitId: string, subject: string) =>
+    ['integrena-ops', orgUnitId, subject, 'workflows', 'catalog'] as const,
   workflows: (orgUnitId: string, subject: string, params?: ListWorkflowsParams) =>
     ['integrena-ops', orgUnitId, subject, 'workflows', 'list', params ?? {}] as const,
   workflowDetail: (orgUnitId: string, subject: string, workflowId: string, runId?: string) =>

@@ -36,7 +36,7 @@ export type CockpitNavTarget =
   | { readonly to: '/extractions/$jobId'; readonly jobId: string }
   | { readonly to: '/quarantine'; readonly batchId?: string }
   | { readonly to: '/deliveries'; readonly correlationId?: string }
-  | { readonly to: '/outages'; readonly feederId?: string }
+  | { readonly to: '/deliveries/$deliveryId'; readonly deliveryId: string }
   | { readonly to: '/connections'; readonly tab?: ConnectionsHubTab }
   | { readonly to: '/connections/new'; readonly vendor?: string }
   | {
@@ -92,10 +92,8 @@ export function cockpitTargetToHref(target: CockpitNavTarget): string {
       return target.correlationId
         ? `/deliveries?correlationId=${encodeURIComponent(target.correlationId)}`
         : '/deliveries';
-    case '/outages':
-      return target.feederId
-        ? `/outages?feederId=${encodeURIComponent(target.feederId)}`
-        : '/outages';
+    case '/deliveries/$deliveryId':
+      return `/deliveries/${encodeURIComponent(target.deliveryId)}`;
     case '/connections':
       return target.tab === 'active' ? '/connections?tab=active' : '/connections';
     case '/connections/new':
@@ -177,10 +175,6 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
     }
     return null;
   }
-  if (pathname === '/outages') {
-    const feederId = params.get('feederId') ?? undefined;
-    return feederId ? { to: '/outages', feederId } : { to: '/outages' };
-  }
   if (pathname === '/quarantine') {
     const batchId = params.get('batchId') ?? undefined;
     return batchId ? { to: '/quarantine', batchId } : { to: '/quarantine' };
@@ -188,6 +182,10 @@ export function parseCockpitDeepLink(rawPath: string | null | undefined): Cockpi
   if (pathname === '/deliveries') {
     const correlationId = params.get('correlationId') ?? undefined;
     return correlationId ? { to: '/deliveries', correlationId } : { to: '/deliveries' };
+  }
+  if (pathname.startsWith('/deliveries/')) {
+    const deliveryId = safeDecodePathParam(pathname.slice('/deliveries/'.length));
+    return deliveryId ? { to: '/deliveries/$deliveryId', deliveryId } : null;
   }
   if (pathname === '/extractions') {
     return { to: '/extractions' };

@@ -16,8 +16,6 @@ import type {
   NotificationChannelValue,
   NotificationDeliveryStatusValue,
   NotificationSeverityValue,
-  OutageSeverityValue,
-  OutageStatusValue,
   ReplayStageValue,
   ReplayStatusValue,
   ReplayTargetTypeValue,
@@ -26,7 +24,9 @@ import type {
   SyncRunStatusValue,
   SyncStrategyValue,
   SyncTriggerTypeValue,
+  WorkflowCategoryValue,
   WorkflowExecutionStatusValue,
+  WorkflowTriggerKindValue,
 } from './enums';
 
 export interface OpsPage<TItem> {
@@ -199,28 +199,19 @@ export interface DeliveryLedgerItem {
   readonly deliveredAtUtc: string | null;
 }
 
+export interface DeliveryLedgerDetail extends DeliveryLedgerItem {
+  readonly updatedAtUtc: string | null;
+  readonly requestPayloadJson: Readonly<Record<string, unknown>> | null;
+  readonly responsePayloadJson: Readonly<Record<string, unknown>> | null;
+  readonly workflowId: string | null;
+}
+
 export interface DeliveryReplayResult {
   readonly deliveryId: string;
   readonly replayId: string;
   readonly newTraceId: string;
   readonly auditLogId: string;
   readonly wasIdempotencyHit: boolean;
-}
-
-export interface OutageItem {
-  readonly id: string;
-  readonly externalOutageId: string;
-  readonly meterSerial: string;
-  readonly hesVendor: string;
-  readonly severity: OutageSeverityValue;
-  readonly status: OutageStatusValue;
-  readonly servicePointId: string | null;
-  readonly transformerId: string | null;
-  readonly feederId: string | null;
-  readonly escalationGroupWorkflowId: string | null;
-  readonly detectedAtUtc: string;
-  readonly escalatedAtUtc: string | null;
-  readonly restoredAtUtc: string | null;
 }
 
 export interface DiagnosisCard {
@@ -260,6 +251,19 @@ export interface LineageDeliverySummary {
   readonly externalAckId: string | null;
   readonly httpStatusCode: number | null;
   readonly errorCode: string | null;
+  readonly idempotencyKey?: string | null;
+  readonly sourceRefType?: string | null;
+  readonly sourceRefId?: string | null;
+  readonly correlationId?: string | null;
+  readonly attemptCount?: number | null;
+  readonly recordCount?: number | null;
+  readonly payloadSha256?: string | null;
+  readonly errorDetail?: string | null;
+  readonly outboundPayloadUri?: string | null;
+  readonly requestPayloadJson?: Readonly<Record<string, unknown>> | null;
+  readonly responsePayloadJson?: Readonly<Record<string, unknown>> | null;
+  readonly createdAtUtc?: string | null;
+  readonly deliveredAtUtc?: string | null;
 }
 
 export interface LineageTraceItem {
@@ -397,7 +401,12 @@ export interface DataRecordRawEventLineage {
   readonly payloadSha256: string;
   readonly payloadBytes: number;
   readonly bronzeUri: string | null;
+  readonly correlationId?: string | null;
+  readonly httpStatusCode?: number | null;
+  readonly requestPayloadJson?: Readonly<Record<string, unknown>> | null;
+  readonly responsePayloadJson?: Readonly<Record<string, unknown>> | null;
   readonly receivedAtUtc: string;
+  readonly processedAtUtc?: string | null;
 }
 
 export interface DataRecordGemEntry {
@@ -407,6 +416,7 @@ export interface DataRecordGemEntry {
 }
 
 export interface DataRecordLineage {
+  readonly meterSerial?: string | null;
   readonly servicePointCode: string | null;
   readonly accountNumber: string | null;
   readonly premiseCode: string | null;
@@ -421,6 +431,7 @@ export interface DataRecordLineage {
   readonly deliveries: readonly LineageDeliverySummary[];
   readonly gemEntries: readonly DataRecordGemEntry[];
   readonly traces: readonly LineageTraceItem[];
+  readonly workflowId?: string | null;
 }
 
 export interface DataEntityRecordDetail {
@@ -498,8 +509,6 @@ export interface ConnectionEntityConfig {
   readonly syncFromAtUtc: string | null;
   readonly scheduleInterval: string | null;
   readonly temporalScheduleId: string | null;
-  readonly webhookSecretRef: string | null;
-  readonly webhookUrl: string;
   readonly entitySchema: Readonly<Record<string, unknown>>;
   readonly checkpointCursor: string | null;
   readonly totalRecordsSynced: number;
@@ -591,7 +600,6 @@ export interface SaveConnectionEntityInput {
   readonly syncFrom?: SyncFromWindowValue;
   readonly syncFromAtUtc?: string | null;
   readonly scheduleInterval?: string | null;
-  readonly webhookSecretRef?: string | null;
   readonly entitySchema?: Readonly<Record<string, unknown>> | null;
 }
 
@@ -599,12 +607,28 @@ export interface WorkflowExecutionSummary {
   readonly workflowId: string;
   readonly runId: string;
   readonly workflowType: string;
+  readonly displayName?: string;
+  readonly category?: WorkflowCategoryValue;
+  readonly triggerLabel?: string;
+  readonly targetSummary?: string | null;
   readonly status: WorkflowExecutionStatusValue;
   readonly taskQueue: string;
   readonly startTimeUtc: string | null;
   readonly closeTimeUtc: string | null;
   readonly executionDurationMs: number | null;
   readonly historyLength: number;
+}
+
+export interface WorkflowCatalogItem {
+  readonly workflowType: string;
+  readonly displayName: string;
+  readonly category: WorkflowCategoryValue;
+  readonly triggerKind: WorkflowTriggerKindValue;
+  readonly taskQueue: string;
+  readonly description: string;
+  readonly latestRunId: string | null;
+  readonly latestRunStatus: WorkflowExecutionStatusValue | null;
+  readonly latestRunStartedAtUtc: string | null;
 }
 
 export interface WorkflowExecutionPage {
@@ -623,16 +647,33 @@ export interface WorkflowTimelineStep {
   readonly errorMessage: string | null;
 }
 
+export interface WorkflowBatchRecord {
+  readonly entityKey: string;
+  readonly recordId: string;
+  readonly displayKey: string;
+  readonly meterSerial: string | null;
+  readonly summary: string | null;
+  readonly status: string | null;
+  readonly deliveryStatus: string | null;
+}
+
 export interface WorkflowExecutionDetail {
   readonly summary: WorkflowExecutionSummary;
   readonly steps: readonly WorkflowTimelineStep[];
   readonly historyTruncated: boolean;
   readonly totalHistoryLength: number;
+  readonly correlationId?: string | null;
+  readonly rawEvent?: DataRecordRawEventLineage | null;
+  readonly deliveries?: readonly LineageDeliverySummary[];
+  readonly batchRecords?: readonly WorkflowBatchRecord[];
 }
 
 export interface WorkflowScheduleSummary {
   readonly scheduleId: string;
   readonly workflowType: string;
+  readonly displayName?: string;
+  readonly category?: WorkflowCategoryValue;
+  readonly targetSummary?: string | null;
   readonly paused: boolean;
   readonly notes: string | null;
   readonly cadenceLabel: string;

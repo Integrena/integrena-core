@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,12 +17,15 @@ from api.ports import (
     OpsPage,
     OpsStorePort,
     RecordDetailSnapshot,
+    WorkflowPipelineBatchRecord,
+    WorkflowPipelineContext,
 )
 from canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
     DeliveryLedgerEntry,
+    DeliverySourceRefType,
     DeliveryStatus,
     ExtractionJob,
     ExtractionJobStatus,
@@ -53,12 +56,127 @@ from energy_store import (
     SqlAlchemyOpsReadRepository,
     SqlAlchemyRawEventAuditRepository,
 )
-from energy_store.models import BatchManifestRecord
-from energy_store.repositories.batch_manifest_repository import batch_manifest_to_domain
 from seedwork import DomainError, Result, TransientError
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
 
 logger = structlog.get_logger(__name__)
+
+_MAX_WORKFLOW_BATCH_RECORDS = 200
+
+
+def _delivery_contains_outage(
+    delivery: DeliveryLedgerEntry,
+    *,
+    outage_id: str,
+    external_outage_id: str,
+) -> bool:
+    """Return True if a delivery ledger entry explicitly delivered this specific outage (fail-closed)."""
+    if delivery.source_ref_type is DeliverySourceRefType.OUTAGE:
+        return delivery.source_ref_id in (outage_id, external_outage_id)
+    if delivery.source_ref_type is not DeliverySourceRefType.OUTAGE_CLUSTER:
+        return False
+    payload = delivery.request_payload_json
+    if not isinstance(payload, dict):
+        return False
+    outages_list = payload.get("outages")
+    if not isinstance(outages_list, list):
+        return False
+    for item in outages_list:
+        if not isinstance(item, dict):
+            continue
+        if item.get("outageId") == outage_id or item.get("externalOutageId") == external_outage_id:
+            return True
+    return False
+
+
+def _extract_workflow_correlation_id(workflow_id: str) -> str:
+    """Derive the domain batch/run correlation ID from a Temporal workflow ID."""
+    clean = workflow_id.strip()
+    if clean.startswith("stream-"):
+        parts = clean.split("-", 2)
+        if len(parts) == 3 and parts[2].strip():
+            return parts[2].strip()
+    if clean.startswith("sync:"):
+        parts = clean.split(":")
+        if len(parts) >= 4 and parts[3].strip():
+            return parts[3].strip()
+    return clean
+
+
+def _extract_workflow_batch_records(
+    *,
+    deliveries: tuple[DeliveryLedgerEntry, ...],
+    raw_event: RawEventAudit | None,
+    workflow_type: str,
+) -> tuple[WorkflowPipelineBatchRecord, ...]:
+    """Extract normalized batch records linked to one workflow run for drill-down inspection."""
+    records: list[WorkflowPipelineBatchRecord] = []
+    seen_ids: set[str] = set()
+
+    for dlv in deliveries:
+        payload = dlv.request_payload_json
+        if not isinstance(payload, dict):
+            continue
+        raw_outages = payload.get("outages")
+        if not isinstance(raw_outages, list):
+            continue
+        for item in raw_outages:
+            if not isinstance(item, dict):
+                continue
+            out_id = str(item.get("outageId") or "").strip()
+            ext_id = str(item.get("externalOutageId") or "").strip()
+            rec_id = out_id or ext_id
+            if not rec_id or rec_id in seen_ids:
+                continue
+            seen_ids.add(rec_id)
+            meter = str(item.get("meterSerial") or "").strip() or None
+            feeder = str(item.get("feederId") or "").strip()
+            xfmr = str(item.get("transformerId") or "").strip()
+            sev = str(item.get("severity") or "").strip()
+            summary_parts = [p for p in (sev, feeder, xfmr) if p]
+            records.append(
+                WorkflowPipelineBatchRecord(
+                    entity_key=DataExplorerEntityKey.OUTAGES.value,
+                    record_id=rec_id,
+                    display_key=ext_id or rec_id,
+                    meter_serial=meter,
+                    summary=" · ".join(summary_parts) if summary_parts else None,
+                    status=str(item.get("status") or "").strip() or None,
+                    delivery_status=dlv.status.value,
+                )
+            )
+            if len(records) >= _MAX_WORKFLOW_BATCH_RECORDS:
+                return tuple(records)
+
+    if not records and raw_event is not None and isinstance(raw_event.request_payload_json, dict):
+        raw_events = raw_event.request_payload_json.get("events")
+        if isinstance(raw_events, list) and "Outage" in workflow_type:
+            for item in raw_events:
+                if not isinstance(item, dict):
+                    continue
+                ext_id = str(item.get("externalOutageId") or "").strip()
+                if not ext_id or ext_id in seen_ids:
+                    continue
+                seen_ids.add(ext_id)
+                meter = str(item.get("meterSerial") or "").strip() or None
+                feeder = str(item.get("feederId") or "").strip()
+                sev = str(item.get("severity") or "").strip()
+                summary_parts = [p for p in (sev, feeder) if p]
+                records.append(
+                    WorkflowPipelineBatchRecord(
+                        entity_key=DataExplorerEntityKey.OUTAGES.value,
+                        record_id=ext_id,
+                        display_key=ext_id,
+                        meter_serial=meter,
+                        summary=" · ".join(summary_parts) if summary_parts else None,
+                        status="OPEN",
+                        delivery_status=None,
+                    )
+                )
+                if len(records) >= _MAX_WORKFLOW_BATCH_RECORDS:
+                    break
+
+    return tuple(records)
 
 
 class SqlAlchemyOpsStore(OpsStorePort):
@@ -247,7 +365,9 @@ class SqlAlchemyOpsStore(OpsStorePort):
     async def list_outages(
         self,
         *,
+        query: str | None = None,
         status: OutageStatus | str | None = None,
+        hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
         meter_serial: str | None = None,
@@ -259,7 +379,9 @@ class SqlAlchemyOpsStore(OpsStorePort):
         async with self._read_only_snapshot_session() as session:
             repo = SqlAlchemyOpsReadRepository(session)
             items = await repo.list_outages(
+                query=query,
                 status=status,
+                hes_vendor=hes_vendor,
                 feeder_id=feeder_id,
                 transformer_id=transformer_id,
                 meter_serial=meter_serial,
@@ -269,7 +391,9 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 offset=offset,
             )
             total = await repo.count_outages(
+                query=query,
                 status=status,
+                hes_vendor=hes_vendor,
                 feeder_id=feeder_id,
                 transformer_id=transformer_id,
                 meter_serial=meter_serial,
@@ -366,6 +490,30 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         meter_asset.meter_serial, limit=1
                     )
                     work_order = wo_by_meter[0] if wo_by_meter else None
+
+            outage_delivery_refs = sorted(
+                {
+                    ref
+                    for o in outages_map.values()
+                    for ref in (o.id, o.external_outage_id, o.feeder_id, o.transformer_id)
+                    if ref and ref.strip() and ref != clean
+                }
+            )
+            if outage_delivery_refs:
+                outage_candidates = await ops_repo.find_deliveries_matching_queries(
+                    outage_delivery_refs[:50], limit=100
+                )
+                for d in outage_candidates:
+                    if any(
+                        _delivery_contains_outage(
+                            d, outage_id=o.id, external_outage_id=o.external_outage_id
+                        )
+                        for o in outages_map.values()
+                    ):
+                        deliveries_map[d.id] = d
+            if discovered_corr is None and deliveries_map:
+                first_dlv = next(iter(deliveries_map.values()))
+                discovered_corr = first_dlv.correlation_id
 
             trace_lookup_key = discovered_corr or clean
             traces: tuple[TraceLineageItemDTO, ...] = tuple(
@@ -666,6 +814,8 @@ class SqlAlchemyOpsStore(OpsStorePort):
             DataExplorerEntityKey.SERVICE_ORDERS.value: DataExplorerEntityKey.SERVICE_ORDERS,
             "work_order": DataExplorerEntityKey.WORK_ORDERS,
             DataExplorerEntityKey.WORK_ORDERS.value: DataExplorerEntityKey.WORK_ORDERS,
+            "outage": DataExplorerEntityKey.OUTAGES,
+            DataExplorerEntityKey.OUTAGES.value: DataExplorerEntityKey.OUTAGES,
         }
         clean_type = alias_map.get(entity_type.strip().lower())
         clean_id = record_id.strip()
@@ -685,11 +835,13 @@ class SqlAlchemyOpsStore(OpsStorePort):
             grid_topology: GridTopology | None = None
             service_order: ServiceOrder | None = None
             work_order: WorkOrder | None = None
+            outage: OutageRecord | None = None
             raw_event: RawEventAudit | None = None
             gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
             deliveries_map: dict[str, DeliveryLedgerEntry] = {}
             batches_map: dict[str, BatchManifest] = {}
             correlation_key: str | None = None
+            resolved_workflow_id: str | None = None
             resolved_id = clean_id
 
             if clean_type is DataExplorerEntityKey.CONSUMERS:
@@ -748,30 +900,19 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=meter.meter_serial,
                     )
                 )
-                for key in (meter.id, meter.meter_serial):
-                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
-                        deliveries_map[d.id] = d
+                for d in await ops_repo.find_deliveries_matching_queries(
+                    (meter.id, meter.meter_serial), limit=25
+                ):
+                    deliveries_map[d.id] = d
                 batch_ids = sorted(
                     {
                         d.source_ref_id
                         for d in deliveries_map.values()
-                        if d.source_ref_type.value == "BATCH"
+                        if d.source_ref_type is DeliverySourceRefType.BATCH
                     }
                 )
                 if batch_ids:
-                    batch_rows = (
-                        (
-                            await session.execute(
-                                select(BatchManifestRecord).where(
-                                    BatchManifestRecord.id.in_(batch_ids)
-                                )
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-                    for batch_row in batch_rows:
-                        linked_batch = batch_manifest_to_domain(batch_row)
+                    for linked_batch in await ops_repo.list_batches_by_ids(batch_ids):
                         batches_map[linked_batch.id] = linked_batch
                 for b in await ops_repo.list_batches(correlation_id=meter.meter_serial, limit=10):
                     batches_map[b.id] = b
@@ -809,15 +950,15 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=service_order.id,
                     )
                 )
-                for key in (
-                    service_order.id,
-                    service_order.external_order_id,
-                    service_order.correlation_id or "",
+                for d in await ops_repo.find_deliveries_matching_queries(
+                    (
+                        service_order.id,
+                        service_order.external_order_id,
+                        service_order.correlation_id or "",
+                    ),
+                    limit=25,
                 ):
-                    if not key:
-                        continue
-                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
-                        deliveries_map[d.id] = d
+                    deliveries_map[d.id] = d
                 correlation_key = service_order.correlation_id or service_order.id
             elif clean_type is DataExplorerEntityKey.WORK_ORDERS:
                 work_order = await ops_repo.get_work_order_by_id_or_external(clean_id)
@@ -832,16 +973,81 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=work_order.id,
                     )
                 )
-                for key in (
-                    work_order.id,
-                    work_order.external_work_order_id,
-                    work_order.correlation_id or "",
+                for d in await ops_repo.find_deliveries_matching_queries(
+                    (
+                        work_order.id,
+                        work_order.external_work_order_id,
+                        work_order.correlation_id or "",
+                    ),
+                    limit=25,
                 ):
-                    if not key:
-                        continue
-                    for d in await ops_repo.find_deliveries_matching_query(key, limit=25):
-                        deliveries_map[d.id] = d
+                    deliveries_map[d.id] = d
                 correlation_key = work_order.correlation_id or work_order.id
+            elif clean_type is DataExplorerEntityKey.OUTAGES:
+                outage = await ops_repo.get_outage_by_id_or_external(clean_id)
+                if outage is None:
+                    return None
+                resolved_id = outage.id
+                meter = await ops_repo.get_meter_asset_by_id_or_serial(outage.meter_serial)
+                hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
+                    outage.meter_serial
+                )
+                sp_code = outage.service_point_id or (
+                    meter.service_point_code if meter is not None else None
+                )
+                if sp_code:
+                    service_point = await ops_repo.get_service_point_by_id_or_code(sp_code)
+                    grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(sp_code)
+                    if service_point is not None:
+                        if service_point.premise_code:
+                            premise = await ops_repo.get_premise_by_id_or_code(
+                                service_point.premise_code
+                            )
+                        if service_point.account_number:
+                            consumer = await ops_repo.get_consumer_by_id_or_account(
+                                service_point.account_number
+                            )
+                outage_delivery_refs = sorted(
+                    {
+                        ref
+                        for ref in (
+                            outage.id,
+                            outage.external_outage_id,
+                            outage.feeder_id,
+                            outage.transformer_id,
+                        )
+                        if ref and ref.strip()
+                    }
+                )
+                candidate_deliveries = await ops_repo.find_deliveries_matching_queries(
+                    outage_delivery_refs, limit=100
+                )
+                matched_deliveries = sorted(
+                    (
+                        d
+                        for d in candidate_deliveries
+                        if _delivery_contains_outage(
+                            d, outage_id=outage.id, external_outage_id=outage.external_outage_id
+                        )
+                    ),
+                    key=lambda d: (d.created_at_utc, d.id),
+                )
+                for d in matched_deliveries:
+                    deliveries_map[d.id] = d
+                first_dlv = matched_deliveries[0] if matched_deliveries else None
+                correlation_key = (
+                    first_dlv.correlation_id
+                    if first_dlv is not None and first_dlv.correlation_id
+                    else outage.id
+                )
+                if first_dlv is not None and first_dlv.correlation_id:
+                    raw_event = await ops_repo.get_raw_event_by_correlation_id(
+                        first_dlv.correlation_id
+                    )
+                if outage.escalation_group_workflow_id:
+                    resolved_workflow_id = outage.escalation_group_workflow_id
+                elif first_dlv is not None and first_dlv.correlation_id:
+                    resolved_workflow_id = f"stream-outage_telemetry-{first_dlv.correlation_id}"
 
             traces: tuple[TraceLineageItemDTO, ...] = ()
             if correlation_key:
@@ -859,9 +1065,45 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 grid_topology=grid_topology,
                 service_order=service_order,
                 work_order=work_order,
+                outage=outage,
                 raw_event=raw_event,
                 batches=tuple(batches_map.values()),
                 deliveries=tuple(deliveries_map.values()),
                 gem_entries=gem_entries,
                 traces=traces,
+                workflow_id=resolved_workflow_id,
+            )
+
+    async def get_workflow_pipeline_context(
+        self, *, workflow_id: str, workflow_type: str
+    ) -> WorkflowPipelineContext:
+        """Resolve batch inbound audit, outbound deliveries, and record list for one workflow run."""
+        clean_wf = workflow_id.strip()
+        if not clean_wf:
+            return WorkflowPipelineContext()
+        corr_id = _extract_workflow_correlation_id(clean_wf)
+        async with self._read_only_snapshot_session() as session:
+            ops_repo = SqlAlchemyOpsReadRepository(session)
+            if clean_wf.startswith("sync:"):
+                sync_corr = await ops_repo.get_sync_run_correlation_id_by_workflow_id(clean_wf)
+                if sync_corr and sync_corr.strip():
+                    corr_id = sync_corr.strip()
+            raw_event = await ops_repo.get_raw_event_by_correlation_id(corr_id)
+            if raw_event is None and corr_id != clean_wf:
+                raw_event = await ops_repo.get_raw_event_by_correlation_id(clean_wf)
+
+            deliveries_list = await ops_repo.find_deliveries_matching_queries(
+                (corr_id, clean_wf), limit=50
+            )
+            deliveries = tuple(deliveries_list)
+            batch_records = _extract_workflow_batch_records(
+                deliveries=deliveries,
+                raw_event=raw_event,
+                workflow_type=workflow_type,
+            )
+            return WorkflowPipelineContext(
+                correlation_id=corr_id,
+                raw_event=raw_event,
+                deliveries=deliveries,
+                batch_records=batch_records,
             )

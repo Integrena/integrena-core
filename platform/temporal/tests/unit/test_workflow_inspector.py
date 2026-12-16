@@ -797,3 +797,31 @@ async def test_schedule_control_operations_lifecycle() -> None:
     assert p_err.is_err and p_err.unwrap_err().code == "SCHEDULE_NOT_FOUND"
     assert u_err.is_err and u_err.unwrap_err().code == "TEMPORAL_SCHEDULE_UNPAUSE_FAILED"
     assert t_err.is_err and t_err.unwrap_err().code == "TEMPORAL_SCHEDULE_TRIGGER_FAILED"
+
+
+@pytest.mark.unit
+def test_build_visibility_query_workflow_types_deduplicates_and_rejects_blank_or_oversized() -> (
+    None
+):
+    single = build_visibility_query(
+        workflow_types=["energy.OutageBatchWorkflow", "energy.OutageBatchWorkflow"]
+    )
+    assert single.is_ok
+    assert single.unwrap() == "WorkflowType = 'energy.OutageBatchWorkflow'"
+
+    multi = build_visibility_query(
+        workflow_types=["energy.OutageBatchWorkflow", "energy.AmiBatchProcessingWorkflow"]
+    )
+    assert multi.is_ok
+    assert (
+        multi.unwrap()
+        == "WorkflowType IN ('energy.OutageBatchWorkflow', 'energy.AmiBatchProcessingWorkflow')"
+    )
+
+    blank = build_visibility_query(workflow_types=["   ", ""])
+    assert blank.is_err
+    assert blank.unwrap_err().code == "INVALID_WORKFLOW_FILTER"
+
+    oversized = build_visibility_query(workflow_types=[f"energy.Workflow{i}" for i in range(51)])
+    assert oversized.is_err
+    assert oversized.unwrap_err().code == "INVALID_WORKFLOW_FILTER"

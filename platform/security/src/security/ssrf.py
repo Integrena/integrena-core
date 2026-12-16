@@ -171,7 +171,7 @@ def _ip_in_cidrs(ip: IpAddress, cidrs: tuple[IpNetwork, ...]) -> bool:
     return any(ip.version == net.version and ip in net for net in cidrs)
 
 
-def _is_ambiguous_numeric_hostname(hostname: str) -> bool:
+def is_ambiguous_numeric_hostname(hostname: str) -> bool:
     """Detect octal/hex/integer/shorthand IPv4 literals rejected by ``ipaddress.ip_address``."""
     labels = hostname.split(".")
     if not labels or len(labels) > 4:
@@ -226,7 +226,7 @@ def evaluate_ip_ssrf_policy(ip: IpAddress, policy: SsrfPolicy) -> SsrfViolationR
     return None
 
 
-def _normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
+def normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
     cleaned = raw_hostname.strip().lower().rstrip(".")
     if not cleaned:
         return Result.fail(
@@ -304,7 +304,7 @@ def _validate_url_syntax_and_extract_host(
             )
         )
 
-    host_res = _normalize_hostname_ascii(parsed.hostname or "")
+    host_res = normalize_hostname_ascii(parsed.hostname or "")
     if host_res.is_err:
         return Result.fail(host_res.unwrap_err())
     hostname = host_res.unwrap()
@@ -312,7 +312,7 @@ def _validate_url_syntax_and_extract_host(
     if policy.allowed_hosts:
         normalized_allowlist: set[str] = set()
         for entry in policy.allowed_hosts:
-            norm_res = _normalize_hostname_ascii(entry)
+            norm_res = normalize_hostname_ascii(entry)
             if norm_res.is_ok:
                 normalized_allowlist.add(norm_res.unwrap())
         if hostname not in normalized_allowlist:
@@ -328,7 +328,7 @@ def _validate_url_syntax_and_extract_host(
         literal_ip = ipaddress.ip_address(hostname)
         return Result.ok((hostname, literal_ip))
     except ValueError:
-        if _is_ambiguous_numeric_hostname(hostname):
+        if is_ambiguous_numeric_hostname(hostname):
             return Result.fail(
                 ValidationError(
                     code="SSRF_BLOCKED",
@@ -450,8 +450,35 @@ async def validate_target_url_async(
 
 
 def sanitize_url_for_logging(url: str) -> str:
-    """Strip credentials, query string, fragment, and control chars before logging an endpoint URL."""
+    """Strip credentials, query string, fragment, and control chars before logging an endpoint URL.
+
+    Also handles schemeless Kafka bootstrap server lists (``host:port,host2:port``) and
+    schemeless SFTP addresses (``host:22/path``) without returning ``<invalid-url>``.
+    """
     cleaned = _CONTROL_CHAR_RE.sub("", url.strip())
+    if not cleaned:
+        return "<invalid-url>"
+    if "://" not in cleaned:
+        # Handle comma-separated Kafka bootstrap servers (host:port) or schemeless SFTP (host:port[/path])
+        parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+        if not parts:
+            return "<invalid-url>"
+        sanitized_parts: list[str] = []
+        for part in parts:
+            if ":" not in part:
+                return "<invalid-url>"
+            try:
+                parsed_part = urlparse(f"tcp://{part}")
+                port = parsed_part.port
+            except ValueError:
+                return "<invalid-url>"
+            if not parsed_part.hostname or port is None:
+                return "<invalid-url>"
+            host = parsed_part.hostname
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            sanitized_parts.append(f"{host}:{port}{parsed_part.path}")
+        return ",".join(sanitized_parts)
     try:
         parsed = urlparse(cleaned)
         port = parsed.port

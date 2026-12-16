@@ -15,6 +15,7 @@ from scripts.local_dev import (
     CommandResult,
     DockerContainerRecord,
     EnvEnsureStatus,
+    InfraProfile,
     LocalDevCommand,
     LocalServiceProbe,
     ProbeKind,
@@ -24,6 +25,7 @@ from scripts.local_dev import (
     derive_required_host_ports,
     detect_port_conflicts,
     ensure_env_file,
+    expected_services_for_profile,
     format_ready_summary,
     format_status_table,
     is_stack_already_healthy,
@@ -99,12 +101,31 @@ def test_derive_required_host_ports_tracks_profile_tiers() -> None:
     infra, _ = build_local_probes(
         {"INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5444/db"}
     )
-    core_ports = derive_required_host_ports(infra, full=False)
-    full_ports = derive_required_host_ports(infra, full=True)
+    core_ports = derive_required_host_ports(infra, profile=InfraProfile.CORE)
+    analytics_ports = derive_required_host_ports(infra, profile=InfraProfile.ANALYTICS)
+    obs_ports = derive_required_host_ports(infra, profile=InfraProfile.OBSERVABILITY)
+    full_ports = derive_required_host_ports(infra, profile=InfraProfile.FULL)
 
     assert 5444 in core_ports
+    assert 8181 not in core_ports
+    assert 8123 not in core_ports
     assert 5080 not in core_ports
     assert 4317 not in core_ports
+
+    assert 8181 in analytics_ports
+    assert 8123 in analytics_ports
+    assert 5080 not in analytics_ports
+    assert 4317 not in analytics_ports
+
+    assert 5080 in obs_ports
+    assert 4317 in obs_ports
+    assert 13133 in obs_ports
+    assert 8181 not in obs_ports
+    assert 8123 not in obs_ports
+
+    assert 8181 in full_ports
+    assert 8123 in full_ports
+    assert 8233 in full_ports
     assert 5080 in full_ports
     assert 4317 in full_ports
     assert 13133 in full_ports
@@ -233,7 +254,7 @@ def test_is_stack_already_healthy_allows_optional_observability_containers(tmp_p
     healthy = is_stack_already_healthy(
         (*_healthy_core_containers(compose), openobserve),
         compose_file=compose,
-        full=False,
+        profile=InfraProfile.CORE,
         probes=CORE_INFRA_PROBES,
         secrets_dir=secrets_dir,
         evaluator=lambda _p, _t: True,
@@ -261,7 +282,7 @@ def test_is_stack_already_healthy_rejects_orphaned_container(tmp_path: Path) -> 
     healthy = is_stack_already_healthy(
         containers,
         compose_file=compose,
-        full=False,
+        profile=InfraProfile.CORE,
         probes=CORE_INFRA_PROBES,
         secrets_dir=secrets_dir,
         evaluator=lambda _p, _t: True,
@@ -280,7 +301,7 @@ def test_is_stack_already_healthy_rejects_stale_schema(tmp_path: Path) -> None:
     healthy = is_stack_already_healthy(
         _healthy_core_containers(compose),
         compose_file=compose,
-        full=False,
+        profile=InfraProfile.CORE,
         probes=CORE_INFRA_PROBES,
         secrets_dir=secrets_dir,
         evaluator=lambda _p, _t: True,
@@ -299,7 +320,7 @@ def test_is_stack_already_healthy_returns_true_when_all_core_ready(tmp_path: Pat
     healthy = is_stack_already_healthy(
         _healthy_core_containers(compose),
         compose_file=compose,
-        full=False,
+        profile=InfraProfile.CORE,
         probes=CORE_INFRA_PROBES,
         secrets_dir=secrets_dir,
         evaluator=lambda _p, _t: True,
@@ -314,7 +335,7 @@ def test_run_infra_up_fails_fast_when_venv_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = run_infra_up(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=5.0,
         compose_file=tmp_path / "docker-compose.local.yml",
         env_path=tmp_path / ".env",
@@ -347,7 +368,7 @@ def test_run_infra_up_exits_early_when_stack_already_healthy(
         )
 
     code = run_infra_up(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=10.0,
         compose_file=compose,
         env_path=env,
@@ -390,7 +411,7 @@ def test_run_infra_up_aborts_on_foreign_port_conflict(
         return CommandResult(returncode=0, stdout=_docker_ps_tsv((foreign,)), stderr="")
 
     code = run_infra_up(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=10.0,
         compose_file=compose,
         env_path=env,
@@ -425,7 +446,7 @@ def test_run_infra_up_guides_bootstrap_on_stale_schema(
         return CommandResult(returncode=0, stdout="", stderr="")
 
     code = run_infra_up(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=5.0,
         compose_file=compose,
         env_path=env,
@@ -459,7 +480,7 @@ def test_run_infra_up_cold_start_passes_remove_orphans(
         return CommandResult(returncode=0, stdout="", stderr="")
 
     code = run_infra_up(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=5.0,
         compose_file=compose,
         env_path=env,
@@ -494,7 +515,7 @@ def test_run_infra_restart_stops_then_starts_with_remove_orphans(
         return CommandResult(returncode=0, stdout="", stderr="")
 
     code = run_infra_restart(
-        full=True,
+        profile=InfraProfile.FULL,
         timeout_seconds=5.0,
         compose_file=compose,
         env_path=env,
@@ -528,7 +549,7 @@ def test_run_infra_restart_reports_unreachable_docker_before_down(
         return CommandResult(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon")
 
     code = run_infra_restart(
-        full=False,
+        profile=InfraProfile.CORE,
         timeout_seconds=5.0,
         compose_file=compose,
         env_path=env,
@@ -635,9 +656,13 @@ def test_build_local_probes_honors_env_overrides() -> None:
         == "/realms/custom/.well-known/openid-configuration"
     )
     assert "SFTPGo (Local)" in infra_by_name
-    assert infra_by_name["OpenObserve"].tier is ProbeTier.FULL
+    assert infra_by_name["Polaris (Iceberg)"].tier is ProbeTier.ANALYTICS
+    assert infra_by_name["Polaris (Iceberg)"].port == 8181
+    assert infra_by_name["ClickHouse"].tier is ProbeTier.ANALYTICS
+    assert infra_by_name["ClickHouse"].port == 8123
+    assert infra_by_name["OpenObserve"].tier is ProbeTier.OBSERVABILITY
     assert infra_by_name["OpenObserve"].port == 5088
-    assert infra_by_name["OTel Collector"].tier is ProbeTier.FULL
+    assert infra_by_name["OTel Collector"].tier is ProbeTier.OBSERVABILITY
     assert infra_by_name["OTel Collector"].port == 13133
     assert apps_by_name["Operations API"].port == 8010
     assert apps_by_name["Utility Simulators"].kind is ProbeKind.HTTP_OK
@@ -691,11 +716,89 @@ def test_build_local_probes_displays_non_loopback_host() -> None:
 
 @pytest.mark.unit
 def test_parse_cli_args_returns_typed_dto() -> None:
-    parsed = parse_cli_args(["infra-up", "--full", "--timeout", "45"])
+    parsed = parse_cli_args(["infra-up", "--profile", "full", "--timeout", "45"])
 
     assert parsed.command is LocalDevCommand.INFRA_UP
-    assert parsed.full is True
+    assert parsed.profile is InfraProfile.FULL
     assert parsed.timeout_seconds == 45.0
+
+
+@pytest.mark.unit
+def test_parse_cli_args_accepts_analytics_profile() -> None:
+    parsed = parse_cli_args(["infra-up", "--profile", "analytics"])
+
+    assert parsed.command is LocalDevCommand.INFRA_UP
+    assert parsed.profile is InfraProfile.ANALYTICS
+    assert expected_services_for_profile(parsed.profile) == CORE_COMPOSE_SERVICES | {
+        "polaris",
+        "clickhouse",
+    }
+
+
+@pytest.mark.unit
+def test_run_infra_up_bootstraps_day0_config_without_demo_seed(
+    tmp_path: Path,
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, _ = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    code = run_infra_up(
+        profile=InfraProfile.CORE,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    assert code == 0
+    assert invoked[4][-3:] == ("scripts/seed_local_cell.py", "--mode", "config")
+
+
+@pytest.mark.unit
+def test_run_infra_up_analytics_passes_analytics_compose_profile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    compose = tmp_path / "docker-compose.local.yml"
+    compose.write_text("", encoding="utf-8")
+    venv_python, _ = _create_fake_venv_and_secrets(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("INTEGRENA_ENV=local\n", encoding="utf-8")
+    invoked: list[tuple[str, ...]] = []
+
+    def fake_runner(argv: Sequence[str], _capture: bool) -> CommandResult:
+        invoked.append(tuple(argv))
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    code = run_infra_up(
+        profile=InfraProfile.ANALYTICS,
+        timeout_seconds=5.0,
+        compose_file=compose,
+        env_path=env,
+        example_path=tmp_path / ".env.example",
+        venv_python_path=venv_python,
+        evaluator=lambda _p, _t: True,
+        runner=fake_runner,
+        port_in_use_fn=lambda _port: False,
+        schema_checker=lambda _cs: SchemaReadinessStatus.READY,
+    )
+
+    assert code == 0
+    assert "--profile" in invoked[1]
+    assert "analytics" in invoked[1]
+    assert "Integrena Local Utility Cell Ready" in capsys.readouterr().out
 
 
 @pytest.mark.unit
@@ -826,7 +929,8 @@ def test_run_preflight_ignores_optional_services(tmp_path: Path) -> None:
     probes = (
         _sample_probe("PostgreSQL 16", tier=ProbeTier.CORE),
         _sample_probe("Redpanda (Kafka)", tier=ProbeTier.OPTIONAL),
-        _sample_probe("OpenObserve", tier=ProbeTier.FULL),
+        _sample_probe("ClickHouse", tier=ProbeTier.ANALYTICS),
+        _sample_probe("OpenObserve", tier=ProbeTier.OBSERVABILITY),
     )
 
     ok, issues = run_preflight(

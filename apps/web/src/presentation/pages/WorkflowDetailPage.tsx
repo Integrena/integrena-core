@@ -2,11 +2,9 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
   CopyableIdPill,
-  formatRelativeTime,
-  formatUtcTimestamp,
+  DataTable,
   FormSection,
   PageHeader,
   Skeleton,
@@ -16,16 +14,16 @@ import {
   TabsList,
   TabsTrigger,
 } from '@integrena/ui';
+import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertTriangle,
-  CheckCircle2,
-  Clock,
+  ArrowUpRight,
+  Database,
   OctagonX,
   RefreshCw,
   StopCircle,
-  XCircle,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   useCancelWorkflow,
   useOperatorSession,
@@ -35,6 +33,9 @@ import {
 import {
   canExecuteReplay,
   canOperateCockpit,
+  ReplayStage,
+  ReplayTargetType,
+  type WorkflowBatchRecord,
   WorkflowExecutionStatus,
 } from '../../domain';
 import {
@@ -42,39 +43,14 @@ import {
   AuditedActionDialog,
   type CockpitNavigateFn,
   mapOpsStatusTone,
-  ReadOnlyFieldGrid,
+  RecordPipelinePanel,
+  type ReplaySeed,
+  ReplaySheet,
 } from '../shared';
 
 export interface WorkflowDetailPageProps {
   readonly workflowId: string;
   readonly onNavigate: CockpitNavigateFn;
-}
-
-function stepMarker(status: string): React.JSX.Element {
-  if (status === WorkflowExecutionStatus.COMPLETED || status === 'STARTED') {
-    return (
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-healthy-border bg-status-healthy-bg text-status-healthy-fg">
-        <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
-      </span>
-    );
-  }
-  if (
-    status === WorkflowExecutionStatus.FAILED ||
-    status === WorkflowExecutionStatus.TIMED_OUT ||
-    status === WorkflowExecutionStatus.CANCELED ||
-    status === WorkflowExecutionStatus.TERMINATED
-  ) {
-    return (
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-critical-border bg-status-critical-bg text-status-critical-fg">
-        <XCircle aria-hidden="true" className="h-3.5 w-3.5" />
-      </span>
-    );
-  }
-  return (
-    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-status-warning-border bg-status-warning-bg text-status-warning-fg">
-      <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-    </span>
-  );
 }
 
 export function WorkflowDetailPage({
@@ -86,8 +62,17 @@ export function WorkflowDetailPage({
   const canAdmin = canExecuteReplay(capabilities);
   const trimmedWorkflowId = workflowId.trim();
 
-  const [activeTab, setActiveTab] = useState<'timeline' | 'details'>('timeline');
+  const [tabSelection, setTabSelection] = useState<{
+    readonly workflowId: string;
+    readonly tab: 'pipeline' | 'records';
+  }>({ workflowId: trimmedWorkflowId, tab: 'pipeline' });
+  const activeTab =
+    tabSelection.workflowId === trimmedWorkflowId ? tabSelection.tab : 'pipeline';
+  const setActiveTab = (tab: 'pipeline' | 'records'): void => {
+    setTabSelection({ workflowId: trimmedWorkflowId, tab });
+  };
   const [actionMode, setActionMode] = useState<'cancel' | 'terminate' | null>(null);
+  const [replaySeed, setReplaySeed] = useState<ReplaySeed | null>(null);
 
   const detailQuery = useWorkflowDetail(trimmedWorkflowId);
   const cancelWorkflow = useCancelWorkflow();
@@ -95,6 +80,8 @@ export function WorkflowDetailPage({
 
   const detail = detailQuery.data;
   const isRunning = detail?.summary.status === WorkflowExecutionStatus.RUNNING;
+  const batchRecords = detail?.batchRecords ?? [];
+  const deliveries = detail?.deliveries ?? [];
 
   const activeMutation = actionMode === 'cancel' ? cancelWorkflow : terminateWorkflow;
   const activeProblem =
@@ -121,12 +108,93 @@ export function WorkflowDetailPage({
     return res.ok;
   };
 
+  const batchRecordColumns = useMemo<readonly ColumnDef<WorkflowBatchRecord, unknown>[]>(
+    () => [
+      {
+        accessorKey: 'displayKey',
+        header: 'Record Key',
+        cell: ({ row }) => <CopyableIdPill value={row.original.displayKey} truncateLength={26} />,
+      },
+      {
+        accessorKey: 'meterSerial',
+        header: 'Meter Serial',
+        cell: ({ row }) =>
+          row.original.meterSerial ? (
+            <span className="font-mono text-xs">{row.original.meterSerial}</span>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        accessorKey: 'summary',
+        header: 'Context',
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">{row.original.summary ?? '—'}</span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'Record Status',
+        cell: ({ row }) =>
+          row.original.status ? (
+            <StatusBadge
+              label={row.original.status}
+              tone={mapOpsStatusTone(row.original.status)}
+            />
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        accessorKey: 'deliveryStatus',
+        header: 'Delivery',
+        cell: ({ row }) =>
+          row.original.deliveryStatus ? (
+            <StatusBadge
+              label={row.original.deliveryStatus}
+              tone={mapOpsStatusTone(row.original.deliveryStatus)}
+            />
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: 'openRecord',
+        header: () => <span className="sr-only">Open Record</span>,
+        meta: { stopRowClick: true, cellClassName: 'text-right' },
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="gap-1"
+            onClick={() =>
+              onNavigate({
+                to: '/explorer/$entityKey/$recordId',
+                entityKey: row.original.entityKey,
+                recordId: row.original.recordId,
+              })
+            }
+          >
+            <span>Inspect</span>
+            <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
+          </Button>
+        ),
+      },
+    ],
+    [onNavigate],
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2.5">
-            <span>{detail ? detail.summary.workflowType : 'Workflow Execution'}</span>
+            <span>
+              {detail
+                ? (detail.summary.displayName ?? detail.summary.workflowType)
+                : 'Workflow Execution'}
+            </span>
             {detail ? (
               <StatusBadge
                 label={detail.summary.status}
@@ -134,6 +202,13 @@ export function WorkflowDetailPage({
               />
             ) : null}
           </span>
+        }
+        description={
+          detail
+            ? [detail.summary.triggerLabel, detail.summary.targetSummary]
+                .filter(Boolean)
+                .join(' · ') || undefined
+            : undefined
         }
         backButton={{
           label: 'Back to Workflows',
@@ -210,146 +285,61 @@ export function WorkflowDetailPage({
         </div>
       ) : detail ? (
         <Tabs
+          key={trimmedWorkflowId}
           value={activeTab}
-          onValueChange={(val) => setActiveTab(val === 'details' ? 'details' : 'timeline')}
-          className="space-y-5"
+          onValueChange={(val) => setActiveTab(val === 'records' ? 'records' : 'pipeline')}
+          className="space-y-6"
         >
           <TabsList variant="underline">
-            <TabsTrigger value="timeline" variant="underline">
-              Timeline
+            <TabsTrigger value="pipeline" variant="underline">
+              Pipeline
             </TabsTrigger>
-            <TabsTrigger value="details" variant="underline">
-              Details
+            <TabsTrigger value="records" variant="underline">
+              {`Records (${batchRecords.length})`}
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="timeline" className="mt-4 space-y-4">
-            {detail.historyTruncated ? (
-              <Alert>
-                <AlertTriangle aria-hidden="true" className="h-4 w-4" />
-                <AlertTitle>Bounded History Window</AlertTitle>
-                <AlertDescription>
-                  Showing {detail.steps.length} steps from {detail.totalHistoryLength} events.
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
-            <FormSection title="Execution Timeline">
-              {detail.steps.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No timeline steps available.</p>
-              ) : (
-                <ol className="relative space-y-0">
-                  {detail.steps.map((step, index) => {
-                    const isLast = index === detail.steps.length - 1;
-                    return (
-                      <li
-                        key={`${step.eventId}-${step.name}-${step.status}`}
-                        className="relative flex gap-3 pb-4 last:pb-0"
-                      >
-                        {!isLast ? (
-                          <span
-                            aria-hidden="true"
-                            className="absolute bottom-0 left-3 top-6 w-px bg-border"
-                          />
-                        ) : null}
-                        <div className="relative z-10 mt-0.5">{stepMarker(step.status)}</div>
-                        <div className="min-w-0 flex-1 rounded-lg border border-border/80 bg-card p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-semibold text-foreground">
-                                {step.name}
-                              </span>
-                              <Badge variant="outline" className="text-xs">
-                                {step.stepKind}
-                              </Badge>
-                              <StatusBadge
-                                label={step.status}
-                                tone={mapOpsStatusTone(step.status)}
-                              />
-                              {step.attempt > 1 ? (
-                                <Badge variant="outline" className="text-xs">
-                                  Attempt #{step.attempt}
-                                </Badge>
-                              ) : null}
-                            </div>
-                            {step.durationMs !== null ? (
-                              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                                {step.durationMs}ms
-                              </span>
-                            ) : null}
-                          </div>
-
-                          {step.timestampUtc ? (
-                            <p
-                              title={formatUtcTimestamp(step.timestampUtc)}
-                              className="mt-1 font-mono text-xs text-muted-foreground"
-                            >
-                              {formatRelativeTime(step.timestampUtc)} · Event #{step.eventId}
-                            </p>
-                          ) : null}
-
-                          {step.errorMessage ? (
-                            <p className="mt-2 rounded-md border border-status-critical-border bg-status-critical-bg px-2.5 py-1.5 font-mono text-xs text-status-critical-fg">
-                              {step.errorMessage}
-                            </p>
-                          ) : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </FormSection>
+          <TabsContent value="pipeline" className="m-0 space-y-6 outline-none">
+            <RecordPipelinePanel
+              rawEvent={detail.rawEvent ?? null}
+              workflowId={detail.summary.workflowId}
+              workflowDetail={detail}
+              deliveries={deliveries}
+              showOpenBatchButton={false}
+              showOpenDeliveryLink
+              canReplay={canOperate}
+              initialStep="workflow"
+              onReplayDelivery={(dlv) =>
+                setReplaySeed({
+                  targetId: dlv.id,
+                  targetType: ReplayTargetType.RECORD,
+                  targetStage: ReplayStage.STAGE_3_SILVER_EGRESS,
+                  correlationId: dlv.correlationId ?? detail.correlationId ?? null,
+                  originalTraceId: null,
+                })
+              }
+              onNavigate={onNavigate}
+            />
           </TabsContent>
 
-          <TabsContent value="details" className="mt-4">
-            <FormSection title="Workflow Details">
-              <ReadOnlyFieldGrid
-                items={[
-                  {
-                    key: 'workflowId',
-                    label: 'Workflow ID',
-                    value: <CopyableIdPill value={detail.summary.workflowId} truncateLength={36} />,
-                  },
-                  {
-                    key: 'runId',
-                    label: 'Run ID',
-                    value: <CopyableIdPill value={detail.summary.runId} truncateLength={36} />,
-                  },
-                  {
-                    key: 'status',
-                    label: 'Status',
-                    value: (
-                      <StatusBadge
-                        label={detail.summary.status}
-                        tone={mapOpsStatusTone(detail.summary.status)}
-                      />
-                    ),
-                  },
-                  {
-                    key: 'taskQueue',
-                    label: 'Queue',
-                    value: <span className="font-mono text-xs">{detail.summary.taskQueue}</span>,
-                  },
-                  {
-                    key: 'started',
-                    label: 'Started',
-                    value: (
-                      <span className="font-mono text-xs">
-                        {formatUtcTimestamp(detail.summary.startTimeUtc)}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'history',
-                    label: 'Events',
-                    value: (
-                      <span className="font-mono text-xs tabular-nums">
-                        {detail.totalHistoryLength.toLocaleString()}
-                      </span>
-                    ),
-                  },
-                ]}
+          <TabsContent value="records" className="m-0 space-y-6 outline-none">
+            <FormSection title={`Batch Records (${batchRecords.length})`}>
+              <DataTable
+                variant="grid"
+                maxHeight="none"
+                ariaLabel="Workflow batch records"
+                columns={batchRecordColumns}
+                data={batchRecords}
+                getRowId={(r) => `${r.entityKey}:${r.recordId}`}
+                onRowClick={(r) =>
+                  onNavigate({
+                    to: '/explorer/$entityKey/$recordId',
+                    entityKey: r.entityKey,
+                    recordId: r.recordId,
+                  })
+                }
+                emptyIcon={<Database aria-hidden="true" className="h-6 w-6" />}
+                emptyTitle="No individual records linked to this workflow run"
               />
             </FormSection>
           </TabsContent>
@@ -375,6 +365,8 @@ export function WorkflowDetailPage({
         problem={activeProblem}
         onConfirm={handleConfirmAction}
       />
+
+      <ReplaySheet seed={replaySeed} onClose={() => setReplaySeed(null)} />
     </div>
   );
 }

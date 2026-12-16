@@ -16,6 +16,7 @@ import { Lock, Sparkles } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectorCatalog, useCreateConnection, useOperatorSession } from '../../application';
 import {
+  authTypeRequiresSecretRef,
   canOperateCockpit,
   ConnectionAuthType,
   type ConnectionAuthTypeValue,
@@ -24,6 +25,7 @@ import {
   ConnectionProtocol,
   type ConnectionProtocolValue,
   type ConnectorCatalogItem,
+  getProtocolEndpointMeta,
   UtilityCapability,
 } from '../../domain';
 import {
@@ -65,11 +67,9 @@ export function CreateConnectionPage({
   const [mtlsCertPath, setMtlsCertPath] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const requiresSecretRef =
-    authType === ConnectionAuthType.API_KEY ||
-    authType === ConnectionAuthType.OAUTH2_CC ||
-    authType === ConnectionAuthType.HMAC;
+  const requiresSecretRef = authTypeRequiresSecretRef(authType);
   const requiresMtlsCert = authType === ConnectionAuthType.MTLS;
+  const endpointMeta = getProtocolEndpointMeta(protocol);
 
   const applyCatalogTemplate = useCallback((item: ConnectorCatalogItem): void => {
     setSelectedVendorKey(item.vendor);
@@ -78,7 +78,7 @@ export function CreateConnectionPage({
     setSlug(`${item.vendor.replaceAll('_', '-')}-01`);
     setCategory(item.category);
     setProtocol(item.protocol);
-    setEndpointUrl(item.sampleEndpointUrl || 'https://api.utility.internal');
+    setEndpointUrl(item.sampleEndpointUrl || getProtocolEndpointMeta(item.protocol).placeholder);
     setAuthType(item.defaultAuthType);
     setValidationError(null);
   }, []);
@@ -100,7 +100,7 @@ export function CreateConnectionPage({
     e.preventDefault();
     setValidationError(null);
     if (!slug.trim() || !name.trim() || !endpointUrl.trim()) {
-      setValidationError('Connection name, slug, and endpoint URL are required.');
+      setValidationError(`Connection name, slug, and ${endpointMeta.label.toLowerCase()} are required.`);
       return;
     }
     if (requiresSecretRef && !secretRef.trim()) {
@@ -161,7 +161,7 @@ export function CreateConnectionPage({
       <ApiProblemBanner problem={problem} titlePrefix="Create Connection Failed" />
 
       {!initialVendor && catalogItems.length > 0 ? (
-        <FormSection title="Connector Template">
+        <FormSection title="Select Connector">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {catalogItems.map((item) => {
               const isSelected = selectedVendorKey === item.vendor;
@@ -169,8 +169,9 @@ export function CreateConnectionPage({
                 <button
                   key={item.vendor}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => applyCatalogTemplate(item)}
-                  className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                  className={`flex items-center gap-3 rounded-lg border p-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isSelected
                       ? 'border-brand-ink bg-accent/60 ring-1 ring-brand-ink/30'
                       : 'border-border bg-card hover:border-foreground/25 hover:bg-muted/40'
@@ -287,11 +288,11 @@ export function CreateConnectionPage({
               />
             </FormRow>
 
-            <FormRow label="Endpoint URL" htmlFor="conn-url" required>
+            <FormRow label={endpointMeta.label} htmlFor="conn-url" required>
               <Input
                 id="conn-url"
-                type="url"
-                placeholder="https://sap-isu.utility.internal/api"
+                type={endpointMeta.inputType}
+                placeholder={endpointMeta.placeholder}
                 value={endpointUrl}
                 onChange={(e) => setEndpointUrl(e.target.value)}
                 className="font-mono"
@@ -304,10 +305,10 @@ export function CreateConnectionPage({
         <FormSection
           title="Authentication & Secret References"
           actions={
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+            <Badge variant="outline" className="gap-1.5 text-xs font-medium text-muted-foreground">
               <Lock aria-hidden="true" className="h-3 w-3 text-brand-ink" />
               <span>Zero-Plaintext</span>
-            </span>
+            </Badge>
           }
           footer={
             <>

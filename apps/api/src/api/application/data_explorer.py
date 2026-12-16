@@ -29,6 +29,7 @@ from canonical import (
     OperatorAuditAction,
     OperatorAuditEntry,
     OrphanCheckSummary,
+    OutageRecord,
     Premise,
     RawEventAudit,
     ServiceOrder,
@@ -86,11 +87,18 @@ class CanonicalEntitySpec:
 
     entity_key: DataExplorerEntityKey
     label: str
-    canonical_entity_type: CanonicalSyncEntityType
+    canonical_entity_type: CanonicalSyncEntityType | None
     primary_key: str
     storage_tier: EntityStorageTier
     pii_protected: bool
     columns: tuple[EntityColumnSpec, ...]
+    type_code_override: str | None = None
+
+    @property
+    def canonical_type_label(self) -> str:
+        if self.canonical_entity_type is not None:
+            return self.canonical_entity_type.value
+        return self.type_code_override or self.entity_key.value.upper()
 
 
 _ENTITY_SPECS: tuple[CanonicalEntitySpec, ...] = (
@@ -256,6 +264,34 @@ _ENTITY_SPECS: tuple[CanonicalEntitySpec, ...] = (
         ),
     ),
     CanonicalEntitySpec(
+        entity_key=DataExplorerEntityKey.OUTAGES,
+        label="Outages",
+        canonical_entity_type=None,
+        type_code_override="OUTAGE",
+        primary_key="external_outage_id",
+        storage_tier=EntityStorageTier.POSTGRES,
+        pii_protected=False,
+        columns=(
+            EntityColumnSpec(
+                "external_outage_id", "External Outage ID", ColumnDataType.STRING, primary=True
+            ),
+            EntityColumnSpec("meter_serial", "Meter Serial", ColumnDataType.STRING),
+            EntityColumnSpec("hes_vendor", "HES Vendor", ColumnDataType.ENUM),
+            EntityColumnSpec("severity", "Severity", ColumnDataType.BADGE),
+            EntityColumnSpec("status", "Status", ColumnDataType.BADGE),
+            EntityColumnSpec("feeder_id", "Feeder", ColumnDataType.STRING),
+            EntityColumnSpec("transformer_id", "Transformer", ColumnDataType.STRING),
+            EntityColumnSpec("service_point_id", "Service Point", ColumnDataType.STRING),
+            EntityColumnSpec("detected_at_utc", "Detected At", ColumnDataType.TIMESTAMP),
+            EntityColumnSpec(
+                "restored_at_utc",
+                "Restored At",
+                ColumnDataType.TIMESTAMP,
+                hidden_by_default=True,
+            ),
+        ),
+    ),
+    CanonicalEntitySpec(
         entity_key=DataExplorerEntityKey.INTERVAL_READINGS,
         label="Interval Readings",
         canonical_entity_type=CanonicalSyncEntityType.INTERVAL_READINGS,
@@ -280,7 +316,9 @@ _ENTITY_SPEC_BY_KEY: dict[DataExplorerEntityKey, CanonicalEntitySpec] = {
     spec.entity_key: spec for spec in _ENTITY_SPECS
 }
 _ENTITY_SPEC_BY_CANONICAL_TYPE: dict[CanonicalSyncEntityType, CanonicalEntitySpec] = {
-    spec.canonical_entity_type: spec for spec in _ENTITY_SPECS
+    spec.canonical_entity_type: spec
+    for spec in _ENTITY_SPECS
+    if spec.canonical_entity_type is not None
 }
 
 
@@ -510,6 +548,24 @@ def _serialize_work_order(item: WorkOrder) -> DataRecordRowDto:
     )
 
 
+def _serialize_outage(item: OutageRecord) -> DataRecordRowDto:
+    return _row(
+        ("id", item.id),
+        ("external_outage_id", item.external_outage_id),
+        ("meter_serial", item.meter_serial),
+        ("hes_vendor", item.hes_vendor),
+        ("severity", item.severity.value),
+        ("status", item.status.value),
+        ("feeder_id", item.feeder_id),
+        ("transformer_id", item.transformer_id),
+        ("service_point_id", item.service_point_id),
+        ("detected_at_utc", item.detected_at_utc.isoformat()),
+        ("escalated_at_utc", item.escalated_at_utc.isoformat() if item.escalated_at_utc else None),
+        ("restored_at_utc", item.restored_at_utc.isoformat() if item.restored_at_utc else None),
+        ("escalation_group_workflow_id", item.escalation_group_workflow_id),
+    )
+
+
 def _to_json_scalar(val: object) -> JsonValue:
     if val is None or isinstance(val, (str, int, float, bool)):
         return val
@@ -606,11 +662,13 @@ class DataEntityRecordLineageDto:
     meter_asset: MeterAsset | None = None
     hes_binding: MeterHesBinding | None = None
     grid_topology: GridTopology | None = None
+    outage: OutageRecord | None = None
     raw_event: RawEventAudit | None = None
     batches: tuple[BatchManifest, ...] = ()
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
     gem_entries: tuple[GlobalEntityMapEntry, ...] = ()
     traces: tuple[TraceLineageItemDTO, ...] = ()
+    workflow_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -895,6 +953,24 @@ class ListDataEntityRecordsUseCase:
                     rows=tuple(_serialize_work_order(item) for item in page_wo.items),
                 )
             )
+        if spec.entity_key is DataExplorerEntityKey.OUTAGES:
+            page_out = await self._ops_store.list_outages(
+                query=query.query,
+                status=query.status,
+                hes_vendor=query.hes_vendor,
+                limit=safe_limit,
+                offset=safe_offset,
+            )
+            return Result.ok(
+                ListDataEntityRecordsResultDto(
+                    spec=spec,
+                    total_count=page_out.total_count,
+                    limit=safe_limit,
+                    offset=safe_offset,
+                    pii_masked=False,
+                    rows=tuple(_serialize_outage(item) for item in page_out.items),
+                )
+            )
 
         # Lakehouse Silver Parquet: interval_readings
         if self._silver_query is None:
@@ -1066,6 +1142,8 @@ def _serialize_detail_record(
         return _serialize_service_order(snapshot.service_order)
     if spec.entity_key is DataExplorerEntityKey.WORK_ORDERS and snapshot.work_order is not None:
         return _serialize_work_order(snapshot.work_order)
+    if spec.entity_key is DataExplorerEntityKey.OUTAGES and snapshot.outage is not None:
+        return _serialize_outage(snapshot.outage)
     return DataRecordRowDto(fields=())
 
 
@@ -1204,11 +1282,13 @@ class GetDataEntityRecordDetailUseCase:
                     meter_asset=snapshot.meter_asset,
                     hes_binding=snapshot.hes_binding,
                     grid_topology=snapshot.grid_topology,
+                    outage=snapshot.outage,
                     raw_event=snapshot.raw_event,
                     batches=snapshot.batches,
                     deliveries=snapshot.deliveries,
                     gem_entries=snapshot.gem_entries,
                     traces=snapshot.traces,
+                    workflow_id=snapshot.workflow_id,
                 ),
             )
         )

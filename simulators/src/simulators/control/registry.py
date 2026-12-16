@@ -206,6 +206,7 @@ class ComponentSimulatorRegistry:
         total_dups = sum(s.duplicate_attempts for s in snapshots)
         total_errors = sum(s.emit_errors for s in snapshots)
         max_latency = max((s.max_detection_latency_ms for s in snapshots), default=0.0)
+        outage_lane_balanced = outages_emitted == oms_outages_received
         return ReconciliationReport(
             components=snapshots,
             outages_emitted=outages_emitted,
@@ -218,7 +219,7 @@ class ComponentSimulatorRegistry:
             total_emit_errors=total_errors,
             max_detection_latency_ms=max_latency,
             zero_duplicates_verified=total_dups == 0,
-            healthy_reconciliation=(total_dups == 0 and total_errors == 0),
+            healthy_reconciliation=(total_dups == 0 and total_errors == 0 and outage_lane_balanced),
         )
 
     def reset_all(self) -> None:

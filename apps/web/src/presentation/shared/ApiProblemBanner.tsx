@@ -55,7 +55,7 @@ export function ApiProblemBanner({
   return (
     <Alert
       variant="destructive"
-      className="rounded-xl border-status-critical-border bg-status-critical-bg text-status-critical-fg"
+      className="rounded-lg border-status-critical-border bg-status-critical-bg text-status-critical-fg"
     >
       <AlertCircle aria-hidden="true" className="h-4 w-4" />
       <AlertTitle className="flex flex-wrap items-center justify-between gap-2 font-semibold">

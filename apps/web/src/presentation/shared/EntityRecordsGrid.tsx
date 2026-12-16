@@ -2,6 +2,8 @@ import {
   Badge,
   Button,
   DataTable,
+  formatLocalTimestamp,
+  formatUtcTimestamp,
   StatusBadge,
   StatusTone,
 } from '@integrena/ui';
@@ -46,12 +48,6 @@ const STICKY_PK_CELL_CLASS =
 
 function EmptyCell(): React.JSX.Element {
   return <span className="font-mono text-xs text-muted-foreground">—</span>;
-}
-
-function formatCompactUtc(raw: string): string {
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  return parsed.toISOString().replace('T', ' ').slice(0, 19);
 }
 
 function renderCellBySchema(
@@ -112,9 +108,13 @@ function renderCellBySchema(
   }
 
   if (col.dataType === EntityColumnDataType.TIMESTAMP) {
+    const raw = String(value);
     return (
-      <span className="font-mono text-xs text-muted-foreground">
-        {formatCompactUtc(String(value))}
+      <span
+        title={formatUtcTimestamp(raw)}
+        className="font-mono text-xs tabular-nums text-foreground"
+      >
+        {formatLocalTimestamp(raw)}
       </span>
     );
   }

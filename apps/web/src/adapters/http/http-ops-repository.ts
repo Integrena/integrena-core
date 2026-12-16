@@ -15,12 +15,15 @@ import type {
   DataEntityColumn,
   DataEntityRecordDetail,
   DataEntityRecordsPage,
+  DataRecordRawEventLineage,
+  DeliveryLedgerDetail,
   DeliveryLedgerItem,
   DeliveryReplayResult,
   DiscoveredEntity,
   ExtractionJob,
   ExtractionJobDetail,
   HealthOverview,
+  LineageDeliverySummary,
   LineageSearchResult,
   NotificationChannelValue,
   NotificationDeliveriesPage,
@@ -30,7 +33,6 @@ import type {
   NotificationSeverityValue,
   OpsPage,
   OrphanQualityReport,
-  OutageItem,
   PipelineSummary,
   QuarantinePage,
   RawSnippet,
@@ -49,6 +51,7 @@ import type {
   UpdateConnectionCommand,
   UpsertNotificationRouteCommand,
   WorkflowActionResult,
+  WorkflowCatalogItem,
   WorkflowExecutionDetail,
   WorkflowExecutionPage,
   WorkflowSchedulePage,
@@ -63,7 +66,6 @@ import type {
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
-  ListOutagesParams,
   ListQuarantineParams,
   ListSchedulesParams,
   ListWorkflowsParams,
@@ -77,7 +79,6 @@ import {
   ConnectionEntitiesWireSchema,
   ConnectionEntityWireSchema,
   ConnectionListWireSchema,
-  ConnectionsHealthWireSchema,
   ConnectionSpecWireSchema,
   ConnectionTestWireSchema,
   ConnectorCatalogWireSchema,
@@ -85,6 +86,7 @@ import {
   DataEntityRecordDetailWireSchema,
   DataEntityRecordsWireSchema,
   DeliveriesListWireSchema,
+  DeliveryDetailWireSchema,
   DeliveryReplayWireSchema,
   DiscoverEntitiesWireSchema,
   ExtractionDetailWireSchema,
@@ -99,13 +101,13 @@ import {
   ScheduleListWireSchema,
   SendTestNotificationWireSchema,
   WorkflowActionWireSchema,
+  WorkflowCatalogListWireSchema,
   WorkflowDetailWireSchema,
   WorkflowListWireSchema,
   ExtractionsListWireSchema,
   HealthOverviewWireSchema,
   LineageSearchWireSchema,
   OrphanQualityWireSchema,
-  OutagesListWireSchema,
   PipelinesListWireSchema,
   QuarantinePageWireSchema,
   RawSnippetWireSchema,
@@ -489,6 +491,46 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     );
   }
 
+  public async getDeliveryDetail(
+    deliveryId: string,
+    signal?: AbortSignal,
+  ): Promise<Result<DeliveryLedgerDetail, ApiProblem>> {
+    const raw = await this.http.get<unknown>(
+      `/api/v1/deliveries/${encodeURIComponent(deliveryId)}`,
+      { signal },
+    );
+    return parseAndMapResult(
+      raw,
+      DeliveryDetailWireSchema,
+      (d) => ({
+        id: d.id,
+        idempotencyKey: d.idempotency_key,
+        targetSystem: d.target_system,
+        transport: d.transport,
+        sourceRefType: d.source_ref_type,
+        sourceRefId: d.source_ref_id,
+        correlationId: d.correlation_id,
+        status: d.status,
+        attemptCount: d.attempt_count,
+        httpStatusCode: d.http_status_code,
+        externalAckId: d.external_ack_id,
+        payloadSha256: d.payload_sha256,
+        outboundPayloadUri: d.outbound_payload_uri,
+        errorCode: d.error_code,
+        errorDetail: d.error_detail,
+        recordCount: d.record_count,
+        createdAtUtc: d.created_at_utc,
+        updatedAtUtc: d.updated_at_utc ?? null,
+        deliveredAtUtc: d.delivered_at_utc,
+        requestPayloadJson: d.request_payload_json ?? null,
+        responsePayloadJson: d.response_payload_json ?? null,
+        workflowId: d.workflow_id ?? null,
+      }),
+      'GET /api/v1/deliveries/{delivery_id}',
+      this.logger,
+    );
+  }
+
   public async replayDelivery(
     deliveryId: string,
     reason: string,
@@ -516,49 +558,6 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       'POST /api/v1/deliveries/{delivery_id}/replay',
       this.logger,
       202,
-    );
-  }
-
-  public async listOutages(
-    params?: ListOutagesParams,
-    signal?: AbortSignal,
-  ): Promise<Result<OpsPage<OutageItem>, ApiProblem>> {
-    const raw = await this.http.get<unknown>('/api/v1/outages', {
-      signal,
-      params: {
-        status: params?.status,
-        feeder_id: params?.feederId,
-        transformer_id: params?.transformerId,
-        meter_serial: params?.meterSerial,
-        from_utc: params?.fromUtc,
-        to_utc: params?.toUtc,
-        limit: params?.limit,
-        offset: params?.offset,
-      },
-    });
-    return parseAndMapResult(
-      raw,
-      OutagesListWireSchema,
-      (w) => ({
-        totalCount: w.total_count,
-        items: w.items.map((o) => ({
-          id: o.id,
-          externalOutageId: o.external_outage_id,
-          meterSerial: o.meter_serial,
-          hesVendor: o.hes_vendor,
-          severity: o.severity,
-          status: o.status,
-          servicePointId: o.service_point_id,
-          transformerId: o.transformer_id,
-          feederId: o.feeder_id,
-          escalationGroupWorkflowId: o.escalation_group_workflow_id,
-          detectedAtUtc: o.detected_at_utc,
-          escalatedAtUtc: o.escalated_at_utc,
-          restoredAtUtc: o.restored_at_utc,
-        })),
-      }),
-      'GET /api/v1/outages',
-      this.logger,
     );
   }
 
@@ -629,33 +628,6 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
         })),
       }),
       'GET /api/v1/lineage/search',
-      this.logger,
-    );
-  }
-
-  public async getConnectionsHealth(
-    signal?: AbortSignal,
-  ): Promise<Result<readonly ConnectionHealthItem[], ApiProblem>> {
-    const raw = await this.http.get<unknown>('/api/v1/connections/health', { signal });
-    return parseAndMapResult(
-      raw,
-      ConnectionsHealthWireSchema,
-      (w) =>
-        w.items.map((c) => ({
-          connectionId: c.connection_id,
-          name: c.name,
-          vendor: c.vendor,
-          protocol: c.protocol,
-          endpointUrl: c.endpoint_url,
-          reachable: c.reachable,
-          circuitState: c.circuit_state,
-          certStatus: c.cert_status,
-          certExpiresAtUtc: c.cert_expires_at_utc,
-          certDaysRemaining: c.cert_days_remaining,
-          certSubject: c.cert_subject,
-          detail: c.detail,
-        })),
-      'GET /api/v1/connections/health',
       this.logger,
     );
   }
@@ -832,6 +804,88 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     );
   }
 
+  private mapRawEventLineage(
+    r: {
+      readonly id: string;
+      readonly source_system: string;
+      readonly event_type: string;
+      readonly status: string;
+      readonly payload_sha256: string;
+      readonly payload_bytes: number;
+      readonly bronze_uri: string | null;
+      readonly correlation_id?: string | null;
+      readonly http_status_code?: number | null;
+      readonly request_payload_json?: Readonly<Record<string, unknown>> | null;
+      readonly response_payload_json?: Readonly<Record<string, unknown>> | null;
+      readonly received_at_utc: string;
+      readonly processed_at_utc?: string | null;
+    },
+  ): DataRecordRawEventLineage {
+    return {
+      id: r.id,
+      sourceSystem: r.source_system,
+      eventType: r.event_type,
+      status: r.status,
+      payloadSha256: r.payload_sha256,
+      payloadBytes: r.payload_bytes,
+      bronzeUri: r.bronze_uri,
+      correlationId: r.correlation_id ?? null,
+      httpStatusCode: r.http_status_code ?? null,
+      requestPayloadJson: r.request_payload_json ?? null,
+      responsePayloadJson: r.response_payload_json ?? null,
+      receivedAtUtc: r.received_at_utc,
+      processedAtUtc: r.processed_at_utc ?? null,
+    };
+  }
+
+  private mapLineageDelivery(
+    d: {
+      readonly id: string;
+      readonly target_system: string;
+      readonly transport: string;
+      readonly status: LineageDeliverySummary['status'];
+      readonly external_ack_id: string | null;
+      readonly http_status_code: number | null;
+      readonly error_code: string | null;
+      readonly idempotency_key?: string | null;
+      readonly source_ref_type?: string | null;
+      readonly source_ref_id?: string | null;
+      readonly correlation_id?: string | null;
+      readonly attempt_count?: number | null;
+      readonly record_count?: number | null;
+      readonly payload_sha256?: string | null;
+      readonly error_detail?: string | null;
+      readonly outbound_payload_uri?: string | null;
+      readonly request_payload_json?: Readonly<Record<string, unknown>> | null;
+      readonly response_payload_json?: Readonly<Record<string, unknown>> | null;
+      readonly created_at_utc?: string | null;
+      readonly delivered_at_utc?: string | null;
+    },
+  ): LineageDeliverySummary {
+    return {
+      id: d.id,
+      targetSystem: d.target_system,
+      transport: d.transport,
+      status: d.status,
+      externalAckId: d.external_ack_id,
+      httpStatusCode: d.http_status_code,
+      errorCode: d.error_code,
+      idempotencyKey: d.idempotency_key ?? null,
+      sourceRefType: d.source_ref_type ?? null,
+      sourceRefId: d.source_ref_id ?? null,
+      correlationId: d.correlation_id ?? null,
+      attemptCount: d.attempt_count ?? null,
+      recordCount: d.record_count ?? null,
+      payloadSha256: d.payload_sha256 ?? null,
+      errorDetail: d.error_detail ?? null,
+      outboundPayloadUri: d.outbound_payload_uri ?? null,
+      requestPayloadJson: d.request_payload_json ?? null,
+      responsePayloadJson: d.response_payload_json ?? null,
+      createdAtUtc: d.created_at_utc ?? null,
+      deliveredAtUtc: d.delivered_at_utc ?? null,
+    };
+  }
+
   private parseEntityRecordDetailResponse(
     raw: Result<unknown, ApiProblem>,
     endpoint: string,
@@ -846,6 +900,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
         columns: w.columns.map((c) => this.mapColumnSchema(c)),
         data: w.data,
         lineage: {
+          meterSerial: w.lineage.meter_serial ?? null,
           servicePointCode: w.lineage.service_point_code,
           accountNumber: w.lineage.account_number,
           premiseCode: w.lineage.premise_code,
@@ -855,18 +910,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
           substationId: w.lineage.substation_id,
           feederId: w.lineage.feeder_id,
           transformerId: w.lineage.transformer_id,
-          rawEvent: w.lineage.raw_event
-            ? {
-                id: w.lineage.raw_event.id,
-                sourceSystem: w.lineage.raw_event.source_system,
-                eventType: w.lineage.raw_event.event_type,
-                status: w.lineage.raw_event.status,
-                payloadSha256: w.lineage.raw_event.payload_sha256,
-                payloadBytes: w.lineage.raw_event.payload_bytes,
-                bronzeUri: w.lineage.raw_event.bronze_uri,
-                receivedAtUtc: w.lineage.raw_event.received_at_utc,
-              }
-            : null,
+          rawEvent: w.lineage.raw_event ? this.mapRawEventLineage(w.lineage.raw_event) : null,
           batches: w.lineage.batches.map((b) => ({
             id: b.id,
             hesVendor: b.hes_vendor,
@@ -878,15 +922,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
             validRowCount: b.valid_row_count,
             quarantinedRowCount: b.quarantined_row_count,
           })),
-          deliveries: w.lineage.deliveries.map((d) => ({
-            id: d.id,
-            targetSystem: d.target_system,
-            transport: d.transport,
-            status: d.status,
-            externalAckId: d.external_ack_id,
-            httpStatusCode: d.http_status_code,
-            errorCode: d.error_code,
-          })),
+          deliveries: w.lineage.deliveries.map((d) => this.mapLineageDelivery(d)),
           gemEntries: w.lineage.gem_entries.map((g) => ({
             externalSystem: g.external_system,
             externalId: g.external_id,
@@ -902,6 +938,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
             replayCount: t.replay_count,
             createdAt: t.created_at,
           })),
+          workflowId: w.lineage.workflow_id ?? null,
         },
       }),
       endpoint,
@@ -1049,8 +1086,6 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     readonly sync_from_at_utc: string | null;
     readonly schedule_interval: string | null;
     readonly temporal_schedule_id: string | null;
-    readonly webhook_secret_ref: string | null;
-    readonly webhook_url: string;
     readonly entity_schema: Readonly<Record<string, unknown>>;
     readonly checkpoint_cursor: string | null;
     readonly total_records_synced: number;
@@ -1069,8 +1104,6 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       syncFromAtUtc: w.sync_from_at_utc,
       scheduleInterval: w.schedule_interval,
       temporalScheduleId: w.temporal_schedule_id,
-      webhookSecretRef: w.webhook_secret_ref,
-      webhookUrl: w.webhook_url,
       entitySchema: w.entity_schema,
       checkpointCursor: w.checkpoint_cursor,
       totalRecordsSynced: w.total_records_synced,
@@ -1302,7 +1335,6 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
           sync_from: e.syncFrom,
           sync_from_at_utc: e.syncFromAtUtc,
           schedule_interval: e.scheduleInterval ?? null,
-          webhook_secret_ref: e.webhookSecretRef ?? null,
           entity_schema: e.entitySchema ?? null,
         })),
       },
@@ -1463,6 +1495,30 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
     );
   }
 
+  public async listWorkflowCatalog(
+    signal?: AbortSignal,
+  ): Promise<Result<readonly WorkflowCatalogItem[], ApiProblem>> {
+    const raw = await this.http.get<unknown>('/api/v1/workflows/catalog', { signal });
+    return parseAndMapResult(
+      raw,
+      WorkflowCatalogListWireSchema,
+      (w) =>
+        w.items.map((item) => ({
+          workflowType: item.workflow_type,
+          displayName: item.display_name,
+          category: item.category,
+          triggerKind: item.trigger_kind,
+          taskQueue: item.task_queue,
+          description: item.description,
+          latestRunId: item.latest_run_id ?? null,
+          latestRunStatus: item.latest_run_status ?? null,
+          latestRunStartedAtUtc: item.latest_run_started_at_utc ?? null,
+        })),
+      'GET /api/v1/workflows/catalog',
+      this.logger,
+    );
+  }
+
   public async listWorkflows(
     params?: ListWorkflowsParams,
     signal?: AbortSignal,
@@ -1471,6 +1527,7 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
       signal,
       params: {
         status: params?.status,
+        category: params?.category,
         workflow_type: params?.workflowType,
         task_queue: params?.taskQueue,
         workflow_id_prefix: params?.workflowIdPrefix,
@@ -1486,6 +1543,10 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
           workflowId: item.workflow_id,
           runId: item.run_id,
           workflowType: item.workflow_type,
+          displayName: item.display_name,
+          category: item.category,
+          triggerLabel: item.trigger_label,
+          targetSummary: item.target_summary ?? null,
           status: item.status,
           taskQueue: item.task_queue,
           startTimeUtc: item.start_time_utc,
@@ -1531,6 +1592,10 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
           workflowId: w.summary.workflow_id,
           runId: w.summary.run_id,
           workflowType: w.summary.workflow_type,
+          displayName: w.summary.display_name,
+          category: w.summary.category,
+          triggerLabel: w.summary.trigger_label,
+          targetSummary: w.summary.target_summary ?? null,
           status: w.summary.status,
           taskQueue: w.summary.task_queue,
           startTimeUtc: w.summary.start_time_utc,
@@ -1550,6 +1615,18 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
         })),
         historyTruncated: w.history_truncated,
         totalHistoryLength: w.total_history_length,
+        correlationId: w.correlation_id ?? null,
+        rawEvent: w.raw_event ? this.mapRawEventLineage(w.raw_event) : null,
+        deliveries: (w.deliveries ?? []).map((d) => this.mapLineageDelivery(d)),
+        batchRecords: (w.batch_records ?? []).map((rec) => ({
+          entityKey: rec.entity_key,
+          recordId: rec.record_id,
+          displayKey: rec.display_key,
+          meterSerial: rec.meter_serial ?? null,
+          summary: rec.summary ?? null,
+          status: rec.status ?? null,
+          deliveryStatus: rec.delivery_status ?? null,
+        })),
       }),
       'GET /api/v1/workflows/{workflow_id}',
       this.logger,
@@ -1618,6 +1695,9 @@ export class HttpOpsCockpitRepository implements OpsCockpitRepositoryPort {
         items: w.items.map((item) => ({
           scheduleId: item.schedule_id,
           workflowType: item.workflow_type,
+          displayName: item.display_name,
+          category: item.category,
+          targetSummary: item.target_summary ?? null,
           paused: item.paused,
           notes: item.notes,
           cadenceLabel: item.cadence_label,

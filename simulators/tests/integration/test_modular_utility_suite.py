@@ -95,7 +95,7 @@ def test_cis_degraded_oauth_rotation_cursor_sync_signed_hmac_webhook() -> None:
             "auth_expire_every_n": 2,
             "page_size": 4,
             "batch_size": 3,
-            "target_webhook_url": "http://api.local/api/v1/webhooks/connections/con_1/ent_1",
+            "target_webhook_url": "http://api.local/api/v1/ingress/sap-isu",
             "webhook_secret": secret,
         },
     )
@@ -245,6 +245,10 @@ async def test_hes_critical_outage_burst_recovers_against_degraded_oms_zero_dupl
         # First attempt hits scripted 503 on OMS and returns nack_batch=True
         first_outcome = await acts.process_batch_messages(batch_messages)
         assert first_outcome.nack_batch is True
+        unbalanced = suite.reconcile()
+        assert unbalanced.outages_emitted == 5
+        assert unbalanced.oms_outages_received == 0
+        assert unbalanced.healthy_reconciliation is False
 
         # Retry succeeds against OMS with zero duplicate deliveries
         second_outcome = await acts.process_batch_messages(batch_messages)

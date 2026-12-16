@@ -18,9 +18,6 @@ import {
   type LineageSearchResult,
   type LiveExtractionProgress,
   OperatorAuditAction,
-  type OutageItem,
-  OutageSeverity,
-  OutageStatus,
   type PipelineSummary,
   QuarantineReasonCode,
   type QuarantineRow,
@@ -258,24 +255,6 @@ export const SEED_DELIVERIES: readonly DeliveryLedgerItem[] = [
     recordCount: 1,
     createdAtUtc: '2026-12-08T11:40:00Z',
     deliveredAtUtc: '2026-12-08T11:40:01Z',
-  },
-];
-
-export const SEED_OUTAGES: readonly OutageItem[] = [
-  {
-    id: 'ig_out_01J9OUT0001',
-    externalOutageId: 'LG-OUT-7781',
-    meterSerial: 'M-100',
-    hesVendor: 'landis_gyr',
-    severity: OutageSeverity.FEEDER,
-    status: OutageStatus.ESCALATED,
-    servicePointId: 'SP-8810',
-    transformerId: 'TX-42',
-    feederId: 'FDR-7',
-    escalationGroupWorkflowId: 'wf-outage-fdr-7',
-    detectedAtUtc: '2026-12-08T11:38:00Z',
-    escalatedAtUtc: '2026-12-08T11:39:10Z',
-    restoredAtUtc: null,
   },
 ];
 

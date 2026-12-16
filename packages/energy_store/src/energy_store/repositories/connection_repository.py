@@ -90,7 +90,6 @@ def connection_entity_to_domain(record: ConnectionEntityRecord) -> ConnectionEnt
         sync_from_at_utc=record.sync_from_at_utc,
         schedule_interval=record.schedule_interval,
         temporal_schedule_id=record.temporal_schedule_id,
-        webhook_secret_ref=record.webhook_secret_ref,
         schema_json=dict(record.schema_json),
         checkpoint_cursor=record.checkpoint_cursor,
         total_records_synced=record.total_records_synced,
@@ -112,7 +111,6 @@ def connection_entity_to_record(entity: ConnectionEntityConfig) -> ConnectionEnt
         sync_from_at_utc=entity.sync_from_at_utc,
         schedule_interval=entity.schedule_interval,
         temporal_schedule_id=entity.temporal_schedule_id,
-        webhook_secret_ref=entity.webhook_secret_ref,
         schema_json=dict(entity.schema_json),
         checkpoint_cursor=entity.checkpoint_cursor,
         total_records_synced=entity.total_records_synced,
@@ -268,7 +266,6 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
                 existing.sync_from_at_utc = entity.sync_from_at_utc
                 existing.schedule_interval = entity.schedule_interval
                 existing.temporal_schedule_id = entity.temporal_schedule_id
-                existing.webhook_secret_ref = entity.webhook_secret_ref
                 existing.schema_json = dict(entity.schema_json)
                 existing.checkpoint_cursor = entity.checkpoint_cursor
                 existing.total_records_synced = entity.total_records_synced
@@ -416,6 +413,21 @@ class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
             .order_by(desc(SyncRunRecord.started_at_utc), desc(SyncRunRecord.id))
             .offset(safe_offset)
             .limit(safe_limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(sync_run_to_domain(r) for r in rows)
+
+    async def list_active_runs_by_entity(
+        self,
+        connection_entity_id: str,
+    ) -> tuple[SyncRun, ...]:
+        stmt = (
+            select(SyncRunRecord)
+            .where(
+                SyncRunRecord.connection_entity_id == connection_entity_id.strip(),
+                SyncRunRecord.status.in_((SyncRunStatus.QUEUED.value, SyncRunStatus.RUNNING.value)),
+            )
+            .order_by(desc(SyncRunRecord.started_at_utc), desc(SyncRunRecord.id))
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return tuple(sync_run_to_domain(r) for r in rows)

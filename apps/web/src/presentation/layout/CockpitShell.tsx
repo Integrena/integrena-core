@@ -26,6 +26,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Send,
   ShieldCheck,
   Sun,
   Workflow,
@@ -71,7 +72,6 @@ const DATA_WORKSPACE_PREFIXES = [
   '/batches',
   '/extractions',
   '/quarantine',
-  '/deliveries',
   '/lineage',
 ] as const;
 
@@ -156,9 +156,9 @@ export function CockpitShell({
       heading: 'Operations',
       items: [
         {
-          target: { to: '/outages' },
-          label: 'Outages',
-          icon: <Zap aria-hidden="true" className="h-4 w-4" />,
+          target: { to: '/deliveries' },
+          label: 'Deliveries',
+          icon: <Send aria-hidden="true" className="h-4 w-4" />,
         },
         {
           target: { to: '/audit-log' },
@@ -409,7 +409,7 @@ export function CockpitShell({
                           const deepTarget = parseCockpitDeepLink(item.deepLinkPath);
                           onNavigate(deepTarget ?? { to: '/notifications' });
                         }}
-                        className={`flex w-full flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/60 ${
+                        className={`flex w-full flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                           item.isRead ? 'opacity-70' : 'bg-accent/20'
                         }`}
                       >

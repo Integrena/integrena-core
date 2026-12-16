@@ -120,6 +120,7 @@ def build_visibility_query(
     *,
     status: WorkflowExecutionStatus | None = None,
     workflow_type: str | None = None,
+    workflow_types: Sequence[str] | None = None,
     task_queue: str | None = None,
     workflow_id_prefix: str | None = None,
 ) -> Result[str, DomainError]:
@@ -141,6 +142,32 @@ def build_visibility_query(
         if wf_res.is_err:
             return Result.fail(wf_res.unwrap_err())
         clauses.append(f"WorkflowType = '{wf_res.unwrap()}'")
+    elif workflow_types is not None:
+        validated_types: list[str] = []
+        seen_types: set[str] = set()
+        for raw_wf_type in workflow_types:
+            if not raw_wf_type.strip():
+                continue
+            wf_res = _validate_visibility_token("workflow_types", raw_wf_type)
+            if wf_res.is_err:
+                return Result.fail(wf_res.unwrap_err())
+            token = wf_res.unwrap()
+            if token not in seen_types:
+                seen_types.add(token)
+                validated_types.append(token)
+        if not validated_types or len(validated_types) > 50:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_WORKFLOW_FILTER",
+                    message="workflow_types must contain between 1 and 50 non-blank workflow type names.",
+                    remediation_hint="Supply one or more valid Temporal workflow type identifiers.",
+                )
+            )
+        if len(validated_types) == 1:
+            clauses.append(f"WorkflowType = '{validated_types[0]}'")
+        else:
+            joined = ", ".join(f"'{t}'" for t in validated_types)
+            clauses.append(f"WorkflowType IN ({joined})")
 
     if task_queue is not None and task_queue.strip():
         tq_res = _validate_visibility_token("task_queue", task_queue)
@@ -367,6 +394,7 @@ class TemporalWorkflowInspector:
         *,
         status: WorkflowExecutionStatus | None = None,
         workflow_type: str | None = None,
+        workflow_types: Sequence[str] | None = None,
         task_queue: str | None = None,
         workflow_id_prefix: str | None = None,
         page_size: int = _DEFAULT_PAGE_SIZE,
@@ -375,6 +403,7 @@ class TemporalWorkflowInspector:
         query_res = build_visibility_query(
             status=status,
             workflow_type=workflow_type,
+            workflow_types=workflow_types,
             task_queue=task_queue,
             workflow_id_prefix=workflow_id_prefix,
         )

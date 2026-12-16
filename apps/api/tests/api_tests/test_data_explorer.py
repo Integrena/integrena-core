@@ -43,9 +43,13 @@ from canonical import (
     MeterHesBinding,
     MeterLifecycleStatus,
     OperatorAuditAction,
+    OutageEvent,
+    OutageRecord,
+    OutageSeverity,
     PhaseConfiguration,
     Premise,
     PremiseType,
+    RawEventAudit,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
@@ -217,6 +221,101 @@ def _build_explorer_app() -> tuple[OidcTestHarness, InMemoryOpsStore, httpx.Asyn
         error_code="HTTP_503",
         error_detail="SAP maintenance window",
     )
+    outage = OutageRecord.open_from_event(
+        OutageEvent(
+            external_outage_id="HES-OUT-EXP-1",
+            meter_serial="LG-100001",
+            hes_vendor="landis_gyr",
+            detected_at_utc=now,
+            severity=OutageSeverity.FEEDER,
+            service_point_id="SP-100",
+            transformer_id="TX-100",
+            feeder_id="FDR-10",
+        )
+    )
+    oms_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_exp_oms",
+        idempotency_key="oms:rt:feeder:FDR-10:abc",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_id="FDR-10",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=2,
+        payload_sha256="c" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+        correlation_id="batch-out-1",
+        http_status_code=202,
+        external_ack_id="oms-ack-000001",
+        request_payload_json={
+            "clusterRefId": "FDR-10",
+            "correlationId": "batch-out-1",
+            "count": 1,
+            "outages": [
+                {
+                    "outageId": outage.id,
+                    "externalOutageId": outage.external_outage_id,
+                    "meterSerial": outage.meter_serial,
+                    "feederId": "FDR-10",
+                }
+            ],
+        },
+        response_payload_json={"ackId": "oms-ack-000001", "accepted": 1},
+    )
+    unrelated_feeder_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_exp_oms_other",
+        idempotency_key="oms:rt:feeder:FDR-10:other",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_id="FDR-10",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="d" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+        correlation_id="batch-out-other",
+        http_status_code=202,
+        external_ack_id="oms-ack-999999",
+        request_payload_json={
+            "clusterRefId": "FDR-10",
+            "correlationId": "batch-out-other",
+            "count": 1,
+            "outages": [
+                {
+                    "outageId": "ig_out_unrelated",
+                    "externalOutageId": "HES-OUT-UNRELATED",
+                    "meterSerial": "LG-999999",
+                }
+            ],
+        },
+        response_payload_json={"ackId": "oms-ack-999999", "accepted": 1},
+    )
+    outage_raw_event = RawEventAudit.received(
+        source_system="landis_gyr",
+        event_type="stream:utility.outages.realtime",
+        external_dedup_key="batch-out-1",
+        payload_sha256="e" * 64,
+        payload_bytes=256,
+        received_at_utc=now,
+        correlation_id="batch-out-1",
+        http_status_code=200,
+        request_payload_json={
+            "batchId": "batch-out-1",
+            "events": [
+                {
+                    "externalOutageId": outage.external_outage_id,
+                    "meterSerial": outage.meter_serial,
+                }
+            ],
+        },
+        response_payload_json={"processedCount": 1, "status": "NORMALIZED"},
+    ).unwrap()
     storage = FakeObjectStorage(
         {
             "silver/landis_gyr/ig_bat_exp_1.parquet": _silver_parquet_bytes(),
@@ -232,8 +331,10 @@ def _build_explorer_app() -> tuple[OidcTestHarness, InMemoryOpsStore, httpx.Asyn
         grid_topology=(topology,),
         service_orders=(so,),
         work_orders=(wo,),
+        outages=(outage,),
         batches=(batch,),
-        deliveries=(failed_dlv,),
+        deliveries=(failed_dlv, oms_dlv, unrelated_feeder_dlv),
+        raw_events=(outage_raw_event,),
     )
     runtime = ApiRuntime(
         authz_runtime=harness.authz_runtime,
@@ -263,6 +364,7 @@ async def test_data_explorer_lists_entity_catalog() -> None:
             "grid_topology",
             "service_orders",
             "work_orders",
+            "outages",
             "interval_readings",
         ]
 
@@ -281,6 +383,7 @@ async def test_data_explorer_lists_records_for_all_entities() -> None:
             ("grid_topology", "service_point_code", "SP-100"),
             ("service_orders", "external_order_id", "CIS-SO-EXP-1"),
             ("work_orders", "external_work_order_id", "SAP-WO-EXP-1"),
+            ("outages", "external_outage_id", "HES-OUT-EXP-1"),
             ("interval_readings", "meter_serial", "LG-100001"),
         ):
             resp = await client.get(f"/api/v1/data/entities/{entity_key}/records", headers=headers)
@@ -594,3 +697,50 @@ def test_data_explorer_spec_resolution_masking_and_scalar_serialization() -> Non
     assert _to_json_scalar(Decimal("42.5")) == 42.5
     fallback = _to_json_scalar(object())
     assert isinstance(fallback, str) and fallback.startswith("<object")
+
+
+@pytest.mark.unit
+async def test_data_explorer_outage_record_detail_links_topology_and_oms_delivery() -> None:
+    harness, _store, client = _build_explorer_app()
+    headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+    async with client:
+        resp = await client.get(
+            "/api/v1/data/entities/outages/records/HES-OUT-EXP-1",
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["entity_key"] == "outages"
+        assert body["data"]["external_outage_id"] == "HES-OUT-EXP-1"
+        assert body["lineage"]["meter_serial"] == "LG-100001"
+        assert body["lineage"]["feeder_id"] == "FDR-10"
+        assert body["lineage"]["service_point_code"] == "SP-100"
+        assert len(body["lineage"]["deliveries"]) == 1
+        assert body["lineage"]["deliveries"][0]["id"] == "ig_dlv_exp_oms"
+        assert body["lineage"]["deliveries"][0]["target_system"] == "oms"
+        assert body["lineage"]["deliveries"][0]["external_ack_id"] == "oms-ack-000001"
+        assert body["lineage"]["deliveries"][0]["attempt_count"] == 2
+        assert body["lineage"]["deliveries"][0]["request_payload_json"]["clusterRefId"] == "FDR-10"
+        assert (
+            body["lineage"]["deliveries"][0]["response_payload_json"]["ackId"] == "oms-ack-000001"
+        )
+        assert body["lineage"]["raw_event"]["correlation_id"] == "batch-out-1"
+        assert body["lineage"]["raw_event"]["request_payload_json"]["batchId"] == "batch-out-1"
+        assert body["lineage"]["workflow_id"] == "stream-outage_telemetry-batch-out-1"
+
+
+@pytest.mark.unit
+async def test_delivery_detail_endpoint_returns_payloads_and_404() -> None:
+    harness, _store, client = _build_explorer_app()
+    headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+    async with client:
+        ok = await client.get("/api/v1/deliveries/ig_dlv_exp_oms", headers=headers)
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["id"] == "ig_dlv_exp_oms"
+        assert body["workflow_id"] == "stream-outage_telemetry-batch-out-1"
+        assert body["request_payload_json"]["clusterRefId"] == "FDR-10"
+        assert body["response_payload_json"]["ackId"] == "oms-ack-000001"
+
+        missing = await client.get("/api/v1/deliveries/ig_dlv_missing", headers=headers)
+        assert missing.status_code == 404

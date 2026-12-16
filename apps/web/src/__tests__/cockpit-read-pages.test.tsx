@@ -2,17 +2,17 @@ import { ApiErrorCode } from '@integrena/ui/network';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { UtilityCapability } from '../domain';
+import { KnownDataEntityKey, UtilityCapability } from '../domain';
 import {
   AuditLogPage,
   buildQuarantineCsv,
   ConnectionsHealthPage,
+  DataExplorerPage,
   DeliveriesPage,
   ExtractionDetailPage,
   ExtractionsPage,
   HealthOverviewPage,
   LineageSearchPage,
-  OutagesPage,
   QuarantineWorkbenchPage,
 } from '../presentation/pages';
 import { InMemoryOpsCockpitRepository, renderWithCockpit } from '../testing';
@@ -87,14 +87,20 @@ describe('Energy Operations Cockpit read screens', () => {
     expect(replayButtons[1]).toBeDisabled();
   });
 
-  it('renders OutagesPage and supports one-click meter lineage trace', async () => {
-    const onTraceMeter = vi.fn();
-    renderWithCockpit(<OutagesPage onTraceMeter={onTraceMeter} />);
+  it('renders Outages inside DataExplorerPage and opens RecordDetailPage on row click', async () => {
+    const onNavigate = vi.fn();
+    renderWithCockpit(
+      <DataExplorerPage initialEntityKey={KnownDataEntityKey.OUTAGES} onNavigate={onNavigate} />,
+    );
 
-    expect(await screen.findByText('ESCALATED')).toBeInTheDocument();
+    expect(await screen.findByText('HES_LANDIS_GYR-T00001-00001')).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Trace' }));
-    expect(onTraceMeter).toHaveBeenCalledWith('M-100');
+    await user.click(screen.getByText('HES_LANDIS_GYR-T00001-00001'));
+    expect(onNavigate).toHaveBeenCalledWith({
+      to: '/explorer/$entityKey/$recordId',
+      entityKey: KnownDataEntityKey.OUTAGES,
+      recordId: 'ig_out_01J9OUT0001',
+    });
   });
 
   it('renders ConnectionsHealthPage Active Connections tab with clean connection cards', async () => {

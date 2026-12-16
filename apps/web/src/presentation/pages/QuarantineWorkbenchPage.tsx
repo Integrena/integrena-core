@@ -6,6 +6,7 @@ import {
   CardTitle,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   PageHeader,
   Select,
@@ -282,11 +283,18 @@ export function QuarantineWorkbenchPage({
       },
       {
         accessorKey: 'intervalStartUtc',
-        header: 'Interval (UTC)',
+        header: 'Interval',
         cell: ({ row }) => (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          <span
+            title={
+              row.original.intervalStartUtc
+                ? formatUtcTimestamp(row.original.intervalStartUtc)
+                : undefined
+            }
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
             {row.original.intervalStartUtc
-              ? formatUtcTimestamp(row.original.intervalStartUtc)
+              ? formatLocalTimestamp(row.original.intervalStartUtc)
               : '—'}
           </span>
         ),

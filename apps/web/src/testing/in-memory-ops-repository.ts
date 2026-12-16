@@ -9,7 +9,6 @@ import {
   ConnectionCategory,
   type ConnectionDetail,
   type ConnectionEntityConfig,
-  type ConnectionHealthItem,
   ConnectionProtocol,
   type ConnectionSpec,
   ConnectionStatus,
@@ -21,6 +20,7 @@ import {
   type DataEntityRecordDetail,
   type DataEntityRecordsPage,
   DataEntityStorageTier,
+  type DeliveryLedgerDetail,
   type DeliveryLedgerItem,
   type DeliveryReplayResult,
   type DiscoveredEntity,
@@ -41,7 +41,6 @@ import {
   OperatorAuditAction,
   type OpsPage,
   type OrphanQualityReport,
-  type OutageItem,
   type PipelineSummary,
   type QuarantinePage,
   type RawSnippet,
@@ -65,11 +64,14 @@ import {
   SyncTriggerType,
   type UpsertNotificationRouteCommand,
   type WorkflowActionResult,
+  type WorkflowCatalogItem,
+  WorkflowCategory,
   type WorkflowExecutionDetail,
   type WorkflowExecutionPage,
   type WorkflowExecutionSummary,
   type WorkflowSchedulePage,
   type WorkflowScheduleSummary,
+  WorkflowTriggerKind,
   type UpdateConnectionCommand,
 } from '../domain';
 import type {
@@ -82,7 +84,6 @@ import type {
   ListExtractionsParams,
   ListNotificationDeliveriesParams,
   ListNotificationInboxParams,
-  ListOutagesParams,
   ListQuarantineParams,
   ListWorkflowsParams,
   OpsCockpitRepositoryPort,
@@ -97,7 +98,6 @@ import {
   SEED_HEALTH_OVERVIEW,
   SEED_LINEAGE_RESULT,
   SEED_LIVE_PROGRESS,
-  SEED_OUTAGES,
   SEED_PIPELINES,
   SEED_QUARANTINE_ROWS,
   SEED_RAW_SNIPPET,
@@ -281,6 +281,32 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     return ok({ items: filtered.slice(offset, offset + limit), totalCount: filtered.length });
   }
 
+  async getDeliveryDetail(deliveryId: string): Promise<Result<DeliveryLedgerDetail, ApiProblem>> {
+    const forced = this.consumeForcedError<DeliveryLedgerDetail>();
+    if (forced) return forced;
+    const found = SEED_DELIVERIES.find((d) => d.id === deliveryId);
+    if (!found) {
+      return err({ code: 'NOT_FOUND', status: 404, message: `Delivery '${deliveryId}' not found` });
+    }
+    return ok({
+      ...found,
+      updatedAtUtc: found.deliveredAtUtc ?? found.createdAtUtc,
+      requestPayloadJson: {
+        clusterRefId: found.sourceRefId,
+        correlationId: found.correlationId,
+        count: found.recordCount,
+      },
+      responsePayloadJson: found.externalAckId
+        ? { ackId: found.externalAckId, accepted: found.recordCount }
+        : found.errorDetail
+          ? { error: found.errorCode, detail: found.errorDetail }
+          : null,
+      workflowId: found.correlationId
+        ? `stream-outage_telemetry-${found.correlationId}`
+        : null,
+    });
+  }
+
   async replayDelivery(
     deliveryId: string,
     reason: string,
@@ -309,25 +335,10 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     });
   }
 
-  async listOutages(params?: ListOutagesParams): Promise<Result<OpsPage<OutageItem>, ApiProblem>> {
-    const forced = this.consumeForcedError<OpsPage<OutageItem>>();
-    if (forced) return forced;
-    const filtered = SEED_OUTAGES.filter((o) => {
-      if (params?.status && o.status !== params.status) return false;
-      if (params?.feederId && !o.feederId?.includes(params.feederId)) return false;
-      return true;
-    });
-    return ok({ items: filtered, totalCount: filtered.length });
-  }
-
   async searchLineage(query: string): Promise<Result<LineageSearchResult, ApiProblem>> {
     const forced = this.consumeForcedError<LineageSearchResult>();
     if (forced) return forced;
     return ok({ ...SEED_LINEAGE_RESULT, query });
-  }
-
-  async getConnectionsHealth(): Promise<Result<readonly ConnectionHealthItem[], ApiProblem>> {
-    return this.consumeForcedError<readonly ConnectionHealthItem[]>() ?? ok(SEED_CONNECTIONS);
   }
 
   async listAuditLog(
@@ -538,6 +549,67 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       ],
     },
     {
+      entityKey: KnownDataEntityKey.OUTAGES,
+      label: 'Outages',
+      canonicalEntityType: 'OUTAGE',
+      primaryKey: 'external_outage_id',
+      storageTier: DataEntityStorageTier.POSTGRES,
+      piiProtected: false,
+      totalCount: 1,
+      columns: [
+        {
+          key: 'external_outage_id',
+          label: 'External Outage ID',
+          dataType: EntityColumnDataType.STRING,
+          primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'meter_serial',
+          label: 'Meter Serial',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'severity',
+          label: 'Severity',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'status',
+          label: 'Status',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'feeder_id',
+          label: 'Feeder',
+          dataType: EntityColumnDataType.STRING,
+          primary: false,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+      ],
+    },
+    {
       entityKey: KnownDataEntityKey.INTERVAL_READINGS,
       label: 'Interval Readings',
       canonicalEntityType: CanonicalSyncEntityType.INTERVAL_READINGS,
@@ -633,6 +705,19 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
           source_connection_id: 'ig_con_local_sap_isu',
         },
       ],
+      [KnownDataEntityKey.OUTAGES]: [
+        {
+          id: 'ig_out_01J9OUT0001',
+          external_outage_id: 'HES_LANDIS_GYR-T00001-00001',
+          meter_serial: 'M-100',
+          hes_vendor: 'landis_gyr',
+          severity: 'FEEDER',
+          status: 'ESCALATED',
+          feeder_id: 'FDR-NORTH-12',
+          transformer_id: 'TX-401',
+          service_point_id: 'SP-100',
+        },
+      ],
       [KnownDataEntityKey.INTERVAL_READINGS]: [
         {
           id: 'ig_bat_01J9AMI0001:M-100:0',
@@ -711,6 +796,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         lifecycle_status: 'ENERGIZED',
       },
       lineage: {
+        meterSerial: 'M-100',
         servicePointCode: 'SP-100',
         accountNumber: 'ACC-1001',
         premiseCode: 'PRM-100',
@@ -854,8 +940,6 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       syncFromAtUtc: null,
       scheduleInterval: '15m',
       temporalScheduleId: 'sync-sched-ig_con_local_sap_isu-ig_ent_local_meter_assets',
-      webhookSecretRef: null,
-      webhookUrl: '/api/v1/webhooks/connections/ig_con_local_sap_isu/ig_ent_local_meter_assets',
       entitySchema: {
         primary_key: 'meter_serial',
         cursor_field: 'updated_at_utc',
@@ -926,6 +1010,39 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         supportsDiscovery: true,
         supportsWebhooks: true,
         sampleEndpointUrl: 'http://localhost:9100/mdm/oracle',
+      },
+      {
+        vendor: 'kafka',
+        name: 'Apache Kafka / Redpanda Broker',
+        category: ConnectionCategory.MESSAGING,
+        protocol: ConnectionProtocol.KAFKA,
+        description: 'Event streaming bus for HES telemetry, outage events, and MDM command topics.',
+        defaultAuthType: ConnectionAuthType.SASL_SSL,
+        supportsDiscovery: false,
+        supportsWebhooks: false,
+        sampleEndpointUrl: 'redpanda:9092',
+      },
+      {
+        vendor: 'sftp',
+        name: 'SFTP File Drop Server',
+        category: ConnectionCategory.GATEWAY,
+        protocol: ConnectionProtocol.SFTP,
+        description: 'Batch CSV/XML file exchange for legacy CIS, billing, and meter drops.',
+        defaultAuthType: ConnectionAuthType.BASIC,
+        supportsDiscovery: false,
+        supportsWebhooks: false,
+        sampleEndpointUrl: 'sftp://files.utility.internal:22/drops',
+      },
+      {
+        vendor: 'webhook',
+        name: 'Unified Inbound / Outbound Webhook',
+        category: ConnectionCategory.GATEWAY,
+        protocol: ConnectionProtocol.WEBHOOK,
+        description: 'HMAC/mTLS-authenticated push gateway for real-time data sync and commands.',
+        defaultAuthType: ConnectionAuthType.HMAC,
+        supportsDiscovery: false,
+        supportsWebhooks: true,
+        sampleEndpointUrl: 'https://api.utility.internal/api/v1/ingress/custom',
       },
     ]);
   }
@@ -1034,15 +1151,24 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
   async testConnection(connectionId: string): Promise<Result<ConnectionTestResult, ApiProblem>> {
     const forced = this.consumeForcedError<ConnectionTestResult>();
     if (forced) return forced;
-    const conn = this.managedConnections.find((c) => c.id === connectionId);
+    const idx = this.managedConnections.findIndex((c) => c.id === connectionId);
+    const conn = idx >= 0 ? this.managedConnections[idx] : undefined;
     if (!conn) {
       return err({ code: 'NOT_FOUND', status: 404, message: 'Connection not found' });
     }
+    const testedAtUtc = '2026-12-08T12:10:00Z';
+    const updatedConn: ConnectionSpec = {
+      ...conn,
+      lastTestedAtUtc: testedAtUtc,
+      lastTestStatus: ConnectionTestStatus.HEALTHY,
+      updatedAtUtc: testedAtUtc,
+    };
+    this.managedConnections[idx] = updatedConn;
     return ok({
-      connection: { ...conn, lastTestStatus: ConnectionTestStatus.HEALTHY },
+      connection: updatedConn,
       status: ConnectionTestStatus.HEALTHY,
       detail: `HTTP 200 OK (${conn.endpointUrl}/health)`,
-      testedAtUtc: '2026-12-08T12:10:00Z',
+      testedAtUtc,
     });
   }
 
@@ -1121,7 +1247,6 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
               item.isEnabled && item.syncMode === SyncMode.SCHEDULED
                 ? `sync-sched-${connectionId}-${prev.id}`
                 : null,
-            webhookSecretRef: item.webhookSecretRef ?? null,
             entitySchema: item.entitySchema ?? prev.entitySchema,
           };
         }
@@ -1142,8 +1267,6 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
             item.isEnabled && item.syncMode === SyncMode.SCHEDULED
               ? `sync-sched-${connectionId}-${id}`
               : null,
-          webhookSecretRef: item.webhookSecretRef ?? null,
-          webhookUrl: `/api/v1/webhooks/connections/${connectionId}/${id}`,
           entitySchema: item.entitySchema ?? {},
           checkpointCursor: null,
           totalRecordsSynced: 0,
@@ -1284,13 +1407,6 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         message: `Unsupported canonical entity type '${entity.canonicalEntityType}'.`,
       });
     }
-    if (!entityKey) {
-      return err({
-        code: 'VALIDATION_ERROR',
-        status: 422,
-        message: `Entity type '${entity.canonicalEntityType}' is not supported`,
-      });
-    }
     return ok(entityKey);
   }
 
@@ -1361,6 +1477,10 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       workflowId: 'sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed',
       runId: 'run-wf-001',
       workflowType: 'energy.ConnectionEntitySyncWorkflow',
+      displayName: 'SAP IS-U → Meter Assets',
+      category: WorkflowCategory.CONNECTION_SYNC,
+      triggerLabel: 'Scheduled',
+      targetSummary: 'sap_isu · Meter Asset',
       status: 'COMPLETED',
       taskQueue: 'default',
       startTimeUtc: '2026-12-11T06:00:00Z',
@@ -1372,6 +1492,10 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       workflowId: 'outage-esc:FDR-NORTH-12',
       runId: 'run-wf-002',
       workflowType: 'energy.OutageEscalationSweepWorkflow',
+      displayName: 'Outage Escalation Sweep',
+      category: WorkflowCategory.BUSINESS,
+      triggerLabel: 'Scheduled',
+      targetSummary: 'Feeder FDR-NORTH-12',
       status: 'RUNNING',
       taskQueue: 'critical',
       startTimeUtc: '2026-12-11T06:30:00Z',
@@ -1385,6 +1509,9 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     {
       scheduleId: 'sched:sap-isu:meter-assets',
       workflowType: 'energy.ConnectionEntitySyncWorkflow',
+      displayName: 'SAP IS-U → Meter Assets',
+      category: WorkflowCategory.CONNECTION_SYNC,
+      targetSummary: 'sap_isu · Meter Asset',
       paused: false,
       notes: null,
       cadenceLabel: 'Every 15m',
@@ -1404,7 +1531,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       dedupKey: 'outage:FDR-NORTH-12',
       sourceService: 'energy.OutageEscalationSweepWorkflow',
       correlationId: 'outage-esc:FDR-NORTH-12',
-      deepLinkPath: '/outages?feederId=FDR-NORTH-12',
+      deepLinkPath: '/explorer?entityKey=outages&q=FDR-NORTH-12',
       suppressedCount: 42,
       createdAt: '2026-12-11T06:36:00Z',
       isRead: false,
@@ -1461,6 +1588,47 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     },
   ];
 
+  async listWorkflowCatalog(): Promise<Result<readonly WorkflowCatalogItem[], ApiProblem>> {
+    const forced = this.consumeForcedError<readonly WorkflowCatalogItem[]>();
+    if (forced) return forced;
+    return ok([
+      {
+        workflowType: 'energy.OutageBatchWorkflow',
+        displayName: 'Real-Time Outage Processing',
+        category: WorkflowCategory.BUSINESS,
+        triggerKind: WorkflowTriggerKind.STREAM,
+        taskQueue: 'critical',
+        description:
+          'Ingests HES outage telemetry micro-batches, enriches topology, and delivers clustered alerts to OMS.',
+        latestRunId: null,
+        latestRunStatus: null,
+        latestRunStartedAtUtc: null,
+      },
+      {
+        workflowType: 'energy.OutageEscalationSweepWorkflow',
+        displayName: 'Outage Escalation Sweep',
+        category: WorkflowCategory.BUSINESS,
+        triggerKind: WorkflowTriggerKind.SCHEDULED,
+        taskQueue: 'critical',
+        description: 'Sweeps overdue open outages and escalates unresolved feeder incidents.',
+        latestRunId: 'outage-esc:FDR-NORTH-12',
+        latestRunStatus: 'RUNNING',
+        latestRunStartedAtUtc: '2026-12-11T06:30:00Z',
+      },
+      {
+        workflowType: 'energy.ConnectionEntitySyncWorkflow',
+        displayName: 'Connection Entity Sync',
+        category: WorkflowCategory.CONNECTION_SYNC,
+        triggerKind: WorkflowTriggerKind.SCHEDULED,
+        taskQueue: 'default',
+        description: 'Syncs canonical entities from configured utility connections.',
+        latestRunId: 'sync:ig_con_local_sap_isu:ig_ent_local_meter_assets:seed',
+        latestRunStatus: 'COMPLETED',
+        latestRunStartedAtUtc: '2026-12-11T06:00:00Z',
+      },
+    ]);
+  }
+
   async listWorkflows(
     params?: ListWorkflowsParams,
   ): Promise<Result<WorkflowExecutionPage, ApiProblem>> {
@@ -1469,6 +1637,9 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
     let items = [...this.workflowsData];
     if (params?.status) {
       items = items.filter((w) => w.status === params.status);
+    }
+    if (params?.category) {
+      items = items.filter((w) => w.category === params.category);
     }
     if (params?.taskQueue) {
       items = items.filter((w) => w.taskQueue === params.taskQueue);
@@ -1516,6 +1687,67 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       ],
       historyTruncated: false,
       totalHistoryLength: found.historyLength,
+      correlationId: found.workflowId,
+      rawEvent: {
+        id: 'ig_raw_wf_001',
+        sourceSystem: 'landis_gyr',
+        eventType: 'stream:utility.outages.realtime',
+        status: 'NORMALIZED',
+        payloadSha256: 'a'.repeat(64),
+        payloadBytes: 512,
+        bronzeUri: null,
+        correlationId: found.workflowId,
+        httpStatusCode: 200,
+        requestPayloadJson: {
+          batchId: found.workflowId,
+          receivedCount: 2,
+          events: [
+            { externalOutageId: 'HES-OUT-001', meterSerial: 'MTR-LG-100001', severity: 'FEEDER' },
+          ],
+        },
+        responsePayloadJson: {
+          processedCount: 2,
+          rejectedCount: 0,
+          status: 'NORMALIZED',
+        },
+        receivedAtUtc: found.startTimeUtc ?? '2026-12-11T06:30:00Z',
+        processedAtUtc: found.closeTimeUtc ?? found.startTimeUtc ?? '2026-12-11T06:30:01Z',
+      },
+      deliveries: SEED_DELIVERIES.slice(0, 1).map((d) => ({
+        id: d.id,
+        targetSystem: d.targetSystem,
+        transport: d.transport,
+        status: d.status,
+        externalAckId: d.externalAckId,
+        httpStatusCode: d.httpStatusCode,
+        errorCode: d.errorCode,
+        idempotencyKey: d.idempotencyKey,
+        sourceRefType: d.sourceRefType,
+        sourceRefId: d.sourceRefId,
+        correlationId: d.correlationId,
+        attemptCount: d.attemptCount,
+        recordCount: d.recordCount,
+        payloadSha256: d.payloadSha256,
+        errorDetail: d.errorDetail,
+        outboundPayloadUri: d.outboundPayloadUri,
+        requestPayloadJson: { clusterRefId: d.sourceRefId, count: d.recordCount },
+        responsePayloadJson: d.externalAckId
+          ? { ackId: d.externalAckId, accepted: d.recordCount }
+          : null,
+        createdAtUtc: d.createdAtUtc,
+        deliveredAtUtc: d.deliveredAtUtc,
+      })),
+      batchRecords: [
+        {
+          entityKey: 'outages',
+          recordId: 'ig_out_001',
+          displayKey: 'HES-OUT-001',
+          meterSerial: 'MTR-LG-100001',
+          summary: 'FEEDER · FDR-NORTH-12',
+          status: 'OPEN',
+          deliveryStatus: 'DELIVERED',
+        },
+      ],
     });
   }
 

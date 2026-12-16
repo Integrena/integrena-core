@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -13,8 +14,30 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 
+from canonical import (
+    ConnectionAuthType,
+    ConnectionCategory,
+    ConnectionProtocol,
+    ConnectionSpec,
+    ConnectionStatus,
+    DeliveryTransport,
+    OutageRecord,
+    OutageSeverity,
+    OutageStatus,
+)
 from config import CellSettings
-from connectors.enterprise import OmsHttpPublisher
+from connectors.enterprise import (
+    ConnectionBackedOmsPublisher,
+    OmsHttpPublisher,
+    resolve_oms_outages_endpoint,
+)
+from connectors.ports.outbound import (
+    DeliveryExecutionRequest,
+    DeliveryReceipt,
+    DeliveryTransportFailure,
+    DeliveryTransportOutcome,
+    HttpResponseSnapshot,
+)
 from energy.activities import OutageBatchActivities, OutageEscalationActivities
 from energy.contracts import DEFAULT_OUTAGE_CONSUMER_GROUP, OUTAGE_TELEMETRY_TRIGGER_NAME
 from pubsub import (
@@ -24,6 +47,7 @@ from pubsub import (
     KafkaSecurityProtocol,
     ReceivedMessage,
 )
+from seedwork import DomainError, JsonValue, Result, ValidationError
 from temporal import (
     ActivityQueueTarget,
     StreamBatchWorkflowInput,
@@ -47,7 +71,7 @@ from worker.runner import (
     WorkerTierOption,
     build_kafka_security_config,
     parse_worker_cli_args,
-    run_stream_worker,
+    run_stream_consumer_loop,
     run_until_shutdown,
 )
 from worker.stream_bridge import (
@@ -64,7 +88,6 @@ def test_parse_temporal_cli_args_reads_env_defaults() -> None:
         environ={
             "INTEGRENA_WORKER_TIER": "batch",
             "INTEGRENA_EGRESS_MAX_RPS": "12.5",
-            "INTEGRENA_OMS_ENDPOINT_URL": "https://oms.utility.internal/v1/outages",
         },
     )
     assert opts.mode is WorkerMode.TEMPORAL
@@ -72,7 +95,6 @@ def test_parse_temporal_cli_args_reads_env_defaults() -> None:
     assert opts.tier is WorkerTierOption.BATCH
     assert opts.egress_slug is None
     assert opts.max_rps == 12.5
-    assert opts.oms_endpoint_url == "https://oms.utility.internal/v1/outages"
 
 
 @pytest.mark.unit
@@ -83,7 +105,6 @@ def test_parse_stream_cli_args_reads_env_defaults() -> None:
             "INTEGRENA_STREAM_TRIGGER": "outage_telemetry",
             "INTEGRENA_STREAM_TOPIC": "custom.outages",
             "INTEGRENA_STREAM_CONSUMER_GROUP": "custom-group",
-            "INTEGRENA_OMS_ENDPOINT_URL": "https://oms.utility.internal/v1/outages",
         },
     )
     assert opts.mode is WorkerMode.STREAM
@@ -91,8 +112,23 @@ def test_parse_stream_cli_args_reads_env_defaults() -> None:
     assert opts.stream_trigger == "outage_telemetry"
     assert opts.stream_topic == "custom.outages"
     assert opts.stream_consumer_group == "custom-group"
-    assert opts.oms_endpoint_url == "https://oms.utility.internal/v1/outages"
+    assert opts.enable_critical_worker is False
+
+
+@pytest.mark.unit
+def test_parse_stream_cli_args_opt_in_critical_worker() -> None:
+    opts = parse_worker_cli_args(["stream", "--enable-critical-worker"], environ={})
+    assert opts.mode is WorkerMode.STREAM
     assert opts.enable_critical_worker is True
+
+
+@pytest.mark.unit
+def test_parse_stream_cli_args_defaults_to_all_registered_triggers() -> None:
+    opts = parse_worker_cli_args(["stream", "--check-config"], environ={})
+    assert opts.mode is WorkerMode.STREAM
+    assert opts.stream_trigger is None
+    assert opts.stream_topic is None
+    assert opts.stream_consumer_group is None
 
 
 @pytest.mark.unit
@@ -216,28 +252,145 @@ def test_build_kafka_security_config_parses_sasl_ssl_env() -> None:
     assert sec.ca_file == "/etc/ssl/certs/ca.crt"
 
 
+class _StubConnectionRepo:
+    def __init__(self, connections: tuple[ConnectionSpec, ...]) -> None:
+        self._connections = connections
+
+    async def list_connections(self) -> tuple[ConnectionSpec, ...]:
+        return self._connections
+
+
+class _StubSecretProvider:
+    def __init__(self, secrets: dict[str, str]) -> None:
+        self._secrets = secrets
+
+    def get_secret(self, secret_ref: str) -> Result[str, DomainError]:
+        if secret_ref not in self._secrets:
+            return Result.fail(
+                ValidationError(
+                    code="SECRET_NOT_FOUND",
+                    message=f"Secret '{secret_ref}' not found.",
+                )
+            )
+        return Result.ok(self._secrets[secret_ref])
+
+
+class _RecordingHttpClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, str]]] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        json_body: dict[str, JsonValue] | None = None,
+        content: bytes | None = None,
+        content_factory: Callable[[], bytes] | None = None,
+        params: Mapping[str, str] | None = None,
+    ) -> Result[HttpResponseSnapshot, DomainError]:
+        del json_body, content, content_factory, params
+        self.calls.append((method, url, dict(headers or {})))
+        return Result.ok(
+            HttpResponseSnapshot(
+                status_code=200,
+                body_bytes=b'{"ackId":"OMS-ACK-001"}',
+                headers={},
+                url=url,
+                attempts=1,
+            )
+        )
+
+
+class _PassThroughDeliveryExecutor:
+    async def execute(
+        self,
+        request: DeliveryExecutionRequest,
+        transport_call: Callable[
+            [], Awaitable[Result[DeliveryTransportOutcome, DeliveryTransportFailure]]
+        ],
+    ) -> Result[DeliveryReceipt, DomainError]:
+        transport_res = await transport_call()
+        if transport_res.is_err:
+            return Result.fail(transport_res.unwrap_err().error)
+        outcome = transport_res.unwrap()
+        return Result.ok(
+            DeliveryReceipt(
+                delivery_ledger_id="ig_dlv_test_001",
+                idempotency_key=request.idempotency_key,
+                target_system=request.target_system,
+                transport=DeliveryTransport.REST,
+                http_status_code=outcome.http_status_code,
+                external_ack_id=outcome.external_ack_id,
+                was_idempotent_replay=False,
+            )
+        )
+
+
+def _sample_outage_record() -> OutageRecord:
+    now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+    return OutageRecord(
+        id="ig_out_test_001",
+        external_outage_id="EXT-OUT-001",
+        meter_serial="MTR-0001",
+        service_point_id="SP-0001",
+        transformer_id="TX-001",
+        feeder_id="FDR-01",
+        hes_vendor="landis_gyr",
+        severity=OutageSeverity.FEEDER,
+        status=OutageStatus.OPEN,
+        detected_at_utc=now,
+    )
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_stream_worker_requires_oms_endpoint_in_non_local_env() -> None:
-    settings = CellSettings.from_env(
-        {
-            "INTEGRENA_ENV": "prod",
-            "INTEGRENA_UTILITY_ID": "acme-power",
-            "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@pg.internal:5432/integrena",
-            "INTEGRENA_TEMPORAL_ADDRESS": "temporal.internal:7233",
-            "INTEGRENA_KAFKA_BOOTSTRAP_SERVERS": "kafka.internal:9094",
-            "INTEGRENA_OBJECT_STORE_ENDPOINT": "https://s3.us-east-1.amazonaws.com",
-            "INTEGRENA_OBJECT_STORE_BUCKET": "acme-data",
-            "INTEGRENA_ICEBERG_REST_URI": "https://polaris.internal/api/catalog",
-            "INTEGRENA_OIDC_ISSUER_URL": "https://idp.internal/realms/integrena",
-            "INTEGRENA_OIDC_JWKS_URI": "https://idp.internal/certs",
-            "INTEGRENA_OIDC_AUDIENCE": "integrena-api",
-            "INTEGRENA_SECRETS_DIR": "/var/run/integrena/secrets",
-        }
+async def test_connection_backed_oms_publisher_fails_closed_when_no_active_oms_connection() -> None:
+    publisher = ConnectionBackedOmsPublisher(
+        connection_repo=_StubConnectionRepo(()),
+        http_client=_RecordingHttpClient(),
+        delivery_executor=_PassThroughDeliveryExecutor(),
     )
-    opts = parse_worker_cli_args(["stream", "--trigger", "outage_telemetry"], environ={})
-    with pytest.raises(ValueError, match="INTEGRENA_OMS_ENDPOINT_URL"):
-        await run_stream_worker(settings, opts)
+    res = await publisher.publish_outages((_sample_outage_record(),), idempotency_key="idem-1")
+    assert res.is_err
+    assert res.unwrap_err().code == "OMS_CONNECTION_NOT_CONFIGURED"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_connection_backed_oms_publisher_resolves_active_connection_and_api_key() -> None:
+    now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+    oms_conn = ConnectionSpec(
+        id="ig_con_oms_1",
+        slug="utility-oms",
+        name="Utility OMS",
+        category=ConnectionCategory.OMS,
+        vendor="utility_oms",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="http://127.0.0.1:9100/oms/core",
+        auth_type=ConnectionAuthType.API_KEY,
+        secret_ref="oms_api_key",
+        status=ConnectionStatus.ACTIVE,
+        created_at_utc=now,
+        updated_at_utc=now,
+    )
+    http = _RecordingHttpClient()
+    publisher = ConnectionBackedOmsPublisher(
+        connection_repo=_StubConnectionRepo((oms_conn,)),
+        http_client=http,
+        delivery_executor=_PassThroughDeliveryExecutor(),
+        secret_provider=_StubSecretProvider({"oms_api_key": "secret-oms-token"}),
+    )
+    res = await publisher.publish_outages((_sample_outage_record(),), idempotency_key="idem-2")
+    assert res.is_ok
+    assert res.unwrap().external_ack_id == "OMS-ACK-001"
+    assert len(http.calls) == 1
+    method, url, headers = http.calls[0]
+    assert method == "POST"
+    assert url == resolve_oms_outages_endpoint("http://127.0.0.1:9100/oms/core")
+    assert url == "http://127.0.0.1:9100/oms/core/oms/v1/outages"
+    assert headers["X-API-Key"] == "secret-oms-token"
 
 
 @pytest.mark.unit
@@ -285,6 +438,7 @@ async def test_run_until_shutdown_exits_when_runner_completes() -> None:
         ["temporal", "--tier", "default", "--check-config"],
         ["temporal", "--tier", "batch", "--check-config"],
         ["temporal", "--egress", "itron", "--max-rps", "10", "--check-config"],
+        ["stream", "--check-config"],
         ["stream", "--trigger", "outage_telemetry", "--check-config"],
     ],
 )
@@ -862,3 +1016,170 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
         assert egress_names == ["energy.dispatch_hes_extract_slice"]
     finally:
         await deps.aclose()
+
+
+class _FakeBatchConsumer:
+    def __init__(
+        self,
+        outcomes: list[Result[int, DomainError]],
+        *,
+        healthy: bool = True,
+        on_drained: Callable[[], None] | None = None,
+    ) -> None:
+        self._outcomes = list(outcomes)
+        self._healthy = healthy
+        self._on_drained = on_drained
+        self.consume_calls = 0
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def health_check(self) -> bool:
+        return self._healthy
+
+    async def consume_once(self) -> Result[int, DomainError]:
+        self.consume_calls += 1
+        if self._outcomes:
+            res = self._outcomes.pop(0)
+            if not self._outcomes and self._on_drained is not None:
+                self._on_drained()
+            return res
+        if self._on_drained is not None:
+            self._on_drained()
+        return Result.ok(0)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_run_stream_consumer_loop_drains_batches_until_shutdown() -> None:
+    shutdown = asyncio.Event()
+    fatal: list[BaseException] = []
+    consumer = _FakeBatchConsumer(
+        [Result.ok(10), Result.ok(5)],
+        on_drained=shutdown.set,
+    )
+
+    async def _on_fatal(exc: BaseException) -> None:
+        fatal.append(exc)
+        shutdown.set()
+
+    await run_stream_consumer_loop(
+        consumer,
+        trigger_name="outage_telemetry",
+        topic="energy.outages.realtime",
+        group_id="test-group",
+        shutdown_event=shutdown,
+        on_fatal_error=_on_fatal,
+        initial_backoff_seconds=0.001,
+        max_backoff_seconds=0.005,
+    )
+    assert consumer.consume_calls == 2
+    assert fatal == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_run_stream_consumer_loop_recovers_after_transient_error() -> None:
+    shutdown = asyncio.Event()
+    fatal: list[BaseException] = []
+    consumer = _FakeBatchConsumer(
+        [
+            Result.fail(
+                ValidationError(
+                    code="KAFKA_CONSUME_FAILED",
+                    message="transient broker hiccup",
+                )
+            ),
+            Result.ok(3),
+        ],
+        on_drained=shutdown.set,
+    )
+
+    async def _on_fatal(exc: BaseException) -> None:
+        fatal.append(exc)
+        shutdown.set()
+
+    await run_stream_consumer_loop(
+        consumer,
+        trigger_name="outage_telemetry",
+        topic="energy.outages.realtime",
+        group_id="test-group",
+        shutdown_event=shutdown,
+        on_fatal_error=_on_fatal,
+        initial_backoff_seconds=0.001,
+        max_backoff_seconds=0.005,
+    )
+    assert consumer.consume_calls == 2
+    assert fatal == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_run_stream_consumer_loop_signals_fatal_error_when_unhealthy() -> None:
+    shutdown = asyncio.Event()
+    fatal: list[BaseException] = []
+    consumer = _FakeBatchConsumer([], healthy=False)
+
+    async def _on_fatal(exc: BaseException) -> None:
+        fatal.append(exc)
+        shutdown.set()
+
+    await run_stream_consumer_loop(
+        consumer,
+        trigger_name="outage_telemetry",
+        topic="energy.outages.realtime",
+        group_id="test-group",
+        shutdown_event=shutdown,
+        on_fatal_error=_on_fatal,
+    )
+    assert consumer.consume_calls == 0
+    assert len(fatal) == 1
+    assert isinstance(fatal[0], RuntimeError)
+
+
+@pytest.mark.unit
+def test_worker_runner_identity_role_and_stream_spec_resolution() -> None:
+    id1 = worker_runner._unique_process_identity("cell-default")
+    id2 = worker_runner._unique_process_identity("cell-default")
+    assert id1.startswith("cell-default-")
+    assert id1 != id2
+
+    egress_opts = parse_worker_cli_args(["temporal", "--egress", "sap-isu"], environ={})
+    assert worker_runner._resolve_temporal_role_name(egress_opts) == "egress.sap-isu"
+    tier_opts = parse_worker_cli_args(["temporal", "--tier", "critical"], environ={})
+    assert worker_runner._resolve_temporal_role_name(tier_opts) == "tier-critical"
+
+    all_stream_opts = parse_worker_cli_args(["stream"], environ={})
+    resolved_all = worker_runner._resolve_stream_specs(all_stream_opts)
+    assert len(resolved_all) >= 1
+
+    named_opts = parse_worker_cli_args(
+        ["stream", "--trigger", OUTAGE_TELEMETRY_TRIGGER_NAME], environ={}
+    )
+    resolved_named = worker_runner._resolve_stream_specs(named_opts)
+    assert len(resolved_named) == 1
+    assert resolved_named[0][0].trigger_name == OUTAGE_TELEMETRY_TRIGGER_NAME
+
+    bad_opts = parse_worker_cli_args(["stream", "--trigger", "nonexistent_trigger"], environ={})
+    with pytest.raises(ValueError, match="Unknown stream trigger"):
+        worker_runner._resolve_stream_specs(bad_opts)
+
+
+@pytest.mark.unit
+def test_build_kafka_security_config_parses_sasl_and_ssl_fields() -> None:
+    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    cfg = build_kafka_security_config(
+        settings,
+        environ={
+            "INTEGRENA_KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+            "INTEGRENA_KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+            "INTEGRENA_KAFKA_SASL_USERNAME": "svc-stream",
+            "INTEGRENA_KAFKA_SASL_PASSWORD": "secret-pass",
+        },
+    )
+    assert cfg.protocol is KafkaSecurityProtocol.SASL_SSL
+    assert cfg.sasl_mechanism is KafkaSaslMechanism.SCRAM_SHA_256
+    assert cfg.sasl_username == "svc-stream"

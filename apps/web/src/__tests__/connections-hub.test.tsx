@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -57,7 +57,7 @@ describe('Connections Hub, 2-Tab Connection Detail, and 4-Tab Entity Detail UI',
     });
   });
 
-  it('renders Connection tab paired with the 8-column Entities tab', async () => {
+  it('renders Connection tab paired with the 2-phase Entities tab', async () => {
     const repo = new InMemoryOpsCockpitRepository();
     const onNavigate = vi.fn();
     renderWithCockpit(
@@ -79,17 +79,50 @@ describe('Connections Hub, 2-Tab Connection Detail, and 4-Tab Entity Detail UI',
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByText('SAP IS-U Production')).toBeInTheDocument();
 
-    // Switch to Entities tab, verify no redundant Active toggle, discover & add mapped entities
+    // Switch to Entities tab: synced MeterAssets appears under Ongoing Sync; Initial Sync section stays hidden until unsynced entities exist
     await user.click(screen.getByRole('tab', { name: /Entities/ }));
     expect(await screen.findByText('MeterAssets')).toBeInTheDocument();
+    expect(screen.getByText('Ongoing Sync (Active Entities)')).toBeInTheDocument();
+    expect(screen.queryByText('Initial Sync (Pending Backfill)')).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Entity' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Ongoing Sync' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Records' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Last Sync' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Action' })).toBeInTheDocument();
+    expect(screen.queryByText('Sync Mode')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    // Already-synced scheduled entity shows Configure + Stop (never a highlighted Sync Now button)
+    expect(screen.getByRole('button', { name: 'Configure' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop sync for MeterAssets' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sync Now' })).not.toBeInTheDocument();
 
+    // Discover & add new unsynced entities: Initial Sync (Pending Backfill) section appears cleanly separated from Ongoing Sync
     await user.click(screen.getByRole('button', { name: 'Discover Entities' }));
     expect(await screen.findByText('ServiceOrders')).toBeInTheDocument();
     expect(screen.getByText('WorkOrders')).toBeInTheDocument();
     expect(screen.getByText('Not yet supported')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Add Selected/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('Initial Sync (Pending Backfill)')).toBeInTheDocument();
+    expect(screen.getByText('Ongoing Sync (Active Entities)')).toBeInTheDocument();
+    const initialSyncButtons = await screen.findAllByRole('button', { name: 'Initial Sync' });
+    expect(initialSyncButtons.length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+    // Clicking Initial Sync opens the focused Initial Sync backfill modal
+    await user.click(initialSyncButtons[0]!);
+    const initialDialog = await screen.findByRole('dialog');
+    expect(within(initialDialog).getByText(/Initial Sync —/)).toBeInTheDocument();
+    expect(within(initialDialog).getByText('All Time')).toBeInTheDocument();
+    expect(within(initialDialog).getByText('Last 30 Days')).toBeInTheDocument();
+    expect(
+      within(initialDialog).getByRole('button', { name: 'Start Initial Sync' }),
+    ).toBeInTheDocument();
+    await user.click(within(initialDialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -102,13 +135,35 @@ describe('Connections Hub, 2-Tab Connection Detail, and 4-Tab Entity Detail UI',
       entityId: 'ig_ent_local_meter_assets',
     });
 
-    // Clicking Stop cancels active/scheduled sync cleanly
+    // Stopping scheduled MeterAssets transitions it to Manual -> primary action becomes Automate Sync
     await user.click(screen.getByRole('button', { name: 'Stop sync for MeterAssets' }));
     await waitFor(() => {
       expect(
         screen.queryByRole('button', { name: 'Stop sync for MeterAssets' }),
       ).not.toBeInTheDocument();
     });
+    const automateButton = await screen.findByRole('button', { name: 'Automate Sync' });
+    await user.click(automateButton);
+    const ongoingDrawer = await screen.findByRole('dialog');
+    expect(within(ongoingDrawer).getByText('Ongoing Sync — MeterAssets')).toBeInTheDocument();
+    expect(within(ongoingDrawer).getByText('Scheduled Pull')).toBeInTheDocument();
+    expect(within(ongoingDrawer).getByText('Real-Time Webhook')).toBeInTheDocument();
+    expect(within(ongoingDrawer).getByText('Manual Only')).toBeInTheDocument();
+
+    // Verify flexible scheduling (Presets + Custom Interval + Cron UTC) inside the Side Drawer
+    expect(within(ongoingDrawer).getByRole('button', { name: 'Presets' })).toBeInTheDocument();
+    await user.click(within(ongoingDrawer).getByRole('button', { name: 'Custom Interval' }));
+    const customAmountInput = within(ongoingDrawer).getByLabelText('Custom interval amount');
+    await user.clear(customAmountInput);
+    await user.type(customAmountInput, '10');
+    await user.click(within(ongoingDrawer).getByRole('button', { name: 'Cron (UTC)' }));
+    const cronInput = within(ongoingDrawer).getByLabelText('Cron expression (UTC)');
+    expect(cronInput).toHaveValue('0 2 * * *');
+    await user.click(within(ongoingDrawer).getByRole('button', { name: 'Save Ongoing Sync' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('Cron: 0 2 * * *')).toBeInTheDocument();
 
     // Clicking Back to Connections returns to the Active Connections tab
     await user.click(screen.getByRole('button', { name: /Back to Connections/ }));
@@ -139,10 +194,15 @@ describe('Connections Hub, 2-Tab Connection Detail, and 4-Tab Entity Detail UI',
     expect(screen.getAllByText('Primary Key').length).toBeGreaterThanOrEqual(1);
 
     await user.click(screen.getByRole('tab', { name: /Sync Runs/ }));
-    expect(await screen.findByText('ig_run_local_001')).toBeInTheDocument();
+    expect(await screen.findByText('1. Initial Sync (Historical Backfill)')).toBeInTheDocument();
+    expect(screen.getByText('2. Ongoing Sync Runs')).toBeInTheDocument();
+    expect(screen.getByText('ig_run_local_001')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: /Settings & Watermark/ }));
-    expect(await screen.findByText('Sync Watermark')).toBeInTheDocument();
+    expect(await screen.findByText('1. Initial Load (Historical Backfill)')).toBeInTheDocument();
+    expect(screen.getByText('2. Ongoing Sync (New Data)')).toBeInTheDocument();
+    expect(screen.getByText('Sync Watermark')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run Full Refresh Once' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Entity' })).toBeInTheDocument();
   });
 

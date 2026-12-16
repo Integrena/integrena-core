@@ -2,6 +2,7 @@ import {
   Button,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   Input,
   PageHeader,
@@ -146,10 +147,13 @@ export function BatchesPage({ onNavigate }: BatchesPageProps): React.JSX.Element
       },
       {
         accessorKey: 'receivedAtUtc',
-        header: 'Received (UTC)',
+        header: 'Received',
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {formatUtcTimestamp(row.original.receivedAtUtc)}
+          <span
+            title={formatUtcTimestamp(row.original.receivedAtUtc)}
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
+            {formatLocalTimestamp(row.original.receivedAtUtc)}
           </span>
         ),
       },

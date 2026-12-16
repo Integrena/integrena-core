@@ -115,7 +115,8 @@ class OutageEscalationActivities:
         feeder_groups = 0
         single_outages = 0
 
-        for idx, (group_key, records) in enumerate(ordered_groups):
+        for idx, (group_key, raw_records) in enumerate(ordered_groups):
+            records = sorted(raw_records, key=lambda r: (r.external_outage_id, r.id))
             if activity.in_activity():
                 activity.heartbeat(f"group:{idx}/{len(ordered_groups)}")
             pub_res = await self._oms_publisher.publish_outages(
@@ -125,6 +126,15 @@ class OutageEscalationActivities:
                 cluster_ref_id=cluster_refs[group_key],
             )
             if pub_res.is_err:
+                pub_err = pub_res.unwrap_err()
+                logger.error(
+                    "outage_escalation_oms_publish_failed",
+                    workflow_id=workflow_id,
+                    correlation_id=workflow_id,
+                    group_key=group_key,
+                    error_code=pub_err.code,
+                    error=pub_err.message,
+                )
                 unconfirmed_ids = [
                     rec.id for _, rem_records in ordered_groups[idx:] for rec in rem_records
                 ]
@@ -136,10 +146,11 @@ class OutageEscalationActivities:
                     logger.error(
                         "outage_escalation_release_failed",
                         workflow_id=workflow_id,
+                        correlation_id=workflow_id,
                         error_code=rel_res.unwrap_err().code,
                         error=rel_res.unwrap_err().message,
                     )
-                raise_for_domain_error(pub_res.unwrap_err())
+                raise_for_domain_error(pub_err)
 
             confirm_res = await self._outage_repo.confirm_escalated(
                 outage_ids=[r.id for r in records],
@@ -159,6 +170,7 @@ class OutageEscalationActivities:
                         logger.error(
                             "outage_escalation_release_after_confirm_failed",
                             workflow_id=workflow_id,
+                            correlation_id=workflow_id,
                             error_code=rel_res.unwrap_err().code,
                             error=rel_res.unwrap_err().message,
                         )
@@ -173,13 +185,12 @@ class OutageEscalationActivities:
                 if self._notification_trigger is not None:
                     cluster_ref = cluster_refs[group_key]
                     dedup_key = f"outage-escalation:{group_key}"
-                    is_transformer = bool(cluster_ref and cluster_ref.startswith("xfmr:"))
+                    is_transformer = group_key.startswith("xfmr:")
                     asset_label = "Transformer" if is_transformer else "Feeder"
-                    query_param = "transformerId" if is_transformer else "feederId"
                     deep_link = (
-                        f"/outages?{query_param}={quote(cluster_ref, safe='')}"
+                        f"/explorer?entityKey=outages&q={quote(cluster_ref, safe='')}"
                         if cluster_ref and is_topology_group[group_key]
-                        else "/outages"
+                        else "/explorer?entityKey=outages"
                     )
                     dispatch_res = await self._notification_trigger.dispatch(
                         event_type="energy.outage.escalated",
@@ -215,6 +226,7 @@ class OutageEscalationActivities:
                         logger.error(
                             "outage_escalation_notification_dispatch_failed",
                             workflow_id=workflow_id,
+                            correlation_id=workflow_id,
                             group_key=group_key,
                             error_code=dispatch_res.unwrap_err().code,
                         )
@@ -222,6 +234,7 @@ class OutageEscalationActivities:
         logger.info(
             "overdue_outages_escalated",
             workflow_id=workflow_id,
+            correlation_id=workflow_id,
             claimed_count=len(claimed),
             feeder_groups_escalated=feeder_groups,
             single_outages_escalated=single_outages,

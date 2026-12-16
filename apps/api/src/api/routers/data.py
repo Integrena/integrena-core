@@ -80,7 +80,7 @@ async def list_data_entities(
             DataEntityCatalogItemResponse(
                 entity_key=entry.spec.entity_key.value,
                 label=entry.spec.label,
-                canonical_entity_type=entry.spec.canonical_entity_type.value,
+                canonical_entity_type=entry.spec.canonical_type_label,
                 primary_key=entry.spec.primary_key,
                 storage_tier=entry.spec.storage_tier.value,
                 pii_protected=entry.spec.pii_protected,

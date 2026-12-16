@@ -2,6 +2,7 @@ import {
   Button,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   PageHeader,
   Select,
@@ -50,10 +51,13 @@ export function AuditLogPage(): React.JSX.Element {
     () => [
       {
         accessorKey: 'createdAtUtc',
-        header: 'Timestamp (UTC)',
+        header: 'Timestamp',
         cell: ({ row }) => (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {formatUtcTimestamp(row.original.createdAtUtc)}
+          <span
+            title={formatUtcTimestamp(row.original.createdAtUtc)}
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
+            {formatLocalTimestamp(row.original.createdAtUtc)}
           </span>
         ),
       },

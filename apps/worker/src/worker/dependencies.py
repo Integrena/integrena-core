@@ -11,11 +11,13 @@ from pathlib import Path
 
 import httpx
 import structlog
+from temporalio.client import Client
 
 from canonical import GlobalEntityMapRepositoryPort
 from config import CellEnvironment, CellSettings
 from connectors.discovery import GenericRestDiscoveryConnector
 from connectors.enterprise import (
+    ConnectionBackedOmsPublisher,
     ErpConnectorRegistry,
     ItronEeMdmEgressAdapter,
     MdmEgressRegistry,
@@ -55,6 +57,8 @@ from energy.activities import (
     GemCrosswalkActivities,
     MdmExtractActivities,
     MeterAssetSyncActivities,
+    OutageBatchActivities,
+    OutageEscalationActivities,
     ReplayActivities,
     ServiceOrderSyncActivities,
     WorkOrderSyncActivities,
@@ -86,16 +90,16 @@ from notification import (
     NotificationActivities,
     NotificationRetentionService,
     SqlAlchemyNotificationUnitOfWork,
+    TemporalNotificationDispatchTrigger,
     build_default_channel_strategies,
 )
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
 from security.http_ssrf import build_ssrf_pinned_http_client
+from seedwork import DomainError, Result
 from temporal import TemporalConnectionConfig, TemporalTlsConfig
 
 logger = structlog.get_logger(__name__)
-
-DEFAULT_LOCAL_OMS_ENDPOINT = "http://localhost:9100/oms/core/oms/v1/outages"
 
 
 def resolve_mtls_config_from_dir(mtls_dir: Path | None) -> MtlsConfig | None:
@@ -391,6 +395,7 @@ class WorkerDependencies:
     service_order_repo: DatabaseProviderServiceOrderRepository
     work_order_repo: DatabaseProviderWorkOrderRepository
     connection_repo: DatabaseProviderConnectionRepository
+    secret_provider: MountedSecretsProvider | None
     sync_run_repo: DatabaseProviderSyncRunRepository
     raw_event_repo: DatabaseProviderRawEventRepository
     oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None
@@ -411,6 +416,7 @@ class WorkerDependencies:
     notification_http_client: httpx.AsyncClient
     notification_activities: NotificationActivities
     notification_retention_service: NotificationRetentionService
+    mtls_configured: bool = False
 
     def all_activity_handlers(self) -> tuple[object, ...]:
         """Return all constructed activity handler instances for declarative tier collection."""
@@ -423,6 +429,39 @@ class WorkerDependencies:
             self.replay_activities,
             self.connection_entity_sync_activities,
             self.notification_activities,
+        )
+
+    def build_critical_activity_handlers(self, *, temporal_client: Client) -> tuple[object, ...]:
+        """Assemble critical-lane activity handlers backed by the shared DI container."""
+        oms_publisher = ConnectionBackedOmsPublisher(
+            connection_repo=self.connection_repo,
+            http_client=self.http_client,
+            delivery_executor=self.delivery_executor,
+            secret_provider=self.secret_provider,
+            oauth2_token_manager=self.oauth2_token_manager,
+            mtls_configured=self.mtls_configured,
+        )
+
+        async def _resolve_client() -> Result[Client, DomainError]:
+            return Result.ok(temporal_client)
+
+        notification_trigger = TemporalNotificationDispatchTrigger(client_resolver=_resolve_client)
+        escalation_activities = OutageEscalationActivities(
+            outage_repo=self.outage_repo,
+            oms_publisher=oms_publisher,
+            notification_trigger=notification_trigger,
+        )
+        outage_batch_activities = OutageBatchActivities(
+            meter_asset_repo=self.meter_asset_repo,
+            outage_repo=self.outage_repo,
+            oms_publisher=oms_publisher,
+            raw_event_repo=self.raw_event_repo,
+            object_storage=self.object_storage,
+        )
+        return (
+            *self.all_activity_handlers(),
+            escalation_activities,
+            outage_batch_activities,
         )
 
     async def aclose(self) -> None:
@@ -458,170 +497,176 @@ def build_worker_dependencies(
     )
 
     db_provider = DatabaseProvider.from_url(settings.database_url)
-    object_storage = ObstoreObjectStorage.from_cell_config(
-        scheme=settings.object_store_scheme.value,
-        endpoint=settings.object_store_endpoint,
-        bucket=settings.object_store_bucket,
-        access_key=settings.object_store_access_key,
-        secret_key=settings.object_store_secret_key,
-        allow_http=settings.object_store_allow_http,
-        region=settings.object_store_region,
-    )
-    ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
-    http_client = ResilientHttpClient(
-        ssrf_policy=ssrf_policy,
-        mtls_config=mtls_config,
-    )
-    soap_client = SoapMtlsClient(http_client=http_client)
-    claim_check_router = ClaimCheckRouter(object_storage)
-
-    consumer_repo = DatabaseProviderConsumerRepository(db_provider)
-    premise_repo = DatabaseProviderPremiseRepository(db_provider)
-    service_point_repo = DatabaseProviderServicePointRepository(db_provider)
-    meter_asset_repo = DatabaseProviderMeterAssetRepository(db_provider)
-    meter_hes_binding_repo = DatabaseProviderMeterHesBindingRepository(db_provider)
-    grid_topology_repo = DatabaseProviderGridTopologyRepository(db_provider)
-    batch_manifest_repo = DatabaseProviderBatchManifestRepository(db_provider)
-    outage_repo = DatabaseProviderOutageRepository(db_provider)
-    extraction_job_repo = DatabaseProviderExtractionJobRepository(db_provider)
-    gem_repo = DatabaseProviderGlobalEntityMapRepository(db_provider)
-    delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
-    service_order_repo = DatabaseProviderServiceOrderRepository(db_provider)
-    work_order_repo = DatabaseProviderWorkOrderRepository(db_provider)
-    connection_repo = DatabaseProviderConnectionRepository(db_provider)
-    sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
-    raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
-    secret_provider = (
-        MountedSecretsProvider(settings.secrets_dir)
-        if settings.secrets_dir is not None and settings.secrets_dir.is_dir()
-        else None
-    )
-    token_cipher = resolve_token_cipher(
-        secret_lookup=secret_provider,
-        environ=environ,
-    )
-    oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None = None
-    oauth2_token_manager: DistributedOAuth2TokenManager | None = None
-    if token_cipher is not None:
-        oauth2_token_store = DatabaseProviderOAuth2TokenRepository(db_provider, cipher=token_cipher)
-        oauth2_token_manager = DistributedOAuth2TokenManager.create(
-            token_store=oauth2_token_store,
+    try:
+        object_storage = ObstoreObjectStorage.from_cell_config(
+            scheme=settings.object_store_scheme.value,
+            endpoint=settings.object_store_endpoint,
+            bucket=settings.object_store_bucket,
+            access_key=settings.object_store_access_key,
+            secret_key=settings.object_store_secret_key,
+            allow_http=settings.object_store_allow_http,
+            region=settings.object_store_region,
+        )
+        ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
+        http_client = ResilientHttpClient(
             ssrf_policy=ssrf_policy,
+            mtls_config=mtls_config,
         )
-    discovery_connector = GenericRestDiscoveryConnector(http_client)
-    delivery_executor = TwoPhaseDeliveryExecutor(
-        delivery_ledger_repo,
-        audit_storage=object_storage,
-    )
+        soap_client = SoapMtlsClient(http_client=http_client)
+        claim_check_router = ClaimCheckRouter(object_storage)
 
-    loaded_hes = HesConnectorRegistry()
-    loaded_mdm = MdmEgressRegistry()
-    loaded_erp = ErpConnectorRegistry()
-    egress_rate_limits: dict[str, float] = {}
-    if manifest_path is not None and parsed_manifest is not None:
-        for section_name in ("hes", "mdm", "erp"):
-            section = parsed_manifest.get(section_name) or {}
-            if isinstance(section, dict):
-                for raw_slug, raw_cfg in section.items():
-                    if isinstance(raw_cfg, dict) and raw_cfg.get("max_rps") is not None:
-                        egress_rate_limits[str(raw_slug).strip().lower()] = float(
-                            raw_cfg["max_rps"]
-                        )
-        loaded_hes, loaded_mdm, loaded_erp = load_connector_registries_from_manifest(
-            manifest_path,
-            http_client=http_client,
-            soap_client=soap_client,
-            claim_check_router=claim_check_router,
-            delivery_executor=delivery_executor,
-            gem_repo=gem_repo,
-            parsed_manifest=parsed_manifest,
+        consumer_repo = DatabaseProviderConsumerRepository(db_provider)
+        premise_repo = DatabaseProviderPremiseRepository(db_provider)
+        service_point_repo = DatabaseProviderServicePointRepository(db_provider)
+        meter_asset_repo = DatabaseProviderMeterAssetRepository(db_provider)
+        meter_hes_binding_repo = DatabaseProviderMeterHesBindingRepository(db_provider)
+        grid_topology_repo = DatabaseProviderGridTopologyRepository(db_provider)
+        batch_manifest_repo = DatabaseProviderBatchManifestRepository(db_provider)
+        outage_repo = DatabaseProviderOutageRepository(db_provider)
+        extraction_job_repo = DatabaseProviderExtractionJobRepository(db_provider)
+        gem_repo = DatabaseProviderGlobalEntityMapRepository(db_provider)
+        delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
+        service_order_repo = DatabaseProviderServiceOrderRepository(db_provider)
+        work_order_repo = DatabaseProviderWorkOrderRepository(db_provider)
+        connection_repo = DatabaseProviderConnectionRepository(db_provider)
+        sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
+        raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
+        secret_provider = (
+            MountedSecretsProvider(settings.secrets_dir)
+            if settings.secrets_dir is not None and settings.secrets_dir.is_dir()
+            else None
         )
-
-    final_hes = hes_registry if hes_registry is not None else loaded_hes
-    final_mdm = mdm_registry if mdm_registry is not None else loaded_mdm
-    final_erp = erp_registry if erp_registry is not None else loaded_erp
-
-    mdm_activities = MdmExtractActivities(
-        hes_binding_repo=meter_hes_binding_repo,
-        extraction_job_repo=extraction_job_repo,
-        hes_registry=final_hes,
-        object_storage=object_storage,
-        mdm_registry=final_mdm,
-    )
-    gem_activities = GemCrosswalkActivities(gem_repo=gem_repo)
-    service_order_activities = ServiceOrderSyncActivities(
-        service_order_repo=service_order_repo,
-        erp_registry=final_erp,
-    )
-    work_order_activities = WorkOrderSyncActivities(
-        work_order_repo=work_order_repo,
-        erp_registry=final_erp,
-    )
-    meter_asset_activities = MeterAssetSyncActivities(
-        meter_asset_repo=meter_asset_repo,
-        erp_registry=final_erp,
-        hes_binding_repo=meter_hes_binding_repo,
-    )
-    replay_activities = ReplayActivities(
-        extraction_job_repo=extraction_job_repo,
-        object_storage=object_storage,
-        batch_manifest_repo=batch_manifest_repo,
-        meter_asset_repo=meter_asset_repo,
-        hes_binding_repo=meter_hes_binding_repo,
-        delivery_ledger_repo=delivery_ledger_repo,
-        service_order_repo=service_order_repo,
-        work_order_repo=work_order_repo,
-        hes_registry=final_hes,
-        mdm_registry=final_mdm,
-        erp_registry=final_erp,
-    )
-    entity_ingestor_registry = build_default_entity_ingestor_registry(
-        consumer_repo=consumer_repo,
-        premise_repo=premise_repo,
-        service_point_repo=service_point_repo,
-        meter_asset_repo=meter_asset_repo,
-        hes_binding_repo=meter_hes_binding_repo,
-        grid_topology_repo=grid_topology_repo,
-        service_order_repo=service_order_repo,
-        work_order_repo=work_order_repo,
-    )
-    connection_entity_sync_activities = ConnectionEntitySyncActivities(
-        connection_repo=connection_repo,
-        sync_run_repo=sync_run_repo,
-        discovery_connector=discovery_connector,
-        ingestor_registry=entity_ingestor_registry,
-        raw_event_repo=raw_event_repo,
-        object_storage=object_storage,
-        secret_provider=secret_provider,
-        oauth2_token_manager=oauth2_token_manager,
-    )
-    notification_http_client = build_ssrf_pinned_http_client(
-        ssrf_policy=ssrf_policy,
-        timeout_seconds=10.0,
-    )
-    notification_renderer = Jinja2TemplateRenderer()
-
-    def _make_notification_uow() -> SqlAlchemyNotificationUnitOfWork:
-        return SqlAlchemyNotificationUnitOfWork(db_provider)
-
-    notification_activities = NotificationActivities(
-        compile_use_case=CompileNotificationUseCase(
-            uow_factory=_make_notification_uow,
-            renderer=notification_renderer,
-        ),
-        deliver_use_case=DeliverNotificationChannelUseCase(
-            uow_factory=_make_notification_uow,
-            strategies=build_default_channel_strategies(
-                secret_provider=secret_provider,
+        token_cipher = resolve_token_cipher(
+            secret_lookup=secret_provider,
+            environ=environ,
+        )
+        oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None = None
+        oauth2_token_manager: DistributedOAuth2TokenManager | None = None
+        if token_cipher is not None:
+            oauth2_token_store = DatabaseProviderOAuth2TokenRepository(
+                db_provider, cipher=token_cipher
+            )
+            oauth2_token_manager = DistributedOAuth2TokenManager.create(
+                token_store=oauth2_token_store,
                 ssrf_policy=ssrf_policy,
-                http_client=notification_http_client,
+            )
+        discovery_connector = GenericRestDiscoveryConnector(http_client)
+        delivery_executor = TwoPhaseDeliveryExecutor(
+            delivery_ledger_repo,
+            audit_storage=object_storage,
+        )
+
+        loaded_hes = HesConnectorRegistry()
+        loaded_mdm = MdmEgressRegistry()
+        loaded_erp = ErpConnectorRegistry()
+        egress_rate_limits: dict[str, float] = {}
+        if manifest_path is not None and parsed_manifest is not None:
+            for section_name in ("hes", "mdm", "erp"):
+                section = parsed_manifest.get(section_name) or {}
+                if isinstance(section, dict):
+                    for raw_slug, raw_cfg in section.items():
+                        if isinstance(raw_cfg, dict) and raw_cfg.get("max_rps") is not None:
+                            egress_rate_limits[str(raw_slug).strip().lower()] = float(
+                                raw_cfg["max_rps"]
+                            )
+            loaded_hes, loaded_mdm, loaded_erp = load_connector_registries_from_manifest(
+                manifest_path,
+                http_client=http_client,
+                soap_client=soap_client,
+                claim_check_router=claim_check_router,
+                delivery_executor=delivery_executor,
+                gem_repo=gem_repo,
+                parsed_manifest=parsed_manifest,
+            )
+
+        final_hes = hes_registry if hes_registry is not None else loaded_hes
+        final_mdm = mdm_registry if mdm_registry is not None else loaded_mdm
+        final_erp = erp_registry if erp_registry is not None else loaded_erp
+
+        mdm_activities = MdmExtractActivities(
+            hes_binding_repo=meter_hes_binding_repo,
+            extraction_job_repo=extraction_job_repo,
+            hes_registry=final_hes,
+            object_storage=object_storage,
+            mdm_registry=final_mdm,
+        )
+        gem_activities = GemCrosswalkActivities(gem_repo=gem_repo)
+        service_order_activities = ServiceOrderSyncActivities(
+            service_order_repo=service_order_repo,
+            erp_registry=final_erp,
+        )
+        work_order_activities = WorkOrderSyncActivities(
+            work_order_repo=work_order_repo,
+            erp_registry=final_erp,
+        )
+        meter_asset_activities = MeterAssetSyncActivities(
+            meter_asset_repo=meter_asset_repo,
+            erp_registry=final_erp,
+            hes_binding_repo=meter_hes_binding_repo,
+        )
+        replay_activities = ReplayActivities(
+            extraction_job_repo=extraction_job_repo,
+            object_storage=object_storage,
+            batch_manifest_repo=batch_manifest_repo,
+            meter_asset_repo=meter_asset_repo,
+            hes_binding_repo=meter_hes_binding_repo,
+            delivery_ledger_repo=delivery_ledger_repo,
+            service_order_repo=service_order_repo,
+            work_order_repo=work_order_repo,
+            hes_registry=final_hes,
+            mdm_registry=final_mdm,
+            erp_registry=final_erp,
+        )
+        entity_ingestor_registry = build_default_entity_ingestor_registry(
+            consumer_repo=consumer_repo,
+            premise_repo=premise_repo,
+            service_point_repo=service_point_repo,
+            meter_asset_repo=meter_asset_repo,
+            hes_binding_repo=meter_hes_binding_repo,
+            grid_topology_repo=grid_topology_repo,
+            service_order_repo=service_order_repo,
+            work_order_repo=work_order_repo,
+        )
+        connection_entity_sync_activities = ConnectionEntitySyncActivities(
+            connection_repo=connection_repo,
+            sync_run_repo=sync_run_repo,
+            discovery_connector=discovery_connector,
+            ingestor_registry=entity_ingestor_registry,
+            raw_event_repo=raw_event_repo,
+            object_storage=object_storage,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+        )
+        notification_http_client = build_ssrf_pinned_http_client(
+            ssrf_policy=ssrf_policy,
+            timeout_seconds=10.0,
+        )
+        notification_renderer = Jinja2TemplateRenderer()
+
+        def _make_notification_uow() -> SqlAlchemyNotificationUnitOfWork:
+            return SqlAlchemyNotificationUnitOfWork(db_provider)
+
+        notification_activities = NotificationActivities(
+            compile_use_case=CompileNotificationUseCase(
+                uow_factory=_make_notification_uow,
+                renderer=notification_renderer,
             ),
-            text_scrubber=notification_renderer.scrub_text,
-        ),
-    )
-    notification_retention_service = NotificationRetentionService(
-        uow_factory=_make_notification_uow,
-    )
+            deliver_use_case=DeliverNotificationChannelUseCase(
+                uow_factory=_make_notification_uow,
+                strategies=build_default_channel_strategies(
+                    secret_provider=secret_provider,
+                    ssrf_policy=ssrf_policy,
+                    http_client=notification_http_client,
+                ),
+                text_scrubber=notification_renderer.scrub_text,
+            ),
+        )
+        notification_retention_service = NotificationRetentionService(
+            uow_factory=_make_notification_uow,
+        )
+    except BaseException:
+        db_provider.engine.sync_engine.dispose()
+        raise
 
     return WorkerDependencies(
         settings=settings,
@@ -644,6 +689,7 @@ def build_worker_dependencies(
         service_order_repo=service_order_repo,
         work_order_repo=work_order_repo,
         connection_repo=connection_repo,
+        secret_provider=secret_provider,
         sync_run_repo=sync_run_repo,
         raw_event_repo=raw_event_repo,
         oauth2_token_store=oauth2_token_store,
@@ -664,4 +710,5 @@ def build_worker_dependencies(
         notification_http_client=notification_http_client,
         notification_activities=notification_activities,
         notification_retention_service=notification_retention_service,
+        mtls_configured=mtls_config is not None,
     )

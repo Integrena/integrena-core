@@ -17,9 +17,11 @@ from temporalio.client import Client
 from api.adapters.temporal_ops import TemporalOpsAdapter
 from api.application.connections import (
     DiscoverConnectionEntitiesUseCase,
-    TestConnectionUseCase,
     UpdateConnectionCommand,
     UpdateConnectionUseCase,
+)
+from api.application.connections import (
+    TestConnectionUseCase as ConnectionProbeUseCase,
 )
 from api.main import create_app
 from api.ports import ApiRuntime, AuthenticatedOperator
@@ -38,9 +40,16 @@ from canonical import (
     OAuth2TokenRecord,
     OAuth2TokenStorePort,
     OperatorAuditAction,
+    PayloadSemantic,
     RawEventAudit,
     SyncMode,
     SyncRun,
+    SyncRunStatus,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
 )
 from connectors.discovery import DiscoveredEntityField, DiscoveredEntitySchema, EntityBatchPage
 from connectors.transports import DistributedOAuth2TokenManager, HttpAuthExpiredError
@@ -151,6 +160,14 @@ class _InMemorySyncRunRepo:
         matched = [r for r in self.runs.values() if r.connection_entity_id == connection_entity_id]
         return tuple(matched[offset : offset + limit])
 
+    async def list_active_runs_by_entity(self, connection_entity_id: str) -> tuple[SyncRun, ...]:
+        return tuple(
+            r
+            for r in self.runs.values()
+            if r.connection_entity_id == connection_entity_id
+            and r.status in {SyncRunStatus.QUEUED, SyncRunStatus.RUNNING}
+        )
+
     async def count_runs_by_connection(self, connection_id: str) -> int:
         _ = connection_id
         return len(self.runs)
@@ -176,6 +193,18 @@ class _InMemoryRawEventRepo:
                 if e.source_system == source_system
                 and e.event_type == event_type
                 and e.external_dedup_key == external_dedup_key
+            ),
+            None,
+        )
+
+    async def get_by_source_and_dedup_key(
+        self, *, source_system: str, external_dedup_key: str
+    ) -> RawEventAudit | None:
+        return next(
+            (
+                e
+                for e in self.events
+                if e.source_system == source_system and e.external_dedup_key == external_dedup_key
             ),
             None,
         )
@@ -294,6 +323,61 @@ class _FakeSecretProvider:
         return Result.ok(val)
 
 
+class _InMemoryWebhookEndpointRepo(WebhookEndpointRepositoryPort):
+    def __init__(self) -> None:
+        self.endpoints: dict[str, WebhookEndpoint] = {}
+        self.routes: dict[str, WebhookEventRoute] = {}
+
+    def _hydrate(self, ep: WebhookEndpoint) -> WebhookEndpoint:
+        routes = tuple(
+            sorted(
+                (r for r in self.routes.values() if r.endpoint_id == ep.id),
+                key=lambda r: (r.priority, r.event_pattern, r.id),
+            )
+        )
+        return replace(ep, event_routes=routes)
+
+    async def list_endpoints(
+        self, *, bound_connection_id: str | None = None
+    ) -> tuple[WebhookEndpoint, ...]:
+        return tuple(
+            self._hydrate(ep)
+            for ep in self.endpoints.values()
+            if bound_connection_id is None or ep.bound_connection_id == bound_connection_id
+        )
+
+    async def get_by_id(self, endpoint_id: str) -> WebhookEndpoint | None:
+        ep = self.endpoints.get(endpoint_id)
+        return None if ep is None else self._hydrate(ep)
+
+    async def get_by_slug(self, endpoint_slug: str) -> WebhookEndpoint | None:
+        slug = endpoint_slug.strip().lower()
+        for ep in self.endpoints.values():
+            if ep.endpoint_slug == slug:
+                return self._hydrate(ep)
+        return None
+
+    async def save_endpoint(
+        self, endpoint: WebhookEndpoint
+    ) -> Result[WebhookEndpoint, DomainError]:
+        self.endpoints[endpoint.id] = endpoint
+        return Result.ok(self._hydrate(endpoint))
+
+    async def delete_endpoint(self, endpoint_id: str) -> Result[bool, DomainError]:
+        return Result.ok(self.endpoints.pop(endpoint_id, None) is not None)
+
+    async def save_route(self, route: WebhookEventRoute) -> Result[WebhookEventRoute, DomainError]:
+        self.routes[route.id] = route
+        return Result.ok(route)
+
+    async def delete_route(self, *, endpoint_id: str, route_id: str) -> Result[bool, DomainError]:
+        existing = self.routes.get(route_id)
+        if existing is None or existing.endpoint_id != endpoint_id:
+            return Result.ok(False)
+        del self.routes[route_id]
+        return Result.ok(True)
+
+
 @pytest.mark.unit
 def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     oidc = OidcTestHarness()
@@ -301,6 +385,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     conn_repo = _InMemoryConnectionRepo()
     run_repo = _InMemorySyncRunRepo()
     raw_repo = _InMemoryRawEventRepo()
+    wh_repo = _InMemoryWebhookEndpointRepo()
     orchestrator = _FakeSyncOrchestrator()
     discovery = _FakeDiscoveryConnector()
     secrets = _FakeSecretProvider(
@@ -317,6 +402,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             raw_event_repo=raw_repo,
+            webhook_endpoint_repo=wh_repo,
             discovery_connector=discovery,
             sync_orchestrator=orchestrator,
             secret_provider=secrets,
@@ -377,24 +463,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     assert len(disc_resp.json()["items"]) == 2
     assert discovery.last_headers == {"Authorization": "Bearer oauth-bearer-token-123"}
 
-    # Fail-closed: WEBHOOK mode without webhook_secret_ref must be rejected with 422
-    unauth_wh_cfg = client.put(
-        f"/api/v1/connections/{conn_id}/entities",
-        headers=op_headers,
-        json={
-            "entities": [
-                {
-                    "source_entity_name": "ServiceOrders",
-                    "canonical_entity_type": "SERVICE_ORDER",
-                    "is_enabled": True,
-                    "sync_mode": "WEBHOOK",
-                }
-            ]
-        },
-    )
-    assert unauth_wh_cfg.status_code == 422
-
-    # 5. Select entities: MeterAssets (SCHEDULED 15m) + ServiceOrders (WEBHOOK with secret_ref)
+    # 5. Select entities: MeterAssets (SCHEDULED 15m) + ServiceOrders (WEBHOOK via unified ingress)
     save_ent_resp = client.put(
         f"/api/v1/connections/{conn_id}/entities",
         headers=op_headers,
@@ -412,7 +481,6 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
                     "canonical_entity_type": "SERVICE_ORDER",
                     "is_enabled": True,
                     "sync_mode": "WEBHOOK",
-                    "webhook_secret_ref": "sap_webhook_hmac",
                 },
             ]
         },
@@ -425,6 +493,45 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     meter_entity = next(e for e in entities if e["source_entity_name"] == "MeterAssets")
     so_entity = next(e for e in entities if e["source_entity_name"] == "ServiceOrders")
 
+    # Provision unified WebhookEndpoint + DATA event route bound to this connection
+    create_ep_resp = client.post(
+        "/api/v1/webhook-endpoints",
+        headers=op_headers,
+        json={
+            "endpoint_slug": "sap-isu-test",
+            "name": "SAP IS-U Inbound Gateway",
+            "verification_strategy": "HMAC_SHA256",
+            "primary_secret_ref": "sap_webhook_hmac",
+            "bound_connection_id": conn_id,
+        },
+    )
+    assert create_ep_resp.status_code == 201
+    ep_id = create_ep_resp.json()["id"]
+    add_route_resp = client.post(
+        f"/api/v1/webhook-endpoints/{ep_id}/routes",
+        headers=op_headers,
+        json={
+            "event_pattern": "service_order.updated",
+            "payload_semantic": "DATA",
+            "dispatch_mode": "SYNC_ENTITY",
+            "target_ref": so_entity["id"],
+            "priority": 10,
+        },
+    )
+    assert add_route_resp.status_code == 201
+    add_meter_route = client.post(
+        f"/api/v1/webhook-endpoints/{ep_id}/routes",
+        headers=op_headers,
+        json={
+            "event_pattern": "meter.updated",
+            "payload_semantic": "DATA",
+            "dispatch_mode": "SYNC_ENTITY",
+            "target_ref": meter_entity["id"],
+            "priority": 10,
+        },
+    )
+    assert add_meter_route.status_code == 201
+
     # 6. Manual Sync Now
     sync_resp = client.post(
         f"/api/v1/connections/{conn_id}/entities/{meter_entity['id']}/sync",
@@ -433,13 +540,16 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     assert sync_resp.status_code == 202
     assert sync_resp.json()["temporal_workflow_id"] == f"wf-sync-{meter_entity['id']}"
 
-    # 7. Inbound HMAC-verified webhook
+    # 7. Inbound HMAC-verified webhook via unified /api/v1/ingress/{endpoint_slug}
     wh_body = json.dumps(
-        {"records": [{"external_order_id": "SO-WH-1", "service_point_id": "SP-1"}]}
+        {
+            "event_type": "service_order.updated",
+            "records": [{"external_order_id": "SO-WH-1", "service_point_id": "SP-1"}],
+        }
     ).encode("utf-8")
     # Invalid signature -> 401
     bad_wh = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{so_entity['id']}",
+        "/api/v1/ingress/sap-isu-test",
         content=wh_body,
         headers={
             "Content-Type": "application/json",
@@ -461,7 +571,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
         .unwrap()
     )
     ok_wh = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{so_entity['id']}",
+        "/api/v1/ingress/sap-isu-test",
         content=wh_body,
         headers={
             "Content-Type": "application/json",
@@ -523,29 +633,44 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     assert switch_manual.status_code == 200
     assert len(orchestrator.schedules) == 0
 
-    # Webhook error paths: missing headers, bad timestamp, non-webhook entity, invalid JSON
+    # Webhook error paths: missing headers, bad timestamp, non-webhook entity, oversized payload
     missing_hdr = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{so_entity['id']}",
+        "/api/v1/ingress/sap-isu-test",
         content=wh_body,
     )
     assert missing_hdr.status_code == 401
 
     bad_ts = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{so_entity['id']}",
+        "/api/v1/ingress/sap-isu-test",
         content=wh_body,
         headers={"X-Integrena-Timestamp": "not-an-int", "X-Integrena-Signature": "abc"},
     )
     assert bad_ts.status_code == 401
 
+    wrong_mode_body = json.dumps({"event_type": "meter.updated", "records": []}).encode("utf-8")
+    wrong_mode_sig = (
+        HmacSha256Signer()
+        .sign(
+            secret=b"super-secret-signing-key",
+            payload=wrong_mode_body,
+            timestamp_unix=ts_now,
+        )
+        .unwrap()
+    )
     wrong_mode = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{meter_entity['id']}",
-        content=wh_body,
+        "/api/v1/ingress/sap-isu-test",
+        content=wrong_mode_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Integrena-Timestamp": str(ts_now),
+            "X-Integrena-Signature": f"sha256={wrong_mode_sig}",
+        },
     )
     assert wrong_mode.status_code == 409
 
     # Oversized webhook body (>2 MiB) -> 413 PAYLOAD_TOO_LARGE
     too_big = client.post(
-        f"/api/v1/webhooks/connections/{conn_id}/{so_entity['id']}",
+        "/api/v1/ingress/sap-isu-test",
         content=b"x" * (2 * 1024 * 1024 + 16),
     )
     assert too_big.status_code == 413
@@ -676,6 +801,7 @@ async def test_update_connection_evicts_cached_oauth2_token_on_secret_change() -
     )
     uc = UpdateConnectionUseCase(
         connection_repo=repo,
+        ops_store=InMemoryOpsStore(),
         oauth2_token_store=token_store,
         clock=lambda: now,
     )
@@ -888,7 +1014,7 @@ async def test_test_connection_replays_once_after_oauth2_401_rotation() -> None:
             ssrf_policy=SsrfPolicy(allow_http=True, allow_loopback=True),
             clock=lambda: now,
         )
-        res = await TestConnectionUseCase(
+        res = await ConnectionProbeUseCase(
             connection_repo=repo,
             discovery_connector=discovery,
             secret_provider=secrets,
@@ -1271,9 +1397,25 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
         source_entity_name="Consumers",
         canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
         sync_mode=SyncMode.WEBHOOK,
-        webhook_secret_ref="wh_secret_ref",
     ).unwrap()
     conn_repo.entities[entity.id] = entity
+    wh_repo = _InMemoryWebhookEndpointRepo()
+    ep = WebhookEndpoint.create(
+        endpoint_slug="wh-large-conn",
+        name="Large Webhook Endpoint",
+        verification_strategy=VerificationStrategy.HMAC_SHA256,
+        primary_secret_ref="wh_secret_ref",
+        bound_connection_id=conn.id,
+    ).unwrap()
+    wh_repo.endpoints[ep.id] = ep
+    route = WebhookEventRoute.create(
+        endpoint_id=ep.id,
+        event_pattern="*",
+        payload_semantic=PayloadSemantic.DATA,
+        dispatch_mode=WebhookDispatchMode.SYNC_ENTITY,
+        target_ref=entity.id,
+    ).unwrap()
+    wh_repo.routes[route.id] = route
 
     app = create_app(
         runtime=ApiRuntime(
@@ -1283,6 +1425,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,
             raw_event_repo=raw_repo,
+            webhook_endpoint_repo=wh_repo,
             object_storage=storage,
             secret_provider=_WebhookSecretProvider(),
             allow_http_endpoints=True,
@@ -1312,7 +1455,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
         .unwrap()
     )
     resp = client.post(
-        f"/api/v1/webhooks/connections/{conn.id}/{entity.id}",
+        "/api/v1/ingress/wh-large-conn",
         content=large_body,
         headers={
             "X-Integrena-Signature": sig,
@@ -1322,7 +1465,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
     assert resp.status_code == 202
     assert len(storage.blobs) == 1
     spilled_uri = next(iter(storage.blobs.keys()))
-    assert spilled_uri.startswith("claim-check/webhook-wh-large-conn/")
+    assert spilled_uri.startswith("bronze/ingress-wh-large-conn/")
     assert len(raw_repo.events) == 1
     saved_raw = raw_repo.events[0]
     assert saved_raw.request_payload_json is None

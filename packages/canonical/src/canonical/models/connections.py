@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from canonical.enums import (
     CanonicalSyncEntityType,
@@ -25,13 +26,181 @@ from seedwork import DomainError, JsonDict, Result, ValidationError, generate_id
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 _SAFE_SECRET_REF_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,256}$")
+_KAFKA_HOST_PORT_RE = re.compile(r"^[A-Za-z0-9._-]+:[0-9]{1,5}$")
+_SFTP_HOST_RE = re.compile(r"^(?:sftp://)?[A-Za-z0-9._-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._/-]*)?$")
 _AUTH_REQUIRING_SECRET_REF: frozenset[ConnectionAuthType] = frozenset(
     {
+        ConnectionAuthType.BASIC,
+        ConnectionAuthType.BEARER_TOKEN,
         ConnectionAuthType.API_KEY,
         ConnectionAuthType.OAUTH2_CC,
         ConnectionAuthType.HMAC,
+        ConnectionAuthType.SASL_PLAINTEXT,
+        ConnectionAuthType.SASL_SSL,
     }
 )
+
+
+_MAX_KAFKA_BROKERS = 10
+
+
+class ConnectionUnsetType:
+    """Sentinel distinguishing omitted optional fields from explicit None."""
+
+
+CONNECTION_UNSET = ConnectionUnsetType()
+
+
+def validate_connection_endpoint_format(
+    protocol: ConnectionProtocol,
+    endpoint_url: str,
+) -> Result[str, DomainError]:
+    """Validate endpoint address syntax per wire protocol (REST/SOAP/WEBHOOK, KAFKA, SFTP)."""
+    clean = endpoint_url.strip()
+    if not clean or any(ch.isspace() for ch in clean):
+        return Result.fail(
+            ValidationError(
+                code="INVALID_ENDPOINT_URL",
+                message="Connection endpoint_url must be non-empty and free of whitespace.",
+                remediation_hint="Provide a valid endpoint address for the selected protocol.",
+            )
+        )
+    if protocol is ConnectionProtocol.KAFKA:
+        raw_parts = clean.split(",")
+        if any(not part.strip() for part in raw_parts):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_KAFKA_BOOTSTRAP_SERVERS",
+                    message="Kafka endpoint_url must not contain empty broker segments.",
+                    remediation_hint="Provide comma-separated brokers (e.g. 'redpanda:9092,redpanda-2:9092').",
+                )
+            )
+        brokers = [part.strip() for part in raw_parts]
+        if len(brokers) > _MAX_KAFKA_BROKERS:
+            return Result.fail(
+                ValidationError(
+                    code="TOO_MANY_KAFKA_BROKERS",
+                    message=f"Kafka endpoint_url exceeds maximum of {_MAX_KAFKA_BROKERS} brokers.",
+                    remediation_hint="Provide a bootstrap list of at most 10 Kafka broker endpoints.",
+                )
+            )
+        for broker in brokers:
+            if not _KAFKA_HOST_PORT_RE.match(broker):
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_KAFKA_BOOTSTRAP_SERVERS",
+                        message=f"Invalid Kafka broker address '{broker}'.",
+                        remediation_hint="Use host:port format without a scheme (e.g. 'kafka.internal:9092').",
+                    )
+                )
+            port = int(broker.rsplit(":", 1)[1])
+            if port < 1 or port > 65535:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_KAFKA_PORT",
+                        message=f"Kafka broker port must be between 1 and 65535, got {port}.",
+                        remediation_hint="Specify a valid TCP port (typically 9092 or 9093).",
+                    )
+                )
+        return Result.ok(",".join(brokers))
+    if protocol is ConnectionProtocol.SFTP:
+        normalized_sftp = clean if clean.lower().startswith("sftp://") else f"sftp://{clean}"
+        parsed_sftp = urlsplit(normalized_sftp)
+        if parsed_sftp.username is not None or parsed_sftp.password is not None:
+            return Result.fail(
+                ValidationError(
+                    code="EMBEDDED_URL_CREDENTIALS",
+                    message="SFTP endpoint_url must not contain embedded username or password credentials.",
+                    remediation_hint="Store SFTP credentials in secret_store and reference them via secret_ref.",
+                )
+            )
+        if not _SFTP_HOST_RE.match(clean) or ".." in clean:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SFTP_ENDPOINT",
+                    message=f"Invalid SFTP endpoint '{clean}'.",
+                    remediation_hint="Use 'sftp://host:22/base-dir' or 'host:22' without '..'.",
+                )
+            )
+        if not parsed_sftp.hostname:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SFTP_ENDPOINT",
+                    message=f"SFTP endpoint '{clean}' must include a non-empty hostname.",
+                    remediation_hint="Use 'sftp://host:22/base-dir' or 'host:22'.",
+                )
+            )
+        try:
+            sftp_port = parsed_sftp.port
+        except ValueError:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SFTP_PORT",
+                    message=f"SFTP endpoint '{clean}' has an out-of-range TCP port (must be 1..65535).",
+                    remediation_hint="Specify a valid TCP port (typically 22).",
+                )
+            )
+        if sftp_port is not None and (sftp_port < 1 or sftp_port > 65535):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_SFTP_PORT",
+                    message=f"SFTP port must be between 1 and 65535, got {sftp_port}.",
+                    remediation_hint="Specify a valid TCP port (typically 22).",
+                )
+            )
+        if parsed_sftp.username is not None or parsed_sftp.password is not None:
+            return Result.fail(
+                ValidationError(
+                    code="EMBEDDED_URL_CREDENTIALS",
+                    message="SFTP endpoint_url must not contain embedded username or password credentials.",
+                    remediation_hint="Store SFTP credentials in secret_store and reference them via secret_ref.",
+                )
+            )
+        return Result.ok(clean)
+    parsed_http = urlsplit(clean)
+    if parsed_http.scheme.lower() not in ("https", "http"):
+        return Result.fail(
+            ValidationError(
+                code="INVALID_ENDPOINT_URL",
+                message=f"{protocol.value} endpoint_url must start with 'https://' or 'http://'.",
+                remediation_hint="Provide a full HTTP or HTTPS endpoint URL.",
+            )
+        )
+    if parsed_http.username is not None or parsed_http.password is not None:
+        return Result.fail(
+            ValidationError(
+                code="EMBEDDED_URL_CREDENTIALS",
+                message=f"{protocol.value} endpoint_url must not contain embedded username or password credentials.",
+                remediation_hint="Store credentials in secret_store and reference them via secret_ref.",
+            )
+        )
+    if not parsed_http.hostname:
+        return Result.fail(
+            ValidationError(
+                code="INVALID_ENDPOINT_URL",
+                message=f"{protocol.value} endpoint_url '{clean}' must include a non-empty hostname.",
+                remediation_hint="Provide a full HTTP or HTTPS URL with a valid host.",
+            )
+        )
+    try:
+        http_port = parsed_http.port
+    except ValueError:
+        return Result.fail(
+            ValidationError(
+                code="INVALID_ENDPOINT_URL",
+                message=f"{protocol.value} endpoint_url '{clean}' has an invalid TCP port.",
+                remediation_hint="Specify a valid TCP port between 1 and 65535.",
+            )
+        )
+    if http_port is not None and (http_port < 1 or http_port > 65535):
+        return Result.fail(
+            ValidationError(
+                code="INVALID_ENDPOINT_URL",
+                message=f"{protocol.value} endpoint_url port must be between 1 and 65535.",
+                remediation_hint="Specify a valid TCP port between 1 and 65535.",
+            )
+        )
+    return Result.ok(clean)
 
 
 def _validate_relative_cert_path(raw_path: str | None) -> Result[str | None, DomainError]:
@@ -150,6 +319,10 @@ class ConnectionSpec:
                     remediation_hint="Provide non-blank connection details.",
                 )
             )
+        ep_res = validate_connection_endpoint_format(protocol, clean_url)
+        if ep_res.is_err:
+            return Result.fail(ep_res.unwrap_err())
+        clean_url = ep_res.unwrap()
         secret_res = _validate_secret_ref(secret_ref, field_name="secret_ref")
         if secret_res.is_err:
             return Result.fail(secret_res.unwrap_err())
@@ -205,25 +378,31 @@ class ConnectionSpec:
         name: str | None = None,
         endpoint_url: str | None = None,
         auth_type: ConnectionAuthType | None = None,
-        secret_ref: str | None = None,
-        mtls_cert_path: str | None = None,
+        secret_ref: str | ConnectionUnsetType | None = CONNECTION_UNSET,
+        mtls_cert_path: str | ConnectionUnsetType | None = CONNECTION_UNSET,
         status: ConnectionStatus | None = None,
         public_config_json: JsonDict | None = None,
         now_utc: datetime | None = None,
     ) -> Result[ConnectionSpec, DomainError]:
         """Return a validated updated copy enforcing auth_type, secret_ref, and cert-path invariants."""
         next_auth = auth_type if auth_type is not None else self.auth_type
-        raw_secret = secret_ref if secret_ref is not None else self.secret_ref
+        if isinstance(secret_ref, ConnectionUnsetType):
+            raw_secret = self.secret_ref if next_auth in _AUTH_REQUIRING_SECRET_REF else None
+        else:
+            raw_secret = secret_ref
         secret_res = _validate_secret_ref(raw_secret, field_name="secret_ref")
         if secret_res.is_err:
             return Result.fail(secret_res.unwrap_err())
-        clean_secret = secret_res.unwrap()
+        clean_secret = secret_res.unwrap() if next_auth in _AUTH_REQUIRING_SECRET_REF else None
 
-        raw_cert = mtls_cert_path if mtls_cert_path is not None else self.mtls_cert_path
+        if isinstance(mtls_cert_path, ConnectionUnsetType):
+            raw_cert = self.mtls_cert_path if next_auth is ConnectionAuthType.MTLS else None
+        else:
+            raw_cert = mtls_cert_path
         cert_res = _validate_relative_cert_path(raw_cert)
         if cert_res.is_err:
             return Result.fail(cert_res.unwrap_err())
-        clean_cert = cert_res.unwrap()
+        clean_cert = cert_res.unwrap() if next_auth is ConnectionAuthType.MTLS else None
 
         if next_auth in _AUTH_REQUIRING_SECRET_REF and clean_secret is None:
             return Result.fail(
@@ -254,8 +433,7 @@ class ConnectionSpec:
                 )
         next_url = self.endpoint_url
         if endpoint_url is not None:
-            next_url = endpoint_url.strip()
-            if not next_url:
+            if not endpoint_url.strip():
                 return Result.fail(
                     ValidationError(
                         code="INVALID_CONNECTION",
@@ -263,6 +441,10 @@ class ConnectionSpec:
                         remediation_hint="Provide a non-blank endpoint_url.",
                     )
                 )
+            ep_res = validate_connection_endpoint_format(self.protocol, endpoint_url)
+            if ep_res.is_err:
+                return Result.fail(ep_res.unwrap_err())
+            next_url = ep_res.unwrap()
         ts_res = normalize_optional_utc(now_utc, field_name="now_utc")
         if ts_res.is_err:
             return Result.fail(ts_res.unwrap_err())
@@ -301,7 +483,6 @@ class ConnectionEntityConfig:
     sync_from_at_utc: datetime | None = None
     schedule_interval: str | None = None
     temporal_schedule_id: str | None = None
-    webhook_secret_ref: str | None = None
     schema_json: JsonDict = field(default_factory=dict)
     checkpoint_cursor: str | None = None
     total_records_synced: int = 0
@@ -321,7 +502,6 @@ class ConnectionEntityConfig:
         sync_from: SyncFromWindow = SyncFromWindow.ALL,
         sync_from_at_utc: datetime | None = None,
         schedule_interval: str | None = None,
-        webhook_secret_ref: str | None = None,
         schema_json: JsonDict | None = None,
         now_utc: datetime | None = None,
     ) -> Result[ConnectionEntityConfig, DomainError]:
@@ -359,21 +539,6 @@ class ConnectionEntityConfig:
                     remediation_hint="Provide an interval such as '15m', '1h', or '24h'.",
                 )
             )
-        wh_res = _validate_secret_ref(webhook_secret_ref, field_name="webhook_secret_ref")
-        if wh_res.is_err:
-            return Result.fail(wh_res.unwrap_err())
-        clean_webhook_secret = wh_res.unwrap()
-        if sync_mode is SyncMode.WEBHOOK and clean_webhook_secret is None:
-            return Result.fail(
-                ValidationError(
-                    code="MISSING_WEBHOOK_SECRET_REF",
-                    message=(
-                        "WEBHOOK sync_mode requires a non-empty webhook_secret_ref for "
-                        "fail-closed HMAC-SHA256 verification."
-                    ),
-                    remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
-                )
-            )
         normalized_from_at: datetime | None = None
         if sync_from is SyncFromWindow.CUSTOM:
             if sync_from_at_utc is None:
@@ -409,7 +574,6 @@ class ConnectionEntityConfig:
                 sync_from=sync_from,
                 sync_from_at_utc=normalized_from_at,
                 schedule_interval=clean_interval,
-                webhook_secret_ref=clean_webhook_secret,
                 schema_json=dict(schema_json or {}),
                 updated_at_utc=ts,
             )
@@ -422,14 +586,13 @@ class ConnectionEntityConfig:
         is_enabled: bool,
         sync_mode: SyncMode,
         schedule_interval: str | None,
-        webhook_secret_ref: str | None,
         sync_strategy: SyncStrategy | None = None,
         sync_from: SyncFromWindow | None = None,
         sync_from_at_utc: datetime | None = None,
         schema_json: JsonDict | None = None,
         now_utc: datetime | None = None,
     ) -> Result[ConnectionEntityConfig, DomainError]:
-        """Return an updated entity policy enforcing SCHEDULED, WEBHOOK, and CUSTOM window invariants."""
+        """Return an updated entity policy enforcing SCHEDULED and CUSTOM window invariants."""
         clean_interval = (
             schedule_interval.strip() if schedule_interval and schedule_interval.strip() else None
         )
@@ -439,21 +602,6 @@ class ConnectionEntityConfig:
                     code="MISSING_SCHEDULE_INTERVAL",
                     message="SCHEDULED sync_mode requires a non-empty schedule_interval.",
                     remediation_hint="Provide an interval such as '15m', '1h', or '24h'.",
-                )
-            )
-        wh_res = _validate_secret_ref(webhook_secret_ref, field_name="webhook_secret_ref")
-        if wh_res.is_err:
-            return Result.fail(wh_res.unwrap_err())
-        clean_webhook_secret = wh_res.unwrap()
-        if sync_mode is SyncMode.WEBHOOK and clean_webhook_secret is None:
-            return Result.fail(
-                ValidationError(
-                    code="MISSING_WEBHOOK_SECRET_REF",
-                    message=(
-                        "WEBHOOK sync_mode requires a non-empty webhook_secret_ref for "
-                        "fail-closed HMAC-SHA256 verification."
-                    ),
-                    remediation_hint="Provide a secret_store key name in webhook_secret_ref.",
                 )
             )
         next_strategy = sync_strategy if sync_strategy is not None else self.sync_strategy
@@ -494,7 +642,6 @@ class ConnectionEntityConfig:
                 sync_from=next_from,
                 sync_from_at_utc=normalized_from_at,
                 schedule_interval=clean_interval,
-                webhook_secret_ref=clean_webhook_secret,
                 schema_json=dict(schema_json) if schema_json is not None else self.schema_json,
                 updated_at_utc=ts,
             )

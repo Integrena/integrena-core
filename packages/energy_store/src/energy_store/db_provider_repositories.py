@@ -7,7 +7,7 @@ concurrent Temporal activities and Pub/Sub stream handlers never share a session
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,11 @@ from canonical import (
     DeliveryLedgerEntry,
     DeliveryLedgerRepositoryPort,
     DeliverySourceRefType,
+    DeviceCommand,
+    DeviceCommandBatch,
+    DeviceCommandRepositoryPort,
+    DisconnectPolicy,
+    DisconnectPolicyRepositoryPort,
     ExtractionJob,
     ExtractionJobRepositoryPort,
     ExtractionSlice,
@@ -52,6 +57,10 @@ from canonical import (
     ServicePointRepositoryPort,
     SyncRun,
     SyncRunRepositoryPort,
+    UtilityCalendarEvent,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
+    WebhookEventRoute,
     WorkOrder,
     WorkOrderRepositoryPort,
 )
@@ -61,6 +70,8 @@ from energy_store.repositories import (
     SqlAlchemyConnectionRepository,
     SqlAlchemyConsumerRepository,
     SqlAlchemyDeliveryLedgerRepository,
+    SqlAlchemyDeviceCommandRepository,
+    SqlAlchemyDisconnectPolicyRepository,
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyGlobalEntityMapRepository,
     SqlAlchemyGridTopologyRepository,
@@ -73,6 +84,7 @@ from energy_store.repositories import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyServicePointRepository,
     SqlAlchemySyncRunRepository,
+    SqlAlchemyWebhookEndpointRepository,
     SqlAlchemyWorkOrderRepository,
 )
 from security import TokenCipherPort
@@ -638,6 +650,20 @@ class DatabaseProviderRawEventRepository(RawEventAuditRepositoryPort):
             ),
         )
 
+    async def get_by_source_and_dedup_key(
+        self,
+        *,
+        source_system: str,
+        external_dedup_key: str,
+    ) -> RawEventAudit | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyRawEventAuditRepository(s).get_by_source_and_dedup_key(
+                source_system=source_system,
+                external_dedup_key=external_dedup_key,
+            ),
+        )
+
     async def save(self, event: RawEventAudit) -> Result[RawEventAudit, DomainError]:
         return await run_db_write_result(
             self._db, lambda s: SqlAlchemyRawEventAuditRepository(s).save(event)
@@ -685,6 +711,17 @@ class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort):
             self._db,
             lambda s: SqlAlchemySyncRunRepository(s).list_runs_by_entity(
                 connection_entity_id, limit=limit, offset=offset
+            ),
+        )
+
+    async def list_active_runs_by_entity(
+        self,
+        connection_entity_id: str,
+    ) -> tuple[SyncRun, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemySyncRunRepository(s).list_active_runs_by_entity(
+                connection_entity_id
             ),
         )
 
@@ -860,11 +897,198 @@ class DatabaseProviderGridTopologyRepository(GridTopologyRepositoryPort):
         )
 
 
+class DatabaseProviderWebhookEndpointRepository(WebhookEndpointRepositoryPort):
+    """Session-per-operation WebhookEndpointRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def list_endpoints(
+        self, *, bound_connection_id: str | None = None
+    ) -> tuple[WebhookEndpoint, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyWebhookEndpointRepository(s).list_endpoints(
+                bound_connection_id=bound_connection_id
+            ),
+        )
+
+    async def get_by_id(self, endpoint_id: str) -> WebhookEndpoint | None:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyWebhookEndpointRepository(s).get_by_id(endpoint_id)
+        )
+
+    async def get_by_slug(self, endpoint_slug: str) -> WebhookEndpoint | None:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyWebhookEndpointRepository(s).get_by_slug(endpoint_slug)
+        )
+
+    async def save_endpoint(
+        self, endpoint: WebhookEndpoint
+    ) -> Result[WebhookEndpoint, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyWebhookEndpointRepository(s).save_endpoint(endpoint)
+        )
+
+    async def delete_endpoint(self, endpoint_id: str) -> Result[bool, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyWebhookEndpointRepository(s).delete_endpoint(endpoint_id)
+        )
+
+    async def save_route(self, route: WebhookEventRoute) -> Result[WebhookEventRoute, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyWebhookEndpointRepository(s).save_route(route)
+        )
+
+    async def delete_route(self, *, endpoint_id: str, route_id: str) -> Result[bool, DomainError]:
+        return await run_db_write_result(
+            self._db,
+            lambda s: SqlAlchemyWebhookEndpointRepository(s).delete_route(
+                endpoint_id=endpoint_id,
+                route_id=route_id,
+            ),
+        )
+
+
+class DatabaseProviderDisconnectPolicyRepository(DisconnectPolicyRepositoryPort):
+    """Session-per-operation DisconnectPolicyRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_policy(
+        self, policy_key: str = "credit_disconnect_default"
+    ) -> DisconnectPolicy | None:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyDisconnectPolicyRepository(s).get_policy(policy_key)
+        )
+
+    async def save_policy(self, policy: DisconnectPolicy) -> Result[DisconnectPolicy, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyDisconnectPolicyRepository(s).save_policy(policy)
+        )
+
+    async def list_calendar_events(
+        self,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        active_only: bool = True,
+    ) -> tuple[UtilityCalendarEvent, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDisconnectPolicyRepository(s).list_calendar_events(
+                start_date=start_date, end_date=end_date, active_only=active_only
+            ),
+        )
+
+    async def save_calendar_event(
+        self, event: UtilityCalendarEvent
+    ) -> Result[UtilityCalendarEvent, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyDisconnectPolicyRepository(s).save_calendar_event(event)
+        )
+
+    async def delete_calendar_event(self, event_id: str) -> Result[bool, DomainError]:
+        return await run_db_write_result(
+            self._db,
+            lambda s: SqlAlchemyDisconnectPolicyRepository(s).delete_calendar_event(event_id),
+        )
+
+
+class DatabaseProviderDeviceCommandRepository(DeviceCommandRepositoryPort):
+    """Session-per-operation DeviceCommandRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def get_batch_by_id(self, batch_id: str) -> DeviceCommandBatch | None:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).get_batch_by_id(batch_id)
+        )
+
+    async def get_batches_by_ids(self, batch_ids: Sequence[str]) -> tuple[DeviceCommandBatch, ...]:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).get_batches_by_ids(batch_ids)
+        )
+
+    async def get_batch_by_external_id(
+        self, *, source_system: str, external_batch_id: str
+    ) -> DeviceCommandBatch | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).get_batch_by_external_id(
+                source_system=source_system, external_batch_id=external_batch_id
+            ),
+        )
+
+    async def get_batch_by_workflow_id(
+        self, temporal_workflow_id: str
+    ) -> DeviceCommandBatch | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).get_batch_by_workflow_id(
+                temporal_workflow_id
+            ),
+        )
+
+    async def save_batch(
+        self, batch: DeviceCommandBatch
+    ) -> Result[DeviceCommandBatch, DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).save_batch(batch)
+        )
+
+    async def save_commands(
+        self, commands: Sequence[DeviceCommand]
+    ) -> Result[tuple[DeviceCommand, ...], DomainError]:
+        return await run_db_write_result(
+            self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).save_commands(commands)
+        )
+
+    async def get_command_by_id(self, command_id: str) -> DeviceCommand | None:
+        return await run_db_read(
+            self._db, lambda s: SqlAlchemyDeviceCommandRepository(s).get_command_by_id(command_id)
+        )
+
+    async def get_command_by_hes_command_id(
+        self, *, hes_vendor: str, hes_command_id: str
+    ) -> DeviceCommand | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).get_command_by_hes_command_id(
+                hes_vendor=hes_vendor, hes_command_id=hes_command_id
+            ),
+        )
+
+    async def list_commands_by_batch(
+        self, batch_id: str, *, limit: int = 5000, offset: int = 0
+    ) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).list_commands_by_batch(
+                batch_id, limit=limit, offset=offset
+            ),
+        )
+
+    async def list_active_commands_by_account(
+        self, account_number: str
+    ) -> tuple[DeviceCommand, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyDeviceCommandRepository(s).list_active_commands_by_account(
+                account_number
+            ),
+        )
+
+
 __all__ = [
     "DatabaseProviderBatchManifestRepository",
     "DatabaseProviderConnectionRepository",
     "DatabaseProviderConsumerRepository",
     "DatabaseProviderDeliveryLedgerRepository",
+    "DatabaseProviderDeviceCommandRepository",
+    "DatabaseProviderDisconnectPolicyRepository",
     "DatabaseProviderExtractionJobRepository",
     "DatabaseProviderGlobalEntityMapRepository",
     "DatabaseProviderGridTopologyRepository",
@@ -877,6 +1101,7 @@ __all__ = [
     "DatabaseProviderServiceOrderRepository",
     "DatabaseProviderServicePointRepository",
     "DatabaseProviderSyncRunRepository",
+    "DatabaseProviderWebhookEndpointRepository",
     "DatabaseProviderWorkOrderRepository",
     "run_db_read",
     "run_db_write_result",

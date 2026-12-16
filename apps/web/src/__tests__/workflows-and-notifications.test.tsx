@@ -9,9 +9,10 @@ import { InMemoryOpsCockpitRepository, renderWithCockpit } from '../testing';
 
 describe('parseCockpitDeepLink', () => {
   it('parses internal deep links with query parameters', () => {
-    expect(parseCockpitDeepLink('/outages?feederId=FDR-NORTH-12')).toEqual({
-      to: '/outages',
-      feederId: 'FDR-NORTH-12',
+    expect(parseCockpitDeepLink('/explorer?entityKey=outages&q=FDR-NORTH-12')).toEqual({
+      to: '/explorer',
+      entityKey: KnownDataEntityKey.OUTAGES,
+      q: 'FDR-NORTH-12',
     });
     expect(parseCockpitDeepLink('/quarantine?batchId=ig_bat_001')).toEqual({
       to: '/quarantine',
@@ -65,6 +66,8 @@ describe('CockpitShell', () => {
     expect(screen.getByText('Connections')).toBeInTheDocument();
     expect(screen.getByText('Workflows')).toBeInTheDocument();
     expect(screen.getByText('Data')).toBeInTheDocument();
+    expect(screen.getByText('Deliveries')).toBeInTheDocument();
+    expect(screen.queryByText('Outages')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('navigation', { name: 'Data workspace sections' }),
     ).not.toBeInTheDocument();
@@ -78,7 +81,8 @@ describe('CockpitShell', () => {
 });
 
 describe('WorkflowsPage', () => {
-  it('renders workflow execution summaries', async () => {
+  it('renders human-readable workflow runs, category pills, and catalog tab', async () => {
+    const user = userEvent.setup();
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       session: {
         capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
@@ -86,11 +90,24 @@ describe('WorkflowsPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('energy.ConnectionEntitySyncWorkflow')).toBeInTheDocument();
+      expect(screen.getByText('SAP IS-U → Meter Assets')).toBeInTheDocument();
     });
-    expect(screen.getByText('outage-esc:FDR-NORTH-12')).toBeInTheDocument();
+    expect(screen.getByText('Outage Escalation Sweep')).toBeInTheDocument();
+    expect(screen.getByText('Feeder FDR-NORTH-12')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter by workflow')).toBeInTheDocument();
     expect(screen.getByLabelText('Filter workflows by status')).toBeInTheDocument();
     expect(screen.getByLabelText('Filter workflows by queue')).toBeInTheDocument();
+
+    // Filter to Business Workflows category pill
+    await user.click(screen.getByRole('button', { name: 'Business Workflows' }));
+    await waitFor(() => {
+      expect(screen.queryByText('SAP IS-U → Meter Assets')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Outage Escalation Sweep')).toBeInTheDocument();
+
+    // Switch to Workflow Catalog tab
+    await user.click(screen.getByRole('tab', { name: /Workflow Catalog/i }));
+    expect(await screen.findByText('Real-Time Outage Processing')).toBeInTheDocument();
   });
 
   it('gates schedule Trigger Now behind a confirmation dialog', async () => {
@@ -103,7 +120,7 @@ describe('WorkflowsPage', () => {
 
     await user.click(screen.getByRole('tab', { name: /Schedules/i }));
     await waitFor(() => {
-      expect(screen.getByText('sched:sap-isu:meter-assets')).toBeInTheDocument();
+      expect(screen.getByText('SAP IS-U → Meter Assets')).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: /Trigger Now/i }));
@@ -112,12 +129,15 @@ describe('WorkflowsPage', () => {
 
   it('surfaces ApiProblemBanner when backend returns 503', async () => {
     const repo = new InMemoryOpsCockpitRepository();
-    repo.failNextWith = {
-      status: 503,
-      code: 'SERVER_ERROR',
-      serverCode: 'TEMPORAL_UNAVAILABLE',
-      message: 'Temporal Server unreachable.',
-    };
+    vi.spyOn(repo, 'listWorkflows').mockResolvedValueOnce({
+      ok: false,
+      error: {
+        status: 503,
+        code: 'SERVER_ERROR',
+        serverCode: 'TEMPORAL_UNAVAILABLE',
+        message: 'Temporal Server unreachable.',
+      },
+    });
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       repository: repo,
       session: { capabilities: new Set([UtilityCapability.OPS_VIEWER]) },
@@ -141,9 +161,10 @@ describe('WorkflowDetailPage', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Execution Timeline')).toBeInTheDocument();
+      expect(screen.getByText(/Execution Timeline/i)).toBeInTheDocument();
     });
     expect(screen.getByText('energy.execute_connection_entity_sync')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Records \(1\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Cancel Run/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Force Terminate/i })).not.toBeInTheDocument();
   });
@@ -175,7 +196,11 @@ describe('NotificationsPage', () => {
 
     const inspectButtons = screen.getAllByRole('button', { name: /Inspect/i });
     await user.click(inspectButtons[0]!);
-    expect(onNavigate).toHaveBeenCalledWith({ to: '/outages', feederId: 'FDR-NORTH-12' });
+    expect(onNavigate).toHaveBeenCalledWith({
+      to: '/explorer',
+      entityKey: KnownDataEntityKey.OUTAGES,
+      q: 'FDR-NORTH-12',
+    });
   });
 
   it('opens Delete Alert Rule confirmation modal', async () => {

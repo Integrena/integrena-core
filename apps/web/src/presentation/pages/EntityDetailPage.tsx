@@ -8,6 +8,7 @@ import {
   FormGrid,
   FormRow,
   FormSection,
+  formatLocalTimestamp,
   formatRelativeTime,
   formatUtcTimestamp,
   Input,
@@ -44,7 +45,7 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   useConnectionDetail,
   useConnectionEntityRecords,
@@ -81,7 +82,12 @@ import {
   ConnectorIcon,
   EntityRecordsGrid,
   formatInteger,
+  formatScheduleBadge,
+  parseScheduleToDraft,
   ReadOnlyFieldGrid,
+  type ScheduleDraft,
+  serializeScheduleDraft,
+  SyncSchedulePicker,
 } from '../shared';
 
 export interface EntityDetailPageProps {
@@ -99,14 +105,7 @@ interface ParsedSchemaField {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
-
-const SCHEDULE_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: '5m', label: 'Every 5m' },
-  { value: '15m', label: 'Every 15m' },
-  { value: '1h', label: 'Hourly' },
-  { value: '6h', label: 'Every 6h' },
-  { value: '24h', label: 'Daily' },
-];
+const ENTITY_RUNS_PAGE_CAP = 50;
 
 const STRATEGY_LABELS: Record<SyncStrategyValue, string> = {
   INCREMENTAL: 'Incremental',
@@ -188,12 +187,29 @@ function parseEntitySchema(schema: Readonly<Record<string, unknown>>): {
 }
 
 function formatScheduleLabel(entity: ConnectionEntityConfig): string {
-  if (entity.syncMode === SyncMode.WEBHOOK) return 'Webhook (Push)';
+  if (entity.syncMode === SyncMode.WEBHOOK) return 'Real-Time Webhook';
   if (entity.syncMode === SyncMode.SCHEDULED) {
-    const opt = SCHEDULE_OPTIONS.find((o) => o.value === entity.scheduleInterval);
-    return opt ? opt.label : (entity.scheduleInterval ?? 'Scheduled');
+    return entity.scheduleInterval
+      ? `Scheduled (${formatScheduleBadge(entity.scheduleInterval)})`
+      : 'Scheduled Pull';
   }
   return 'Manual';
+}
+
+function hasCompletedInitialLoad(entity: ConnectionEntityConfig): boolean {
+  return Boolean(entity.lastSyncedAtUtc || entity.checkpointCursor);
+}
+
+function formatRunDuration(startedAtUtc: string, completedAtUtc: string | null): string {
+  if (!completedAtUtc) return 'In progress';
+  const startMs = Date.parse(startedAtUtc);
+  const endMs = Date.parse(completedAtUtc);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) return '—';
+  const totalSeconds = (endMs - startMs) / 1000;
+  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.round(totalSeconds % 60);
+  return `${minutes}m ${seconds}s`;
 }
 
 export function EntityDetailPage({
@@ -202,7 +218,14 @@ export function EntityDetailPage({
   onNavigate,
 }: EntityDetailPageProps): React.JSX.Element {
   const detailQuery = useConnectionDetail(connectionId);
-  const runsQuery = useEntityRuns(connectionId, entityId);
+  const conn = detailQuery.data?.connection;
+  const entity = useMemo(
+    () => detailQuery.data?.entities.find((item) => item.id === entityId) ?? null,
+    [detailQuery.data?.entities, entityId],
+  );
+  const runsQuery = useEntityRuns(connectionId, entityId, {
+    watchSchedule: Boolean(entity?.isEnabled && entity.syncMode === SyncMode.SCHEDULED),
+  });
   const saveEntitiesMutation = useSaveConnectionEntities();
   const syncMutation = useTriggerEntitySync();
   const stopMutation = useStopEntitySync();
@@ -214,11 +237,6 @@ export function EntityDetailPage({
   const canOperate = canOperateCockpit(session.capabilities);
   const canAdmin = canExecuteReplay(session.capabilities);
 
-  const conn = detailQuery.data?.connection;
-  const entity = useMemo(
-    () => detailQuery.data?.entities.find((item) => item.id === entityId) ?? null,
-    [detailQuery.data?.entities, entityId],
-  );
   const runs = runsQuery.data ?? [];
 
   const [dataSearch, setDataSearch] = useState('');
@@ -262,35 +280,99 @@ export function EntityDetailPage({
   const [draftSyncFrom, setDraftSyncFrom] = useState<SyncFromWindowValue>(SyncFromWindow.ALL);
   const [draftSyncFromAtUtc, setDraftSyncFromAtUtc] = useState('');
   const [draftSyncMode, setDraftSyncMode] = useState<SyncModeValue>(SyncMode.MANUAL);
-  const [draftInterval, setDraftInterval] = useState('15m');
-  const [draftWebhookSecret, setDraftWebhookSecret] = useState('');
+  const [draftSchedule, setDraftSchedule] = useState<ScheduleDraft>(() =>
+    parseScheduleToDraft('15m'),
+  );
+  const [draftScheduleError, setDraftScheduleError] = useState<string | null>(null);
+  const [isSettingsDraftDirty, setIsSettingsDraftDirty] = useState(false);
+  const hydratedEntityIdRef = useRef<string | null>(null);
+  const hydratedEntityVersionRef = useRef<string | null>(null);
 
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
   const [removeErrorMessage, setRemoveErrorMessage] = useState<string | null>(null);
 
+  const entitySettingsVersion = entity
+    ? `${entity.id}|${entity.isEnabled}|${entity.syncStrategy}|${entity.syncFrom}|${entity.syncFromAtUtc ?? ''}|${entity.syncMode}|${entity.scheduleInterval ?? ''}`
+    : null;
+
   useEffect(() => {
-    if (!entity) return;
+    if (!entity || !entitySettingsVersion) return;
+    const isDifferentEntity = hydratedEntityIdRef.current !== entity.id;
+    if (
+      !isDifferentEntity &&
+      (isSettingsDraftDirty || hydratedEntityVersionRef.current === entitySettingsVersion)
+    ) {
+      return;
+    }
+    hydratedEntityIdRef.current = entity.id;
+    hydratedEntityVersionRef.current = entitySettingsVersion;
     setDraftEnabled(entity.isEnabled);
     setDraftStrategy(entity.syncStrategy);
     setDraftSyncFrom(entity.syncFrom);
     setDraftSyncFromAtUtc(entity.syncFromAtUtc ? entity.syncFromAtUtc.slice(0, 16) : '');
     setDraftSyncMode(entity.syncMode);
-    setDraftInterval(entity.scheduleInterval ?? '15m');
-    setDraftWebhookSecret(entity.webhookSecretRef ?? '');
-  }, [entity]);
+    setDraftSchedule(parseScheduleToDraft(entity.scheduleInterval));
+    setDraftScheduleError(null);
+    if (isDifferentEntity) {
+      setIsSettingsDraftDirty(false);
+    }
+  }, [entity, entitySettingsVersion, isSettingsDraftDirty]);
 
   const parsedSchema = useMemo(
     () => (entity ? parseEntitySchema(entity.entitySchema) : { primaryKey: null, cursorField: null, fields: [] }),
     [entity],
   );
 
+  const detailRefetch = detailQuery.refetch;
+  const recordsRefetch = recordsQuery.refetch;
+  const runsRefetch = runsQuery.refetch;
+  const syncMutateAsync = syncMutation.mutateAsync;
+  const stopMutateAsync = stopMutation.mutateAsync;
+
   const latestRun = runs[0] ?? null;
   const hasActiveRun =
     latestRun?.status === SyncRunStatus.RUNNING || latestRun?.status === SyncRunStatus.QUEUED;
+  const wasActiveRunRef = useRef(false);
+  useEffect(() => {
+    wasActiveRunRef.current = false;
+  }, [connectionId, entityId]);
+  useEffect(() => {
+    if (wasActiveRunRef.current && !hasActiveRun) {
+      void detailRefetch();
+      void recordsRefetch();
+    }
+    wasActiveRunRef.current = hasActiveRun;
+  }, [detailRefetch, hasActiveRun, recordsRefetch]);
+
+  const { initialSyncRun, initialSyncArchived, ongoingSyncRuns } = useMemo(() => {
+    if (runs.length === 0) {
+      return {
+        initialSyncRun: null,
+        initialSyncArchived: false,
+        ongoingSyncRuns: [] as readonly SyncRun[],
+      };
+    }
+    const initialCompleted = Boolean(entity && hasCompletedInitialLoad(entity));
+    if (runs.length >= ENTITY_RUNS_PAGE_CAP && initialCompleted) {
+      return {
+        initialSyncRun: null,
+        initialSyncArchived: true,
+        ongoingSyncRuns: runs,
+      };
+    }
+    return {
+      initialSyncRun: runs[runs.length - 1] ?? null,
+      initialSyncArchived: false,
+      ongoingSyncRuns: runs.slice(0, -1),
+    };
+  }, [entity, runs]);
+
   const canStop =
     Boolean(entity) &&
     (hasActiveRun || entity?.syncMode === SyncMode.SCHEDULED);
+
+  const serializedSchedule = useMemo(() => serializeScheduleDraft(draftSchedule), [draftSchedule]);
 
   const settingsDirty = Boolean(
     entity &&
@@ -301,9 +383,8 @@ export function EntityDetailPage({
           draftSyncFromAtUtc !== (entity.syncFromAtUtc ? entity.syncFromAtUtc.slice(0, 16) : '')) ||
         draftSyncMode !== entity.syncMode ||
         (draftSyncMode === SyncMode.SCHEDULED &&
-          draftInterval !== (entity.scheduleInterval ?? '15m')) ||
-        (draftSyncMode === SyncMode.WEBHOOK &&
-          draftWebhookSecret.trim() !== (entity.webhookSecretRef ?? ''))),
+          (!serializedSchedule.ok ||
+            serializedSchedule.value !== (entity.scheduleInterval ?? '15m')))),
   );
 
   const clearMutationErrors = (): void => {
@@ -326,31 +407,31 @@ export function EntityDetailPage({
   const handleSyncNow = useCallback(
     async (strategyOverride?: SyncStrategyValue): Promise<void> => {
       if (!entity) return;
-      const res = await syncMutation.mutateAsync({
+      const res = await syncMutateAsync({
         connectionId,
         entityId: entity.id,
         syncStrategy: strategyOverride,
       });
       if (res.ok) {
-        void runsQuery.refetch();
-        void recordsQuery.refetch();
+        void runsRefetch();
+        void recordsRefetch();
       }
     },
-    [connectionId, entity, recordsQuery, runsQuery, syncMutation],
+    [connectionId, entity, recordsRefetch, runsRefetch, syncMutateAsync],
   );
 
   const handleStopSync = useCallback(async (): Promise<void> => {
     if (!entity) return;
-    const res = await stopMutation.mutateAsync({
+    const res = await stopMutateAsync({
       connectionId,
       entityId: entity.id,
       clearSchedule: true,
     });
     if (res.ok) {
-      void runsQuery.refetch();
-      void detailQuery.refetch();
+      void runsRefetch();
+      void detailRefetch();
     }
-  }, [connectionId, detailQuery, entity, runsQuery, stopMutation]);
+  }, [connectionId, detailRefetch, entity, runsRefetch, stopMutateAsync]);
 
   const handleTogglePaused = async (): Promise<void> => {
     if (!entity) return;
@@ -366,7 +447,6 @@ export function EntityDetailPage({
           syncFrom: entity.syncFrom,
           syncFromAtUtc: entity.syncFromAtUtc,
           scheduleInterval: entity.scheduleInterval,
-          webhookSecretRef: entity.webhookSecretRef,
           entitySchema: entity.entitySchema,
         },
       ],
@@ -376,10 +456,17 @@ export function EntityDetailPage({
   const handleSaveSettings = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!entity) return;
-    if (draftSyncMode === SyncMode.WEBHOOK && !draftWebhookSecret.trim()) {
-      opsToast.error('Enter a signing secret reference key for Webhook mode.');
-      return;
+    let resolvedScheduleInterval: string | null = null;
+    if (draftSyncMode === SyncMode.SCHEDULED) {
+      const parsed = serializeScheduleDraft(draftSchedule);
+      if (!parsed.ok) {
+        setDraftScheduleError(parsed.error);
+        opsToast.error(parsed.error);
+        return;
+      }
+      resolvedScheduleInterval = parsed.value;
     }
+    setDraftScheduleError(null);
     let resolvedSyncFromAtUtc: string | null = null;
     if (draftSyncFrom === SyncFromWindow.CUSTOM) {
       const parsedMs = draftSyncFromAtUtc ? Date.parse(`${draftSyncFromAtUtc}:00Z`) : Number.NaN;
@@ -400,15 +487,15 @@ export function EntityDetailPage({
           syncStrategy: draftStrategy,
           syncFrom: draftSyncFrom,
           syncFromAtUtc: resolvedSyncFromAtUtc,
-          scheduleInterval: draftSyncMode === SyncMode.SCHEDULED ? draftInterval : null,
-          webhookSecretRef:
-            draftSyncMode === SyncMode.WEBHOOK ? draftWebhookSecret.trim() : null,
+          scheduleInterval: resolvedScheduleInterval,
           entitySchema: entity.entitySchema,
         },
       ],
     });
     if (res.ok) {
-      void detailQuery.refetch();
+      hydratedEntityVersionRef.current = null;
+      setIsSettingsDraftDirty(false);
+      void detailRefetch();
     }
   };
 
@@ -548,11 +635,22 @@ export function EntityDetailPage({
         accessorKey: 'startedAtUtc',
         header: ({ column }) => <DataTableColumnHeader column={column} title="Started" />,
         cell: ({ row }) => (
-          <span
-            title={formatUtcTimestamp(row.original.startedAtUtc)}
-            className="text-xs text-muted-foreground"
-          >
-            {formatRelativeTime(row.original.startedAtUtc)}
+          <div title={formatUtcTimestamp(row.original.startedAtUtc)} className="flex flex-col">
+            <span className="font-mono text-xs tabular-nums text-foreground">
+              {formatLocalTimestamp(row.original.startedAtUtc)}
+            </span>
+            <span className="text-[11px] text-muted-foreground">
+              {formatRelativeTime(row.original.startedAtUtc)}
+            </span>
+          </div>
+        ),
+      },
+      {
+        id: 'duration',
+        header: 'Duration',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {formatRunDuration(row.original.startedAtUtc, row.original.completedAtUtc)}
           </span>
         ),
       },
@@ -614,9 +712,9 @@ export function EntityDetailPage({
   if (detailQuery.isLoading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-12 rounded-xl" />
-        <Skeleton className="h-24 rounded-xl" />
-        <Skeleton className="h-64 rounded-xl" />
+        <Skeleton className="h-12 rounded-lg" />
+        <Skeleton className="h-24 rounded-lg" />
+        <Skeleton className="h-64 rounded-lg" />
       </div>
     );
   }
@@ -711,17 +809,30 @@ export function EntityDetailPage({
               {canOperate ? (
                 <Button
                   type="button"
+                  variant={
+                    !hasCompletedInitialLoad(entity) || entity.syncMode === SyncMode.MANUAL
+                      ? 'default'
+                      : 'outline'
+                  }
                   size="sm"
-                  disabled={syncMutation.isPending || !entity.isEnabled}
+                  disabled={syncMutation.isPending || hasActiveRun || !entity.isEnabled}
                   onClick={() => void handleSyncNow()}
                   className="gap-1.5"
                 >
-                  {syncMutation.isPending ? (
+                  {syncMutation.isPending || hasActiveRun ? (
                     <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+                    <Play aria-hidden="true" className="h-3.5 w-3.5" />
                   )}
-                  <span>Sync Now</span>
+                  <span>
+                    {hasActiveRun
+                      ? 'Syncing'
+                      : !hasCompletedInitialLoad(entity)
+                        ? 'Initial Sync'
+                        : entity.syncMode === SyncMode.MANUAL
+                          ? 'Sync Now'
+                          : 'Run Catch-Up'}
+                  </span>
                 </Button>
               ) : null}
             </div>
@@ -741,7 +852,7 @@ export function EntityDetailPage({
       />
 
       {detailQuery.data && !entity ? (
-        <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/15 p-8 text-center">
+        <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/15 p-8 text-center">
           <h3 className="text-sm font-semibold text-foreground">Entity Not Found</h3>
           <Button
             type="button"
@@ -759,8 +870,14 @@ export function EntityDetailPage({
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              title="Status & Strategy"
-              value={entity.isEnabled ? STRATEGY_LABELS[entity.syncStrategy] : 'Paused'}
+              title="Initial Load"
+              value={
+                !entity.isEnabled
+                  ? 'Paused'
+                  : hasCompletedInitialLoad(entity)
+                    ? 'Loaded'
+                    : 'Not Synced'
+              }
               subtitle={SYNC_FROM_LABELS[entity.syncFrom]}
               icon={<Layers aria-hidden="true" />}
               tone={
@@ -768,7 +885,9 @@ export function EntityDetailPage({
                   ? 'default'
                   : latestRun?.status === SyncRunStatus.FAILED
                     ? 'critical'
-                    : 'healthy'
+                    : hasCompletedInitialLoad(entity)
+                      ? 'healthy'
+                      : 'default'
               }
             />
             <StatCard
@@ -779,16 +898,19 @@ export function EntityDetailPage({
             <StatCard
               title="Last Synced"
               value={entity.lastSyncedAtUtc ? formatRelativeTime(entity.lastSyncedAtUtc) : 'Never'}
+              subtitle={
+                entity.lastSyncedAtUtc ? formatLocalTimestamp(entity.lastSyncedAtUtc) : undefined
+              }
               icon={<Clock aria-hidden="true" />}
             />
             <StatCard
-              title="Schedule"
+              title="Ongoing Sync"
               value={formatScheduleLabel(entity)}
               icon={<History aria-hidden="true" />}
             />
           </div>
 
-          <Tabs defaultValue="data">
+          <Tabs key={entityId} defaultValue="data">
             <TabsList variant="underline">
               <TabsTrigger value="data" variant="underline" className="gap-1.5">
                 <Database aria-hidden="true" className="h-4 w-4" />
@@ -892,36 +1014,242 @@ export function EntityDetailPage({
               />
             </TabsContent>
 
-            <TabsContent value="runs" className="mt-5 space-y-4">
+            <TabsContent value="runs" className="mt-5 space-y-6">
               <ApiProblemBanner
                 problem={runsQuery.problem}
                 onRetry={() => void runsQuery.refetch()}
               />
-              <DataTable
-                variant="grid"
-                density="compact"
-                columns={runColumns}
-                data={runs}
-                getRowId={(r) => r.id}
-                ariaLabel={`${entity.sourceEntityName} sync runs`}
-                isLoading={runsQuery.isLoading}
-                onRowClick={(run) => {
-                  if (run.temporalWorkflowId) {
-                    onNavigate({
-                      to: '/workflows/$workflowId',
-                      workflowId: run.temporalWorkflowId,
-                    });
+
+              {/* Section 1: One-Time Initial Sync Baseline */}
+              <FormSection
+                title="1. Initial Sync (Historical Backfill)"
+                description="One-time historical baseline load before ongoing incremental or webhook syncs begin."
+                actions={
+                  initialSyncRun ? (
+                    <div className="flex items-center gap-2">
+                      <StatusBadge
+                        label={initialSyncRun.status}
+                        tone={syncRunTone(initialSyncRun.status)}
+                      />
+                      {initialSyncRun.temporalWorkflowId ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const wfId = initialSyncRun.temporalWorkflowId;
+                            if (wfId) {
+                              onNavigate({
+                                to: '/workflows/$workflowId',
+                                workflowId: wfId,
+                              });
+                            }
+                          }}
+                        >
+                          View Workflow
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : initialSyncArchived ? (
+                    <StatusBadge label="COMPLETED" tone={StatusTone.HEALTHY} />
+                  ) : (
+                    <StatusBadge label="NOT SYNCED" tone={StatusTone.NEUTRAL} />
+                  )
+                }
+              >
+                {initialSyncRun ? (
+                  <ReadOnlyFieldGrid
+                    items={[
+                      {
+                        key: 'initialRunId',
+                        label: 'Run ID',
+                        value: <CopyableCodeCell value={initialSyncRun.id} label="Run ID" />,
+                      },
+                      {
+                        key: 'initialWindow',
+                        label: 'Backfill Window',
+                        value: (
+                          <span className="text-sm font-medium text-foreground">
+                            {entity.syncFrom === SyncFromWindow.CUSTOM && entity.syncFromAtUtc
+                              ? `Since ${formatLocalTimestamp(entity.syncFromAtUtc)}`
+                              : SYNC_FROM_LABELS[entity.syncFrom]}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'initialCounts',
+                        label: 'Fetched / Synced / Failed',
+                        value: (
+                          <span className="font-mono text-sm tabular-nums text-foreground">
+                            {initialSyncRun.recordsFetched.toLocaleString()} /{' '}
+                            {initialSyncRun.recordsSynced.toLocaleString()} /{' '}
+                            <span
+                              className={
+                                initialSyncRun.recordsFailed > 0
+                                  ? 'font-semibold text-status-critical-fg'
+                                  : 'text-muted-foreground'
+                              }
+                            >
+                              {initialSyncRun.recordsFailed.toLocaleString()}
+                            </span>
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'initialTiming',
+                        label: 'Started & Duration',
+                        value: (
+                          <div
+                            title={formatUtcTimestamp(initialSyncRun.startedAtUtc)}
+                            className="flex flex-col"
+                          >
+                            <span className="font-mono text-xs tabular-nums text-foreground">
+                              {formatLocalTimestamp(initialSyncRun.startedAtUtc)}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {formatRelativeTime(initialSyncRun.startedAtUtc)} · Duration{' '}
+                              {formatRunDuration(
+                                initialSyncRun.startedAtUtc,
+                                initialSyncRun.completedAtUtc,
+                              )}
+                            </span>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                ) : initialSyncArchived ? (
+                  <p className="text-sm text-muted-foreground">
+                    Initial backfill completed earlier (showing the {ENTITY_RUNS_PAGE_CAP} most
+                    recent ongoing sync runs below).
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Initial backfill has not been run yet. Click{' '}
+                    <span className="font-medium text-foreground">Initial Sync</span> above to pull
+                    the historical baseline.
+                  </p>
+                )}
+              </FormSection>
+
+              {/* Section 2: Ongoing Sync History (Every Interval / Webhook Run) */}
+              <section aria-labelledby="ongoing-runs-heading" className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3
+                        id="ongoing-runs-heading"
+                        className="text-sm font-semibold text-foreground"
+                      >
+                        2. Ongoing Sync Runs
+                      </h3>
+                      <Badge variant="outline" className="font-mono text-xs tabular-nums">
+                        {ongoingSyncRuns.length}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Every scheduled interval pull, real-time webhook delivery, and manual
+                      incremental sync executed after the initial backfill.
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="text-xs">
+                    Mode: {formatScheduleLabel(entity)}
+                  </Badge>
+                </div>
+
+                <DataTable
+                  variant="grid"
+                  density="compact"
+                  columns={runColumns}
+                  data={ongoingSyncRuns}
+                  getRowId={(r) => r.id}
+                  ariaLabel={`${entity.sourceEntityName} ongoing sync runs`}
+                  isLoading={runsQuery.isLoading}
+                  onRowClick={(run) => {
+                    if (run.temporalWorkflowId) {
+                      onNavigate({
+                        to: '/workflows/$workflowId',
+                        workflowId: run.temporalWorkflowId,
+                      });
+                    }
+                  }}
+                  emptyIcon={<History aria-hidden="true" className="h-6 w-6" />}
+                  emptyTitle="No ongoing sync runs yet"
+                  emptyDescription={
+                    entity.syncMode === SyncMode.MANUAL
+                      ? 'Configure a Scheduled Pull or Real-Time Webhook in Settings, or click Sync Now to run an incremental update.'
+                      : `Ongoing sync is active (${formatScheduleLabel(entity)}). Each interval or webhook delivery will appear here.`
                   }
-                }}
-                emptyIcon={<History aria-hidden="true" className="h-6 w-6" />}
-                emptyTitle="No sync runs yet"
-              />
+                />
+              </section>
             </TabsContent>
 
             <TabsContent value="settings" className="mt-5 space-y-6">
               <form onSubmit={(e) => void handleSaveSettings(e)} className="space-y-6">
                 <FormSection
-                  title="Sync Configuration"
+                  title="1. Initial Load (Historical Backfill)"
+                  description={
+                    hasCompletedInitialLoad(entity)
+                      ? 'Initial backfill is complete. Ongoing pulls continue from the saved checkpoint cursor; use Reset & Re-backfill below to re-run from a new start date.'
+                      : 'Choose how much historical data to pull on the first sync.'
+                  }
+                >
+                  <FormGrid>
+                    <FormRow label="Initial Load Window" htmlFor="entity-sync-from">
+                      <Select
+                        value={draftSyncFrom}
+                        disabled={
+                          !canOperate ||
+                          saveEntitiesMutation.isPending ||
+                          hasCompletedInitialLoad(entity)
+                        }
+                        onValueChange={(v) => {
+                          const next = Object.values(SyncFromWindow).find((item) => item === v);
+                          if (next) {
+                            setDraftSyncFrom(next);
+                            setIsSettingsDraftDirty(true);
+                          }
+                        }}
+                      >
+                        <SelectTrigger id="entity-sync-from">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={SyncFromWindow.ALL}>All Time</SelectItem>
+                          <SelectItem value={SyncFromWindow.LAST_30D}>Last 30 Days</SelectItem>
+                          <SelectItem value={SyncFromWindow.LAST_7D}>Last 7 Days</SelectItem>
+                          <SelectItem value={SyncFromWindow.LAST_24H}>Last 24 Hours</SelectItem>
+                          <SelectItem value={SyncFromWindow.CUSTOM}>Custom Date</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormRow>
+
+                    {draftSyncFrom === SyncFromWindow.CUSTOM ? (
+                      <FormRow label="Backfill Start (UTC)" htmlFor="entity-sync-from-utc" required>
+                        <Input
+                          id="entity-sync-from-utc"
+                          type="datetime-local"
+                          value={draftSyncFromAtUtc}
+                          disabled={
+                            !canOperate ||
+                            saveEntitiesMutation.isPending ||
+                            hasCompletedInitialLoad(entity)
+                          }
+                          onChange={(e) => {
+                            setDraftSyncFromAtUtc(e.target.value);
+                            setIsSettingsDraftDirty(true);
+                          }}
+                          className="font-mono"
+                          required
+                        />
+                      </FormRow>
+                    ) : null}
+                  </FormGrid>
+                </FormSection>
+
+                <FormSection
+                  title="2. Ongoing Sync (New Data)"
+                  description="Choose how new or updated records arrive after the initial load."
                   footer={
                     canOperate ? (
                       <Button
@@ -935,113 +1263,87 @@ export function EntityDetailPage({
                   }
                 >
                   <FormGrid>
-                    <FormRow label="Sync Strategy" htmlFor="entity-strategy">
-                      <Select
-                        value={draftStrategy}
-                        disabled={!canOperate || saveEntitiesMutation.isPending}
-                        onValueChange={(v) => {
-                          const next = Object.values(SyncStrategy).find((item) => item === v);
-                          if (next) setDraftStrategy(next);
-                        }}
-                      >
-                        <SelectTrigger id="entity-strategy">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={SyncStrategy.INCREMENTAL}>Incremental</SelectItem>
-                          <SelectItem value={SyncStrategy.FULL_REFRESH}>Full Refresh</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </FormRow>
-
-                    <FormRow label="Sync From" htmlFor="entity-sync-from">
-                      <Select
-                        value={draftSyncFrom}
-                        disabled={!canOperate || saveEntitiesMutation.isPending}
-                        onValueChange={(v) => {
-                          const next = Object.values(SyncFromWindow).find((item) => item === v);
-                          if (next) setDraftSyncFrom(next);
-                        }}
-                      >
-                        <SelectTrigger id="entity-sync-from">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={SyncFromWindow.ALL}>All Time</SelectItem>
-                          <SelectItem value={SyncFromWindow.LAST_30D}>Last 30 Days</SelectItem>
-                          <SelectItem value={SyncFromWindow.LAST_7D}>Last 7 Days</SelectItem>
-                          <SelectItem value={SyncFromWindow.LAST_24H}>Last 24 Hours</SelectItem>
-                          <SelectItem value={SyncFromWindow.CUSTOM}>Custom</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </FormRow>
-
-                    {draftSyncFrom === SyncFromWindow.CUSTOM ? (
-                      <FormRow label="Sync From (UTC)" htmlFor="entity-sync-from-utc" required>
-                        <Input
-                          id="entity-sync-from-utc"
-                          type="datetime-local"
-                          value={draftSyncFromAtUtc}
-                          disabled={!canOperate || saveEntitiesMutation.isPending}
-                          onChange={(e) => setDraftSyncFromAtUtc(e.target.value)}
-                          className="font-mono"
-                          required
-                        />
-                      </FormRow>
-                    ) : null}
-
-                    <FormRow label="Schedule Mode" htmlFor="entity-sync-mode">
+                    <FormRow label="Delivery Mode" htmlFor="entity-sync-mode">
                       <Select
                         value={draftSyncMode}
                         disabled={!canOperate || saveEntitiesMutation.isPending}
                         onValueChange={(v) => {
                           const next = Object.values(SyncMode).find((item) => item === v);
-                          if (next) setDraftSyncMode(next);
+                          if (next) {
+                            setDraftSyncMode(next);
+                            if (next !== SyncMode.WEBHOOK) {
+                              setDraftStrategy(SyncStrategy.INCREMENTAL);
+                            }
+                            setIsSettingsDraftDirty(true);
+                          }
                         }}
                       >
                         <SelectTrigger id="entity-sync-mode">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value={SyncMode.MANUAL}>Manual</SelectItem>
-                          <SelectItem value={SyncMode.SCHEDULED}>Scheduled</SelectItem>
-                          <SelectItem value={SyncMode.WEBHOOK}>Webhook (Push)</SelectItem>
+                          <SelectItem value={SyncMode.MANUAL}>Manual (On-Demand)</SelectItem>
+                          <SelectItem value={SyncMode.SCHEDULED}>Scheduled Pull</SelectItem>
+                          <SelectItem value={SyncMode.WEBHOOK}>
+                            Real-Time Webhook (Push)
+                          </SelectItem>
                         </SelectContent>
                       </Select>
                     </FormRow>
 
                     {draftSyncMode === SyncMode.SCHEDULED ? (
-                      <FormRow label="Cadence" htmlFor="entity-cadence">
-                        <Select
-                          value={draftInterval}
-                          disabled={!canOperate || saveEntitiesMutation.isPending}
-                          onValueChange={setDraftInterval}
+                      <>
+                        <FormRow label="Pull Schedule" span={2}>
+                          <SyncSchedulePicker
+                            idPrefix="entity-settings-schedule"
+                            draft={draftSchedule}
+                            disabled={!canOperate || saveEntitiesMutation.isPending}
+                            error={draftScheduleError}
+                            onChange={(next) => {
+                              setDraftSchedule(next);
+                              setDraftScheduleError(null);
+                              setIsSettingsDraftDirty(true);
+                            }}
+                          />
+                        </FormRow>
+
+                        <FormRow
+                          label="Pull Mode"
+                          htmlFor="entity-strategy"
+                          description="Use Incremental (default). Only select Full Refresh if the upstream system has no cursor or updated_at timestamp."
                         >
-                          <SelectTrigger id="entity-cadence">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {SCHEDULE_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {opt.label}
+                          <Select
+                            value={draftStrategy}
+                            disabled={!canOperate || saveEntitiesMutation.isPending}
+                            onValueChange={(v) => {
+                              const next = Object.values(SyncStrategy).find((item) => item === v);
+                              if (next) {
+                                setDraftStrategy(next);
+                                setIsSettingsDraftDirty(true);
+                              }
+                            }}
+                          >
+                            <SelectTrigger id="entity-strategy">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={SyncStrategy.INCREMENTAL}>
+                                Incremental (Cursor)
                               </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </FormRow>
+                              <SelectItem value={SyncStrategy.FULL_REFRESH}>
+                                Full Refresh (Legacy)
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormRow>
+                      </>
                     ) : null}
 
                     {draftSyncMode === SyncMode.WEBHOOK ? (
-                      <FormRow label="Webhook Signing Secret Key" htmlFor="entity-webhook-secret">
-                        <Input
-                          id="entity-webhook-secret"
-                          value={draftWebhookSecret}
-                          disabled={!canOperate || saveEntitiesMutation.isPending}
-                          onChange={(e) => setDraftWebhookSecret(e.target.value)}
-                          placeholder="sap_isu_webhook_hmac"
-                          className="font-mono"
-                        />
-                      </FormRow>
+                      <p className="text-xs text-muted-foreground sm:col-span-2">
+                        Webhook pushes are verified and routed via your Unified Inbound Webhook
+                        Endpoint (<code className="font-mono">/api/v1/ingress/&lt;slug&gt;</code>).
+                      </p>
                     ) : null}
 
                     <div className="flex items-center gap-3 pt-2">
@@ -1049,7 +1351,10 @@ export function EntityDetailPage({
                         id="entity-enabled-switch"
                         checked={draftEnabled}
                         disabled={!canOperate || saveEntitiesMutation.isPending}
-                        onCheckedChange={(checked) => setDraftEnabled(Boolean(checked))}
+                        onCheckedChange={(checked) => {
+                          setDraftEnabled(Boolean(checked));
+                          setIsSettingsDraftDirty(true);
+                        }}
                       />
                       <Label htmlFor="entity-enabled-switch" className="cursor-pointer text-sm">
                         Entity sync enabled
@@ -1075,9 +1380,16 @@ export function EntityDetailPage({
                       key: 'lastSynced',
                       label: 'Last Synced',
                       value: (
-                        <span className="text-sm">
+                        <span
+                          title={
+                            entity.lastSyncedAtUtc
+                              ? formatUtcTimestamp(entity.lastSyncedAtUtc)
+                              : undefined
+                          }
+                          className="font-mono text-sm tabular-nums"
+                        >
                           {entity.lastSyncedAtUtc
-                            ? formatUtcTimestamp(entity.lastSyncedAtUtc)
+                            ? formatLocalTimestamp(entity.lastSyncedAtUtc)
                             : 'Never'}
                         </span>
                       ),
@@ -1091,17 +1403,6 @@ export function EntityDetailPage({
                         </span>
                       ),
                     },
-                    ...(entity.syncMode === SyncMode.WEBHOOK
-                      ? [
-                          {
-                            key: 'webhookUrl',
-                            label: 'Webhook Endpoint',
-                            value: (
-                              <CopyableCodeCell value={entity.webhookUrl} label="Webhook URL" />
-                            ),
-                          },
-                        ]
-                      : []),
                   ]}
                 />
               </FormSection>
@@ -1113,12 +1414,12 @@ export function EntityDetailPage({
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={syncMutation.isPending || !entity.isEnabled}
+                      disabled={syncMutation.isPending || hasActiveRun || !entity.isEnabled}
                       onClick={() => void handleSyncNow(SyncStrategy.FULL_REFRESH)}
                       className="gap-1.5"
                     >
                       <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>Run Full Refresh</span>
+                      <span>Run Full Refresh Once</span>
                     </Button>
 
                     {canAdmin ? (
@@ -1131,7 +1432,7 @@ export function EntityDetailPage({
                         className="gap-1.5"
                       >
                         <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Reset Checkpoint</span>
+                        <span>Reset &amp; Re-backfill</span>
                       </Button>
                     ) : null}
 

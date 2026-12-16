@@ -35,10 +35,16 @@ DEFAULT_DELIVERY_LEASE_SECONDS = 300
 
 ALLOWED_RAW_EVENT_TRANSITIONS: Mapping[RawEventStatus, frozenset[RawEventStatus]] = {
     RawEventStatus.RECEIVED: frozenset(
-        {RawEventStatus.NORMALIZED, RawEventStatus.QUARANTINED, RawEventStatus.FAILED}
+        {
+            RawEventStatus.NORMALIZED,
+            RawEventStatus.QUARANTINED,
+            RawEventStatus.FAILED,
+            RawEventStatus.REJECTED_UNMAPPED_ROUTE,
+        }
     ),
     RawEventStatus.QUARANTINED: frozenset({RawEventStatus.NORMALIZED, RawEventStatus.FAILED}),
     RawEventStatus.FAILED: frozenset({RawEventStatus.NORMALIZED, RawEventStatus.QUARANTINED}),
+    RawEventStatus.REJECTED_UNMAPPED_ROUTE: frozenset(),
     RawEventStatus.NORMALIZED: frozenset(),
 }
 
@@ -295,7 +301,10 @@ class RawEventAudit:
                     f"Cannot transition RawEventAudit '{self.id}' from "
                     f"{self.status.value} to {target.value}."
                 ),
-                remediation_hint="Only RECEIVED/QUARANTINED/FAILED events may advance; NORMALIZED is terminal.",
+                remediation_hint=(
+                    "Only RECEIVED/QUARANTINED/FAILED events may advance; "
+                    "NORMALIZED and REJECTED_UNMAPPED_ROUTE are terminal."
+                ),
             )
         ts_err = _require_aware_utc(processed_at_utc, "processed_at_utc")
         if ts_err is not None:
@@ -413,6 +422,35 @@ class RawEventAudit:
                 http_status_code=(
                     http_status_code if http_status_code is not None else self.http_status_code
                 ),
+                response_payload_json=(
+                    dict(response_payload_json)
+                    if response_payload_json is not None
+                    else self.response_payload_json
+                ),
+            )
+        )
+
+    def mark_rejected_unmapped_route(
+        self,
+        *,
+        processed_at_utc: datetime,
+        http_status_code: int = 404,
+        response_payload_json: JsonDict | None = None,
+    ) -> Result[RawEventAudit, DomainError]:
+        err = self._validate_transition(
+            target=RawEventStatus.REJECTED_UNMAPPED_ROUTE,
+            processed_at_utc=processed_at_utc,
+            http_status_code=http_status_code,
+        )
+        if err is not None:
+            return Result.fail(err)
+        return Result.ok(
+            replace(
+                self,
+                status=RawEventStatus.REJECTED_UNMAPPED_ROUTE,
+                quarantine_reason_code="WEBHOOK_ROUTE_NOT_CONFIGURED",
+                processed_at_utc=processed_at_utc.astimezone(UTC),
+                http_status_code=http_status_code,
                 response_payload_json=(
                     dict(response_payload_json)
                     if response_payload_json is not None

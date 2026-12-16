@@ -2,6 +2,7 @@ import {
   Button,
   CopyableIdPill,
   DataTable,
+  formatLocalTimestamp,
   formatUtcTimestamp,
   Input,
   PageHeader,
@@ -103,10 +104,13 @@ export function ExtractionsPage({ onOpenJob }: ExtractionsPageProps): React.JSX.
       },
       {
         accessorKey: 'createdAtUtc',
-        header: 'Created (UTC)',
+        header: 'Created',
         cell: ({ row }) => (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {formatUtcTimestamp(row.original.createdAtUtc)}
+          <span
+            title={formatUtcTimestamp(row.original.createdAtUtc)}
+            className="font-mono text-xs tabular-nums text-foreground"
+          >
+            {formatLocalTimestamp(row.original.createdAtUtc)}
           </span>
         ),
       },
