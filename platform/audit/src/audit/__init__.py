@@ -1,6 +1,7 @@
 """Platform audit capability: immutable operator audit log and inbound raw event audit."""
 
 from audit.adapters import (
+    DatabaseProviderAuditLogRepository,
     DatabaseProviderRawEventRepository,
     SqlAlchemyAuditLogRepository,
     SqlAlchemyRawEventAuditRepository,
@@ -25,7 +26,11 @@ from audit.domain import (
     RawEventStatus,
 )
 from audit.models import AuditLogRecord, RawEventAuditRecord
-from audit.ports import AuditLogRepositoryPort, RawEventAuditRepositoryPort
+from audit.ports import (
+    AuditLogRepositoryPort,
+    RawEventAuditQueryPort,
+    RawEventAuditRepositoryPort,
+)
 
 __all__ = [
     "ALLOWED_RAW_EVENT_TRANSITIONS",
@@ -33,10 +38,12 @@ __all__ = [
     "AuditIdPrefix",
     "AuditLogRecord",
     "AuditLogRepositoryPort",
+    "DatabaseProviderAuditLogRepository",
     "DatabaseProviderRawEventRepository",
     "OperatorAuditEntry",
     "PlatformAuditAction",
     "RawEventAudit",
+    "RawEventAuditQueryPort",
     "RawEventAuditRecord",
     "RawEventAuditRepositoryPort",
     "RawEventStatus",

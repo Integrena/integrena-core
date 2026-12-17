@@ -1,4 +1,4 @@
-"""Pure zero-I/O ABAC, M2M, and ownership evaluators for Single-Tenant Utility Local PDP."""
+"""Pure zero-I/O ABAC, M2M, and ownership evaluators for Single-Tenant Cell Local PDP."""
 
 from __future__ import annotations
 

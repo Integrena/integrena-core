@@ -17,7 +17,7 @@ import {
   ReplayStage,
   type ReplayStageValue,
   ReplayStatus,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 
 const STATUS_TONE_MAP: Readonly<Record<string, StatusToneValue>> = {
@@ -199,18 +199,18 @@ export function deriveOperatorRoleLabel(capabilities: ReadonlySet<string>): stri
     return 'Restricted Session';
   }
   if (
-    capabilities.has(UtilityCapability.OPS_REPLAY_ADMIN) &&
-    capabilities.has(UtilityCapability.SECURITY_AUDITOR)
+    capabilities.has(PlatformCapability.OPS_REPLAY_ADMIN) &&
+    capabilities.has(PlatformCapability.SECURITY_AUDITOR)
   ) {
     return 'Administrator';
   }
-  if (capabilities.has(UtilityCapability.OPS_REPLAY_ADMIN)) {
+  if (capabilities.has(PlatformCapability.OPS_REPLAY_ADMIN)) {
     return 'Operations Admin';
   }
-  if (capabilities.has(UtilityCapability.SECURITY_AUDITOR)) {
+  if (capabilities.has(PlatformCapability.SECURITY_AUDITOR)) {
     return 'Security Auditor';
   }
-  if (capabilities.has(UtilityCapability.OPS_OPERATOR)) {
+  if (capabilities.has(PlatformCapability.OPS_OPERATOR)) {
     return 'Grid Operator';
   }
   return 'Read-Only Viewer';

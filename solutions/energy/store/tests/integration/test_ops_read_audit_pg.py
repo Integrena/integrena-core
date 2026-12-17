@@ -17,7 +17,6 @@ from audit import (
 )
 from delivery_ledger import (
     DeliveryLedgerEntry,
-    DeliveryStatus,
     DeliveryTransport,
     SqlAlchemyDeliveryLedgerRepository,
 )
@@ -157,7 +156,9 @@ async def test_ops_read_repository_aggregates_24h_metrics_pg(
     meter_event_repo = SqlAlchemyMeterEventRepository(db_session)
     read_repo = SqlAlchemyOpsReadRepository(db_session)
 
-    before_metrics = await read_repo.get_24h_health_metrics(since_utc=now - timedelta(hours=24))
+    before_metrics = await read_repo.get_24h_energy_health_metrics(
+        since_utc=now - timedelta(hours=24)
+    )
     batch = BatchManifest(
         id="ig_bat_ops_pg_1",
         hes_vendor="landis_gyr",
@@ -208,7 +209,7 @@ async def test_ops_read_repository_aggregates_24h_metrics_pg(
     ).unwrap()
     assert (await meter_event_repo.bulk_upsert([event, escalated_outage, open_tamper])).is_ok
 
-    metrics = await read_repo.get_24h_health_metrics(since_utc=now - timedelta(hours=24))
+    metrics = await read_repo.get_24h_energy_health_metrics(since_utc=now - timedelta(hours=24))
     assert metrics.raw_rows_24h >= before_metrics.raw_rows_24h + 200
     assert metrics.valid_rows_24h >= before_metrics.valid_rows_24h + 195
     assert metrics.quarantined_rows_24h >= before_metrics.quarantined_rows_24h + 5
@@ -269,7 +270,6 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     read_repo = SqlAlchemyOpsReadRepository(db_session)
     job_repo = SqlAlchemyExtractionJobRepository(db_session)
-    dlv_repo = SqlAlchemyDeliveryLedgerRepository(db_session)
     meter_repo = SqlAlchemyMeterAssetRepository(db_session)
     so_repo = SqlAlchemyServiceOrderRepository(db_session)
     wo_repo = SqlAlchemyWorkOrderRepository(db_session)
@@ -301,29 +301,6 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     )
     assert (await job_repo.save_job(job)).is_ok
     assert (await job_repo.save_slices((slc,))).is_ok
-
-    dlv_in_flight = DeliveryLedgerEntry.in_flight(
-        idempotency_key="idem-ops-pg-1",
-        target_system="oracle_mdm",
-        transport=DeliveryTransport.OBJECT_CLAIM_CHECK,
-        source_ref_type=DeliverySourceRefType.BATCH,
-        source_ref_id="ig_bat_ops_pg_ref",
-        correlation_id="corr-ops-lineage-1",
-        payload_sha256="b" * 64,
-        outbound_payload_uri="silver/ops_pg.parquet",
-        record_count=10,
-        created_at_utc=now - timedelta(minutes=5),
-    ).unwrap()
-    claimed = (
-        await dlv_repo.claim_in_flight(dlv_in_flight, now_utc=now - timedelta(minutes=5))
-    ).unwrap()
-    failed_dlv = claimed.entry.mark_failed(
-        error_code="MDM_503",
-        error_detail="service unavailable",
-        failed_at_utc=now - timedelta(minutes=4),
-        http_status_code=503,
-    ).unwrap()
-    dlv = (await dlv_repo.update_final(failed_dlv)).unwrap()
 
     meter = MeterAsset.create(
         meter_serial="M-OPS-PG-99",
@@ -387,27 +364,6 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     )
     assert (await read_repo.get_extraction_slice_by_id(slc.id)) is not None
 
-    deliveries = await read_repo.list_deliveries(
-        target_system="oracle_mdm",
-        status=DeliveryStatus.FAILED,
-        correlation_id="corr-ops-lineage-1",
-        from_utc=now - timedelta(hours=1),
-        to_utc=now,
-    )
-    assert len(deliveries) == 1
-    assert (
-        await read_repo.count_deliveries(
-            target_system="oracle_mdm",
-            status=DeliveryStatus.FAILED,
-            correlation_id="corr-ops-lineage-1",
-            from_utc=now - timedelta(hours=1),
-            to_utc=now,
-        )
-        == 1
-    )
-    assert (await read_repo.get_delivery_by_id(dlv.id)) is not None
-    assert len(await read_repo.find_deliveries_matching_query("corr-ops-lineage-1")) == 1
-    assert await read_repo.find_deliveries_matching_query("  ") == ()
     assert len(await read_repo.find_meter_assets_by_service_point("SP-OPS-PG-99")) == 1
     assert await read_repo.find_meter_assets_by_service_point(" ") == ()
     assert len(await read_repo.find_service_orders_matching("SP-OPS-PG-99")) == 1
@@ -611,67 +567,3 @@ async def test_ops_read_repository_queries_device_commands_batches_deliveries_pg
     assert fetched_batch is not None
     by_wf = await read_repo.get_device_command_batch_by_workflow_id("wf-ops-read-pg-01")
     assert by_wf is not None and by_wf.id == batch.id
-
-    deliveries = await read_repo.get_deliveries_by_ids([dlv.id])
-    assert len(deliveries) == 1
-    assert deliveries[0].id == dlv.id
-    assert await read_repo.get_deliveries_by_ids([]) == ()
-
-
-@pytest.mark.narrow_integration
-async def test_find_meter_event_cluster_deliveries_matches_by_event_ids_pg(
-    db_session: AsyncSession,
-) -> None:
-    now = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
-    read_repo = SqlAlchemyOpsReadRepository(db_session)
-    dlv_repo = SqlAlchemyDeliveryLedgerRepository(db_session)
-
-    matching_entry = DeliveryLedgerEntry.in_flight(
-        idempotency_key="idem-cluster-pg-match",
-        target_system="oms",
-        transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
-        source_ref_id="cluster:unmapped:2:abcd1234",
-        correlation_id="corr-cluster-pg-1",
-        payload_sha256="c" * 64,
-        request_payload_json={
-            "outages": [
-                {"outageId": "ig_mev_cluster_target", "externalOutageId": "ext-cluster-target"},
-                {"outageId": "ig_mev_cluster_peer", "externalOutageId": "ext-cluster-peer"},
-            ]
-        },
-        record_count=2,
-        created_at_utc=now,
-    ).unwrap()
-    unrelated_entry = DeliveryLedgerEntry.in_flight(
-        idempotency_key="idem-cluster-pg-other",
-        target_system="oms",
-        transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
-        source_ref_id="cluster:unmapped:1:ffff9999",
-        correlation_id="corr-cluster-pg-2",
-        payload_sha256="d" * 64,
-        request_payload_json={"other": True},
-        record_count=1,
-        created_at_utc=now,
-    ).unwrap()
-    claimed_match = (await dlv_repo.claim_in_flight(matching_entry, now_utc=now)).unwrap().entry
-    (await dlv_repo.claim_in_flight(unrelated_entry, now_utc=now)).unwrap()
-
-    by_id = await read_repo.find_meter_event_cluster_deliveries(
-        event_id="ig_mev_cluster_target",
-        external_event_id="",
-    )
-    assert [d.id for d in by_id] == [claimed_match.id]
-
-    by_ext = await read_repo.find_meter_event_cluster_deliveries(
-        event_id="",
-        external_event_id="ext-cluster-target",
-    )
-    assert [d.id for d in by_ext] == [claimed_match.id]
-
-    no_match = await read_repo.find_meter_event_cluster_deliveries(
-        event_id="ig_mev_nonexistent",
-        external_event_id="ext-nonexistent",
-    )
-    assert no_match == ()

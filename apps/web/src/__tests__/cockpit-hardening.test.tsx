@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CockpitAuthRoot } from '../app/OidcAuthBridge';
 import { OpsCockpitProvider, useOperatorSession } from '../application';
 import {
-  expandUtilityClaimsToCapabilities,
+  expandClaimsToCapabilities,
   KnownDataEntityKey,
   ReplayStage,
   ReplayTargetType,
@@ -57,8 +57,8 @@ describe('Phase 4B Security, Race & Workbench Hardening', () => {
     expect(screen.getByTestId('cap-count')).toHaveTextContent('0');
   });
 
-  it('ignores Object.prototype keys in expandUtilityClaimsToCapabilities without crashing', () => {
-    const caps = expandUtilityClaimsToCapabilities(['toString', 'constructor', 'valueOf']);
+  it('ignores Object.prototype keys in expandClaimsToCapabilities without crashing', () => {
+    const caps = expandClaimsToCapabilities(['toString', 'constructor', 'valueOf']);
     expect(caps.size).toBe(0);
   });
 

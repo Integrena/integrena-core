@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { KnownDataEntityKey, UtilityCapability, WebhookVerificationStrategy } from '../domain';
+import { KnownDataEntityKey, PlatformCapability, WebhookVerificationStrategy } from '../domain';
 import { CreateWebhookEndpointDialog } from '../presentation/components/connections/CreateWebhookEndpointDialog';
 import {
   ConnectionDetailPage,
@@ -19,7 +19,7 @@ describe('Workflows Generic Policies Registry Tab', () => {
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       repository: repo,
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
       },
     });
 
@@ -63,7 +63,7 @@ describe('Workflows Generic Policies Registry Tab', () => {
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       repository: repo,
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
       },
     });
 
@@ -99,7 +99,7 @@ describe('Workflows Generic Policies Registry Tab', () => {
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       repository: repo,
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
       },
     });
 
@@ -130,9 +130,9 @@ describe('Workflows Generic Policies Registry Tab', () => {
       repository: repo,
       session: {
         capabilities: new Set([
-          UtilityCapability.OPS_VIEWER,
-          UtilityCapability.OPS_OPERATOR,
-          UtilityCapability.OPS_REPLAY_ADMIN,
+          PlatformCapability.OPS_VIEWER,
+          PlatformCapability.OPS_OPERATOR,
+          PlatformCapability.OPS_REPLAY_ADMIN,
         ]),
       },
     });
@@ -167,7 +167,7 @@ describe('Workflows Generic Policies Registry Tab', () => {
     const user = userEvent.setup();
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER]),
       },
     });
 
@@ -194,9 +194,9 @@ describe('Workflows Generic Policies Registry Tab', () => {
       repository: repo,
       session: {
         capabilities: new Set([
-          UtilityCapability.OPS_VIEWER,
-          UtilityCapability.OPS_OPERATOR,
-          UtilityCapability.OPS_REPLAY_ADMIN,
+          PlatformCapability.OPS_VIEWER,
+          PlatformCapability.OPS_OPERATOR,
+          PlatformCapability.OPS_REPLAY_ADMIN,
         ]),
       },
     });
@@ -233,7 +233,7 @@ describe('Connection Detail Inbound Routes Tab', () => {
       {
         repository: repo,
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
         },
       },
     );
@@ -267,7 +267,7 @@ describe('Connection Detail Inbound Routes Tab', () => {
       {
         repository: repo,
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
         },
       },
     );
@@ -307,7 +307,7 @@ describe('Connection Detail Inbound Routes Tab', () => {
       {
         repository: repo,
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER]),
         },
       },
     );
@@ -335,7 +335,7 @@ describe('Connection Detail Inbound Routes Tab', () => {
       {
         repository: repo,
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
         },
       },
     );

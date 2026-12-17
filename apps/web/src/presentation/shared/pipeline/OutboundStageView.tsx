@@ -15,7 +15,7 @@ import React, { useMemo, useState } from 'react';
 import {
   DeliveryStatus,
   type LineageDeliverySummary,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../../domain';
 import type { CockpitNavigateFn } from '../navigation';
 import { ReadOnlyFieldGrid } from '../ReadOnlyFieldGrid';
@@ -195,7 +195,7 @@ export function OutboundStageView({
                 disabled={!canReplay}
                 title={
                   !canReplay
-                    ? `Requires ${UtilityCapability.OPS_OPERATOR} (preview) / ${UtilityCapability.OPS_REPLAY_ADMIN} (execute)`
+                    ? `Requires ${PlatformCapability.OPS_OPERATOR} (preview) / ${PlatformCapability.OPS_REPLAY_ADMIN} (execute)`
                     : 'Inspect or replay failed delivery with mandatory audit reason'
                 }
                 onClick={() => onReplayDelivery(active)}

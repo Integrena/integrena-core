@@ -12,7 +12,7 @@ from api.application import ListAuditLogQuery, ListAuditLogUseCase
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 
 router = APIRouter(prefix="/api/v1/audit-log", tags=["audit-log"])
 
@@ -38,7 +38,7 @@ async def list_audit_log(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.SECURITY_AUDITOR, resource_type="audit_log")),
+        Depends(RequireCapability(PlatformCapability.SECURITY_AUDITOR, resource_type="audit_log")),
     ],
     actor_subject: Annotated[str | None, Query()] = None,
     action: Annotated[str | None, Query()] = None,

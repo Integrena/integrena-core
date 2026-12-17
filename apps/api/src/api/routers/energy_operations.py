@@ -23,7 +23,7 @@ from api.application.energy_operations import (
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from energy_canonical import (
     CalendarEventKind,
     DeviceCommandBatch,
@@ -152,7 +152,7 @@ async def list_calendar_events(
     _operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="utility_calendar_event")
+            RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="utility_calendar_event")
         ),
     ],
     start_date: Annotated[date | None, Query()] = None,
@@ -188,7 +188,7 @@ async def create_calendar_event(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR, resource_type="utility_calendar_event"
+                PlatformCapability.OPS_OPERATOR, resource_type="utility_calendar_event"
             )
         ),
     ],
@@ -230,7 +230,7 @@ async def delete_calendar_event(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="utility_calendar_event",
                 resource_id_param="event_id",
             )
@@ -266,7 +266,7 @@ async def list_device_command_batches(
     _operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="device_command_batch")
+            RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="device_command_batch")
         ),
     ],
     status: Annotated[str | None, Query(max_length=64)] = None,
@@ -296,7 +296,7 @@ async def cancel_device_command_batch(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="device_command_batch",
                 resource_id_param="batch_id",
             )

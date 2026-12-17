@@ -11,7 +11,7 @@ from api.application import ListPipelinesUseCase
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error
-from authz import UtilityCapability
+from authz import PlatformCapability
 
 router = APIRouter(prefix="/api/v1/pipelines", tags=["pipelines"])
 
@@ -46,7 +46,7 @@ async def list_pipelines(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="pipeline")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="pipeline")),
     ],
 ) -> PipelinesListResponse:
     runtime = get_api_runtime(request)

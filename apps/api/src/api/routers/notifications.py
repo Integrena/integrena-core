@@ -43,7 +43,7 @@ from api.ports import (
     NotificationPreferencePort,
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from notification import (
     WILDCARD_AUDIENCE,
     AlertCategory,
@@ -272,7 +272,7 @@ async def list_inbox(
     request: Request,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="notifications")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="notifications")),
     ],
     severity: NotificationSeverity | None = None,
     category: AlertCategory | None = None,
@@ -327,7 +327,7 @@ async def get_unread_count(
     request: Request,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="notifications")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="notifications")),
     ],
 ) -> UnreadCountResponse:
     use_case = GetUnreadNotificationCountUseCase(inbox=_require_inbox(get_api_runtime(request)))
@@ -342,7 +342,7 @@ async def mark_all_read(
     request: Request,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="notifications")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="notifications")),
     ],
 ) -> UnreadCountResponse:
     use_case = MarkAllNotificationsReadUseCase(inbox=_require_inbox(get_api_runtime(request)))
@@ -360,7 +360,7 @@ async def mark_read(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="notification",
                 resource_id_param="notification_id",
             )
@@ -387,7 +387,7 @@ async def acknowledge_notification(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="notification",
                 resource_id_param="notification_id",
             )
@@ -412,7 +412,9 @@ async def list_deliveries(
     _operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="notification_deliveries")
+            RequireCapability(
+                PlatformCapability.OPS_VIEWER, resource_type="notification_deliveries"
+            )
         ),
     ],
     status: DeliveryStatus | None = None,
@@ -471,7 +473,7 @@ async def retry_delivery(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="notification_delivery",
                 resource_id_param="delivery_id",
             )
@@ -506,7 +508,7 @@ async def list_routes(
     _operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="notification_routes")
+            RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="notification_routes")
         ),
     ],
 ) -> RouteListResponse:
@@ -524,7 +526,9 @@ async def create_route(
     operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_REPLAY_ADMIN, resource_type="notification_test")
+            RequireCapability(
+                PlatformCapability.OPS_REPLAY_ADMIN, resource_type="notification_routes"
+            )
         ),
     ],
 ) -> RouteResponse:
@@ -563,7 +567,7 @@ async def update_route(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="notification_route",
                 resource_id_param="route_id",
             )
@@ -605,7 +609,7 @@ async def delete_route(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="notification_route",
                 resource_id_param="route_id",
             )
@@ -630,7 +634,9 @@ async def send_test_notification(
     operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_REPLAY_ADMIN, resource_type="notification_test")
+            RequireCapability(
+                PlatformCapability.OPS_REPLAY_ADMIN, resource_type="notification_test"
+            )
         ),
     ],
 ) -> SendTestResponse:
@@ -664,7 +670,7 @@ async def list_preferences(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER, resource_type="notification_preferences"
+                PlatformCapability.OPS_VIEWER, resource_type="notification_preferences"
             )
         ),
     ],
@@ -694,7 +700,7 @@ async def update_preference(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER, resource_type="notification_preferences"
+                PlatformCapability.OPS_VIEWER, resource_type="notification_preferences"
             )
         ),
     ],

@@ -1,4 +1,4 @@
-export const UtilityCapability = {
+export const PlatformCapability = {
   OPS_VIEWER: 'ops:viewer',
   OPS_OPERATOR: 'ops:operator',
   OPS_REPLAY_ADMIN: 'ops:replay_admin',
@@ -6,9 +6,10 @@ export const UtilityCapability = {
   PII_VIEWER: 'pii:viewer',
 } as const;
 
-export type UtilityCapabilityValue = (typeof UtilityCapability)[keyof typeof UtilityCapability];
+export type PlatformCapabilityValue =
+  (typeof PlatformCapability)[keyof typeof PlatformCapability];
 
-export const StandardUtilityRole = {
+export const StandardPlatformRole = {
   OPS_VIEWER: 'role_ops_viewer',
   OPS_OPERATOR: 'role_ops_operator',
   OPS_REPLAY_ADMIN: 'role_ops_replay_admin',
@@ -16,8 +17,8 @@ export const StandardUtilityRole = {
   PII_VIEWER: 'role_pii_viewer',
 } as const;
 
-export type StandardUtilityRoleValue =
-  (typeof StandardUtilityRole)[keyof typeof StandardUtilityRole];
+export type StandardPlatformRoleValue =
+  (typeof StandardPlatformRole)[keyof typeof StandardPlatformRole];
 
 export const BatchStatus = {
   RECEIVED: 'RECEIVED',

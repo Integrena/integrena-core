@@ -1,0 +1,56 @@
+[project]
+name = "energy-worker-plugin"
+version = "0.1.0"
+description = "Container-isolated Energy vertical worker plugin (Temporal workflows, activities, connector manifests)"
+requires-python = ">=3.13"
+dependencies = [
+    "plugins",
+    "config",
+    "connections",
+    "database",
+    "delivery-ledger",
+    "entity-map",
+    "http-client",
+    "notification",
+    "security",
+    "seedwork",
+    "storage",
+    "temporal",
+    "energy-canonical",
+    "energy-store",
+    "energy-api-plugin",
+    "energy-connectors",
+    "energy-workflows",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "structlog>=25.1.0",
+    "temporalio>=1.9.0",
+]
+
+[project.entry-points."integrena.worker_plugins"]
+energy = "energy_worker_plugin:build_energy_worker_plugin"
+
+[tool.uv.sources]
+plugins = { workspace = true }
+config = { workspace = true }
+connections = { workspace = true }
+database = { workspace = true }
+delivery-ledger = { workspace = true }
+entity-map = { workspace = true }
+http-client = { workspace = true }
+notification = { workspace = true }
+security = { workspace = true }
+seedwork = { workspace = true }
+storage = { workspace = true }
+temporal = { workspace = true }
+energy-canonical = { workspace = true }
+energy-store = { workspace = true }
+energy-api-plugin = { workspace = true }
+energy-connectors = { workspace = true }
+energy-workflows = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/energy_worker_plugin"]

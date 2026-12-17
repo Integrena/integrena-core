@@ -726,6 +726,7 @@ async def test_temporal_ops_adapter_sync_methods_fail_closed_when_unreachable() 
 
     adapter = TemporalOpsAdapter(
         connection_config=TemporalConnectionConfig(target_host="127.0.0.1:7233"),
+        connection_entity_sync_workflow_name="energy.ConnectionEntitySyncWorkflow",
         client_connector=_failing_connector,
     )
     assert (

@@ -15,6 +15,7 @@ from connections import (
     ConnectionProtocol,
     ConnectionSpec,
     ConnectionStatus,
+    JsonMessagePublisherPort,
 )
 from delivery_ledger import (
     DeliveryExecutionRequest,
@@ -40,7 +41,6 @@ from energy_connectors.enterprise import (
     RestCisBillingAdapter,
     RestHesDeviceCommandAdapter,
 )
-from energy_connectors.ports import CommandMessagePublisherPort
 from http_client import HttpClientPort, HttpResponseSnapshot
 from seedwork import DomainError, JsonDict, NotFoundError, Result, TransientError
 
@@ -169,7 +169,7 @@ class _FakeHttpClient(HttpClientPort):
         return self._responses.pop(0)
 
 
-class _FakeKafkaPublisher(CommandMessagePublisherPort):
+class _FakeKafkaPublisher(JsonMessagePublisherPort):
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.published: list[tuple[str, str, bytes, str | None]] = []

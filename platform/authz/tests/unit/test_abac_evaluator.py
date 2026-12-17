@@ -5,16 +5,16 @@ from __future__ import annotations
 import pytest
 
 from authz.domain import (
-    UTILITY_CAPABILITY_CATALOG,
+    PLATFORM_CAPABILITY_CATALOG,
     ActorType,
     AuthzEffect,
     AuthzReasonCode,
     AuthzRequest,
+    PlatformCapability,
     PolicyEngineType,
     PolicyRuleDTO,
     PrincipalContext,
     ResourceContext,
-    UtilityCapability,
     evaluate_abac_ownership,
     evaluate_abac_policy_rules,
     evaluate_m2m_guard,
@@ -85,12 +85,12 @@ def test_abac_policy_evaluates_subject_patterns_attributes_cidr_classification()
 
 @pytest.mark.unit
 def test_abac_ownership_grants_non_sensitive_blocks_sensitive() -> None:
-    viewer_cap = UTILITY_CAPABILITY_CATALOG[UtilityCapability.OPS_VIEWER.value]
-    replay_cap = UTILITY_CAPABILITY_CATALOG[UtilityCapability.OPS_REPLAY_ADMIN.value]
+    viewer_cap = PLATFORM_CAPABILITY_CATALOG[PlatformCapability.OPS_VIEWER.value]
+    replay_cap = PLATFORM_CAPABILITY_CATALOG[PlatformCapability.OPS_REPLAY_ADMIN.value]
     req = AuthzRequest(
         principal=PrincipalContext(user_id="usr_owner"),
         target_org_unit_id="opco_1",
-        action=UtilityCapability.OPS_VIEWER.value,
+        action=PlatformCapability.OPS_VIEWER.value,
         resource=ResourceContext(resource_type="batch", owner_user_id="usr_owner"),
     )
     dec = evaluate_abac_ownership(req, capability=viewer_cap)
@@ -103,7 +103,7 @@ def test_abac_ownership_grants_non_sensitive_blocks_sensitive() -> None:
     empty_req = AuthzRequest(
         principal=PrincipalContext(user_id=""),
         target_org_unit_id="opco_1",
-        action=UtilityCapability.OPS_VIEWER.value,
+        action=PlatformCapability.OPS_VIEWER.value,
         resource=ResourceContext(resource_type="batch", owner_user_id=""),
     )
     assert evaluate_abac_ownership(empty_req, capability=viewer_cap) is None
@@ -111,7 +111,7 @@ def test_abac_ownership_grants_non_sensitive_blocks_sensitive() -> None:
 
 @pytest.mark.unit
 def test_m2m_guard_fails_closed_on_missing_org_or_unknown_capability() -> None:
-    viewer_cap = UTILITY_CAPABILITY_CATALOG[UtilityCapability.OPS_VIEWER.value]
+    viewer_cap = PLATFORM_CAPABILITY_CATALOG[PlatformCapability.OPS_VIEWER.value]
     missing_bound = evaluate_m2m_guard(
         request=AuthzRequest(
             principal=PrincipalContext(

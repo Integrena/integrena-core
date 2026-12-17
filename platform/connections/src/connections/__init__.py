@@ -33,6 +33,7 @@ from connections.discovery import (
     GenericRestDiscoveryConnector,
 )
 from connections.domain import (
+    PLATFORM_CONNECTOR_CATALOG,
     ConnectionAuthType,
     ConnectionEntityConfig,
     ConnectionProtocol,
@@ -40,9 +41,11 @@ from connections.domain import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
+    ConnectorCatalogItemDto,
     PipelineEdge,
     PipelineGraphSpec,
     PipelineStageNode,
+    PlatformConnectionCategory,
     SyncFromWindow,
     SyncMode,
     SyncRun,
@@ -59,10 +62,13 @@ from connections.models import (
 )
 from connections.ports import (
     ConnectionRepositoryPort,
+    JsonMessagePublisherPort,
+    SyncRunQueryPort,
     SyncRunRepositoryPort,
 )
 
 __all__ = [
+    "PLATFORM_CONNECTOR_CATALOG",
     "BrokerSaslMechanism",
     "ConnectionAuthType",
     "ConnectionEntityConfig",
@@ -76,6 +82,7 @@ __all__ = [
     "ConnectionStatus",
     "ConnectionTestStatus",
     "ConnectionsIdPrefix",
+    "ConnectorCatalogItemDto",
     "DatabaseProviderConnectionRepository",
     "DatabaseProviderOAuth2TokenRepository",
     "DatabaseProviderSyncRunRepository",
@@ -86,9 +93,11 @@ __all__ = [
     "EntityDiscoveryCatalogPort",
     "EntityDiscoveryPort",
     "GenericRestDiscoveryConnector",
+    "JsonMessagePublisherPort",
     "PipelineEdge",
     "PipelineGraphSpec",
     "PipelineStageNode",
+    "PlatformConnectionCategory",
     "ResolvedBrokerAuth",
     "ResolvedConnectionAuth",
     "SqlAlchemyConnectionRepository",
@@ -97,6 +106,7 @@ __all__ = [
     "SyncFromWindow",
     "SyncMode",
     "SyncRun",
+    "SyncRunQueryPort",
     "SyncRunRecord",
     "SyncRunRepositoryPort",
     "SyncRunStatus",

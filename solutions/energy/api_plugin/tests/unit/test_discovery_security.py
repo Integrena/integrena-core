@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from energy_connectors.discovery import EnergyDiscoveryCatalog
+from energy_api_plugin.discovery import EnergyDiscoveryCatalog
 
 
 @pytest.mark.unit

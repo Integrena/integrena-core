@@ -7,6 +7,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType, ModuleType
 from typing import cast
 
 import pytest
@@ -38,18 +39,14 @@ from energy_canonical import (
 )
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
-    OmsHttpPublisher,
     resolve_oms_outages_endpoint,
-)
-from energy_workflows.activities import (
-    OutageBatchActivities,
-    OutageEscalationActivities,
 )
 from energy_workflows.contracts import (
     DEFAULT_OUTAGE_CONSUMER_GROUP,
     OUTAGE_TELEMETRY_TRIGGER_NAME,
 )
 from http_client import HttpResponseSnapshot, resolve_mtls_config_from_dir
+from plugins.worker import WorkerPlatformContext, WorkerPluginBundle, WorkerSolutionPlugin
 from pubsub import (
     BatchDisposition,
     ConsumerVerdict,
@@ -74,7 +71,6 @@ from worker.dependencies import (
     build_kafka_security_config,
     build_temporal_connection_config,
     build_worker_dependencies,
-    load_connector_registries_from_manifest,
     validate_worker_startup_config,
 )
 from worker.runner import (
@@ -413,12 +409,15 @@ async def test_build_worker_dependencies_constructs_valid_adapters() -> None:
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://worker-test",
         }
     )
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         assert deps.object_storage.base_uri == "memory://worker-test"
-        assert deps.mdm_activities is not None
-        assert deps.gem_activities is not None
-        trigger_spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+        assert len(deps.plugin_bundles) == 1
+        assert deps.plugin_bundles[0].plugin_name == "energy"
+        assert len(deps.all_activity_handlers()) >= 9
+        trigger_spec = default_cell_workflow_catalog(("energy",)).stream_trigger(
+            OUTAGE_TELEMETRY_TRIGGER_NAME
+        )
         assert trigger_spec is not None
         assert trigger_spec.workflow_type_name == "energy.OutageBatchWorkflow"
     finally:
@@ -481,80 +480,6 @@ def test_resolve_mtls_config_from_dir_rejects_partial_bundle(tmp_path: Path) -> 
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_load_connector_registries_from_manifest_wires_all_systems(tmp_path: Path) -> None:
-    manifest_file = tmp_path / "connectors.json"
-    manifest_file.write_text(
-        json.dumps(
-            {
-                "hes": {
-                    "landis_gyr": {"base_url": "https://lg.utility.internal"},
-                    "itron": {"endpoint_url": "https://itron.utility.internal/soap"},
-                    "zonos": {"base_url": "https://zonos.utility.internal"},
-                    "siemens": {"base_url": "https://siemens.utility.internal"},
-                    "sensus": {"base_url": "https://sensus.utility.internal"},
-                },
-                "mdm": {
-                    "oracle_mdm": {"endpoint_url": "https://mdm.utility.internal/ingest"},
-                    "itron_ee": {"endpoint_url": "https://iee.utility.internal/soap"},
-                },
-                "erp": {
-                    "sap_isu": {"base_url": "https://sap.utility.internal/odata"},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    settings = CellSettings.from_env(
-        {
-            "INTEGRENA_ENV": "local",
-            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://manifest-test",
-        }
-    )
-    deps = build_worker_dependencies(
-        settings,
-        environ={"INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file)},
-    )
-    try:
-        for vendor in ("landis_gyr", "itron", "zonos", "siemens", "sensus"):
-            assert deps.hes_registry.resolve(vendor).is_ok
-        for mdm in ("oracle_mdm", "itron_ee"):
-            assert deps.mdm_registry.resolve(mdm).is_ok
-        assert deps.erp_registry.resolve("sap_isu").is_ok
-    finally:
-        await deps.aclose()
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_load_connector_registries_rejects_unknown_hes_vendor(tmp_path: Path) -> None:
-    manifest_file = tmp_path / "bad.json"
-    manifest_file.write_text(
-        json.dumps({"hes": {"unknown_vendor": {"base_url": "https://x.internal"}}}),
-        encoding="utf-8",
-    )
-    settings = CellSettings.from_env(
-        {
-            "INTEGRENA_ENV": "local",
-            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://manifest-bad",
-        }
-    )
-    deps = build_worker_dependencies(settings)
-    try:
-        with pytest.raises(ValueError, match="Unsupported HES vendor"):
-            load_connector_registries_from_manifest(
-                manifest_file,
-                http_client=deps.http_client,
-                soap_client=deps.soap_client,
-                claim_check_router=deps.claim_check_router,
-                delivery_executor=deps.delivery_executor,
-                gem_repo=deps.gem_repo,
-            )
-    finally:
-        await deps.aclose()
-
-
-@pytest.mark.unit
 def test_check_config_rejects_incomplete_mtls_bundle(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -605,10 +530,40 @@ async def test_build_worker_dependencies_reads_manifest_from_cell_settings(
             "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file),
         }
     )
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
-        assert deps.hes_registry.resolve("itron").is_ok
+        assert len(deps.plugin_bundles) == 1
+        assert deps.plugin_bundles[0].plugin_name == "energy"
         assert deps.egress_rate_limits["itron"] == 10.0
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_worker_platform_only_mode_skips_empty_batch_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = _install_recording_worker_builders(monkeypatch)
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_ENABLED_SOLUTIONS": "",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://platform-only-worker",
+        }
+    )
+    deps = await build_worker_dependencies(settings)
+    try:
+        assert deps.plugin_bundles == ()
+        workers, task_queues = worker_runner._build_temporal_workers(
+            client=cast("Client", object()),
+            settings=settings,
+            options=parse_worker_cli_args(["temporal", "--tier", "all"]),
+            deps=deps,
+        )
+        assert len(workers) == 2
+        assert task_queues == ["critical", "default"]
+        assert recorded == [("critical", None), ("default", None)]
     finally:
         await deps.aclose()
 
@@ -676,7 +631,7 @@ async def test_build_temporal_workers_all_tier_registers_all_queues(
         }
     )
     recorded = _install_recording_worker_builders(monkeypatch)
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         opts = parse_worker_cli_args(["temporal", "--tier", "all"], environ={})
         workers, queues = worker_runner._build_temporal_workers(
@@ -720,7 +675,7 @@ async def test_build_temporal_workers_single_tier_isolates_queue(
         }
     )
     recorded = _install_recording_worker_builders(monkeypatch)
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         opts = parse_worker_cli_args(["temporal", "--tier", tier_arg], environ={})
         workers, queues = worker_runner._build_temporal_workers(
@@ -764,7 +719,7 @@ async def test_build_temporal_workers_egress_cli_max_rps_overrides_manifest(
         }
     )
     recorded = _install_recording_worker_builders(monkeypatch)
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         opts_manifest = parse_worker_cli_args(["temporal", "--egress", "itron"], environ={})
         _, queues_manifest = worker_runner._build_temporal_workers(
@@ -792,7 +747,7 @@ async def test_build_temporal_workers_egress_cli_max_rps_overrides_manifest(
 
 @pytest.mark.unit
 def test_default_cell_workflow_catalog_discovers_all_12_tiered_workflows() -> None:
-    catalog = default_cell_workflow_catalog()
+    catalog = default_cell_workflow_catalog(("energy",))
     names = catalog.workflow_type_names()
     assert len(catalog.all_workflows()) == 12
     assert {names[wf] for wf in catalog.workflows_for_tier(WorkflowTaskQueue.CRITICAL)} == {
@@ -816,7 +771,7 @@ def test_default_cell_workflow_catalog_discovers_all_12_tiered_workflows() -> No
 
 @pytest.mark.unit
 def test_default_cell_workflow_catalog_discovers_outage_stream_trigger() -> None:
-    catalog = default_cell_workflow_catalog()
+    catalog = default_cell_workflow_catalog(("energy",))
     spec = catalog.stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
     assert spec.consumer_group == DEFAULT_OUTAGE_CONSUMER_GROUP
@@ -844,7 +799,7 @@ def _sample_stream_messages(count: int = 4) -> list[ReceivedMessage]:
 
 @pytest.mark.unit
 def test_build_stream_batch_chunks_splits_by_wire_byte_budget() -> None:
-    spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    spec = default_cell_workflow_catalog(("energy",)).stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
     chunks = build_stream_batch_chunks(spec, _sample_stream_messages(4), max_chunk_wire_bytes=1600)
     assert len(chunks) == 2
@@ -862,7 +817,7 @@ def test_outcome_to_batch_disposition_maps_nack_batch_to_nack_all() -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_temporal_stream_bridge_routes_rejected_coordinates_to_dlq() -> None:
-    spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    spec = default_cell_workflow_catalog(("energy",)).stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
     msgs = _sample_stream_messages(2)
     dispatched: list[StreamBatchWorkflowInput] = []
@@ -887,7 +842,7 @@ async def test_temporal_stream_bridge_routes_rejected_coordinates_to_dlq() -> No
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_temporal_stream_bridge_nacks_batch_on_connection_error() -> None:
-    spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    spec = default_cell_workflow_catalog(("energy",)).stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
 
     async def _dispatch_raise(_inp: StreamBatchWorkflowInput) -> StreamBatchWorkflowOutcome:
@@ -902,7 +857,7 @@ async def test_temporal_stream_bridge_nacks_batch_on_connection_error() -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_temporal_stream_bridge_rejects_oversized_messages_before_dispatch() -> None:
-    spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    spec = default_cell_workflow_catalog(("energy",)).stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
     msgs = _sample_stream_messages(2)
 
@@ -932,7 +887,7 @@ async def test_temporal_stream_bridge_rejects_oversized_messages_before_dispatch
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_temporal_stream_bridge_rejects_non_retryable_workflow_failure() -> None:
-    spec = default_cell_workflow_catalog().stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
+    spec = default_cell_workflow_catalog(("energy",)).stream_trigger(OUTAGE_TELEMETRY_TRIGGER_NAME)
     assert spec is not None
     msgs = _sample_stream_messages(1)
 
@@ -955,7 +910,7 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://tier-activity-collect-test",
         }
     )
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         handlers = deps.all_activity_handlers()
         critical_names = [
@@ -978,25 +933,11 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             "platform.compile_notification",
             "platform.deliver_notification_channel",
         ]
-        oms_pub = OmsHttpPublisher(
-            endpoint_url="http://localhost:9100/oms",
-            http_client=deps.http_client,
-            delivery_executor=deps.delivery_executor,
-        )
-        escalation_acts = OutageEscalationActivities(
-            meter_event_repo=deps.meter_event_repo,
-            oms_publisher=oms_pub,
-        )
-        outage_batch_acts = OutageBatchActivities(
-            meter_asset_repo=deps.meter_asset_repo,
-            meter_event_repo=deps.meter_event_repo,
-            oms_publisher=oms_pub,
-        )
         combined_critical = collect_activities_for_tier(
-            (escalation_acts, outage_batch_acts, deps.notification_activities),
+            deps.build_critical_activity_handlers(temporal_client=cast("Client", object())),
             ActivityQueueTarget.CRITICAL,
         )
-        default_cell_workflow_catalog().validate_activities_for_tier(
+        default_cell_workflow_catalog(("energy",)).validate_activities_for_tier(
             WorkflowTaskQueue.CRITICAL,
             combined_critical,
         )
@@ -1171,19 +1112,23 @@ def test_worker_runner_identity_role_and_stream_spec_resolution() -> None:
     assert worker_runner._resolve_temporal_role_name(tier_opts) == "tier-critical"
 
     all_stream_opts = parse_worker_cli_args(["stream"], environ={})
-    resolved_all = worker_runner._resolve_stream_specs(all_stream_opts)
+    with pytest.raises(ValueError, match="No @stream_trigger workflows"):
+        worker_runner._resolve_stream_specs(all_stream_opts)
+    resolved_all = worker_runner._resolve_stream_specs(
+        all_stream_opts, enabled_solutions=("energy",)
+    )
     assert len(resolved_all) >= 1
 
     named_opts = parse_worker_cli_args(
         ["stream", "--trigger", OUTAGE_TELEMETRY_TRIGGER_NAME], environ={}
     )
-    resolved_named = worker_runner._resolve_stream_specs(named_opts)
+    resolved_named = worker_runner._resolve_stream_specs(named_opts, enabled_solutions=("energy",))
     assert len(resolved_named) == 1
     assert resolved_named[0][0].trigger_name == OUTAGE_TELEMETRY_TRIGGER_NAME
 
     bad_opts = parse_worker_cli_args(["stream", "--trigger", "nonexistent_trigger"], environ={})
     with pytest.raises(ValueError, match="Unknown stream trigger"):
-        worker_runner._resolve_stream_specs(bad_opts)
+        worker_runner._resolve_stream_specs(bad_opts, enabled_solutions=("energy",))
 
 
 @pytest.mark.unit
@@ -1213,7 +1158,7 @@ async def test_worker_dependencies_discover_egress_slugs_returns_valid_active_he
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://egress-discover-test",
         }
     )
-    deps = build_worker_dependencies(settings)
+    deps = await build_worker_dependencies(settings)
     try:
         stub_conns = (
             ConnectionSpec(
@@ -1274,3 +1219,287 @@ def test_validate_worker_startup_config_rejects_invalid_kafka_security_protocol(
             settings,
             environ={"INTEGRENA_KAFKA_SECURITY_PROTOCOL": "BOGUS_PROTO"},
         )
+
+
+class _StubWorkerPlugin(WorkerSolutionPlugin):
+    def __init__(
+        self,
+        plugin_name: str,
+        *,
+        static_egress_slugs: tuple[str, ...] = (),
+        egress_rate_limits: Mapping[str, float] | None = None,
+        close_log: list[str] | None = None,
+        close_exc: BaseException | None = None,
+        fail_build: bool = False,
+    ) -> None:
+        self._name = plugin_name
+        self._static_egress_slugs = static_egress_slugs
+        self._egress_rate_limits = dict(egress_rate_limits or {})
+        self._close_log = close_log
+        self._close_exc = close_exc
+        self._fail_build = fail_build
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def validate_startup_config(
+        self,
+        settings: CellSettings,
+        *,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        _ = (settings, environ)
+
+    def workflow_modules(self) -> tuple[ModuleType, ...]:
+        return ()
+
+    def passthrough_modules(self) -> tuple[str, ...]:
+        return ()
+
+    def build_worker_bundle(self, context: WorkerPlatformContext) -> WorkerPluginBundle:
+        _ = context
+        if self._fail_build:
+            raise RuntimeError(f"boom in {self._name}")
+
+        async def _close() -> None:
+            if self._close_log is not None:
+                self._close_log.append(self._name)
+            if self._close_exc is not None:
+                raise self._close_exc
+
+        return WorkerPluginBundle(
+            plugin_name=self._name,
+            static_egress_slugs=self._static_egress_slugs,
+            egress_rate_limits=MappingProxyType(self._egress_rate_limits),
+            close_fn=_close,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_temporal_workers_all_tier_includes_no_max_rps_hes_excludes_mdm(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manifest_file = tmp_path / "connectors.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "hes": {
+                    "itron": {"endpoint_url": "https://itron.utility.internal/soap"},
+                    "landis_gyr": {"base_url": "https://lg.utility.internal", "max_rps": 12},
+                },
+                "mdm": {
+                    "oracle_mdm": {
+                        "endpoint_url": "https://mdm.utility.internal/api",
+                        "max_rps": 30,
+                    }
+                },
+                "erp": {
+                    "sap_isu": {
+                        "base_url": "https://sap.utility.internal/api",
+                        "max_rps": 8,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://hes-no-rps-test",
+            "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file),
+        }
+    )
+    recorded = _install_recording_worker_builders(monkeypatch)
+    deps = await build_worker_dependencies(settings)
+    try:
+        assert deps.static_egress_slugs == ("itron", "landis_gyr")
+        opts = parse_worker_cli_args(["temporal", "--tier", "all"], environ={})
+        _, queues = worker_runner._build_temporal_workers(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts,
+            deps=deps,
+        )
+        assert queues == ["critical", "default", "batch", "egress.itron", "egress.landis_gyr"]
+        assert ("egress.itron", None) in recorded
+        assert ("egress.landis_gyr", 12.0) in recorded
+        assert all(not q.startswith("egress.oracle_mdm") for q in queues)
+        assert all(not q.startswith("egress.sap_isu") for q in queues)
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_worker_dependencies_closes_prior_bundles_on_partial_init_error() -> None:
+    closed: list[str] = []
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://partial-init-test",
+        }
+    )
+    first = _StubWorkerPlugin("first", close_log=closed)
+    second = _StubWorkerPlugin("second", fail_build=True)
+    with pytest.raises(RuntimeError, match="boom in second"):
+        await build_worker_dependencies(settings, plugins=(first, second))
+    assert closed == ["first"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_worker_dependencies_rejects_invalid_plugin_egress_rate_limit() -> None:
+    closed: list[str] = []
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://invalid-rps-test",
+        }
+    )
+    bad = _StubWorkerPlugin(
+        "bad_rate",
+        egress_rate_limits={"itron": -5.0},
+        close_log=closed,
+    )
+    with pytest.raises(ValueError, match="invalid egress rate limit"):
+        await build_worker_dependencies(settings, plugins=(bad,))
+    assert closed == ["bad_rate"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_worker_dependencies_aclose_completes_platform_cleanup_on_cancelled_bundle() -> None:
+    closed: list[str] = []
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://cancel-close-test",
+        }
+    )
+    first = _StubWorkerPlugin("first", close_log=closed)
+    cancelling = _StubWorkerPlugin(
+        "cancelling",
+        close_log=closed,
+        close_exc=asyncio.CancelledError(),
+    )
+    deps = await build_worker_dependencies(settings, plugins=(first, cancelling))
+    with pytest.raises(asyncio.CancelledError):
+        await deps.aclose()
+    assert closed == ["cancelling", "first"]
+
+
+@pytest.mark.unit
+def test_check_config_rejects_empty_batch_tier_in_platform_only_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INTEGRENA_ENV", "local")
+    monkeypatch.setenv("INTEGRENA_ENABLED_SOLUTIONS", "")
+    with pytest.raises(ValueError, match="no registered workflows"):
+        worker_main.main(["temporal", "--tier", "batch", "--check-config"])
+
+
+@pytest.mark.unit
+def test_check_config_rejects_egress_worker_in_platform_only_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INTEGRENA_ENV", "local")
+    monkeypatch.setenv("INTEGRENA_ENABLED_SOLUTIONS", "")
+    with pytest.raises(ValueError, match="no enabled solution plugins"):
+        worker_main.main(["temporal", "--egress", "itron", "--check-config"])
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_temporal_workers_all_tier_builds_critical_handlers_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    build_calls = 0
+
+    class _CountingCriticalPlugin(_StubWorkerPlugin):
+        def build_worker_bundle(self, context: WorkerPlatformContext) -> WorkerPluginBundle:
+            _ = context
+
+            def _build_critical(client: Client) -> tuple[object, ...]:
+                nonlocal build_calls
+                _ = client
+                build_calls += 1
+                return ()
+
+            return WorkerPluginBundle(
+                plugin_name=self._name,
+                build_critical_handlers=_build_critical,
+            )
+
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://critical-once-test",
+        }
+    )
+    _install_recording_worker_builders(monkeypatch)
+    deps = await build_worker_dependencies(settings, plugins=(_CountingCriticalPlugin("counting"),))
+    try:
+        opts = parse_worker_cli_args(["temporal", "--tier", "all"], environ={})
+        worker_runner._build_temporal_workers(
+            client=cast("Client", object()),
+            settings=settings,
+            options=opts,
+            deps=deps,
+        )
+        assert build_calls == 1
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_discover_egress_slugs_skips_invalid_dynamic_slug_from_plugin() -> None:
+    class _BadDynamicSlugPlugin(_StubWorkerPlugin):
+        def build_worker_bundle(self, context: WorkerPlatformContext) -> WorkerPluginBundle:
+            _ = context
+
+            async def _discover(_repo: object) -> tuple[str, ...]:
+                return ("landis_gyr", "invalid slug!!")
+
+            return WorkerPluginBundle(
+                plugin_name=self._name,
+                discover_egress_slugs_fn=_discover,
+            )
+
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://dynamic-slug-skip",
+        }
+    )
+    deps = await build_worker_dependencies(settings, plugins=(_BadDynamicSlugPlugin("bad_dyn"),))
+    try:
+        assert await deps.discover_egress_slugs() == ("landis_gyr",)
+    finally:
+        await deps.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_worker_dependencies_aclose_completes_lifo_cleanup_on_keyboard_interrupt() -> None:
+    closed: list[str] = []
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://kb-interrupt-close",
+        }
+    )
+    first = _StubWorkerPlugin("first", close_log=closed)
+    interrupting = _StubWorkerPlugin(
+        "interrupting",
+        close_log=closed,
+        close_exc=KeyboardInterrupt(),
+    )
+    deps = await build_worker_dependencies(settings, plugins=(first, interrupting))
+    with pytest.raises(KeyboardInterrupt):
+        await deps.aclose()
+    assert closed == ["interrupting", "first"]

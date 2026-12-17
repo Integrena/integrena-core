@@ -1,4 +1,4 @@
-"""Single-Tenant Utility 4-Layer Local PDP Authorization, ltree Hierarchy & OIDC JWKS Verifier."""
+"""Single-Tenant Cell 4-Layer Local PDP Authorization, ltree Hierarchy & OIDC JWKS Verifier."""
 
 from authz.adapters import (
     BoundedTtlLru,
@@ -10,8 +10,8 @@ from authz.adapters import (
     OidcTokenVerifierOptions,
 )
 from authz.domain import (
-    BUILTIN_UTILITY_ROLES,
-    UTILITY_CAPABILITY_CATALOG,
+    BUILTIN_PLATFORM_ROLES,
+    PLATFORM_CAPABILITY_CATALOG,
     ActorType,
     AuthzDecision,
     AuthzEffect,
@@ -24,6 +24,7 @@ from authz.domain import (
     MembershipScope,
     OrgUnitLevel,
     OrgUnitNodeDTO,
+    PlatformCapability,
     PolicyEngineType,
     PolicyRuleDTO,
     PrincipalContext,
@@ -32,11 +33,10 @@ from authz.domain import (
     ResourceGrantDTO,
     RoleAssignmentDTO,
     RoleDefinitionDTO,
-    StandardUtilityRole,
+    StandardPlatformRole,
     TokenClaims,
     TrustedIssuerDTO,
     UserStatus,
-    UtilityCapability,
     build_hierarchy_path,
     detect_hierarchy_cycle,
     evaluate_abac_ownership,
@@ -44,6 +44,8 @@ from authz.domain import (
     evaluate_m2m_guard,
     is_membership_active,
     is_role_assignment_active,
+    merge_capability_catalog,
+    merge_role_definitions,
     parse_ancestor_ids,
     resolve_effective_org_unit_scopes,
     resolve_effective_role_ids,
@@ -61,8 +63,8 @@ from authz.ports import (
 )
 
 __all__ = [
-    "BUILTIN_UTILITY_ROLES",
-    "UTILITY_CAPABILITY_CATALOG",
+    "BUILTIN_PLATFORM_ROLES",
+    "PLATFORM_CAPABILITY_CATALOG",
     "ActorType",
     "AuthorizationEnginePort",
     "AuthzDecision",
@@ -86,6 +88,7 @@ __all__ = [
     "OidcTokenVerifierOptions",
     "OrgUnitLevel",
     "OrgUnitNodeDTO",
+    "PlatformCapability",
     "PolicyEngineType",
     "PolicyRuleDTO",
     "PrincipalCachePort",
@@ -96,12 +99,11 @@ __all__ = [
     "ResourceGrantRepositoryPort",
     "RoleAssignmentDTO",
     "RoleDefinitionDTO",
-    "StandardUtilityRole",
+    "StandardPlatformRole",
     "TokenClaims",
     "TokenVerifierPort",
     "TrustedIssuerDTO",
     "UserStatus",
-    "UtilityCapability",
     "build_hierarchy_path",
     "detect_hierarchy_cycle",
     "evaluate_abac_ownership",
@@ -109,6 +111,8 @@ __all__ = [
     "evaluate_m2m_guard",
     "is_membership_active",
     "is_role_assignment_active",
+    "merge_capability_catalog",
+    "merge_role_definitions",
     "parse_ancestor_ids",
     "resolve_effective_org_unit_scopes",
     "resolve_effective_role_ids",

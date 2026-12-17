@@ -35,7 +35,11 @@ from delivery_ledger.domain import (
 )
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
 from delivery_ledger.models import DeliveryLedgerRecord
-from delivery_ledger.ports import DeliveryExecutorPort, DeliveryLedgerRepositoryPort
+from delivery_ledger.ports import (
+    DeliveryExecutorPort,
+    DeliveryLedgerQueryPort,
+    DeliveryLedgerRepositoryPort,
+)
 
 __all__ = [
     "DEFAULT_DELIVERY_LEASE_SECONDS",
@@ -47,6 +51,7 @@ __all__ = [
     "DeliveryExecutorPort",
     "DeliveryLedgerEntry",
     "DeliveryLedgerIdPrefix",
+    "DeliveryLedgerQueryPort",
     "DeliveryLedgerRecord",
     "DeliveryLedgerRepositoryPort",
     "DeliveryReceipt",

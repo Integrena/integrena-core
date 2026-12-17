@@ -25,6 +25,7 @@ from authz.domain import (
     MembershipScope,
     OrgUnitLevel,
     OrgUnitNodeDTO,
+    PlatformCapability,
     PolicyEngineType,
     PolicyRuleDTO,
     PrincipalContext,
@@ -33,9 +34,8 @@ from authz.domain import (
     ResourceGrantDTO,
     RoleAssignmentDTO,
     RoleDefinitionDTO,
-    StandardUtilityRole,
+    StandardPlatformRole,
     UserStatus,
-    UtilityCapability,
 )
 from authz.engine import HybridLocalAuthorizationEngine
 
@@ -67,7 +67,7 @@ async def test_local_pdp_grants_hierarchical_subtree_rbac_role() -> None:
     user = PrincipalSnapshotDTO(
         user_id="usr_ops_1",
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.SUBTREE),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_OPERATOR.value),),
+        role_assignments=(RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_OPERATOR.value),),
     )
     engine = HybridLocalAuthorizationEngine(
         catalog=InMemoryGlobalAuthzCatalog(),
@@ -79,7 +79,7 @@ async def test_local_pdp_grants_hierarchical_subtree_rbac_role() -> None:
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_ops_1", token_issued_at=now),
             target_org_unit_id="div_east",
-            action=UtilityCapability.OPS_OPERATOR.value,
+            action=PlatformCapability.OPS_OPERATOR.value,
             resource=ResourceContext(resource_type="quarantine_batch", resource_id="ig_bat_1"),
         )
     )
@@ -94,7 +94,9 @@ async def test_local_pdp_explicit_abac_deny_outside_vpn_overrides_rbac_allow() -
     user = PrincipalSnapshotDTO(
         user_id="usr_admin_1",
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.SUBTREE),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_REPLAY_ADMIN.value),),
+        role_assignments=(
+            RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
+        ),
     )
     # Explicit DENY attached to target div_east (outside VPN excluded_cidrs) must fire even though
     # user's membership is on opco_1!
@@ -123,7 +125,7 @@ async def test_local_pdp_explicit_abac_deny_outside_vpn_overrides_rbac_allow() -
                 token_issued_at=now,
             ),
             target_org_unit_id="div_east",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay_job", resource_id="ig_rep_1"),
         )
     )
@@ -140,7 +142,7 @@ async def test_local_pdp_explicit_abac_deny_outside_vpn_overrides_rbac_allow() -
                 token_issued_at=now,
             ),
             target_org_unit_id="div_east",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay_job", resource_id="ig_rep_1"),
         )
     )
@@ -162,7 +164,7 @@ async def test_local_pdp_parent_opco_deny_cannot_be_bypassed_by_direct_division_
         user_id="usr_div_only",
         memberships=(MembershipDTO("div_east", scope=MembershipScope.DIRECT),),
         role_assignments=(
-            RoleAssignmentDTO("div_east", StandardUtilityRole.OPS_REPLAY_ADMIN.value),
+            RoleAssignmentDTO("div_east", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
         ),
     )
     opco_deny = PolicyRuleDTO(
@@ -183,7 +185,7 @@ async def test_local_pdp_parent_opco_deny_cannot_be_bypassed_by_direct_division_
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_div_only", token_issued_at=now),
             target_org_unit_id="div_east",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay_job", resource_id="ig_rep_1"),
         )
     )
@@ -205,7 +207,7 @@ async def test_local_pdp_enforces_jti_revocation_watermark_fail_closed() -> None
     user = PrincipalSnapshotDTO(
         user_id="usr_1",
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.DIRECT),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_VIEWER.value),),
+        role_assignments=(RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_VIEWER.value),),
     )
     cache = L1LruPrincipalCache()
     cache.revoke_jti("jti_revoked")
@@ -219,7 +221,7 @@ async def test_local_pdp_enforces_jti_revocation_watermark_fail_closed() -> None
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_1", jti="jti_revoked", token_issued_at=now),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="health"),
         )
     )
@@ -230,7 +232,7 @@ async def test_local_pdp_enforces_jti_revocation_watermark_fail_closed() -> None
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_1", jti="jti_no_iat", token_issued_at=None),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="health"),
         )
     )
@@ -265,7 +267,7 @@ async def test_local_pdp_evaluates_m2m_explicit_deny_guardrail() -> None:
                 token_scopes=("ops:viewer",),
             ),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="health"),
         )
     )
@@ -281,7 +283,7 @@ async def test_local_pdp_evaluates_m2m_explicit_deny_guardrail() -> None:
                 token_scopes=("ops:viewer",),
             ),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="batch"),
         )
     )
@@ -297,7 +299,7 @@ async def test_local_pdp_evaluates_m2m_explicit_deny_guardrail() -> None:
                 token_scopes=("*",),
             ),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay"),
         )
     )
@@ -313,17 +315,21 @@ async def test_local_pdp_enforces_suspension_before_step_up_mfa() -> None:
         user_id="usr_susp_mfa",
         status=UserStatus.SUSPENDED,
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.DIRECT),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_REPLAY_ADMIN.value),),
+        role_assignments=(
+            RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
+        ),
     )
     active = PrincipalSnapshotDTO(
         user_id="usr_active_mfa",
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.DIRECT),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_REPLAY_ADMIN.value),),
+        role_assignments=(
+            RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
+        ),
     )
     catalog = InMemoryGlobalAuthzCatalog(
         capabilities={
-            UtilityCapability.OPS_REPLAY_ADMIN.value: CapabilityDescriptor(
-                code=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            PlatformCapability.OPS_REPLAY_ADMIN.value: CapabilityDescriptor(
+                code=PlatformCapability.OPS_REPLAY_ADMIN.value,
                 display_name="Replay Admin",
                 description="MFA required",
                 is_sensitive=True,
@@ -342,7 +348,7 @@ async def test_local_pdp_enforces_suspension_before_step_up_mfa() -> None:
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_susp_mfa", mfa_verified=False),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay"),
         )
     )
@@ -352,7 +358,7 @@ async def test_local_pdp_enforces_suspension_before_step_up_mfa() -> None:
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_active_mfa", mfa_verified=False),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay"),
         )
     )
@@ -396,7 +402,7 @@ async def test_local_pdp_rebac_viewer_does_not_escalate_to_security_auditor() ->
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_contractor"),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="batch", resource_id="ig_bat_42"),
         )
     )
@@ -407,7 +413,7 @@ async def test_local_pdp_rebac_viewer_does_not_escalate_to_security_auditor() ->
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_contractor"),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.SECURITY_AUDITOR.value,
+            action=PlatformCapability.SECURITY_AUDITOR.value,
             resource=ResourceContext(resource_type="batch", resource_id="ig_bat_42"),
         )
     )
@@ -426,7 +432,7 @@ async def test_local_pdp_fails_closed_with_pdp_unavailable_on_directory_error() 
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_1"),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_VIEWER.value,
+            action=PlatformCapability.OPS_VIEWER.value,
             resource=ResourceContext(resource_type="health"),
         )
     )
@@ -441,7 +447,9 @@ async def test_local_pdp_rebac_deny_with_empty_actions_blocks_all_capabilities()
     user = PrincipalSnapshotDTO(
         user_id="usr_admin_blocked",
         memberships=(MembershipDTO("opco_1", scope=MembershipScope.DIRECT),),
-        role_assignments=(RoleAssignmentDTO("opco_1", StandardUtilityRole.OPS_REPLAY_ADMIN.value),),
+        role_assignments=(
+            RoleAssignmentDTO("opco_1", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
+        ),
     )
     deny_grant = ResourceGrantDTO(
         grant_id="grt_deny_1",
@@ -465,7 +473,7 @@ async def test_local_pdp_rebac_deny_with_empty_actions_blocks_all_capabilities()
         AuthzRequest(
             principal=PrincipalContext(user_id="usr_admin_blocked", token_issued_at=now),
             target_org_unit_id="opco_1",
-            action=UtilityCapability.OPS_REPLAY_ADMIN.value,
+            action=PlatformCapability.OPS_REPLAY_ADMIN.value,
             resource=ResourceContext(resource_type="replay_job", resource_id="ig_rep_locked"),
         )
     )

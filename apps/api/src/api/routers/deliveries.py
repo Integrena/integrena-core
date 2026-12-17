@@ -17,26 +17,16 @@ from api.application import (
     ReplayDeliveryUseCase,
 )
 from api.auth import RequireCapability, get_api_runtime
-from api.ports import AuthenticatedOperator, PiiVisibilityMode
+from api.ports import AuthenticatedOperator, PiiVisibilityMode, resolve_plugin_bundle
 from api.routers._data_projection import resolve_resource_pii_visibility_mode
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
-from authz import UtilityCapability
+from authz import PlatformCapability
 from delivery_ledger import DeliveryStatus
-from energy_canonical import DeliverySourceRefType
 from seedwork import JsonDict
-
-_NON_PII_DELIVERY_SOURCE_TYPES: frozenset[DeliverySourceRefType] = frozenset(
-    {
-        DeliverySourceRefType.METER_EVENT,
-        DeliverySourceRefType.METER_EVENT_CLUSTER,
-        DeliverySourceRefType.BATCH,
-        DeliverySourceRefType.EXTRACTION_SLICE,
-    }
-)
 
 router = APIRouter(prefix="/api/v1/deliveries", tags=["deliveries"])
 
@@ -92,7 +82,7 @@ async def list_deliveries(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="delivery_ledger")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="delivery_ledger")),
     ],
     target_system: Annotated[str | None, Query(max_length=64)] = None,
     status: Annotated[DeliveryStatus | None, Query()] = None,
@@ -156,7 +146,7 @@ async def get_delivery_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="delivery_ledger",
                 resource_id_param="delivery_id",
             )
@@ -172,8 +162,9 @@ async def get_delivery_detail(
         raise_http_for_domain_error(res.unwrap_err())
     detail = res.unwrap()
     e = detail.entry
+    bundle = resolve_plugin_bundle(runtime)
     redact_payloads = True
-    if e.source_ref_type in _NON_PII_DELIVERY_SOURCE_TYPES:
+    if e.source_ref_type.strip().upper() in bundle.non_pii_delivery_source_ref_types:
         redact_payloads = False
     else:
         pii_mode = await resolve_resource_pii_visibility_mode(
@@ -235,7 +226,7 @@ async def replay_delivery(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="delivery_ledger",
                 resource_id_param="delivery_id",
             )

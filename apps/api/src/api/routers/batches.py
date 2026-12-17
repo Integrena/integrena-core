@@ -22,7 +22,7 @@ from api.application import (
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from energy_canonical import (
     BatchManifest,
     BatchStatus,
@@ -121,7 +121,7 @@ async def list_batches(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="batch_manifest")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="batch_manifest")),
     ],
     status: Annotated[BatchStatus | None, Query()] = None,
     hes_vendor: Annotated[str | None, Query()] = None,
@@ -158,7 +158,7 @@ async def get_batch_raw_snippet(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="batch_manifest",
                 resource_id_param="batch_id",
             )
@@ -194,7 +194,7 @@ async def get_batch_quarantine(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="quarantine_batch",
                 resource_id_param="batch_id",
             )
@@ -253,7 +253,7 @@ async def reprocess_batch_quarantine(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="quarantine_batch",
                 resource_id_param="batch_id",
             )

@@ -31,7 +31,7 @@ import {
   canOperateCockpit,
   QuarantineReasonCode,
   type QuarantineRow,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -423,7 +423,7 @@ export function QuarantineWorkbenchPage({
                 }
                 title={
                   !canOperate
-                    ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
+                    ? `Requires ${PlatformCapability.OPS_OPERATOR} capability`
                     : selectedBatch !== null && !selectedBatch.quarantineUri
                       ? 'Batch has no quarantine artifact'
                       : 'Reprocess quarantined rows after fixing reference data'

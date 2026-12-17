@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -75,3 +76,29 @@ class SyncRunRepositoryPort(Protocol):
     ) -> tuple[SyncRun, ...]: ...
 
     async def count_runs_by_connection(self, connection_id: str) -> int: ...
+
+
+class SyncRunQueryPort(Protocol):
+    """CQRS read-side query port for sync-run workflow correlation lookups."""
+
+    async def get_correlation_id_by_workflow_id(self, temporal_workflow_id: str) -> str | None: ...
+
+
+class JsonMessagePublisherPort(Protocol):
+    """Broker-agnostic JSON message publisher routed by optional ConnectionSpec.
+
+    Implemented by a thin adapter over ``platform/pubsub`` at the worker Composition Root so
+    vertical connector packages stay decoupled from broker client SDKs.
+    """
+
+    async def publish_json(
+        self,
+        *,
+        topic: str,
+        key: str,
+        payload_bytes: bytes,
+        correlation_id: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        event_type: str = "platform.command",
+        connection: ConnectionSpec | None = None,
+    ) -> Result[str, DomainError]: ...

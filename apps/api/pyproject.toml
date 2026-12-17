@@ -1,7 +1,7 @@
 [project]
 name = "api"
 version = "0.1.0"
-description = "Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)"
+description = "Pure HTTP FastAPI Operations Cockpit API (OIDC + 4-Layer Local PDP)"
 requires-python = ">=3.13"
 dependencies = [
     "seedwork",
@@ -21,12 +21,13 @@ dependencies = [
     "entity-map",
     "webhooks",
     "policies",
+    "plugins",
     "http-client",
     "storage",
     "energy-canonical",
     "energy-store",
     "energy-ami",
-    "energy-connectors",
+    "energy-api-plugin",
     "cryptography>=44.0.0,<47.0.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
@@ -50,12 +51,13 @@ delivery-ledger = { workspace = true }
 entity-map = { workspace = true }
 webhooks = { workspace = true }
 policies = { workspace = true }
+plugins = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }
 energy-canonical = { workspace = true }
 energy-store = { workspace = true }
 energy-ami = { workspace = true }
-energy-connectors = { workspace = true }
+energy-api-plugin = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

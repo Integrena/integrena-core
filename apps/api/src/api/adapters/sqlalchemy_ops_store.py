@@ -22,15 +22,18 @@ from api.ports import (
     derive_delivery_workflow_id,
 )
 from audit import (
+    DatabaseProviderAuditLogRepository,
     OperatorAuditEntry,
     RawEventAudit,
     SqlAlchemyAuditLogRepository,
     SqlAlchemyRawEventAuditRepository,
 )
-from database import DatabaseError, DatabaseProvider, intercept_db_errors
+from connections import SqlAlchemySyncRunRepository
+from database import DatabaseProvider
 from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
+    SqlAlchemyDeliveryLedgerRepository,
 )
 from energy_canonical import (
     BatchManifest,
@@ -64,12 +67,22 @@ from energy_store import (
     SqlAlchemyOpsReadRepository,
 )
 from entity_map import GlobalEntityMapEntry, SqlAlchemyGlobalEntityMapRepository
-from seedwork import DomainError, Result, TransientError
+from seedwork import DomainError, JsonDict, Result
 from strace import SqlAlchemyTraceRepository, TraceLineageItemDTO
 
 logger = structlog.get_logger(__name__)
 
 _MAX_WORKFLOW_BATCH_RECORDS = 200
+
+
+def _meter_event_cluster_patterns(*, event_id: str, external_event_id: str) -> tuple[JsonDict, ...]:
+    """Build JSONB containment patterns for METER_EVENT_CLUSTER delivery lookup."""
+    patterns: list[JsonDict] = []
+    if event_id.strip():
+        patterns.append({"outages": [{"outageId": event_id.strip()}]})
+    if external_event_id.strip():
+        patterns.append({"outages": [{"externalOutageId": external_event_id.strip()}]})
+    return tuple(patterns)
 
 
 def _delivery_contains_meter_event(
@@ -242,8 +255,25 @@ class SqlAlchemyOpsStore(OpsStorePort):
 
     async def get_24h_health_metrics(self, *, since_utc: datetime) -> OpsHealthMetricsSnapshot:
         async with self._read_only_snapshot_session() as session:
-            return await SqlAlchemyOpsReadRepository(session).get_24h_health_metrics(
+            energy = await SqlAlchemyOpsReadRepository(session).get_24h_energy_health_metrics(
                 since_utc=since_utc
+            )
+            failed_deliveries = await SqlAlchemyDeliveryLedgerRepository(session).count_deliveries(
+                status=DeliveryStatus.FAILED,
+                from_utc=since_utc,
+            )
+            return OpsHealthMetricsSnapshot(
+                raw_rows_24h=energy.raw_rows_24h,
+                valid_rows_24h=energy.valid_rows_24h,
+                quarantined_rows_24h=energy.quarantined_rows_24h,
+                duplicate_rows_24h=energy.duplicate_rows_24h,
+                active_extraction_jobs=energy.active_extraction_jobs,
+                open_meter_events=energy.open_meter_events,
+                escalated_meter_events=energy.escalated_meter_events,
+                failed_deliveries_24h=failed_deliveries,
+                open_outage_events=energy.open_outage_events,
+                escalated_outage_events_24h=energy.escalated_outage_events_24h,
+                outage_events_24h=energy.outage_events_24h,
             )
 
     async def list_batches(
@@ -377,7 +407,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
         offset: int = 0,
     ) -> OpsPage[DeliveryLedgerEntry]:
         async with self._read_only_snapshot_session() as session:
-            repo = SqlAlchemyOpsReadRepository(session)
+            repo = SqlAlchemyDeliveryLedgerRepository(session)
             items = await repo.list_deliveries(
                 target_system=target_system,
                 status=status,
@@ -400,7 +430,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
 
     async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
         async with self._db_provider.session() as session:
-            return await SqlAlchemyOpsReadRepository(session).get_delivery_by_id(delivery_id)
+            return await SqlAlchemyDeliveryLedgerRepository(session).get_by_id(delivery_id)
 
     async def list_meter_events(
         self,
@@ -455,6 +485,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
             return LineageDbSnapshot()
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
+            delivery_repo = SqlAlchemyDeliveryLedgerRepository(session)
             meter_repo = SqlAlchemyMeterAssetRepository(session)
             job_repo = SqlAlchemyExtractionJobRepository(session)
             trace_repo = SqlAlchemyTraceRepository(session)
@@ -491,7 +522,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 extraction_job = await job_repo.get_job_by_correlation_id(clean)
 
             deliveries_map: dict[str, DeliveryLedgerEntry] = {
-                d.id: d for d in await ops_repo.find_deliveries_matching_query(clean, limit=25)
+                d.id: d for d in await delivery_repo.find_matching_queries((clean,), limit=25)
             }
             meter_events_map: dict[str, MeterEvent] = {
                 ev.id: ev for ev in await ops_repo.find_meter_events_matching(clean, limit=25)
@@ -565,7 +596,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     extraction_job = await job_repo.get_job_by_correlation_id(discovered_corr)
                 for b in await ops_repo.list_batches(correlation_id=discovered_corr, limit=25):
                     batches_map[b.id] = b
-                for d in await ops_repo.find_deliveries_matching_query(discovered_corr, limit=25):
+                for d in await delivery_repo.find_matching_queries((discovered_corr,), limit=25):
                     deliveries_map[d.id] = d
 
             if meter_asset is not None and meter_asset.meter_serial != clean:
@@ -599,7 +630,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 }
             )
             if event_delivery_refs:
-                event_candidates = await ops_repo.find_deliveries_matching_queries(
+                event_candidates = await delivery_repo.find_matching_queries(
                     event_delivery_refs[:50], limit=100
                 )
                 for d in event_candidates:
@@ -619,9 +650,12 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 )
                 if already_linked:
                     continue
-                cluster_matches = await ops_repo.find_meter_event_cluster_deliveries(
-                    event_id=ev.id,
-                    external_event_id=ev.external_event_id,
+                cluster_matches = await delivery_repo.find_by_source_ref_type_and_payload_contains(
+                    source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER.value,
+                    payload_patterns=_meter_event_cluster_patterns(
+                        event_id=ev.id,
+                        external_event_id=ev.external_event_id,
+                    ),
                     limit=10,
                 )
                 for d in cluster_matches:
@@ -660,30 +694,18 @@ class SqlAlchemyOpsStore(OpsStorePort):
     async def append_audit_log(
         self, entry: OperatorAuditEntry
     ) -> Result[OperatorAuditEntry, DomainError]:
-        async with self._db_provider.session() as session:
-            try:
-                res = await SqlAlchemyAuditLogRepository(session).append(entry)
-                if res.is_err:
-                    await session.rollback()
-                    return res
-                async with intercept_db_errors():
-                    await session.commit()
-                return res
-            except (DatabaseError, SQLAlchemyError):
-                await session.rollback()
-                logger.exception(
-                    "audit_log_commit_failed",
-                    audit_id=entry.id,
-                    action=entry.action,
-                    resource_id=entry.resource_id,
-                )
-                return Result.fail(
-                    TransientError(
-                        code="AUDIT_LOG_PERSIST_FAILED",
-                        message="Failed to persist immutable operator audit record.",
-                        remediation_hint="Verify PostgreSQL connectivity and audit_log constraints.",
-                    )
-                )
+        res = await DatabaseProviderAuditLogRepository(self._db_provider).append(entry)
+        if res.is_err:
+            err = res.unwrap_err()
+            logger.error(
+                "audit_log_append_failed",
+                audit_id=entry.id,
+                action=entry.action,
+                resource_id=entry.resource_id,
+                error_code=err.code,
+                error_category=err.category.value,
+            )
+        return res
 
     async def list_audit_log(
         self,
@@ -991,6 +1013,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
             return None
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
+            delivery_repo = SqlAlchemyDeliveryLedgerRepository(session)
             raw_repo = SqlAlchemyRawEventAuditRepository(session)
             gem_repo = SqlAlchemyGlobalEntityMapRepository(session)
             trace_repo = SqlAlchemyTraceRepository(session)
@@ -1070,7 +1093,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=meter.meter_serial,
                     )
                 )
-                for d in await ops_repo.find_deliveries_matching_queries(
+                for d in await delivery_repo.find_matching_queries(
                     (meter.id, meter.meter_serial), limit=25
                 ):
                     deliveries_map[d.id] = d
@@ -1120,7 +1143,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=service_order.id,
                     )
                 )
-                for d in await ops_repo.find_deliveries_matching_queries(
+                for d in await delivery_repo.find_matching_queries(
                     (
                         service_order.id,
                         service_order.external_order_id,
@@ -1143,7 +1166,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                         canonical_id=work_order.id,
                     )
                 )
-                for d in await ops_repo.find_deliveries_matching_queries(
+                for d in await delivery_repo.find_matching_queries(
                     (
                         work_order.id,
                         work_order.external_work_order_id,
@@ -1192,13 +1215,16 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 )
                 candidate_by_id: dict[str, DeliveryLedgerEntry] = {
                     d.id: d
-                    for d in await ops_repo.find_deliveries_matching_queries(
+                    for d in await delivery_repo.find_matching_queries(
                         event_delivery_refs, limit=100
                     )
                 }
-                for d in await ops_repo.find_meter_event_cluster_deliveries(
-                    event_id=meter_event.id,
-                    external_event_id=meter_event.external_event_id,
+                for d in await delivery_repo.find_by_source_ref_type_and_payload_contains(
+                    source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER.value,
+                    payload_patterns=_meter_event_cluster_patterns(
+                        event_id=meter_event.id,
+                        external_event_id=meter_event.external_event_id,
+                    ),
                     limit=25,
                 ):
                     candidate_by_id[d.id] = d
@@ -1230,9 +1256,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     else meter_event.id
                 )
                 if first_corr_dlv is not None and first_corr_dlv.correlation_id:
-                    raw_event = await ops_repo.get_raw_event_by_correlation_id(
-                        first_corr_dlv.correlation_id
-                    )
+                    raw_event = await raw_repo.get_by_correlation_id(first_corr_dlv.correlation_id)
                 if meter_event.escalation_group_workflow_id:
                     resolved_workflow_id = meter_event.escalation_group_workflow_id
                 elif first_corr_dlv is not None:
@@ -1275,9 +1299,9 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     if d_id and d_id.strip()
                 ]
                 if dlv_ids:
-                    for dlv in await ops_repo.get_deliveries_by_ids(dlv_ids):
+                    for dlv in await delivery_repo.get_by_ids(dlv_ids):
                         deliveries_map[dlv.id] = dlv
-                for dlv in await ops_repo.find_deliveries_matching_queries(
+                for dlv in await delivery_repo.find_matching_queries(
                     (
                         device_command.id,
                         device_command.batch_id,
@@ -1336,18 +1360,20 @@ class SqlAlchemyOpsStore(OpsStorePort):
         corr_id = _extract_workflow_correlation_id(clean_wf)
         async with self._read_only_snapshot_session() as session:
             ops_repo = SqlAlchemyOpsReadRepository(session)
+            delivery_repo = SqlAlchemyDeliveryLedgerRepository(session)
             raw_repo = SqlAlchemyRawEventAuditRepository(session)
+            sync_repo = SqlAlchemySyncRunRepository(session)
             cmd_batch = await ops_repo.get_device_command_batch_by_workflow_id(clean_wf)
             if cmd_batch is not None:
                 raw_event = (
                     await raw_repo.get_by_id(cmd_batch.raw_event_id)
                     if cmd_batch.raw_event_id
-                    else await ops_repo.get_raw_event_by_correlation_id(corr_id)
+                    else await raw_repo.get_by_correlation_id(corr_id)
                 )
                 query_keys = [cmd_batch.id, clean_wf]
                 if raw_event is not None and raw_event.correlation_id:
                     query_keys.append(raw_event.correlation_id)
-                candidate_deliveries = await ops_repo.find_deliveries_matching_queries(
+                candidate_deliveries = await delivery_repo.find_matching_queries(
                     tuple(query_keys), limit=100
                 )
                 deliveries = tuple(
@@ -1369,7 +1395,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     and cmd.hes_delivery_ledger_id not in dlv_status_by_id
                 ]
                 if missing_dlv_ids:
-                    for dlv in await ops_repo.get_deliveries_by_ids(missing_dlv_ids):
+                    for dlv in await delivery_repo.get_by_ids(missing_dlv_ids):
                         dlv_status_by_id[dlv.id] = dlv.status.value
                 cmd_records = tuple(
                     WorkflowPipelineBatchRecord(
@@ -1403,14 +1429,14 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 )
 
             if clean_wf.startswith("sync:"):
-                sync_corr = await ops_repo.get_sync_run_correlation_id_by_workflow_id(clean_wf)
+                sync_corr = await sync_repo.get_correlation_id_by_workflow_id(clean_wf)
                 if sync_corr and sync_corr.strip():
                     corr_id = sync_corr.strip()
-            raw_event = await ops_repo.get_raw_event_by_correlation_id(corr_id)
+            raw_event = await raw_repo.get_by_correlation_id(corr_id)
             if raw_event is None and corr_id != clean_wf:
-                raw_event = await ops_repo.get_raw_event_by_correlation_id(clean_wf)
+                raw_event = await raw_repo.get_by_correlation_id(clean_wf)
 
-            deliveries_list = await ops_repo.find_deliveries_matching_queries(
+            deliveries_list = await delivery_repo.find_matching_queries(
                 (corr_id, clean_wf), limit=50
             )
             deliveries = tuple(deliveries_list)

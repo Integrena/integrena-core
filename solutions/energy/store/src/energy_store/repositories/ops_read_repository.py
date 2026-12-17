@@ -8,23 +8,13 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, SQLColumnExpression, desc, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from audit import RawEventAudit
-from audit.adapters import raw_event_audit_to_domain
-from audit.models import RawEventAuditRecord
-from connections.models import SyncRunRecord
-from delivery_ledger import (
-    DeliveryLedgerEntry,
-    DeliveryStatus,
-)
-from delivery_ledger.adapters import delivery_ledger_to_domain
-from delivery_ledger.models import DeliveryLedgerRecord
 from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
-    DeliverySourceRefType,
     DeviceCommand,
     DeviceCommandBatch,
+    EnergyHealthMetricsSnapshot,
     ExtractionJob,
     ExtractionJobStatus,
     ExtractionSlice,
@@ -35,7 +25,6 @@ from energy_canonical import (
     MeterEventSeverity,
     MeterEventStatus,
     MeterHesBinding,
-    OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
     Premise,
     ServiceOrder,
@@ -419,37 +408,6 @@ def _build_grid_topology_predicates(
     return predicates
 
 
-def _build_delivery_predicates(
-    *,
-    target_system: str | None = None,
-    status: DeliveryStatus | str | None = None,
-    correlation_id: str | None = None,
-    external_ack_id: str | None = None,
-    from_utc: datetime | None = None,
-    to_utc: datetime | None = None,
-) -> list[ColumnElement[bool]]:
-    predicates: list[ColumnElement[bool]] = []
-    if target_system and target_system.strip():
-        predicates.append(
-            func.lower(DeliveryLedgerRecord.target_system) == target_system.strip().lower()
-        )
-    if status is not None:
-        status_val = status.value if isinstance(status, DeliveryStatus) else status.strip().upper()
-        if status_val:
-            predicates.append(DeliveryLedgerRecord.status == status_val)
-    if correlation_id and correlation_id.strip():
-        predicates.append(DeliveryLedgerRecord.correlation_id == correlation_id.strip())
-    if external_ack_id and external_ack_id.strip():
-        predicates.append(DeliveryLedgerRecord.external_ack_id == external_ack_id.strip())
-    safe_from = _require_aware_utc(from_utc, field_name="from_utc")
-    safe_to = _require_aware_utc(to_utc, field_name="to_utc")
-    if safe_from is not None:
-        predicates.append(DeliveryLedgerRecord.created_at_utc >= safe_from)
-    if safe_to is not None:
-        predicates.append(DeliveryLedgerRecord.created_at_utc <= safe_to)
-    return predicates
-
-
 def _build_meter_event_predicates(
     *,
     query: str | None = None,
@@ -524,7 +482,9 @@ class SqlAlchemyOpsReadRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get_24h_health_metrics(self, *, since_utc: datetime) -> OpsHealthMetricsSnapshot:
+    async def get_24h_energy_health_metrics(
+        self, *, since_utc: datetime
+    ) -> EnergyHealthMetricsSnapshot:
         err = validate_aware_utc(since_utc, field_name="since_utc")
         if err is not None:
             raise ValueError(err.message)
@@ -580,13 +540,7 @@ class SqlAlchemyOpsReadRepository:
             await self._session.execute(outage_24h_stmt)
         ).one()
 
-        failed_deliv_stmt = select(func.count(DeliveryLedgerRecord.id)).where(
-            DeliveryLedgerRecord.status == DeliveryStatus.FAILED.value,
-            DeliveryLedgerRecord.created_at_utc >= safe_since,
-        )
-        failed_deliv = int((await self._session.execute(failed_deliv_stmt)).scalar_one())
-
-        return OpsHealthMetricsSnapshot(
+        return EnergyHealthMetricsSnapshot(
             raw_rows_24h=int(raw_rows),
             valid_rows_24h=int(valid_rows),
             quarantined_rows_24h=int(quarantined_rows),
@@ -594,7 +548,6 @@ class SqlAlchemyOpsReadRepository:
             active_extraction_jobs=active_jobs,
             open_meter_events=int(open_events_raw),
             escalated_meter_events=int(escalated_events_raw),
-            failed_deliveries_24h=failed_deliv,
             open_outage_events=int(open_outages_raw),
             escalated_outage_events_24h=int(escalated_outages_24h_raw),
             outage_events_24h=int(outages_24h_raw),
@@ -771,62 +724,6 @@ class SqlAlchemyOpsReadRepository:
         record = await self._session.get(ExtractionSliceRecord, slice_id)
         return None if record is None else extraction_slice_to_domain(record)
 
-    async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
-        record = await self._session.get(DeliveryLedgerRecord, delivery_id)
-        return None if record is None else delivery_ledger_to_domain(record)
-
-    async def list_deliveries(
-        self,
-        *,
-        target_system: str | None = None,
-        status: DeliveryStatus | str | None = None,
-        correlation_id: str | None = None,
-        external_ack_id: str | None = None,
-        from_utc: datetime | None = None,
-        to_utc: datetime | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> tuple[DeliveryLedgerEntry, ...]:
-        safe_limit, safe_offset = _validate_pagination(limit, offset)
-        predicates = _build_delivery_predicates(
-            target_system=target_system,
-            status=status,
-            correlation_id=correlation_id,
-            external_ack_id=external_ack_id,
-            from_utc=from_utc,
-            to_utc=to_utc,
-        )
-        stmt = (
-            select(DeliveryLedgerRecord)
-            .where(*predicates)
-            .order_by(desc(DeliveryLedgerRecord.created_at_utc), desc(DeliveryLedgerRecord.id))
-            .offset(safe_offset)
-            .limit(safe_limit)
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(delivery_ledger_to_domain(r) for r in rows)
-
-    async def count_deliveries(
-        self,
-        *,
-        target_system: str | None = None,
-        status: DeliveryStatus | str | None = None,
-        correlation_id: str | None = None,
-        external_ack_id: str | None = None,
-        from_utc: datetime | None = None,
-        to_utc: datetime | None = None,
-    ) -> int:
-        predicates = _build_delivery_predicates(
-            target_system=target_system,
-            status=status,
-            correlation_id=correlation_id,
-            external_ack_id=external_ack_id,
-            from_utc=from_utc,
-            to_utc=to_utc,
-        )
-        stmt = select(func.count(DeliveryLedgerRecord.id)).where(*predicates)
-        return int((await self._session.execute(stmt)).scalar_one())
-
     async def list_meter_events(
         self,
         *,
@@ -911,65 +808,6 @@ class SqlAlchemyOpsReadRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return meter_event_to_domain(row) if row is not None else None
 
-    async def get_raw_event_by_correlation_id(self, correlation_id: str) -> RawEventAudit | None:
-        clean = correlation_id.strip()
-        if not clean:
-            return None
-        stmt = (
-            select(RawEventAuditRecord)
-            .where(RawEventAuditRecord.correlation_id == clean)
-            .order_by(desc(RawEventAuditRecord.received_at_utc), desc(RawEventAuditRecord.id))
-            .limit(1)
-        )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return raw_event_audit_to_domain(row) if row is not None else None
-
-    async def find_deliveries_matching_queries(
-        self, queries: Sequence[str], *, limit: int = 100
-    ) -> tuple[DeliveryLedgerEntry, ...]:
-        safe_limit, _ = _validate_pagination(limit, 0)
-        cleaned = sorted({q.strip() for q in queries if q and q.strip()})
-        if not cleaned:
-            return ()
-        stmt = (
-            select(DeliveryLedgerRecord)
-            .where(
-                or_(
-                    DeliveryLedgerRecord.id.in_(cleaned),
-                    DeliveryLedgerRecord.correlation_id.in_(cleaned),
-                    DeliveryLedgerRecord.source_ref_id.in_(cleaned),
-                    DeliveryLedgerRecord.external_ack_id.in_(cleaned),
-                )
-            )
-            .order_by(desc(DeliveryLedgerRecord.created_at_utc), desc(DeliveryLedgerRecord.id))
-            .limit(safe_limit)
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(delivery_ledger_to_domain(r) for r in rows)
-
-    async def find_deliveries_matching_query(
-        self, query: str, *, limit: int = 25
-    ) -> tuple[DeliveryLedgerEntry, ...]:
-        safe_limit, _ = _validate_pagination(limit, 0)
-        clean = query.strip()
-        if not clean:
-            return ()
-        stmt = (
-            select(DeliveryLedgerRecord)
-            .where(
-                or_(
-                    DeliveryLedgerRecord.id == clean,
-                    DeliveryLedgerRecord.correlation_id == clean,
-                    DeliveryLedgerRecord.source_ref_id == clean,
-                    DeliveryLedgerRecord.external_ack_id == clean,
-                )
-            )
-            .order_by(desc(DeliveryLedgerRecord.created_at_utc))
-            .limit(safe_limit)
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(delivery_ledger_to_domain(r) for r in rows)
-
     async def find_meter_assets_by_service_point(
         self, service_point_code: str, *, limit: int = 10
     ) -> tuple[MeterAsset, ...]:
@@ -1035,46 +873,6 @@ class SqlAlchemyOpsReadRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return tuple(work_order_to_domain(r) for r in rows)
-
-    async def find_meter_event_cluster_deliveries(
-        self,
-        *,
-        event_id: str,
-        external_event_id: str,
-        limit: int = 25,
-    ) -> tuple[DeliveryLedgerEntry, ...]:
-        """Locate METER_EVENT_CLUSTER deliveries containing a specific unmapped meter event."""
-        safe_limit, _ = _validate_pagination(limit, 0)
-        clean_id = event_id.strip()
-        clean_ext = external_event_id.strip()
-        if not clean_id and not clean_ext:
-            return ()
-        containment_checks: list[ColumnElement[bool]] = []
-        if clean_id:
-            containment_checks.append(
-                DeliveryLedgerRecord.request_payload_json.contains(
-                    {"outages": [{"outageId": clean_id}]}
-                )
-            )
-        if clean_ext:
-            containment_checks.append(
-                DeliveryLedgerRecord.request_payload_json.contains(
-                    {"outages": [{"externalOutageId": clean_ext}]}
-                )
-            )
-        stmt = (
-            select(DeliveryLedgerRecord)
-            .where(
-                DeliveryLedgerRecord.source_ref_type
-                == DeliverySourceRefType.METER_EVENT_CLUSTER.value,
-                DeliveryLedgerRecord.request_payload_json.is_not(None),
-                or_(*containment_checks),
-            )
-            .order_by(desc(DeliveryLedgerRecord.created_at_utc), desc(DeliveryLedgerRecord.id))
-            .limit(safe_limit)
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(delivery_ledger_to_domain(r) for r in rows)
 
     async def find_meter_events_matching(
         self, query: str, *, limit: int = 25
@@ -1619,34 +1417,6 @@ class SqlAlchemyOpsReadRepository:
             orphan_count=orphan_count,
             sample_keys=samples,
         )
-
-    async def get_sync_run_correlation_id_by_workflow_id(
-        self, temporal_workflow_id: str
-    ) -> str | None:
-        clean = temporal_workflow_id.strip()
-        if not clean:
-            return None
-        stmt = (
-            select(SyncRunRecord.correlation_id)
-            .where(SyncRunRecord.temporal_workflow_id == clean)
-            .limit(1)
-        )
-        return (await self._session.execute(stmt)).scalar_one_or_none()
-
-    async def get_deliveries_by_ids(
-        self, delivery_ids: Sequence[str]
-    ) -> tuple[DeliveryLedgerEntry, ...]:
-        cleaned = list(dict.fromkeys(d.strip() for d in delivery_ids if d.strip()))
-        if not cleaned:
-            return ()
-        entries: list[DeliveryLedgerEntry] = []
-        for offset in range(0, len(cleaned), _SERIAL_CHUNK_SIZE):
-            chunk = cleaned[offset : offset + _SERIAL_CHUNK_SIZE]
-            stmt = select(DeliveryLedgerRecord).where(DeliveryLedgerRecord.id.in_(chunk))
-            rows = (await self._session.execute(stmt)).scalars().all()
-            entries.extend(delivery_ledger_to_domain(r) for r in rows)
-        entries.sort(key=lambda e: (e.created_at_utc, e.id), reverse=True)
-        return tuple(entries)
 
     async def list_device_commands(
         self,

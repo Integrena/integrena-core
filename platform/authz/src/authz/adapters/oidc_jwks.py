@@ -834,7 +834,7 @@ class OidcJwksTokenVerifierAdapter:
             return Result.fail(
                 AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
-                    message="JWT 'aud' claim does not match allowed utility audiences.",
+                    message="JWT 'aud' claim does not match allowed cell audiences.",
                     remediation_hint="Request a token targeting the configured Integrena API audience.",
                 )
             )
@@ -891,7 +891,7 @@ class OidcJwksTokenVerifierAdapter:
                 AuthenticationError(
                     code="DENIED_UNAUTHENTICATED",
                     message="JWT 'iat' claim is in the future beyond permitted leeway.",
-                    remediation_hint="Check clock synchronization between IdP and utility cell.",
+                    remediation_hint="Check clock synchronization between IdP and cell host.",
                 )
             )
 

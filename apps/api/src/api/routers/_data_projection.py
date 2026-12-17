@@ -18,7 +18,7 @@ from api.auth import extract_bearer_token, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode
 from api.routers.errors import raise_http_for_domain_error
 from audit import RawEventAudit
-from authz import UtilityCapability
+from authz import PlatformCapability
 from delivery_ledger import DeliveryLedgerEntry
 from seedwork import AuthorizationError, JsonDict, TransientError
 from strace import TraceStatus
@@ -245,7 +245,7 @@ async def resolve_resource_pii_visibility_mode(
         return PiiVisibilityMode.MASKED
     res = await runtime.authz_runtime.authorize_request(
         bearer_token=token,
-        required_capability=UtilityCapability.PII_VIEWER,
+        required_capability=PlatformCapability.PII_VIEWER,
         resource_type=resource_type,
         resource_id=resource_id,
         org_unit_id=operator.org_unit_id,

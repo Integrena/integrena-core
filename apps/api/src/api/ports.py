@@ -1,4 +1,4 @@
-"""Hexagonal Ports and immutable boundary DTOs for the Pure HTTP Energy Operations Cockpit API."""
+"""Hexagonal Ports and immutable boundary DTOs for the Pure HTTP Operations Cockpit API."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from audit import (
     RawEventAudit,
     RawEventAuditRepositoryPort,
 )
-from authz import ActorType, AuthzDecision, UtilityCapability
+from authz import ActorType, AuthzDecision, PlatformCapability
 from connections import (
     ConnectionRepositoryPort,
     EntityDiscoveryPort,
@@ -69,6 +69,7 @@ from notification import (
     UpsertNotificationRouteCommand,
     UserNotificationPreference,
 )
+from plugins.api import ApiPluginBundle, compose_api_plugin_bundle
 from policies import PolicyRepositoryPort, PolicyTypeRegistry
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
@@ -214,7 +215,7 @@ class AuthenticatedOperator:
     roles: tuple[str, ...] = ()
 
     def audit_context_metadata(self) -> dict[str, str]:
-        """Build structured operator context fields recorded on every NERC CIP audit_log row."""
+        """Build structured operator context fields recorded on every immutable audit_log row."""
         ctx: dict[str, str] = {
             "org_unit_id": self.org_unit_id,
             "actor_type": self.actor_type.value,
@@ -234,7 +235,7 @@ class AuthzRuntimePort(Protocol):
         self,
         *,
         bearer_token: str | None,
-        required_capability: UtilityCapability,
+        required_capability: PlatformCapability | str,
         resource_type: str,
         resource_id: str | None = None,
         org_unit_id: str | None = None,
@@ -812,7 +813,16 @@ class ApiRuntime:
     ssrf_policy: SsrfPolicy | None = None
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None
+    plugin_bundle: ApiPluginBundle | None = None
     extra_metadata: JsonDict = field(default_factory=dict)
+
+
+_EMPTY_API_PLUGIN_BUNDLE: ApiPluginBundle = compose_api_plugin_bundle(())
+
+
+def resolve_plugin_bundle(runtime: ApiRuntime) -> ApiPluginBundle:
+    """Return the active ApiPluginBundle on runtime or a fail-closed empty platform bundle."""
+    return runtime.plugin_bundle if runtime.plugin_bundle is not None else _EMPTY_API_PLUGIN_BUNDLE
 
 
 _DIRECT_WORKFLOW_ID_PREFIXES: tuple[str, ...] = (

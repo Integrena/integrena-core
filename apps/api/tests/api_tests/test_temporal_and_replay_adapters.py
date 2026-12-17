@@ -240,6 +240,8 @@ def _adapter_with_stub(client: _StubTemporalClient) -> TemporalOpsAdapter:
 
     return TemporalOpsAdapter(
         connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
+        replay_workflow_name="energy.ReplayWorkflow",
+        connection_entity_sync_workflow_name="energy.ConnectionEntitySyncWorkflow",
         client_connector=_connect,
     )
 
@@ -310,6 +312,7 @@ async def test_temporal_ops_connect_failure_returns_unavailable() -> None:
 
     adapter = TemporalOpsAdapter(
         connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
+        replay_workflow_name="energy.ReplayWorkflow",
         client_connector=_fail_connect,
     )
     res = await adapter.trigger_quarantine_reprocess(
@@ -320,6 +323,68 @@ async def test_temporal_ops_connect_failure_returns_unavailable() -> None:
     )
     assert res.is_err
     assert res.unwrap_err().code == "TEMPORAL_UNAVAILABLE"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wf_name", [None, "", "   "])
+async def test_temporal_ops_returns_transient_when_replay_workflow_unconfigured(
+    wf_name: str | None,
+) -> None:
+    async def _connect(_cfg: TemporalConnectionConfig) -> Client:
+        raise AssertionError(
+            "Temporal client must not connect when replay workflow is unconfigured"
+        )
+
+    adapter = TemporalOpsAdapter(
+        connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
+        replay_workflow_name=wf_name,
+        client_connector=_connect,
+    )
+    res = await adapter.trigger_stage_replay(
+        replay_kind="DELIVERY_REPLAY",
+        target_id="dlv-1",
+        correlation_id="corr-1",
+        actor_subject="usr_admin",
+        reason="Retry delivery",
+    )
+    assert res.is_err
+    err = res.unwrap_err()
+    assert err.code == "REPLAY_WORKFLOW_UNCONFIGURED"
+    assert err.category.value == "TRANSIENT"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wf_name", [None, "", "   "])
+async def test_temporal_ops_returns_transient_when_sync_workflow_unconfigured(
+    wf_name: str | None,
+) -> None:
+    async def _connect(_cfg: TemporalConnectionConfig) -> Client:
+        raise AssertionError("Temporal client must not connect when sync workflow is unconfigured")
+
+    adapter = TemporalOpsAdapter(
+        connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
+        connection_entity_sync_workflow_name=wf_name,
+        client_connector=_connect,
+    )
+    sched_res = await adapter.upsert_sync_schedule(
+        schedule_id="sched-1",
+        connection_id="con-1",
+        connection_entity_id="ent-1",
+        schedule_interval="15m",
+    )
+    assert sched_res.is_err
+    assert sched_res.unwrap_err().code == "CONNECTION_SYNC_WORKFLOW_UNCONFIGURED"
+    assert sched_res.unwrap_err().category.value == "TRANSIENT"
+
+    sync_res = await adapter.trigger_connection_entity_sync(
+        connection_id="con-1",
+        connection_entity_id="ent-1",
+        trigger_type="MANUAL",
+        correlation_id="corr-1",
+    )
+    assert sync_res.is_err
+    assert sync_res.unwrap_err().code == "CONNECTION_SYNC_WORKFLOW_UNCONFIGURED"
+    assert sync_res.unwrap_err().category.value == "TRANSIENT"
 
 
 @pytest.mark.unit

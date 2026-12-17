@@ -1,4 +1,4 @@
-"""Application use cases and co-located CQRS commands/queries for the Energy Operations Cockpit."""
+"""Application use cases and co-located CQRS commands/queries for the Operations Cockpit."""
 
 from api.application.batches import (
     MAX_RAW_SNIPPET_BYTES,
@@ -14,11 +14,9 @@ from api.application.batches import (
     TriggerQuarantineReprocessUseCase,
 )
 from api.application.connections import (
-    CONNECTOR_DIRECTORY_CATALOG,
     ActiveConnectionSummaryDto,
     ConnectionDetailDto,
     ConnectionTestResultDto,
-    ConnectorCatalogItemDto,
     CreateConnectionCommand,
     CreateConnectionUseCase,
     DeleteConnectionUseCase,
@@ -161,7 +159,6 @@ from api.application.webhooks import (
     UpdateWebhookEndpointUseCase,
 )
 from api.application.workflows import (
-    WORKFLOW_CATALOG,
     AuditedWorkflowActionDto,
     CancelWorkflowCommand,
     CancelWorkflowUseCase,
@@ -181,19 +178,14 @@ from api.application.workflows import (
     TriggerScheduleUseCase,
     UnpauseScheduleCommand,
     UnpauseScheduleUseCase,
-    WorkflowCatalogDefinition,
     WorkflowCatalogItemDto,
-    WorkflowCategory,
     WorkflowControlActionStatus,
     WorkflowPresentationResolver,
-    WorkflowTriggerKind,
 )
 
 __all__ = [
-    "CONNECTOR_DIRECTORY_CATALOG",
     "MAX_RAW_SNIPPET_BYTES",
     "NON_PII_LINEAGE_PAYLOAD_ENTITIES",
-    "WORKFLOW_CATALOG",
     "AcknowledgeNotificationUseCase",
     "AcknowledgeOperatorNotificationCommand",
     "ActiveConnectionSummaryDto",
@@ -205,7 +197,6 @@ __all__ = [
     "ColumnDataType",
     "ConnectionDetailDto",
     "ConnectionTestResultDto",
-    "ConnectorCatalogItemDto",
     "CreateConnectionCommand",
     "CreateConnectionUseCase",
     "CreateNotificationRouteUseCase",
@@ -347,12 +338,9 @@ __all__ = [
     "UpdateWebhookEndpointCommand",
     "UpdateWebhookEndpointUseCase",
     "UpsertConnectionEntityInput",
-    "WorkflowCatalogDefinition",
     "WorkflowCatalogItemDto",
-    "WorkflowCategory",
     "WorkflowControlActionStatus",
     "WorkflowPresentationResolver",
-    "WorkflowTriggerKind",
     "resolve_connection_entity_target",
     "resolve_entity_spec",
     "resolve_entity_spec_for_canonical_type",

@@ -3,7 +3,6 @@
 from energy_connectors.ports.outbound import (
     BatchDeliveryMetadata,
     CisBillingPort,
-    CommandMessagePublisherPort,
     DeviceControlCommand,
     ErpConnectorPort,
     ErpSyncResult,
@@ -22,7 +21,6 @@ from energy_connectors.ports.outbound import (
 __all__ = [
     "BatchDeliveryMetadata",
     "CisBillingPort",
-    "CommandMessagePublisherPort",
     "DeviceControlCommand",
     "ErpConnectorPort",
     "ErpSyncResult",

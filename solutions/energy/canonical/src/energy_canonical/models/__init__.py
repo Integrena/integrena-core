@@ -2,6 +2,7 @@
 
 from energy_canonical.models.audit import (
     EnergyAuditAction,
+    EnergyHealthMetricsSnapshot,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
 )
@@ -67,6 +68,7 @@ __all__ = [
     "DeviceCommandBatch",
     "DisconnectPolicy",
     "EnergyAuditAction",
+    "EnergyHealthMetricsSnapshot",
     "ExtractionJob",
     "ExtractionSlice",
     "FeederEventGroup",

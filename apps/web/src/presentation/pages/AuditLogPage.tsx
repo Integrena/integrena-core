@@ -21,7 +21,7 @@ import {
   type AuditLogItem,
   canViewAuditLog,
   OperatorAuditAction,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import { AccessRestrictedCard, ApiProblemBanner } from '../shared';
 
@@ -131,7 +131,7 @@ export function AuditLogPage(): React.JSX.Element {
     return (
       <div className="space-y-6">
         <PageHeader title="Audit Log" />
-        <AccessRestrictedCard requiredCapability={UtilityCapability.SECURITY_AUDITOR} />
+        <AccessRestrictedCard requiredCapability={PlatformCapability.SECURITY_AUDITOR} />
       </div>
     );
   }

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from authz.domain import (
-    BUILTIN_UTILITY_ROLES,
-    UTILITY_CAPABILITY_CATALOG,
+    BUILTIN_PLATFORM_ROLES,
+    PLATFORM_CAPABILITY_CATALOG,
     CapabilityDescriptor,
     GrantSubjectType,
     OrgUnitNodeDTO,
@@ -35,10 +35,10 @@ class InMemoryGlobalAuthzCatalog:
             item.issuer_url.strip(): item for item in trusted_issuers
         }
         self._capabilities: dict[str, CapabilityDescriptor] = dict(
-            UTILITY_CAPABILITY_CATALOG if capabilities is None else capabilities
+            PLATFORM_CAPABILITY_CATALOG if capabilities is None else capabilities
         )
         self._system_roles: dict[str, RoleDefinitionDTO] = dict(
-            BUILTIN_UTILITY_ROLES if system_roles is None else system_roles
+            BUILTIN_PLATFORM_ROLES if system_roles is None else system_roles
         )
         self._rules_by_org: dict[str, list[PolicyRuleDTO]] = {}
         for rule in policy_rules:

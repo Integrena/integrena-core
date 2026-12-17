@@ -15,7 +15,7 @@ import React, {
 } from 'react';
 import { toast as sonnerToast } from 'sonner';
 import { HttpOpsCockpitRepository } from '../adapters/http';
-import { UtilityCapability } from '../domain';
+import { PlatformCapability } from '../domain';
 import type {
   OperatorSessionContextValue,
   OperatorSessionState,
@@ -51,10 +51,10 @@ const DEFAULT_TOAST_ADAPTER: ToastNotificationPort = {
  * Never used as a default fallback in production builds.
  */
 export const DEV_SANDBOX_CAPABILITIES: ReadonlySet<string> = new Set([
-  UtilityCapability.OPS_VIEWER,
-  UtilityCapability.OPS_OPERATOR,
-  UtilityCapability.OPS_REPLAY_ADMIN,
-  UtilityCapability.SECURITY_AUDITOR,
+  PlatformCapability.OPS_VIEWER,
+  PlatformCapability.OPS_OPERATOR,
+  PlatformCapability.OPS_REPLAY_ADMIN,
+  PlatformCapability.SECURITY_AUDITOR,
 ]);
 
 export interface OpsCockpitProviderProps {

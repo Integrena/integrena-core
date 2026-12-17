@@ -21,7 +21,7 @@ from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
-from authz import UtilityCapability
+from authz import PlatformCapability
 from notification import (
     WILDCARD_AUDIENCE,
     AcknowledgeNotificationCommand,
@@ -53,7 +53,7 @@ def resolve_operator_audiences(operator: AuthenticatedOperator) -> tuple[str, ..
         sorted(
             {
                 WILDCARD_AUDIENCE,
-                UtilityCapability.OPS_VIEWER.value,
+                PlatformCapability.OPS_VIEWER.value,
                 operator.org_unit_id,
                 *operator.roles,
             }

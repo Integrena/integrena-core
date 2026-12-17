@@ -18,7 +18,7 @@ import {
   canExecuteReplay,
   DeliveryStatus,
   type LineageDeliverySummary,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -132,7 +132,7 @@ export function DeliveryDetailPage({
                 disabled={!canReplay}
                 title={
                   !canReplay
-                    ? `Requires ${UtilityCapability.OPS_REPLAY_ADMIN} capability`
+                    ? `Requires ${PlatformCapability.OPS_REPLAY_ADMIN} capability`
                     : 'Replay failed delivery with mandatory audit reason'
                 }
                 onClick={() => {

@@ -28,7 +28,7 @@ from api.routers._data_projection import (
     serialize_columns,
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from energy_canonical import MeterEventCategory, MeterEventSeverity
 
 router = APIRouter(prefix="/api/v1/data", tags=["data"])
@@ -68,7 +68,7 @@ async def list_data_entities(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="data")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="data")),
     ],
 ) -> ListDataEntitiesResponse:
     runtime = get_api_runtime(request)
@@ -101,7 +101,7 @@ async def list_entity_records(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="data",
                 resource_id_param="entity_key",
             )
@@ -161,7 +161,7 @@ async def get_entity_record_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="data",
                 resource_id_param="record_id",
             )
@@ -195,7 +195,7 @@ async def get_orphan_quality_report(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="data_quality")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="data_quality")),
     ],
 ) -> OrphanQualityResponse:
     runtime = get_api_runtime(request)

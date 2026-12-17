@@ -43,7 +43,7 @@ from authz import (
     OrgUnitNodeDTO,
     PrincipalSnapshotDTO,
     RoleAssignmentDTO,
-    StandardUtilityRole,
+    StandardPlatformRole,
     TrustedIssuerDTO,
 )
 from delivery_ledger import (
@@ -132,8 +132,8 @@ class OidcTestHarness:
                     MembershipDTO("opco_other", scope=MembershipScope.SUBTREE),
                 ),
                 role_assignments=(
-                    RoleAssignmentDTO("opco_root", StandardUtilityRole.OPS_VIEWER.value),
-                    RoleAssignmentDTO("opco_other", StandardUtilityRole.OPS_VIEWER.value),
+                    RoleAssignmentDTO("opco_root", StandardPlatformRole.OPS_VIEWER.value),
+                    RoleAssignmentDTO("opco_other", StandardPlatformRole.OPS_VIEWER.value),
                 ),
             ),
             PrincipalSnapshotDTO(
@@ -141,7 +141,7 @@ class OidcTestHarness:
                 email="operator@utility.example",
                 memberships=(MembershipDTO("opco_root", scope=MembershipScope.SUBTREE),),
                 role_assignments=(
-                    RoleAssignmentDTO("opco_root", StandardUtilityRole.OPS_OPERATOR.value),
+                    RoleAssignmentDTO("opco_root", StandardPlatformRole.OPS_OPERATOR.value),
                 ),
             ),
             PrincipalSnapshotDTO(
@@ -149,8 +149,8 @@ class OidcTestHarness:
                 email="admin@utility.example",
                 memberships=(MembershipDTO("opco_root", scope=MembershipScope.SUBTREE),),
                 role_assignments=(
-                    RoleAssignmentDTO("opco_root", StandardUtilityRole.OPS_REPLAY_ADMIN.value),
-                    RoleAssignmentDTO("opco_root", StandardUtilityRole.PII_VIEWER.value),
+                    RoleAssignmentDTO("opco_root", StandardPlatformRole.OPS_REPLAY_ADMIN.value),
+                    RoleAssignmentDTO("opco_root", StandardPlatformRole.PII_VIEWER.value),
                 ),
             ),
             PrincipalSnapshotDTO(
@@ -158,7 +158,7 @@ class OidcTestHarness:
                 email="auditor@utility.example",
                 memberships=(MembershipDTO("opco_root", scope=MembershipScope.SUBTREE),),
                 role_assignments=(
-                    RoleAssignmentDTO("opco_root", StandardUtilityRole.SECURITY_AUDITOR.value),
+                    RoleAssignmentDTO("opco_root", StandardPlatformRole.SECURITY_AUDITOR.value),
                 ),
             ),
             PrincipalSnapshotDTO(

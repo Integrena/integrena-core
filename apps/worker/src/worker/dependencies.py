@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import os
 import secrets
 import socket
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import httpx
 import structlog
-from sqlalchemy.exc import SQLAlchemyError
 from temporalio.client import Client
 
 from audit import DatabaseProviderRawEventRepository
@@ -29,84 +28,22 @@ from connections import (
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderSyncRunRepository,
-    GenericRestDiscoveryConnector,
+    JsonMessagePublisherPort,
     resolve_broker_connection_auth,
 )
-from database import DatabaseError, DatabaseProvider
+from database import DatabaseProvider
 from delivery_ledger import (
     DatabaseProviderDeliveryLedgerRepository,
-    DeliveryExecutorPort,
     TwoPhaseDeliveryExecutor,
 )
-from energy_canonical import ConnectionCategory
-from energy_connectors.discovery import EnergyDiscoveryCatalog
-from energy_connectors.enterprise import (
-    ConnectionBackedOmsPublisher,
-    ConnectionRoutedHesCommandAdapter,
-    ErpConnectorRegistry,
-    ItronEeMdmEgressAdapter,
-    KafkaHesDeviceCommandAdapter,
-    MdmCommandCallbackAdapter,
-    MdmEgressRegistry,
-    OracleMdmEgressAdapter,
-    RestCisBillingAdapter,
-    RestHesDeviceCommandAdapter,
-    SapIsuErpConnector,
-)
-from energy_connectors.hes import (
-    HesConnectorRegistry,
-    ItronOpenWayHesConnector,
-    LandisGyrHesConnector,
-    SensusFlexNetHesConnector,
-    SiemensEnergyIpHesConnector,
-    ZonosHesConnector,
-)
-from energy_connectors.ports import (
-    CommandMessagePublisherPort,
-    ErpConnectorPort,
-    HesConnectorPort,
-    MdmEgressPort,
-)
-from energy_store import (
-    DatabaseProviderBatchManifestRepository,
-    DatabaseProviderConsumerRepository,
-    DatabaseProviderDeviceCommandRepository,
-    DatabaseProviderDisconnectPolicyRepository,
-    DatabaseProviderExtractionJobRepository,
-    DatabaseProviderGridTopologyRepository,
-    DatabaseProviderMeterAssetRepository,
-    DatabaseProviderMeterEventRepository,
-    DatabaseProviderMeterHesBindingRepository,
-    DatabaseProviderPremiseRepository,
-    DatabaseProviderServiceOrderRepository,
-    DatabaseProviderServicePointRepository,
-    DatabaseProviderWorkOrderRepository,
-)
-from energy_workflows.activities import (
-    ConnectionEntitySyncActivities,
-    GemCrosswalkActivities,
-    MdmExtractActivities,
-    MeterAssetSyncActivities,
-    OutageBatchActivities,
-    OutageEscalationActivities,
-    RemoteDisconnectActivities,
-    ReplayActivities,
-    ServiceOrderSyncActivities,
-    WorkOrderSyncActivities,
-    build_default_entity_ingestor_registry,
-)
-from energy_workflows.contracts import HES_COMMAND_RESPONSES_TRIGGER_NAME
-from entity_map import DatabaseProviderGlobalEntityMapRepository, GlobalEntityMapRepositoryPort
+from entity_map import DatabaseProviderGlobalEntityMapRepository
 from http_client import (
     DistributedOAuth2Config,
     DistributedOAuth2TokenManager,
-    HttpClientPort,
     OAuth2TokenManagerPort,
     ResilientHttpClient,
-    SoapClientPort,
     SoapMtlsClient,
     resolve_mtls_config_from_dir,
-    validate_endpoint_url_format,
 )
 from notification import (
     CompileNotificationUseCase,
@@ -115,8 +52,13 @@ from notification import (
     NotificationActivities,
     NotificationRetentionService,
     SqlAlchemyNotificationUnitOfWork,
-    TemporalNotificationDispatchTrigger,
     build_default_channel_strategies,
+)
+from plugins.worker import (
+    WorkerPlatformContext,
+    WorkerPluginBundle,
+    WorkerSolutionPlugin,
+    load_worker_plugins,
 )
 from pubsub import (
     BrokerAuthMode,
@@ -135,15 +77,21 @@ from pubsub import (
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher, scrub_string_value
 from security.http_ssrf import build_ssrf_pinned_http_client
-from seedwork import DomainError, JsonDict, Result, TransientError, ValidationError
-from storage import ClaimCheckPort
+from seedwork import DomainError, Result, TransientError, ValidationError
 from storage.adapters import ObstoreObjectStorage
 from storage.claim_check import ClaimCheckRouter
-from temporal import TemporalConnectionConfig, TemporalTlsConfig, egress_task_queue
-from worker.stream_bridge import StreamCorrelationResolverPort, StreamSignalTarget
+from temporal import (
+    StreamCorrelationResolverPort,
+    TemporalConnectionConfig,
+    TemporalTlsConfig,
+    WorkflowCatalog,
+    egress_task_queue,
+)
+from worker.catalog import build_cell_passthrough_modules, build_cell_workflow_catalog
 
 logger = structlog.get_logger(__name__)
 
+_DEFAULT_COMMAND_EVENT_TYPE = "platform.command"
 _RESERVED_PUBSUB_HEADERS: frozenset[str] = frozenset(
     {
         "x-event-id",
@@ -238,7 +186,7 @@ class _DistributedOAuth2KafkaTokenProvider(OAuthTokenProviderPort):
         )
 
 
-class ConnectionBackedCommandMessagePublisher(CommandMessagePublisherPort):
+class ConnectionBackedCommandMessagePublisher(JsonMessagePublisherPort):
     """Routes command publishes to per-connection external brokers or the internal cell bus."""
 
     def __init__(
@@ -455,7 +403,7 @@ class ConnectionBackedCommandMessagePublisher(CommandMessagePublisherPort):
         payload_bytes: bytes,
         correlation_id: str | None = None,
         headers: Mapping[str, str] | None = None,
-        event_type: str = "energy.device_command",
+        event_type: str = _DEFAULT_COMMAND_EVENT_TYPE,
         connection: ConnectionSpec | None = None,
     ) -> Result[str, DomainError]:
         filtered_headers: dict[str, str] = {}
@@ -464,7 +412,7 @@ class ConnectionBackedCommandMessagePublisher(CommandMessagePublisherPort):
                 if k.strip().lower() not in _RESERVED_PUBSUB_HEADERS:
                     filtered_headers[k] = v
         env_res = PubSubEnvelope.create(
-            event_type=event_type.strip() or "energy.device_command",
+            event_type=event_type.strip() or _DEFAULT_COMMAND_EVENT_TYPE,
             payload_bytes=payload_bytes,
             partition_key=key,
             correlation_id=correlation_id,
@@ -528,157 +476,6 @@ class ConnectionBackedCommandMessagePublisher(CommandMessagePublisherPort):
                     )
 
 
-class DeviceCommandStreamCorrelationResolver(StreamCorrelationResolverPort):
-    """Resolves inbound HES Kafka callback correlation keys to running command batch workflows."""
-
-    def __init__(self, command_repo: DatabaseProviderDeviceCommandRepository) -> None:
-        self._command_repo = command_repo
-
-    async def resolve_signal_target(
-        self,
-        *,
-        correlation_key: str,
-        payload: JsonDict,
-    ) -> Result[StreamSignalTarget | None, DomainError]:
-        try:
-            cmd = await self._command_repo.get_command_by_id(correlation_key)
-            if cmd is None:
-                raw_vendor = payload.get("hes_vendor")
-                raw_hes_cmd = payload.get("hes_command_id") or correlation_key
-                if (
-                    isinstance(raw_vendor, str)
-                    and raw_vendor.strip()
-                    and isinstance(raw_hes_cmd, str)
-                    and raw_hes_cmd.strip()
-                ):
-                    cmd = await self._command_repo.get_command_by_hes_command_id(
-                        hes_vendor=raw_vendor.strip(),
-                        hes_command_id=raw_hes_cmd.strip(),
-                    )
-            if cmd is None:
-                return Result.ok(None)
-            batch = await self._command_repo.get_batch_by_id(cmd.batch_id)
-            if batch is None or not batch.temporal_workflow_id:
-                return Result.ok(None)
-            return Result.ok(
-                StreamSignalTarget(
-                    workflow_id=batch.temporal_workflow_id,
-                    record_id=cmd.id,
-                    is_terminal=cmd.is_terminal or batch.is_terminal,
-                )
-            )
-        except (DatabaseError, SQLAlchemyError, TimeoutError, ConnectionError, OSError) as exc:
-            logger.exception(
-                "stream_bridge_correlation_db_error",
-                correlation_key=correlation_key,
-                error=str(exc),
-            )
-            return Result.fail(
-                TransientError(
-                    code="STREAM_CORRELATION_DB_UNAVAILABLE",
-                    message=f"Transient database error during signal correlation lookup: {exc}",
-                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
-                )
-            )
-
-    async def record_late_signal(
-        self,
-        *,
-        record_id: str,
-        payload: JsonDict,
-    ) -> Result[None, DomainError]:
-        try:
-            cmd = await self._command_repo.get_command_by_id(record_id)
-            if cmd is None:
-                return Result.ok(None)
-            updated = cmd.record_late_callback(payload)
-            save_res = await self._command_repo.save_commands((updated,))
-            if save_res.is_err:
-                err = save_res.unwrap_err()
-                logger.error(
-                    "stream_bridge_late_signal_persist_failed",
-                    command_id=record_id,
-                    error_code=err.code,
-                    error=err.message,
-                )
-                return Result.fail(err)
-            return Result.ok(None)
-        except (DatabaseError, SQLAlchemyError, TimeoutError, ConnectionError, OSError) as exc:
-            logger.exception(
-                "stream_bridge_late_signal_db_error",
-                command_id=record_id,
-                error=str(exc),
-            )
-            return Result.fail(
-                TransientError(
-                    code="STREAM_LATE_SIGNAL_DB_UNAVAILABLE",
-                    message=f"Transient database error persisting late callback audit: {exc}",
-                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
-                )
-            )
-
-
-_SUPPORTED_HES_URL_KEYS: Mapping[str, str] = {
-    "landis_gyr": "base_url",
-    "itron": "endpoint_url",
-    "zonos": "base_url",
-    "siemens": "base_url",
-    "sensus": "base_url",
-}
-_SUPPORTED_MDM_URL_KEYS: Mapping[str, str] = {
-    "oracle_mdm": "endpoint_url",
-    "itron_ee": "endpoint_url",
-}
-_SUPPORTED_ERP_URL_KEYS: Mapping[str, str] = {
-    "sap_isu": "base_url",
-}
-
-
-def _req_url(section: Mapping[str, object], key: str, *, label: str) -> str:
-    val = section.get(key)
-    if not isinstance(val, str) or not val.strip():
-        raise ValueError(f"Connector manifest '{label}.{key}' must be a non-empty URL string.")
-    return validate_endpoint_url_format(val.strip(), field_name=f"{label}.{key}")
-
-
-def validate_connector_manifest_file(manifest_path: Path) -> dict[str, object]:
-    """Validate connector manifest JSON structure, supported systems, and URLs without I/O pools."""
-    parsed: object = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(parsed, dict):
-        raise ValueError("Connector manifest root must be a JSON object.")
-
-    for section_name, expected_keys, label in (
-        ("hes", _SUPPORTED_HES_URL_KEYS, "HES vendor"),
-        ("mdm", _SUPPORTED_MDM_URL_KEYS, "MDM system"),
-        ("erp", _SUPPORTED_ERP_URL_KEYS, "ERP system"),
-    ):
-        section = parsed.get(section_name) or {}
-        if not isinstance(section, dict):
-            raise ValueError(f"Connector manifest '{section_name}' section must be a JSON object.")
-        for raw_key, raw_cfg in section.items():
-            if not isinstance(raw_cfg, dict):
-                raise ValueError(
-                    f"Connector manifest '{section_name}.{raw_key}' must be a JSON object."
-                )
-            norm = str(raw_key).strip().lower()
-            url_key = expected_keys.get(norm)
-            if url_key is None:
-                raise ValueError(f"Unsupported {label} '{norm}' in connector manifest.")
-            _req_url(raw_cfg, url_key, label=f"{section_name}.{norm}")
-            raw_rps = raw_cfg.get("max_rps")
-            if raw_rps is not None and (
-                isinstance(raw_rps, bool)
-                or not isinstance(raw_rps, int | float)
-                or not math.isfinite(float(raw_rps))
-                or float(raw_rps) <= 0.0
-            ):
-                raise ValueError(
-                    f"Connector manifest '{section_name}.{norm}.max_rps' must be a finite number > 0."
-                )
-
-    return {str(k): v for k, v in parsed.items()}
-
-
 def _resolve_mtls_dir(
     settings: CellSettings,
     environ: Mapping[str, str] | None,
@@ -687,16 +484,6 @@ def _resolve_mtls_dir(
         raw = environ.get("INTEGRENA_MTLS_DIR", "").strip()
         return Path(raw) if raw else None
     return settings.mtls_dir
-
-
-def _resolve_manifest_path(
-    settings: CellSettings,
-    environ: Mapping[str, str] | None,
-) -> Path | None:
-    if environ is not None:
-        raw = environ.get("INTEGRENA_CONNECTORS_MANIFEST_PATH", "").strip()
-        return Path(raw) if raw else None
-    return settings.connectors_manifest_path
 
 
 def build_temporal_connection_config(
@@ -733,142 +520,24 @@ def validate_worker_startup_config(
     settings: CellSettings,
     *,
     environ: Mapping[str, str] | None = None,
+    plugins: Sequence[WorkerSolutionPlugin] | None = None,
 ) -> None:
-    """Validate mTLS bundle, connector manifest, Temporal TLS, Kafka security, and CellSettings."""
+    """Validate mTLS bundle, Temporal TLS, Kafka security, CellSettings, and enabled plugins."""
     resolve_mtls_config_from_dir(_resolve_mtls_dir(settings, environ))
-    manifest_path = _resolve_manifest_path(settings, environ)
-    if manifest_path is not None:
-        validate_connector_manifest_file(manifest_path)
     build_temporal_connection_config(settings, environ=environ)
     build_kafka_security_config(settings, environ=environ)
     if not settings.object_store_bucket.strip():
         raise ValueError("CellSettings.object_store_bucket must be non-empty.")
-
-
-def load_connector_registries_from_manifest(
-    manifest_path: Path,
-    *,
-    http_client: HttpClientPort,
-    soap_client: SoapClientPort,
-    claim_check_router: ClaimCheckPort,
-    delivery_executor: DeliveryExecutorPort,
-    gem_repo: GlobalEntityMapRepositoryPort,
-    parsed_manifest: Mapping[str, object] | None = None,
-) -> tuple[HesConnectorRegistry, MdmEgressRegistry, ErpConnectorRegistry]:
-    """Build concrete HES, MDM, and ERP connector registries from a declarative JSON manifest."""
-    parsed = (
-        dict(parsed_manifest)
-        if parsed_manifest is not None
-        else validate_connector_manifest_file(manifest_path)
+    resolved_plugins = (
+        tuple(plugins) if plugins is not None else load_worker_plugins(settings.enabled_solutions)
     )
-
-    hes_connectors: list[HesConnectorPort] = []
-    hes_section = parsed.get("hes") or {}
-    if isinstance(hes_section, dict):
-        for vendor_key, raw_cfg in hes_section.items():
-            if not isinstance(raw_cfg, dict):
-                continue
-            v = str(vendor_key).strip().lower()
-            if v == "landis_gyr":
-                hes_connectors.append(
-                    LandisGyrHesConnector(
-                        base_url=_req_url(raw_cfg, "base_url", label=f"hes.{v}"),
-                        http_client=http_client,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-            elif v == "itron":
-                hes_connectors.append(
-                    ItronOpenWayHesConnector(
-                        endpoint_url=_req_url(raw_cfg, "endpoint_url", label=f"hes.{v}"),
-                        soap_client=soap_client,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-            elif v == "zonos":
-                hes_connectors.append(
-                    ZonosHesConnector(
-                        base_url=_req_url(raw_cfg, "base_url", label=f"hes.{v}"),
-                        http_client=http_client,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-            elif v == "siemens":
-                hes_connectors.append(
-                    SiemensEnergyIpHesConnector(
-                        base_url=_req_url(raw_cfg, "base_url", label=f"hes.{v}"),
-                        http_client=http_client,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-            elif v == "sensus":
-                hes_connectors.append(
-                    SensusFlexNetHesConnector(
-                        base_url=_req_url(raw_cfg, "base_url", label=f"hes.{v}"),
-                        http_client=http_client,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-
-    mdm_adapters: list[MdmEgressPort] = []
-    mdm_section = parsed.get("mdm") or {}
-    if isinstance(mdm_section, dict):
-        for system_key, raw_cfg in mdm_section.items():
-            if not isinstance(raw_cfg, dict):
-                continue
-            s = str(system_key).strip().lower()
-            if s == "oracle_mdm":
-                mdm_adapters.append(
-                    OracleMdmEgressAdapter(
-                        endpoint_url=_req_url(raw_cfg, "endpoint_url", label=f"mdm.{s}"),
-                        http_client=http_client,
-                        claim_check_router=claim_check_router,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-            elif s == "itron_ee":
-                mdm_adapters.append(
-                    ItronEeMdmEgressAdapter(
-                        endpoint_url=_req_url(raw_cfg, "endpoint_url", label=f"mdm.{s}"),
-                        soap_client=soap_client,
-                        claim_check_router=claim_check_router,
-                        delivery_executor=delivery_executor,
-                    )
-                )
-
-    erp_connectors: list[ErpConnectorPort] = []
-    erp_section = parsed.get("erp") or {}
-    if isinstance(erp_section, dict):
-        for erp_key, raw_cfg in erp_section.items():
-            if not isinstance(raw_cfg, dict):
-                continue
-            e = str(erp_key).strip().lower()
-            if e == "sap_isu":
-                erp_connectors.append(
-                    SapIsuErpConnector(
-                        base_url=_req_url(raw_cfg, "base_url", label=f"erp.{e}"),
-                        http_client=http_client,
-                        delivery_executor=delivery_executor,
-                        gem_repo=gem_repo,
-                    )
-                )
-
-    logger.info(
-        "worker_connector_manifest_loaded",
-        hes_count=len(hes_connectors),
-        mdm_count=len(mdm_adapters),
-        erp_count=len(erp_connectors),
-    )
-    return (
-        HesConnectorRegistry(hes_connectors),
-        MdmEgressRegistry(mdm_adapters),
-        ErpConnectorRegistry(erp_connectors),
-    )
+    for plugin in resolved_plugins:
+        plugin.validate_startup_config(settings, environ=environ)
 
 
 @dataclass
 class WorkerDependencies:
-    """Lifecycle-managed concrete runtime dependencies constructed from CellSettings."""
+    """Lifecycle-managed Layer-1 worker dependencies + composed solution plugin bundles."""
 
     settings: CellSettings
     db_provider: DatabaseProvider
@@ -876,167 +545,154 @@ class WorkerDependencies:
     http_client: ResilientHttpClient
     soap_client: SoapMtlsClient
     claim_check_router: ClaimCheckRouter
-    consumer_repo: DatabaseProviderConsumerRepository
-    premise_repo: DatabaseProviderPremiseRepository
-    service_point_repo: DatabaseProviderServicePointRepository
-    meter_asset_repo: DatabaseProviderMeterAssetRepository
-    meter_hes_binding_repo: DatabaseProviderMeterHesBindingRepository
-    grid_topology_repo: DatabaseProviderGridTopologyRepository
-    batch_manifest_repo: DatabaseProviderBatchManifestRepository
-    meter_event_repo: DatabaseProviderMeterEventRepository
-    extraction_job_repo: DatabaseProviderExtractionJobRepository
     gem_repo: DatabaseProviderGlobalEntityMapRepository
     delivery_ledger_repo: DatabaseProviderDeliveryLedgerRepository
-    service_order_repo: DatabaseProviderServiceOrderRepository
-    work_order_repo: DatabaseProviderWorkOrderRepository
-    disconnect_policy_repo: DatabaseProviderDisconnectPolicyRepository
-    device_command_repo: DatabaseProviderDeviceCommandRepository
     connection_repo: DatabaseProviderConnectionRepository
     secret_provider: MountedSecretsProvider | None
     sync_run_repo: DatabaseProviderSyncRunRepository
     raw_event_repo: DatabaseProviderRawEventRepository
     oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None
     oauth2_token_manager: DistributedOAuth2TokenManager | None
-    discovery_connector: GenericRestDiscoveryConnector
     delivery_executor: TwoPhaseDeliveryExecutor
-    hes_registry: HesConnectorRegistry
-    mdm_registry: MdmEgressRegistry
-    erp_registry: ErpConnectorRegistry
-    egress_rate_limits: Mapping[str, float]
-    mdm_activities: MdmExtractActivities
-    gem_activities: GemCrosswalkActivities
-    service_order_activities: ServiceOrderSyncActivities
-    work_order_activities: WorkOrderSyncActivities
-    meter_asset_activities: MeterAssetSyncActivities
-    replay_activities: ReplayActivities
-    connection_entity_sync_activities: ConnectionEntitySyncActivities
-    remote_disconnect_activities: RemoteDisconnectActivities
     broker_pool: ConnectionBrokerPool
     command_message_publisher: ConnectionBackedCommandMessagePublisher
     notification_http_client: httpx.AsyncClient
     notification_activities: NotificationActivities
     notification_retention_service: NotificationRetentionService
+    plugins: tuple[WorkerSolutionPlugin, ...]
+    plugin_bundles: tuple[WorkerPluginBundle, ...]
+    workflow_catalog: WorkflowCatalog
+    passthrough_modules: tuple[str, ...]
+    egress_rate_limits: Mapping[str, float]
+    static_egress_slugs: tuple[str, ...] = field(default=())
     mtls_configured: bool = False
 
     async def discover_egress_slugs(self) -> tuple[str, ...]:
-        """Discover validated outbound egress queue slugs from active HES connections."""
-        slugs: set[str] = set()
-        all_conns = await self.connection_repo.list_connections()
-        for conn in all_conns:
-            if (
-                conn.status is not ConnectionStatus.ACTIVE
-                or conn.category.strip().upper() != ConnectionCategory.HES.value
-            ):
-                continue
-            candidate = conn.vendor.strip().lower()
-            if not candidate:
-                continue
-            try:
-                egress_task_queue(candidate)
-            except ValueError as exc:
-                logger.error(
-                    "worker_egress_slug_invalid_skipped",
-                    connection_id=conn.id,
-                    connection_slug=conn.slug,
-                    vendor=conn.vendor,
-                    error=str(exc),
-                )
-                continue
-            slugs.add(candidate)
+        """Collect validated outbound egress queue slugs across all enabled solution plugins."""
+        slugs: set[str] = set(self.static_egress_slugs)
+        for bundle in self.plugin_bundles:
+            for slug in await bundle.discover_egress_slugs(self.connection_repo):
+                clean = slug.strip().lower()
+                if not clean:
+                    continue
+                try:
+                    egress_task_queue(clean)
+                except ValueError as exc:
+                    logger.exception(
+                        "worker_discovered_egress_slug_invalid_skipped",
+                        plugin=bundle.plugin_name,
+                        slug=slug,
+                        error=scrub_string_value(str(exc)),
+                    )
+                    continue
+                slugs.add(clean)
         return tuple(sorted(slugs))
 
     def build_stream_correlation_resolvers(self) -> Mapping[str, StreamCorrelationResolverPort]:
-        """Return IoC correlation resolvers keyed by declarative ``@stream_trigger`` trigger_name."""
-        return {
-            HES_COMMAND_RESPONSES_TRIGGER_NAME: DeviceCommandStreamCorrelationResolver(
-                self.device_command_repo
-            ),
-        }
+        """Merge IoC correlation resolvers across all enabled solution plugins (fail-closed)."""
+        merged: dict[str, StreamCorrelationResolverPort] = {}
+        for bundle in self.plugin_bundles:
+            for trigger_name, resolver in bundle.stream_correlation_resolvers.items():
+                clean_trigger = trigger_name.strip().lower()
+                if not clean_trigger:
+                    raise ValueError(
+                        f"Plugin '{bundle.plugin_name}' registered an empty stream correlation trigger."
+                    )
+                if clean_trigger in merged:
+                    raise ValueError(
+                        f"Duplicate stream correlation resolver for trigger '{clean_trigger}'."
+                    )
+                merged[clean_trigger] = resolver
+        return MappingProxyType(merged)
 
     def all_activity_handlers(self) -> tuple[object, ...]:
-        """Return all constructed activity handler instances for declarative tier collection."""
-        return (
-            self.mdm_activities,
-            self.gem_activities,
-            self.service_order_activities,
-            self.work_order_activities,
-            self.meter_asset_activities,
-            self.replay_activities,
-            self.connection_entity_sync_activities,
-            self.remote_disconnect_activities,
-            self.notification_activities,
-        )
+        """Return all platform + plugin activity handlers for declarative tier collection."""
+        handlers: list[object] = [self.notification_activities]
+        for bundle in self.plugin_bundles:
+            handlers.extend(bundle.activity_handlers)
+        return tuple(handlers)
 
     def build_critical_activity_handlers(self, *, temporal_client: Client) -> tuple[object, ...]:
         """Assemble critical-lane activity handlers backed by the shared DI container."""
-        oms_publisher = ConnectionBackedOmsPublisher(
-            connection_repo=self.connection_repo,
-            http_client=self.http_client,
-            delivery_executor=self.delivery_executor,
-            secret_provider=self.secret_provider,
-            oauth2_token_manager=self.oauth2_token_manager,
-            mtls_configured=self.mtls_configured,
-        )
-
-        async def _resolve_client() -> Result[Client, DomainError]:
-            return Result.ok(temporal_client)
-
-        notification_trigger = TemporalNotificationDispatchTrigger(client_resolver=_resolve_client)
-        escalation_activities = OutageEscalationActivities(
-            meter_event_repo=self.meter_event_repo,
-            oms_publisher=oms_publisher,
-            notification_trigger=notification_trigger,
-        )
-        outage_batch_activities = OutageBatchActivities(
-            meter_asset_repo=self.meter_asset_repo,
-            meter_event_repo=self.meter_event_repo,
-            oms_publisher=oms_publisher,
-            raw_event_repo=self.raw_event_repo,
-            object_storage=self.object_storage,
-        )
-        return (
-            *self.all_activity_handlers(),
-            escalation_activities,
-            outage_batch_activities,
-        )
+        handlers: list[object] = list(self.all_activity_handlers())
+        for bundle in self.plugin_bundles:
+            if bundle.build_critical_handlers is not None:
+                handlers.extend(bundle.build_critical_handlers(temporal_client))
+        return tuple(handlers)
 
     async def aclose(self) -> None:
-        """Close pooled HTTP, Kafka publisher, OAuth2 IdP client, and PostgreSQL resources cleanly."""
+        """Close all plugin bundles and pooled HTTP, Kafka, OAuth2, and PostgreSQL resources."""
+        closers: list[tuple[str, Callable[[], Awaitable[None]]]] = [
+            (f"plugin:{bundle.plugin_name}", bundle.aclose)
+            for bundle in reversed(self.plugin_bundles)
+        ]
+        closers.append(("command_message_publisher", self.command_message_publisher.aclose))
+        if self.oauth2_token_manager is not None:
+            closers.append(("oauth2_token_manager", self.oauth2_token_manager.aclose))
+        closers.extend(
+            (
+                ("notification_http_client", self.notification_http_client.aclose),
+                ("http_client", self.http_client.aclose),
+                ("db_provider", self.db_provider.close),
+            )
+        )
+        await _close_resources_safely(closers)
+
+
+async def _close_resources_safely(
+    closers: Sequence[tuple[str, Callable[[], Awaitable[None]]]],
+) -> None:
+    """Close every resource independently so one failure or interruption never leaks the rest."""
+    pending_base_exc: BaseException | None = None
+    for resource_name, close_fn in closers:
         try:
-            await self.command_message_publisher.aclose()
-        finally:
-            try:
-                if self.oauth2_token_manager is not None:
-                    await self.oauth2_token_manager.aclose()
-            finally:
-                try:
-                    await self.notification_http_client.aclose()
-                finally:
-                    try:
-                        await self.http_client.aclose()
-                    finally:
-                        await self.db_provider.close()
+            await close_fn()
+        except Exception as exc:  # Shutdown cleanup must close every remaining resource
+            logger.exception(
+                "worker_resource_close_failed",
+                resource=resource_name,
+                error=scrub_string_value(str(exc)),
+            )
+        # Shutdown teardown must finish closing remaining pools before re-raising BaseException.
+        except BaseException as exc:
+            if pending_base_exc is None:
+                pending_base_exc = exc
+            logger.exception(
+                "worker_resource_close_interrupted",
+                resource=resource_name,
+                error=scrub_string_value(str(exc)),
+            )
+    if pending_base_exc is not None:
+        raise pending_base_exc
 
 
-def build_worker_dependencies(
+async def build_worker_dependencies(
     settings: CellSettings,
     *,
     environ: Mapping[str, str] | None = None,
-    hes_registry: HesConnectorRegistry | None = None,
-    mdm_registry: MdmEgressRegistry | None = None,
-    erp_registry: ErpConnectorRegistry | None = None,
+    plugins: Sequence[WorkerSolutionPlugin] | None = None,
 ) -> WorkerDependencies:
-    """Assemble production worker adapters strictly from typed CellSettings & optional manifests."""
+    """Assemble production Layer-1 worker adapters and enabled WorkerSolutionPlugin bundles."""
     is_local = settings.env is CellEnvironment.LOCAL
 
     mtls_dir = _resolve_mtls_dir(settings, environ)
     mtls_config = resolve_mtls_config_from_dir(mtls_dir)
-    manifest_path = _resolve_manifest_path(settings, environ)
-    parsed_manifest: dict[str, object] | None = (
-        validate_connector_manifest_file(manifest_path) if manifest_path is not None else None
+    resolved_plugins = (
+        tuple(plugins) if plugins is not None else load_worker_plugins(settings.enabled_solutions)
     )
+    for plugin in resolved_plugins:
+        plugin.validate_startup_config(settings, environ=environ)
+
+    workflow_catalog = build_cell_workflow_catalog(resolved_plugins)
+    passthrough_modules = build_cell_passthrough_modules(resolved_plugins)
 
     db_provider = DatabaseProvider.from_url(settings.database_url)
+    http_client: ResilientHttpClient | None = None
+    oauth2_token_manager: DistributedOAuth2TokenManager | None = None
+    command_message_publisher: ConnectionBackedCommandMessagePublisher | None = None
+    notification_http_client: httpx.AsyncClient | None = None
+    plugin_bundles: list[WorkerPluginBundle] = []
+    current_bundle: WorkerPluginBundle | None = None
     try:
         object_storage = ObstoreObjectStorage.from_cell_config(
             scheme=settings.object_store_scheme.value,
@@ -1061,21 +717,8 @@ def build_worker_dependencies(
         soap_client = SoapMtlsClient(http_client=http_client)
         claim_check_router = ClaimCheckRouter(object_storage)
 
-        consumer_repo = DatabaseProviderConsumerRepository(db_provider)
-        premise_repo = DatabaseProviderPremiseRepository(db_provider)
-        service_point_repo = DatabaseProviderServicePointRepository(db_provider)
-        meter_asset_repo = DatabaseProviderMeterAssetRepository(db_provider)
-        meter_hes_binding_repo = DatabaseProviderMeterHesBindingRepository(db_provider)
-        grid_topology_repo = DatabaseProviderGridTopologyRepository(db_provider)
-        batch_manifest_repo = DatabaseProviderBatchManifestRepository(db_provider)
-        meter_event_repo = DatabaseProviderMeterEventRepository(db_provider)
-        extraction_job_repo = DatabaseProviderExtractionJobRepository(db_provider)
         gem_repo = DatabaseProviderGlobalEntityMapRepository(db_provider)
         delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
-        service_order_repo = DatabaseProviderServiceOrderRepository(db_provider)
-        work_order_repo = DatabaseProviderWorkOrderRepository(db_provider)
-        disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(db_provider)
-        device_command_repo = DatabaseProviderDeviceCommandRepository(db_provider)
         connection_repo = DatabaseProviderConnectionRepository(db_provider)
         sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
         raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
@@ -1089,7 +732,6 @@ def build_worker_dependencies(
             environ=environ,
         )
         oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None = None
-        oauth2_token_manager: DistributedOAuth2TokenManager | None = None
         if token_cipher is not None:
             oauth2_token_store = DatabaseProviderOAuth2TokenRepository(
                 db_provider, cipher=token_cipher
@@ -1098,96 +740,9 @@ def build_worker_dependencies(
                 token_store=oauth2_token_store,
                 ssrf_policy=ssrf_policy,
             )
-        discovery_connector = GenericRestDiscoveryConnector(
-            http_client,
-            catalog=EnergyDiscoveryCatalog(),
-        )
         delivery_executor = TwoPhaseDeliveryExecutor(
             delivery_ledger_repo,
             audit_storage=object_storage,
-        )
-
-        loaded_hes = HesConnectorRegistry()
-        loaded_mdm = MdmEgressRegistry()
-        loaded_erp = ErpConnectorRegistry()
-        egress_rate_limits: dict[str, float] = {}
-        if manifest_path is not None and parsed_manifest is not None:
-            for section_name in ("hes", "mdm", "erp"):
-                section = parsed_manifest.get(section_name) or {}
-                if isinstance(section, dict):
-                    for raw_slug, raw_cfg in section.items():
-                        if isinstance(raw_cfg, dict) and raw_cfg.get("max_rps") is not None:
-                            egress_rate_limits[str(raw_slug).strip().lower()] = float(
-                                raw_cfg["max_rps"]
-                            )
-            loaded_hes, loaded_mdm, loaded_erp = load_connector_registries_from_manifest(
-                manifest_path,
-                http_client=http_client,
-                soap_client=soap_client,
-                claim_check_router=claim_check_router,
-                delivery_executor=delivery_executor,
-                gem_repo=gem_repo,
-                parsed_manifest=parsed_manifest,
-            )
-
-        final_hes = hes_registry if hes_registry is not None else loaded_hes
-        final_mdm = mdm_registry if mdm_registry is not None else loaded_mdm
-        final_erp = erp_registry if erp_registry is not None else loaded_erp
-
-        mdm_activities = MdmExtractActivities(
-            hes_binding_repo=meter_hes_binding_repo,
-            extraction_job_repo=extraction_job_repo,
-            hes_registry=final_hes,
-            object_storage=object_storage,
-            mdm_registry=final_mdm,
-        )
-        gem_activities = GemCrosswalkActivities(gem_repo=gem_repo)
-        service_order_activities = ServiceOrderSyncActivities(
-            service_order_repo=service_order_repo,
-            erp_registry=final_erp,
-        )
-        work_order_activities = WorkOrderSyncActivities(
-            work_order_repo=work_order_repo,
-            erp_registry=final_erp,
-        )
-        meter_asset_activities = MeterAssetSyncActivities(
-            meter_asset_repo=meter_asset_repo,
-            erp_registry=final_erp,
-            hes_binding_repo=meter_hes_binding_repo,
-        )
-        replay_activities = ReplayActivities(
-            extraction_job_repo=extraction_job_repo,
-            object_storage=object_storage,
-            batch_manifest_repo=batch_manifest_repo,
-            meter_asset_repo=meter_asset_repo,
-            hes_binding_repo=meter_hes_binding_repo,
-            delivery_ledger_repo=delivery_ledger_repo,
-            service_order_repo=service_order_repo,
-            work_order_repo=work_order_repo,
-            hes_registry=final_hes,
-            mdm_registry=final_mdm,
-            erp_registry=final_erp,
-        )
-        entity_ingestor_registry = build_default_entity_ingestor_registry(
-            consumer_repo=consumer_repo,
-            premise_repo=premise_repo,
-            service_point_repo=service_point_repo,
-            meter_asset_repo=meter_asset_repo,
-            hes_binding_repo=meter_hes_binding_repo,
-            grid_topology_repo=grid_topology_repo,
-            service_order_repo=service_order_repo,
-            work_order_repo=work_order_repo,
-        )
-        connection_entity_sync_activities = ConnectionEntitySyncActivities(
-            connection_repo=connection_repo,
-            sync_run_repo=sync_run_repo,
-            discovery_connector=discovery_connector,
-            ingestor_registry=entity_ingestor_registry,
-            raw_event_repo=raw_event_repo,
-            object_storage=object_storage,
-            secret_provider=secret_provider,
-            oauth2_token_manager=oauth2_token_manager,
-            mtls_configured=mtls_config is not None,
         )
         kafka_plugin = KafkaBrokerPlugin(
             bootstrap_servers=settings.kafka_bootstrap_servers,
@@ -1204,52 +759,80 @@ def build_worker_dependencies(
             mtls_dir=mtls_dir,
             allow_plaintext_brokers=is_local,
         )
-        rest_hes_command_adapter = RestHesDeviceCommandAdapter(
-            http_client=http_client,
-            delivery_executor=delivery_executor,
-            secret_provider=secret_provider,
-            oauth2_token_manager=oauth2_token_manager,
-            mtls_configured=mtls_config is not None,
-        )
-        kafka_hes_command_adapter = KafkaHesDeviceCommandAdapter(
-            publisher=command_message_publisher,
-            delivery_executor=delivery_executor,
-        )
-        hes_command_adapter = ConnectionRoutedHesCommandAdapter(
-            connection_repo=connection_repo,
-            rest_adapter=rest_hes_command_adapter,
-            kafka_adapter=kafka_hes_command_adapter,
-        )
-        cis_billing_adapter = RestCisBillingAdapter(
-            connection_repo=connection_repo,
-            http_client=http_client,
-            secret_provider=secret_provider,
-            oauth2_token_manager=oauth2_token_manager,
-            mtls_configured=mtls_config is not None,
-        )
-        mdm_callback_adapter = MdmCommandCallbackAdapter(
-            connection_repo=connection_repo,
-            http_client=http_client,
-            kafka_publisher=command_message_publisher,
-            delivery_executor=delivery_executor,
-            secret_provider=secret_provider,
-            oauth2_token_manager=oauth2_token_manager,
-            mtls_configured=mtls_config is not None,
-        )
-        remote_disconnect_activities = RemoteDisconnectActivities(
-            policy_repo=disconnect_policy_repo,
-            command_repo=device_command_repo,
-            raw_event_repo=raw_event_repo,
+
+        platform_context = WorkerPlatformContext(
+            settings=settings,
+            db_provider=db_provider,
             object_storage=object_storage,
-            meter_asset_repo=meter_asset_repo,
-            meter_hes_binding_repo=meter_hes_binding_repo,
-            service_point_repo=service_point_repo,
-            consumer_repo=consumer_repo,
-            meter_event_repo=meter_event_repo,
-            hes_command_port=hes_command_adapter,
-            cis_billing_port=cis_billing_adapter,
-            mdm_callback_port=mdm_callback_adapter,
+            claim_check_router=claim_check_router,
+            http_client=http_client,
+            soap_client=soap_client,
+            connection_repo=connection_repo,
+            sync_run_repo=sync_run_repo,
+            raw_event_repo=raw_event_repo,
+            delivery_ledger_repo=delivery_ledger_repo,
+            delivery_executor=delivery_executor,
+            gem_repo=gem_repo,
+            message_publisher=command_message_publisher,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+            environ=environ,
+            mtls_configured=mtls_config is not None,
         )
+
+        merged_static_egress: set[str] = set()
+        merged_rate_limits: dict[str, float] = {}
+        seen_plugin_names: set[str] = set()
+        seen_resolvers: set[str] = set()
+        for plugin in resolved_plugins:
+            clean_plugin_name = plugin.name.strip().lower()
+            if not clean_plugin_name:
+                raise ValueError("WorkerSolutionPlugin.name must be non-empty.")
+            if clean_plugin_name in seen_plugin_names:
+                raise ValueError(f"Duplicate WorkerSolutionPlugin '{clean_plugin_name}'.")
+            seen_plugin_names.add(clean_plugin_name)
+            current_bundle = plugin.build_worker_bundle(platform_context)
+            for raw_slug in current_bundle.static_egress_slugs:
+                clean_slug = raw_slug.strip().lower()
+                egress_task_queue(clean_slug)
+                merged_static_egress.add(clean_slug)
+            for slug, rps in current_bundle.egress_rate_limits.items():
+                clean_slug = slug.strip().lower()
+                egress_task_queue(clean_slug)
+                if (
+                    isinstance(rps, bool)
+                    or not isinstance(rps, int | float)
+                    or not math.isfinite(float(rps))
+                    or float(rps) <= 0.0
+                ):
+                    raise ValueError(
+                        f"Plugin '{current_bundle.plugin_name}' declared invalid egress rate "
+                        f"limit for slug '{clean_slug}': {rps!r}."
+                    )
+                numeric_rps = float(rps)
+                if (
+                    clean_slug in merged_rate_limits
+                    and merged_rate_limits[clean_slug] != numeric_rps
+                ):
+                    raise ValueError(
+                        f"Conflicting egress rate limit for slug '{clean_slug}' across plugins."
+                    )
+                merged_rate_limits[clean_slug] = numeric_rps
+            for trigger_name in current_bundle.stream_correlation_resolvers:
+                clean_trigger = trigger_name.strip().lower()
+                if not clean_trigger:
+                    raise ValueError(
+                        f"Plugin '{current_bundle.plugin_name}' registered an empty stream "
+                        "correlation trigger."
+                    )
+                if clean_trigger in seen_resolvers:
+                    raise ValueError(
+                        f"Duplicate stream correlation resolver for trigger '{clean_trigger}'."
+                    )
+                seen_resolvers.add(clean_trigger)
+            plugin_bundles.append(current_bundle)
+            current_bundle = None
+
         notification_http_client = build_ssrf_pinned_http_client(
             ssrf_policy=ssrf_policy,
             timeout_seconds=10.0,
@@ -1278,7 +861,21 @@ def build_worker_dependencies(
             uow_factory=_make_notification_uow,
         )
     except BaseException:
-        db_provider.engine.sync_engine.dispose()
+        teardown: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        if notification_http_client is not None:
+            teardown.append(("notification_http_client", notification_http_client.aclose))
+        if current_bundle is not None:
+            teardown.append((f"plugin:{current_bundle.plugin_name}", current_bundle.aclose))
+        for built_bundle in reversed(plugin_bundles):
+            teardown.append((f"plugin:{built_bundle.plugin_name}", built_bundle.aclose))
+        if command_message_publisher is not None:
+            teardown.append(("command_message_publisher", command_message_publisher.aclose))
+        if oauth2_token_manager is not None:
+            teardown.append(("oauth2_token_manager", oauth2_token_manager.aclose))
+        if http_client is not None:
+            teardown.append(("http_client", http_client.aclose))
+        teardown.append(("db_provider", db_provider.close))
+        await _close_resources_safely(teardown)
         raise
 
     return WorkerDependencies(
@@ -1288,45 +885,25 @@ def build_worker_dependencies(
         http_client=http_client,
         soap_client=soap_client,
         claim_check_router=claim_check_router,
-        consumer_repo=consumer_repo,
-        premise_repo=premise_repo,
-        service_point_repo=service_point_repo,
-        meter_asset_repo=meter_asset_repo,
-        meter_hes_binding_repo=meter_hes_binding_repo,
-        grid_topology_repo=grid_topology_repo,
-        batch_manifest_repo=batch_manifest_repo,
-        meter_event_repo=meter_event_repo,
-        extraction_job_repo=extraction_job_repo,
         gem_repo=gem_repo,
         delivery_ledger_repo=delivery_ledger_repo,
-        service_order_repo=service_order_repo,
-        work_order_repo=work_order_repo,
-        disconnect_policy_repo=disconnect_policy_repo,
-        device_command_repo=device_command_repo,
         connection_repo=connection_repo,
         secret_provider=secret_provider,
         sync_run_repo=sync_run_repo,
         raw_event_repo=raw_event_repo,
         oauth2_token_store=oauth2_token_store,
         oauth2_token_manager=oauth2_token_manager,
-        discovery_connector=discovery_connector,
         delivery_executor=delivery_executor,
-        hes_registry=final_hes,
-        mdm_registry=final_mdm,
-        erp_registry=final_erp,
-        egress_rate_limits=egress_rate_limits,
-        mdm_activities=mdm_activities,
-        gem_activities=gem_activities,
-        service_order_activities=service_order_activities,
-        work_order_activities=work_order_activities,
-        meter_asset_activities=meter_asset_activities,
-        replay_activities=replay_activities,
-        connection_entity_sync_activities=connection_entity_sync_activities,
-        remote_disconnect_activities=remote_disconnect_activities,
         broker_pool=broker_pool,
         command_message_publisher=command_message_publisher,
         notification_http_client=notification_http_client,
         notification_activities=notification_activities,
         notification_retention_service=notification_retention_service,
+        plugins=resolved_plugins,
+        plugin_bundles=tuple(plugin_bundles),
+        workflow_catalog=workflow_catalog,
+        passthrough_modules=passthrough_modules,
+        egress_rate_limits=MappingProxyType(merged_rate_limits),
+        static_egress_slugs=tuple(sorted(merged_static_egress)),
         mtls_configured=mtls_config is not None,
     )

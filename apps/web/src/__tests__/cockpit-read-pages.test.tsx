@@ -2,7 +2,7 @@ import { ApiErrorCode } from '@integrena/ui/network';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { KnownDataEntityKey, UtilityCapability } from '../domain';
+import { KnownDataEntityKey, PlatformCapability } from '../domain';
 import {
   AuditLogPage,
   buildQuarantineCsv,
@@ -113,12 +113,12 @@ describe('Energy Operations Cockpit read screens', () => {
   it('blocks AuditLogPage when operator lacks security:auditor capability', async () => {
     renderWithCockpit(<AuditLogPage />, {
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER]),
       },
     });
 
     expect(screen.getByText('Access Restricted by Utility Cell Policy')).toBeInTheDocument();
-    expect(screen.getByText(UtilityCapability.SECURITY_AUDITOR)).toBeInTheDocument();
+    expect(screen.getByText(PlatformCapability.SECURITY_AUDITOR)).toBeInTheDocument();
   });
 
   it('renders AuditLogPage records when security:auditor capability is granted', async () => {

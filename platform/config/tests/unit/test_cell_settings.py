@@ -67,3 +67,43 @@ def test_cell_settings_loads_explicit_prod_configuration() -> None:
     assert settings.cell_org_unit_id == "opco_acme"
     assert str(settings.authz_manifest_path) == "/var/run/integrena/authz.json"
     assert str(settings.secrets_dir) == "/var/run/integrena/secrets"
+    assert settings.enabled_solutions == ("energy",)
+
+
+@pytest.mark.unit
+def test_cell_settings_allows_explicit_empty_enabled_solutions() -> None:
+    settings = CellSettings.from_env(
+        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "  "}
+    )
+    assert settings.enabled_solutions == ()
+
+
+@pytest.mark.unit
+def test_cell_settings_normalizes_enabled_solutions_csv() -> None:
+    settings = CellSettings.from_env(
+        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "Energy, Logistics_v2"}
+    )
+    assert settings.enabled_solutions == ("energy", "logistics_v2")
+
+
+@pytest.mark.unit
+def test_cell_settings_rejects_duplicate_enabled_solutions() -> None:
+    with pytest.raises(ValueError, match="Duplicate solution plugin"):
+        CellSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "energy,ENERGY"}
+        )
+
+
+@pytest.mark.unit
+def test_cell_settings_rejects_invalid_solution_plugin_name() -> None:
+    with pytest.raises(ValueError, match="Invalid solution plugin name"):
+        CellSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "../escape"}
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_csv", [",", ", ,", "energy,,logistics", "energy,"])
+def test_cell_settings_rejects_empty_csv_segments_in_enabled_solutions(bad_csv: str) -> None:
+    with pytest.raises(ValueError, match="empty comma-separated entries"):
+        CellSettings.from_env({"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": bad_csv})

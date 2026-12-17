@@ -20,7 +20,7 @@ import {
   SyncFromWindow,
   SyncMode,
   SyncStrategy,
-  UtilityCapability,
+  PlatformCapability,
 } from '../domain';
 import {
   ConnectionDetailPage,
@@ -226,7 +226,7 @@ describe('Architect Remediation Frontend Regressions', () => {
     expect(replayBtn).toBeDisabled();
     expect(replayBtn).toHaveAttribute(
       'title',
-      expect.stringContaining(UtilityCapability.OPS_REPLAY_ADMIN),
+      expect.stringContaining(PlatformCapability.OPS_REPLAY_ADMIN),
     );
 
     // DeliveryDetailPage renders a failed delivery with exactly ONE Replay Delivery button

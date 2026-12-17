@@ -25,7 +25,7 @@ import {
   canExecuteReplay,
   type ExtractionSlice,
   ExtractionSliceStatus,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -161,7 +161,7 @@ export function ExtractionDetailPage({
               disabled={!canReplay || isImmutable}
               title={
                 !canReplay
-                  ? `Requires ${UtilityCapability.OPS_REPLAY_ADMIN} capability`
+                  ? `Requires ${PlatformCapability.OPS_REPLAY_ADMIN} capability`
                   : isImmutable
                     ? 'Delivered or in-flight slices cannot be replayed'
                     : 'Re-pull this HES slice with audit reason'

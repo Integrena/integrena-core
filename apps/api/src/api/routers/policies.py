@@ -23,7 +23,7 @@ from api.application.policies import (
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from policies import Policy, PolicyFieldSpec, PolicyTypeDescriptor
 from seedwork import UNSET, JsonDict, JsonValue, TransientError
 
@@ -165,7 +165,7 @@ async def list_policy_types(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="policy")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="policy")),
     ],
 ) -> PolicyTypeListResponse:
     runtime = get_api_runtime(request)
@@ -186,7 +186,7 @@ async def list_policies(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="policy")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="policy")),
     ],
     policy_type: Annotated[str | None, Query(max_length=96)] = None,
     active_only: Annotated[bool, Query()] = False,
@@ -216,7 +216,7 @@ async def get_policy(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="policy",
                 resource_id_param="policy_id",
             )
@@ -244,7 +244,7 @@ async def create_policy(
     body: CreatePolicyRequest,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="policy")),
+        Depends(RequireCapability(PlatformCapability.OPS_OPERATOR, resource_type="policy")),
     ],
 ) -> PolicyResponse:
     runtime = get_api_runtime(request)
@@ -288,7 +288,7 @@ async def update_policy(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="policy",
                 resource_id_param="policy_id",
             )
@@ -351,7 +351,7 @@ async def delete_policy(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="policy",
                 resource_id_param="policy_id",
             )

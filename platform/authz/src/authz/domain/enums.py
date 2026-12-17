@@ -1,4 +1,4 @@
-"""Pure domain enums for Single-Tenant Utility 4-Layer Local PDP authorization."""
+"""Pure domain enums for Single-Tenant Cell 4-Layer Local PDP authorization."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ class ActorType(StrEnum):
 
 
 class OrgUnitLevel(StrEnum):
-    """Hierarchical utility organizational unit depth (ltree-backed)."""
+    """Hierarchical organizational unit depth (ltree-backed)."""
 
     OPERATING_COMPANY = "OPERATING_COMPANY"
     REGION = "REGION"
@@ -30,7 +30,7 @@ class MembershipScope(StrEnum):
 
 
 class UserStatus(StrEnum):
-    """Operational lifecycle status of an authenticated utility principal."""
+    """Operational lifecycle status of an authenticated principal."""
 
     ACTIVE = "ACTIVE"
     SUSPENDED = "SUSPENDED"
@@ -89,8 +89,8 @@ class AuthzReasonCode(StrEnum):
     DENIED_PDP_UNAVAILABLE = "AUTHZ_UNAVAILABLE"
 
 
-class UtilityCapability(StrEnum):
-    """Energy Operations Cockpit role & fine-grained capabilities."""
+class PlatformCapability(StrEnum):
+    """Platform Operations Cockpit role & fine-grained capabilities."""
 
     OPS_VIEWER = "ops:viewer"
     OPS_OPERATOR = "ops:operator"
@@ -99,8 +99,8 @@ class UtilityCapability(StrEnum):
     PII_VIEWER = "pii:viewer"
 
 
-class StandardUtilityRole(StrEnum):
-    """Built-in utility operational roles mapped to standard capabilities."""
+class StandardPlatformRole(StrEnum):
+    """Built-in platform operational roles mapped to standard capabilities."""
 
     OPS_VIEWER = "role_ops_viewer"
     OPS_OPERATOR = "role_ops_operator"

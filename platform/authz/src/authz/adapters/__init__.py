@@ -1,4 +1,4 @@
-"""Outbound adapters for Single-Tenant Utility Local PDP authorization."""
+"""Outbound adapters for Single-Tenant Cell Local PDP authorization."""
 
 from authz.adapters.in_memory import (
     InMemoryAuthzDirectory,

@@ -5,7 +5,7 @@ import {
   canOperateCockpit,
   KnownDataEntityKey,
   OperatorAuditAction,
-  UtilityCapability,
+  PlatformCapability,
 } from '../domain';
 import { BatchesPage, DataExplorerPage, RecordDetailPage } from '../presentation/pages';
 import { renderWithCockpit } from '../testing';
@@ -20,7 +20,7 @@ describe('Canonical Data Explorer & Batches screens', () => {
   });
 
   it('grants cockpit operation capability when OPS_REPLAY_ADMIN is held directly', () => {
-    expect(canOperateCockpit(new Set([UtilityCapability.OPS_REPLAY_ADMIN]))).toBe(true);
+    expect(canOperateCockpit(new Set([PlatformCapability.OPS_REPLAY_ADMIN]))).toBe(true);
   });
 
   it('renders BatchesPage zero-loss breakdown to open Replay drawer', async () => {

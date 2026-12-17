@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from connections.domain import ConnectionSpec
 from delivery_ledger.domain import DeliveryReceipt, DeliveryTransportFailure
 from energy_canonical import (
     CommandTransport,
@@ -252,26 +250,6 @@ class OmsPublisherPort(Protocol):
         correlation_id: str | None = None,
         cluster_ref_id: str | None = None,
     ) -> Result[OutageAlertReceipt, DomainError]: ...
-
-
-class CommandMessagePublisherPort(Protocol):
-    """Broker-agnostic JSON message publisher for Kafka HES commands & MDM callbacks.
-
-    Satisfied by a thin adapter over ``platform/pubsub`` at the worker Composition Root so
-    ``energy_connectors`` stays decoupled from broker client SDKs.
-    """
-
-    async def publish_json(
-        self,
-        *,
-        topic: str,
-        key: str,
-        payload_bytes: bytes,
-        correlation_id: str | None = None,
-        headers: Mapping[str, str] | None = None,
-        event_type: str = "energy.device_command",
-        connection: ConnectionSpec | None = None,
-    ) -> Result[str, DomainError]: ...
 
 
 @dataclass(frozen=True)

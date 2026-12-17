@@ -73,12 +73,6 @@ class _UnsetType:
 
 UNSET: Final[_UnsetType] = _UnsetType()
 
-ALLOWED_WEBHOOK_COMMAND_WORKFLOWS: frozenset[str] = frozenset(
-    {
-        "energy.RemoteDisconnectBatchWorkflow",
-    }
-)
-
 _ACCOUNT_SIGNAL_NAMES: frozenset[str] = frozenset(
     {
         "payment_cleared",
@@ -440,6 +434,7 @@ class ReceiveIngressWebhookUseCase:
         secret_provider: SecretProviderPort | None = None,
         verifier: HmacSha256Verifier | None = None,
         trusted_proxy_cidrs: tuple[str, ...] = (),
+        allowed_command_workflows: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._endpoints = webhook_endpoint_repo
@@ -453,6 +448,9 @@ class ReceiveIngressWebhookUseCase:
         self._secrets = secret_provider
         self._verifier = verifier or HmacSha256Verifier()
         self._trusted_proxy_cidrs = trusted_proxy_cidrs
+        self._allowed_command_workflows = frozenset(
+            wf.strip() for wf in allowed_command_workflows if wf.strip()
+        )
         self._clock = clock
 
     async def _mark_raw_event_failed(
@@ -894,7 +892,7 @@ class ReceiveIngressWebhookUseCase:
             )
 
         if route.dispatch_mode is WebhookDispatchMode.START_WORKFLOW:
-            if route.target_ref.strip() not in ALLOWED_WEBHOOK_COMMAND_WORKFLOWS:
+            if route.target_ref.strip() not in self._allowed_command_workflows:
                 await self._mark_raw_event_failed(
                     saved_raw,
                     http_status_code=403,
@@ -1448,11 +1446,15 @@ class CreateWebhookEventRouteUseCase:
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
         connection_repo: ConnectionRepositoryPort | None = None,
         ops_store: OpsStorePort | None = None,
+        allowed_command_workflows: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo
         self._connections = connection_repo
         self._ops = ops_store
+        self._allowed_command_workflows = frozenset(
+            wf.strip() for wf in allowed_command_workflows if wf.strip()
+        )
         self._clock = clock
 
     async def execute(
@@ -1480,7 +1482,7 @@ class CreateWebhookEventRouteUseCase:
                 )
             )
         if cmd.dispatch_mode is WebhookDispatchMode.START_WORKFLOW:
-            if cmd.target_ref.strip() not in ALLOWED_WEBHOOK_COMMAND_WORKFLOWS:
+            if cmd.target_ref.strip() not in self._allowed_command_workflows:
                 return Result.fail(
                     ValidationError(
                         code="WORKFLOW_NOT_WEBHOOK_TRIGGERABLE",

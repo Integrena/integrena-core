@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -25,6 +25,7 @@ from audit import (
     PlatformAuditAction,
 )
 from connections import (
+    PLATFORM_CONNECTOR_CATALOG,
     BrokerSaslMechanism,
     ConnectionAuthType,
     ConnectionEntityConfig,
@@ -34,8 +35,10 @@ from connections import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
+    ConnectorCatalogItemDto,
     DiscoveredEntitySchema,
     EntityDiscoveryPort,
+    PlatformConnectionCategory,
     ResolvedConnectionAuth,
     SyncFromWindow,
     SyncMode,
@@ -46,10 +49,6 @@ from connections import (
     resolve_broker_connection_auth,
     resolve_connection_auth,
     validate_connection_endpoint_format,
-)
-from energy_canonical import (
-    CanonicalSyncEntityType,
-    ConnectionCategory,
 )
 from http_client import (
     HttpAuthExpiredError,
@@ -108,148 +107,6 @@ def _schedule_id_for(connection_id: str, entity_id: str) -> str:
 
 
 @dataclass(frozen=True)
-class ConnectorCatalogItemDto:
-    """Declarative connector blueprint shown in the Connections Hub Connector Directory."""
-
-    vendor: str
-    name: str
-    category: ConnectionCategory
-    protocol: ConnectionProtocol
-    description: str
-    default_auth_type: ConnectionAuthType
-    supports_discovery: bool = True
-    supports_webhooks: bool = True
-    sample_endpoint_url: str = ""
-
-
-CONNECTOR_DIRECTORY_CATALOG: tuple[ConnectorCatalogItemDto, ...] = (
-    ConnectorCatalogItemDto(
-        vendor="landis_gyr",
-        name="Landis+Gyr Command Center HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Smart-meter interval extracts, on-demand reads, and remote connect/disconnect.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://landis-gyr.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="itron",
-        name="Itron OpenWay Collection Engine",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.SOAP,
-        description="MultiSpeak SOAP 1.1/1.2 collection engine for AMI intervals and outage pings.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://itron-openway.utility.internal/soap",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="zonos",
-        name="Zonos AMI Head-End System",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="High-throughput REST HES for urban AMI meter fleets and outage telemetry.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://zonos.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="siemens",
-        name="Siemens EnergyIP HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Enterprise smart-grid HES for commercial & industrial interval metering.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://energyip.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="sensus",
-        name="Sensus FlexNet HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Two-way RF AMI collection engine for electric, water, and gas endpoints.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://flexnet.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="oracle_mdm",
-        name="Oracle Utilities Meter Data Management",
-        category=ConnectionCategory.MDM,
-        protocol=ConnectionProtocol.REST,
-        description="Validated interval reading delivery and master meter directory.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://oracle-mdm.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="itron_ee",
-        name="Itron Enterprise Edition (IEE) MDM",
-        category=ConnectionCategory.MDM,
-        protocol=ConnectionProtocol.SOAP,
-        description="SOAP/XML meter data delivery and enterprise validation acknowledgments.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://itron-ee.utility.internal/soap",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="sap_isu",
-        name="SAP IS-U / S/4HANA Utilities ERP",
-        category=ConnectionCategory.ERP,
-        protocol=ConnectionProtocol.REST,
-        description="Authoritative Meter Assets, Service Orders, and Work Orders master data sync.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://sap-isu.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="utility_oms",
-        name="Utility Outage Management System (OMS)",
-        category=ConnectionCategory.OMS,
-        protocol=ConnectionProtocol.REST,
-        description="Real-time feeder/transformer outage alerts and restoration dispatch.",
-        default_auth_type=ConnectionAuthType.API_KEY,
-        sample_endpoint_url="https://oms.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="generic_rest",
-        name="HTTP / REST API",
-        category=ConnectionCategory.GENERIC,
-        protocol=ConnectionProtocol.REST,
-        description="Connect any custom CIS, GIS, or partner system via REST API and entity discovery.",
-        default_auth_type=ConnectionAuthType.API_KEY,
-        sample_endpoint_url="https://api.utility.internal",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="kafka",
-        name="Apache Kafka / Redpanda",
-        category=ConnectionCategory.MESSAGING,
-        protocol=ConnectionProtocol.KAFKA,
-        description="Distributed event streaming broker for high-throughput outage telemetry and async MDM/HES command buses.",
-        default_auth_type=ConnectionAuthType.NONE,
-        supports_discovery=False,
-        supports_webhooks=False,
-        sample_endpoint_url="redpanda:9092",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="sftp",
-        name="SFTP File Gateway",
-        category=ConnectionCategory.GATEWAY,
-        protocol=ConnectionProtocol.SFTP,
-        description="Secure SSH File Transfer Protocol gateway for utility batch drops, billing extracts, and interval files.",
-        default_auth_type=ConnectionAuthType.BASIC,
-        supports_discovery=False,
-        supports_webhooks=False,
-        sample_endpoint_url="sftp://files.utility.internal:22/drops",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="webhook",
-        name="Webhook Gateway",
-        category=ConnectionCategory.GATEWAY,
-        protocol=ConnectionProtocol.WEBHOOK,
-        description="Passive inbound HTTP ingress gateway receiving multiplexed DATA sync pushes and COMMAND workflow triggers.",
-        default_auth_type=ConnectionAuthType.HMAC,
-        supports_discovery=False,
-        supports_webhooks=True,
-        sample_endpoint_url="https://api.utility.internal/api/v1/ingress/partner",
-    ),
-)
-
-
-@dataclass(frozen=True)
 class ActiveConnectionSummaryDto:
     """Active connection card summary merging persisted spec, entity counts, and live health."""
 
@@ -293,7 +150,7 @@ class DiscoveredEntitySelectionDto:
 class CreateConnectionCommand:
     slug: str
     name: str
-    category: ConnectionCategory
+    category: str
     vendor: str
     protocol: ConnectionProtocol
     endpoint_url: str
@@ -318,7 +175,7 @@ class UpdateConnectionCommand:
 @dataclass(frozen=True)
 class UpsertConnectionEntityInput:
     source_entity_name: str
-    canonical_entity_type: CanonicalSyncEntityType | str | None = None
+    canonical_entity_type: str | None = None
     is_enabled: bool = True
     sync_mode: SyncMode = SyncMode.MANUAL
     sync_strategy: SyncStrategy | None = None
@@ -786,10 +643,17 @@ async def _append_audit(
 
 
 class ListConnectorCatalogUseCase:
-    """Return the static, typed Connector Directory Cards available in this cell."""
+    """Return the composed Connector Directory Cards available in this cell."""
+
+    def __init__(
+        self,
+        *,
+        catalog: Sequence[ConnectorCatalogItemDto] = PLATFORM_CONNECTOR_CATALOG,
+    ) -> None:
+        self._catalog: tuple[ConnectorCatalogItemDto, ...] = tuple(catalog)
 
     def execute(self) -> tuple[ConnectorCatalogItemDto, ...]:
-        return CONNECTOR_DIRECTORY_CATALOG
+        return self._catalog
 
 
 class ListConnectionsUseCase:
@@ -882,8 +746,13 @@ class GetConnectionDetailUseCase:
         )
 
 
+_DEFAULT_ALLOWED_CONNECTION_CATEGORIES: frozenset[str] = frozenset(
+    category.value for category in PlatformConnectionCategory
+)
+
+
 class CreateConnectionUseCase:
-    """Create a new utility endpoint connection (SSRF URL checked, secret_ref only, audited)."""
+    """Create a new endpoint connection (SSRF URL checked, secret_ref only, audited)."""
 
     def __init__(
         self,
@@ -893,6 +762,7 @@ class CreateConnectionUseCase:
         allow_http_endpoints: bool = False,
         allowed_cert_root: Path | None = None,
         ssrf_policy: SsrfPolicy | None = None,
+        allowed_categories: frozenset[str] = _DEFAULT_ALLOWED_CONNECTION_CATEGORIES,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
@@ -900,6 +770,9 @@ class CreateConnectionUseCase:
         self._allow_http = allow_http_endpoints
         self._allowed_cert_root = allowed_cert_root
         self._ssrf_policy = ssrf_policy
+        self._allowed_categories = frozenset(
+            c.strip().upper() for c in allowed_categories if c.strip()
+        )
         self._clock = clock
 
     async def execute(
@@ -910,6 +783,19 @@ class CreateConnectionUseCase:
     ) -> Result[ConnectionSpec, DomainError]:
         if self._repo is None:
             return Result.fail(_store_unavailable())
+
+        clean_category = cmd.category.strip().upper()
+        if clean_category not in self._allowed_categories:
+            return Result.fail(
+                ValidationError(
+                    code="UNSUPPORTED_CONNECTION_CATEGORY",
+                    message=(f"Connection category '{cmd.category}' is not enabled in this cell."),
+                    remediation_hint=(
+                        "Choose a platform connection category or enable the vertical solution "
+                        "plugin providing that category."
+                    ),
+                )
+            )
 
         url_res = _validate_connection_url(
             cmd.endpoint_url,
@@ -937,7 +823,7 @@ class CreateConnectionUseCase:
         spec_res = ConnectionSpec.create(
             slug=cmd.slug,
             name=cmd.name,
-            category=cmd.category,
+            category=clean_category,
             vendor=cmd.vendor,
             protocol=cmd.protocol,
             endpoint_url=url_res.unwrap(),
@@ -1603,11 +1489,15 @@ class SaveConnectionEntitiesUseCase:
         connection_repo: ConnectionRepositoryPort | None,
         sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
         ops_store: OpsStorePort | None = None,
+        supported_entity_types: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
         self._orchestrator = sync_orchestrator
         self._ops_store = ops_store
+        self._supported_entity_types = frozenset(
+            t.strip().upper() for t in supported_entity_types if t.strip()
+        )
         self._clock = clock
 
     async def execute(
@@ -1638,15 +1528,11 @@ class SaveConnectionEntitiesUseCase:
         # Phase 1: Validate ALL entity configurations BEFORE mutating DB or Temporal Schedules.
         validated_candidates: list[ConnectionEntityConfig] = []
         for item in cmd.entities:
-            resolved_type: CanonicalSyncEntityType | None = None
-            if isinstance(item.canonical_entity_type, CanonicalSyncEntityType):
-                resolved_type = item.canonical_entity_type
-            elif isinstance(item.canonical_entity_type, str) and item.canonical_entity_type.strip():
+            resolved_type: str | None = None
+            if isinstance(item.canonical_entity_type, str) and item.canonical_entity_type.strip():
                 candidate_norm = item.canonical_entity_type.strip().upper()
-                for member in CanonicalSyncEntityType:
-                    if member.value == candidate_norm:
-                        resolved_type = member
-                        break
+                if candidate_norm in self._supported_entity_types:
+                    resolved_type = candidate_norm
             if resolved_type is None:
                 return Result.fail(
                     ValidationError(
@@ -1656,7 +1542,8 @@ class SaveConnectionEntitiesUseCase:
                             "canonical entity mapping."
                         ),
                         remediation_hint=(
-                            "Select only entities mapped to a supported CanonicalSyncEntityType."
+                            "Select only entities mapped to a canonical entity type registered by "
+                            "an enabled solution plugin."
                         ),
                     )
                 )
@@ -1774,7 +1661,7 @@ class SaveConnectionEntitiesUseCase:
 
 
 class TriggerEntitySyncUseCase:
-    """Queue an on-demand SyncRun and launch ``energy.ConnectionEntitySyncWorkflow`` via Temporal."""
+    """Queue an on-demand SyncRun and launch the configured connection entity sync workflow."""
 
     def __init__(
         self,

@@ -26,7 +26,14 @@ from connections import (
 )
 from replay import REPLAY_ID_PREFIX
 from security import scrub_string_value
-from seedwork import DomainError, ErrorCategory, JsonDict, Result, TransientError, generate_id
+from seedwork import (
+    DomainError,
+    ErrorCategory,
+    JsonDict,
+    Result,
+    TransientError,
+    generate_id,
+)
 from temporal import (
     TemporalConnectionConfig,
     TemporalScheduleManager,
@@ -42,8 +49,6 @@ from temporal import (
 logger = structlog.get_logger(__name__)
 
 DEFAULT_WORKFLOW_TASK_QUEUE = WorkflowTaskQueue.DEFAULT.value
-DEFAULT_REPLAY_WORKFLOW_NAME = "energy.ReplayWorkflow"
-DEFAULT_CONNECTION_ENTITY_SYNC_WORKFLOW_NAME = "energy.ConnectionEntitySyncWorkflow"
 DEFAULT_PROGRESS_QUERY_NAME = "progress"
 
 
@@ -103,8 +108,8 @@ class TemporalOpsAdapter(
         *,
         connection_config: TemporalConnectionConfig,
         task_queue: str = DEFAULT_WORKFLOW_TASK_QUEUE,
-        replay_workflow_name: str = DEFAULT_REPLAY_WORKFLOW_NAME,
-        connection_entity_sync_workflow_name: str = DEFAULT_CONNECTION_ENTITY_SYNC_WORKFLOW_NAME,
+        replay_workflow_name: str | None = None,
+        connection_entity_sync_workflow_name: str | None = None,
         progress_query_name: str = DEFAULT_PROGRESS_QUERY_NAME,
         client_connector: TemporalClientConnector | None = None,
         schedule_manager: TemporalScheduleManager | None = None,
@@ -112,8 +117,14 @@ class TemporalOpsAdapter(
     ) -> None:
         self._config = connection_config
         self._task_queue = task_queue
-        self._replay_workflow_name = replay_workflow_name
-        self._connection_entity_sync_workflow_name = connection_entity_sync_workflow_name
+        self._replay_workflow_name = (
+            replay_workflow_name.strip() or None if replay_workflow_name is not None else None
+        )
+        self._connection_entity_sync_workflow_name = (
+            connection_entity_sync_workflow_name.strip() or None
+            if connection_entity_sync_workflow_name is not None
+            else None
+        )
         self._progress_query_name = progress_query_name
         self._connect: TemporalClientConnector = client_connector or connect_temporal_client
         self._schedules = schedule_manager or TemporalScheduleManager()
@@ -163,7 +174,7 @@ class TemporalOpsAdapter(
     async def query_extraction_progress(
         self, workflow_id: str
     ) -> Result[LiveExtractionProgressDto | None, DomainError]:
-        """Query live slice counters from a running MdmHesExtractWorkflow execution."""
+        """Query live slice counters from a running extraction workflow execution."""
         cleaned_wf_id = workflow_id.strip()
         if not cleaned_wf_id:
             return Result.ok(None)
@@ -222,6 +233,14 @@ class TemporalOpsAdapter(
         trace_id: str | None = None,
         payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]:
+        if not self._replay_workflow_name:
+            return Result.fail(
+                TransientError(
+                    code="REPLAY_WORKFLOW_UNCONFIGURED",
+                    message="No replay workflow is registered by any enabled solution plugin.",
+                    remediation_hint="Enable a solution plugin providing a replay workflow.",
+                )
+            )
         client_res = await self._ensure_client()
         if client_res.is_err:
             return Result.fail(client_res.unwrap_err())
@@ -343,6 +362,17 @@ class TemporalOpsAdapter(
         connection_entity_id: str,
         schedule_interval: str,
     ) -> Result[str, DomainError]:
+        if not self._connection_entity_sync_workflow_name:
+            return Result.fail(
+                TransientError(
+                    code="CONNECTION_SYNC_WORKFLOW_UNCONFIGURED",
+                    message=(
+                        "No connection entity sync workflow is registered by any enabled "
+                        "solution plugin."
+                    ),
+                    remediation_hint="Enable a solution plugin providing a connection sync workflow.",
+                )
+            )
         client_res = await self._ensure_client()
         if client_res.is_err:
             return Result.fail(client_res.unwrap_err())
@@ -388,6 +418,17 @@ class TemporalOpsAdapter(
         raw_event_audit_id: str | None = None,
         sync_strategy: str | None = None,
     ) -> Result[str, DomainError]:
+        if not self._connection_entity_sync_workflow_name:
+            return Result.fail(
+                TransientError(
+                    code="CONNECTION_SYNC_WORKFLOW_UNCONFIGURED",
+                    message=(
+                        "No connection entity sync workflow is registered by any enabled "
+                        "solution plugin."
+                    ),
+                    remediation_hint="Enable a solution plugin providing a connection sync workflow.",
+                )
+            )
         client_res = await self._ensure_client()
         if client_res.is_err:
             return Result.fail(client_res.unwrap_err())
