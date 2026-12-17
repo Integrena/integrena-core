@@ -162,11 +162,12 @@ class _OutageBatchActivityAdapter:
         encoded = tuple(
             StreamBatchMessageDto.from_raw(
                 topic=msg.topic,
-                partition=msg.partition,
-                offset=msg.offset,
+                ack_token=msg.ack_token,
                 message_id=msg.message_id,
                 payload_bytes=msg.payload_bytes,
                 key=msg.key,
+                partition=msg.partition,
+                offset=msg.offset,
             )
             for msg in messages
         )
@@ -176,8 +177,7 @@ class _OutageBatchActivityAdapter:
         if not outcome.rejected_coordinates:
             return BatchDisposition.ack_all()
         overrides = {
-            (coord.partition, coord.offset): ConsumerVerdict.REJECT
-            for coord in outcome.rejected_coordinates
+            coord.ack_token: ConsumerVerdict.REJECT for coord in outcome.rejected_coordinates
         }
         return BatchDisposition.with_overrides(
             default_verdict=ConsumerVerdict.ACK,

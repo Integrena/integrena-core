@@ -20,6 +20,8 @@ from connections import (
     ConnectionEntityConfig,
     ConnectionProtocol,
     ConnectionSpec,
+    DiscoveredEntitySchema,
+    EntityBatchPage,
     SyncMode,
     SyncRun,
     SyncRunStatus,
@@ -28,10 +30,6 @@ from connections import (
 from energy_canonical import (
     CanonicalSyncEntityType,
     ConnectionCategory,
-)
-from energy_connectors.discovery import (
-    DiscoveredEntitySchema,
-    EntityBatchPage,
 )
 from energy_workflows.activities import (
     ConnectionEntitySyncActivities,

@@ -33,7 +33,7 @@ _ALLOWED_AMI_STORAGE_MODULES: frozenset[str] = frozenset(
     {"storage", "storage.ports", "storage.codecs"}
 )
 _FORBIDDEN_API_TOP_LEVEL_IMPORTS: frozenset[str] = frozenset(
-    {"energy_workflows", "worker", "pubsub", "sftp", "simulators", "alembic"}
+    {"energy_workflows", "worker", "pubsub", "sftp", "olap", "simulators", "alembic"}
 )
 _FORBIDDEN_CONNECTORS_TOP_LEVEL_IMPORTS: frozenset[str] = frozenset(
     {
@@ -622,6 +622,30 @@ def test_energy_passthrough_modules_and_workflows_exclude_host_io() -> None:
                 "'obstore', 'duckdb', 'pyiceberg', 'connections.adapters', 'connections.models'); "
                 "loaded = [m for m in forbidden if m in sys.modules]; "
                 "assert not loaded, f'Workflow import loaded host I/O: {loaded}'"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.unit
+def test_api_main_runtime_import_does_not_load_worker_only_sdks() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, api.main; "
+                "forbidden = ("
+                "'duckdb', 'pyiceberg', 'lxml', 'confluent_kafka', 'pubsub', 'olap', "
+                "'energy_workflows', 'energy_connectors.hes', 'energy_connectors.enterprise', "
+                "'energy_connectors.parsers', 'energy_connectors.sinks'"
+                "); "
+                "loaded = [m for m in forbidden if m in sys.modules]; "
+                "assert not loaded, f'api.main import loaded worker-only SDKs: {loaded}'"
             ),
         ],
         check=False,

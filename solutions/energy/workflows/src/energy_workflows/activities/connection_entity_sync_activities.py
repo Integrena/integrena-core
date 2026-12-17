@@ -20,6 +20,7 @@ from audit import (
 )
 from connections import (
     ConnectionRepositoryPort,
+    EntityDiscoveryPort,
     SyncRun,
     SyncRunRepositoryPort,
     SyncRunStatus,
@@ -27,7 +28,6 @@ from connections import (
     SyncTriggerType,
     resolve_connection_auth,
 )
-from energy_connectors.discovery import EntityDiscoveryPort
 from energy_workflows.activities._errors import raise_for_domain_error
 from energy_workflows.activities.ingestors import EntityRecordIngestorRegistry
 from energy_workflows.contracts import (

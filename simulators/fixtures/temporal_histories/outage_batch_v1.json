@@ -2,7 +2,7 @@
   "events": [
     {
       "eventId": "1",
-      "eventTime": "2026-12-12T04:14:48.282Z",
+      "eventTime": "2026-12-17T03:24:28.265Z",
       "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
       "workflowExecutionStartedEventAttributes": {
         "workflowType": {
@@ -17,16 +17,16 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJiYXRjaF9pZCI6Imhpc3QtYmF0Y2gtMSIsIm1lc3NhZ2VzIjpbeyJrZXkiOiJNLUhJU1QtMSIsIm1lc3NhZ2VfaWQiOiJtc2ctMCIsIm9mZnNldCI6MCwicGFydGl0aW9uIjowLCJwYXlsb2FkX2I2NCI6ImV5SmxlSFJsY201aGJGOXZkWFJoWjJWZmFXUWlPaUFpYjNWMExXaHBjM1F0TVNJc0lDSnRaWFJsY2w5elpYSnBZV3dpT2lBaVRTMUlTVk5VTFRFaUxDQWlhR1Z6WDNabGJtUnZjaUk2SUNKc1lXNWthWE5mWjNseUlpd2dJbVJsZEdWamRHVmtYMkYwWDNWMFl5STZJQ0l5TURJMkxUQTJMVEF4VkRFd09qQXdPakF3S3pBd09qQXdJaXdnSW5ObGRtVnlhWFI1SWpvZ0lrWkZSVVJGVWlKOSIsInRvcGljIjoiZW5lcmd5Lm91dGFnZXMucmVhbHRpbWUifV0sInNvdXJjZV90b3BpYyI6ImVuZXJneS5vdXRhZ2VzLnJlYWx0aW1lIn0="
+              "data": "eyJiYXRjaF9pZCI6Imhpc3QtYmF0Y2gtMSIsIm1lc3NhZ2VzIjpbeyJhY2tfdG9rZW4iOiIwOjAiLCJrZXkiOiJNLUhJU1QtMSIsIm1lc3NhZ2VfaWQiOiJtc2ctMCIsIm9mZnNldCI6MCwicGFydGl0aW9uIjowLCJwYXlsb2FkX2I2NCI6ImV5SmxlSFJsY201aGJGOXZkWFJoWjJWZmFXUWlPaUFpYjNWMExXaHBjM1F0TVNJc0lDSnRaWFJsY2w5elpYSnBZV3dpT2lBaVRTMUlTVk5VTFRFaUxDQWlhR1Z6WDNabGJtUnZjaUk2SUNKc1lXNWthWE5mWjNseUlpd2dJbVJsZEdWamRHVmtYMkYwWDNWMFl5STZJQ0l5TURJMkxUQTJMVEF4VkRFd09qQXdPakF3S3pBd09qQXdJaXdnSW5ObGRtVnlhWFI1SWpvZ0lrWkZSVVJGVWlKOSIsInRvcGljIjoiZW5lcmd5Lm91dGFnZXMucmVhbHRpbWUifV0sInNvdXJjZV90b3BpYyI6ImVuZXJneS5vdXRhZ2VzLnJlYWx0aW1lIn0="
             }
           ]
         },
         "workflowExecutionTimeout": "315360000s",
         "workflowRunTimeout": "315360000s",
         "workflowTaskTimeout": "10s",
-        "originalExecutionRunId": "e4f38751-73ff-451e-845f-8a3ebe3abbe6",
-        "identity": "worker-1@integrena-ci.local",
-        "firstExecutionRunId": "e4f38751-73ff-451e-845f-8a3ebe3abbe6",
+        "originalExecutionRunId": "92227110-6ad4-4540-9c69-311de6d7f250",
+        "identity": "integrena-golden-worker@sanitized",
+        "firstExecutionRunId": "92227110-6ad4-4540-9c69-311de6d7f250",
         "attempt": 1,
         "firstWorkflowTaskBackoff": "0s",
         "priority": {}
@@ -34,7 +34,7 @@
     },
     {
       "eventId": "2",
-      "eventTime": "2026-12-12T04:14:48.282Z",
+      "eventTime": "2026-12-17T03:24:28.265Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
       "workflowTaskScheduledEventAttributes": {
         "taskQueue": {
@@ -46,27 +46,27 @@
     },
     {
       "eventId": "3",
-      "eventTime": "2026-12-12T04:14:48.283Z",
+      "eventTime": "2026-12-17T03:24:28.266Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "scheduledEventId": "2",
-        "identity": "worker-1@integrena-ci.local",
-        "historySizeBytes": "684"
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "701"
       }
     },
     {
       "eventId": "4",
-      "eventTime": "2026-12-12T04:14:48.322Z",
+      "eventTime": "2026-12-17T03:24:28.330Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "scheduledEventId": "2",
-        "identity": "worker-1@integrena-ci.local",
-        "binaryChecksum": "13bb16ffeb7c4969f72427cb6a68891b",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "6d3962a500fdacbb35c6c406756f0dfb",
         "sdkMetadata": {
           "coreUsedFlags": [
-            2,
             4,
             1,
+            2,
             3
           ],
           "sdkName": "temporal-python",
@@ -77,7 +77,7 @@
     },
     {
       "eventId": "5",
-      "eventTime": "2026-12-12T04:14:48.322Z",
+      "eventTime": "2026-12-17T03:24:28.330Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
       "activityTaskScheduledEventAttributes": {
         "activityId": "1",
@@ -95,14 +95,14 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJiYXRjaF9pZCI6Imhpc3QtYmF0Y2gtMSIsIm1lc3NhZ2VzIjpbeyJrZXkiOiJNLUhJU1QtMSIsIm1lc3NhZ2VfaWQiOiJtc2ctMCIsIm9mZnNldCI6MCwicGFydGl0aW9uIjowLCJwYXlsb2FkX2I2NCI6ImV5SmxlSFJsY201aGJGOXZkWFJoWjJWZmFXUWlPaUFpYjNWMExXaHBjM1F0TVNJc0lDSnRaWFJsY2w5elpYSnBZV3dpT2lBaVRTMUlTVk5VTFRFaUxDQWlhR1Z6WDNabGJtUnZjaUk2SUNKc1lXNWthWE5mWjNseUlpd2dJbVJsZEdWamRHVmtYMkYwWDNWMFl5STZJQ0l5TURJMkxUQTJMVEF4VkRFd09qQXdPakF3S3pBd09qQXdJaXdnSW5ObGRtVnlhWFI1SWpvZ0lrWkZSVVJGVWlKOSIsInRvcGljIjoiZW5lcmd5Lm91dGFnZXMucmVhbHRpbWUifV0sInNvdXJjZV90b3BpYyI6ImVuZXJneS5vdXRhZ2VzLnJlYWx0aW1lIn0="
+              "data": "eyJiYXRjaF9pZCI6Imhpc3QtYmF0Y2gtMSIsIm1lc3NhZ2VzIjpbeyJhY2tfdG9rZW4iOiIwOjAiLCJrZXkiOiJNLUhJU1QtMSIsIm1lc3NhZ2VfaWQiOiJtc2ctMCIsIm9mZnNldCI6MCwicGFydGl0aW9uIjowLCJwYXlsb2FkX2I2NCI6ImV5SmxlSFJsY201aGJGOXZkWFJoWjJWZmFXUWlPaUFpYjNWMExXaHBjM1F0TVNJc0lDSnRaWFJsY2w5elpYSnBZV3dpT2lBaVRTMUlTVk5VTFRFaUxDQWlhR1Z6WDNabGJtUnZjaUk2SUNKc1lXNWthWE5mWjNseUlpd2dJbVJsZEdWamRHVmtYMkYwWDNWMFl5STZJQ0l5TURJMkxUQTJMVEF4VkRFd09qQXdPakF3S3pBd09qQXdJaXdnSW5ObGRtVnlhWFI1SWpvZ0lrWkZSVVJGVWlKOSIsInRvcGljIjoiZW5lcmd5Lm91dGFnZXMucmVhbHRpbWUifV0sInNvdXJjZV90b3BpYyI6ImVuZXJneS5vdXRhZ2VzLnJlYWx0aW1lIn0="
             }
           ]
         },
         "scheduleToCloseTimeout": "315360000s",
         "scheduleToStartTimeout": "315360000s",
         "startToCloseTimeout": "30s",
-        "heartbeatTimeout": "0s",
+        "heartbeatTimeout": "10s",
         "workflowTaskCompletedEventId": "3",
         "retryPolicy": {
           "initialInterval": "0.500s",
@@ -115,17 +115,17 @@
     },
     {
       "eventId": "6",
-      "eventTime": "2026-12-12T04:14:48.322Z",
+      "eventTime": "2026-12-17T03:24:28.330Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
       "activityTaskStartedEventAttributes": {
         "scheduledEventId": "5",
-        "identity": "worker-1@integrena-ci.local",
+        "identity": "integrena-golden-worker@sanitized",
         "attempt": 1
       }
     },
     {
       "eventId": "7",
-      "eventTime": "2026-12-12T04:14:48.326Z",
+      "eventTime": "2026-12-17T03:24:28.368Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
       "activityTaskCompletedEventAttributes": {
         "result": {
@@ -140,12 +140,12 @@
         },
         "scheduledEventId": "5",
         "startedEventId": "6",
-        "identity": "worker-1@integrena-ci.local"
+        "identity": "integrena-golden-worker@sanitized"
       }
     },
     {
       "eventId": "8",
-      "eventTime": "2026-12-12T04:14:48.326Z",
+      "eventTime": "2026-12-17T03:24:28.368Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
       "workflowTaskScheduledEventAttributes": {
         "taskQueue": {
@@ -157,29 +157,29 @@
     },
     {
       "eventId": "9",
-      "eventTime": "2026-12-12T04:14:48.326Z",
+      "eventTime": "2026-12-17T03:24:28.368Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "scheduledEventId": "8",
-        "identity": "worker-1@integrena-ci.local",
-        "historySizeBytes": "1720"
+        "identity": "integrena-golden-worker@sanitized",
+        "historySizeBytes": "1760"
       }
     },
     {
       "eventId": "10",
-      "eventTime": "2026-12-12T04:14:48.332Z",
+      "eventTime": "2026-12-17T03:24:28.396Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "scheduledEventId": "8",
-        "identity": "worker-1@integrena-ci.local",
-        "binaryChecksum": "13bb16ffeb7c4969f72427cb6a68891b",
+        "identity": "integrena-golden-worker@sanitized",
+        "binaryChecksum": "6d3962a500fdacbb35c6c406756f0dfb",
         "sdkMetadata": {},
         "meteringMetadata": {}
       }
     },
     {
       "eventId": "11",
-      "eventTime": "2026-12-12T04:14:48.332Z",
+      "eventTime": "2026-12-17T03:24:28.396Z",
       "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
       "workflowExecutionCompletedEventAttributes": {
         "result": {

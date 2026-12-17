@@ -25,6 +25,7 @@ from audit import (
     PlatformAuditAction,
 )
 from connections import (
+    BrokerSaslMechanism,
     ConnectionAuthType,
     ConnectionEntityConfig,
     ConnectionProtocol,
@@ -33,6 +34,8 @@ from connections import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
+    DiscoveredEntitySchema,
+    EntityDiscoveryPort,
     ResolvedConnectionAuth,
     SyncFromWindow,
     SyncMode,
@@ -40,16 +43,13 @@ from connections import (
     SyncRunRepositoryPort,
     SyncStrategy,
     SyncTriggerType,
+    resolve_broker_connection_auth,
     resolve_connection_auth,
     validate_connection_endpoint_format,
 )
 from energy_canonical import (
     CanonicalSyncEntityType,
     ConnectionCategory,
-)
-from energy_connectors.discovery import (
-    DiscoveredEntitySchema,
-    EntityDiscoveryPort,
 )
 from http_client import (
     HttpAuthExpiredError,
@@ -390,43 +390,154 @@ class ListEntityRunsQuery:
     offset: int = 0
 
 
-def _check_ssrf_hostname(host: str, *, allow_http: bool = False) -> DomainError | None:
+_ALLOWED_KAFKA_SASL_MECHANISMS: frozenset[str] = frozenset(m.value for m in BrokerSaslMechanism)
+_LOCAL_KAFKA_VALIDATION_CODES: frozenset[str] = frozenset(
+    {
+        "PLAINTEXT_BROKER_FORBIDDEN",
+        "UNSUPPORTED_BROKER_AUTH_TYPE",
+        "INVALID_BROKER_CONFIG",
+        "MISSING_SECRET_REF",
+        "INVALID_MTLS_CERT_PATH",
+    }
+)
+
+
+def _effective_allow_http(*, allow_http: bool, ssrf_policy: SsrfPolicy | None) -> bool:
+    return ssrf_policy.allow_http if ssrf_policy is not None else allow_http
+
+
+def _effective_ssrf_policy(
+    *,
+    allow_http: bool,
+    ssrf_policy: SsrfPolicy | None,
+    dns_timeout_seconds: float | None = None,
+) -> SsrfPolicy:
+    if ssrf_policy is not None:
+        if (
+            dns_timeout_seconds is not None
+            and dns_timeout_seconds != ssrf_policy.dns_timeout_seconds
+        ):
+            return replace(ssrf_policy, dns_timeout_seconds=dns_timeout_seconds)
+        return ssrf_policy
+    return SsrfPolicy(
+        allow_private_ips=allow_http,
+        allow_loopback=allow_http,
+        allow_http=allow_http,
+        dns_timeout_seconds=dns_timeout_seconds if dns_timeout_seconds is not None else 5.0,
+    )
+
+
+def _validate_ssrf_hostname_and_literal(
+    host: str,
+    *,
+    policy: SsrfPolicy,
+) -> Result[tuple[str, IpAddress | None], DomainError]:
     norm_res = normalize_hostname_ascii(host)
     if norm_res.is_err:
-        return norm_res.unwrap_err()
+        return Result.fail(norm_res.unwrap_err())
     clean_host = norm_res.unwrap()
-    if not allow_http and (clean_host == "localhost" or clean_host.endswith(".localhost")):
-        return ValidationError(
-            code="SSRF_BLOCKED",
-            message=f"Loopback hostname '{clean_host}' is forbidden in non-local Utility Cells.",
-            remediation_hint="Use the utility's routable internal/VPC hostname.",
+    if not policy.allow_loopback and (
+        clean_host == "localhost" or clean_host.endswith(".localhost")
+    ):
+        return Result.fail(
+            ValidationError(
+                code="SSRF_BLOCKED",
+                message=f"Loopback hostname '{clean_host}' is forbidden in non-local Utility Cells.",
+                remediation_hint="Use the utility's routable internal/VPC hostname.",
+            )
         )
+    if policy.allowed_hosts:
+        normalized_allowlist: set[str] = set()
+        for entry in policy.allowed_hosts:
+            entry_res = normalize_hostname_ascii(entry)
+            if entry_res.is_ok:
+                normalized_allowlist.add(entry_res.unwrap())
+        if clean_host not in normalized_allowlist:
+            return Result.fail(
+                ValidationError(
+                    code="SSRF_BLOCKED",
+                    message=f"Hostname '{clean_host}' is not in the configured outbound allowlist.",
+                    remediation_hint="Register the utility endpoint hostname in the cell allowlist.",
+                )
+            )
     try:
-        literal_ip = ipaddress.ip_address(clean_host)
+        literal_ip: IpAddress | None = ipaddress.ip_address(clean_host)
     except ValueError:
         literal_ip = None
     if literal_ip is None and is_ambiguous_numeric_hostname(clean_host):
-        return ValidationError(
-            code="SSRF_BLOCKED",
-            message=f"Ambiguous non-standard numeric IP literal '{clean_host}' is forbidden.",
-            remediation_hint="Use canonical dotted-quad IPv4, RFC 5952 IPv6, or a DNS hostname.",
+        return Result.fail(
+            ValidationError(
+                code="SSRF_BLOCKED",
+                message=f"Ambiguous non-standard numeric IP literal '{clean_host}' is forbidden.",
+                remediation_hint="Use canonical dotted-quad IPv4, RFC 5952 IPv6, or a DNS hostname.",
+            )
         )
     if literal_ip is not None:
-        violation = evaluate_ip_ssrf_policy(
-            literal_ip,
-            SsrfPolicy(
-                allow_private_ips=allow_http,
-                allow_loopback=allow_http,
-                allow_http=allow_http,
-            ),
-        )
+        violation = evaluate_ip_ssrf_policy(literal_ip, policy)
         if violation is not None:
-            return ValidationError(
-                code="SSRF_BLOCKED",
-                message=f"Endpoint IP '{literal_ip}' is forbidden ({violation.value}).",
-                remediation_hint="Do not target loopback, link-local, or cloud metadata IPs.",
+            return Result.fail(
+                ValidationError(
+                    code="SSRF_BLOCKED",
+                    message=f"Endpoint IP '{literal_ip}' is forbidden ({violation.value}).",
+                    remediation_hint="Do not target loopback, link-local, or cloud metadata IPs.",
+                )
             )
-    return None
+    return Result.ok((clean_host, literal_ip))
+
+
+def _check_ssrf_hostname(
+    host: str,
+    *,
+    allow_http: bool = False,
+    ssrf_policy: SsrfPolicy | None = None,
+) -> DomainError | None:
+    policy = _effective_ssrf_policy(allow_http=allow_http, ssrf_policy=ssrf_policy)
+    res = _validate_ssrf_hostname_and_literal(host, policy=policy)
+    return res.unwrap_err() if res.is_err else None
+
+
+def _validate_kafka_create_or_update_policy(
+    protocol: ConnectionProtocol,
+    auth_type: ConnectionAuthType,
+    public_config_json: JsonDict | None,
+    *,
+    allow_http: bool,
+) -> Result[None, DomainError]:
+    """Enforce cell plaintext-broker and SASL mechanism policy at Create/Update time."""
+    if protocol is not ConnectionProtocol.KAFKA:
+        return Result.ok(None)
+    if not allow_http and auth_type in (
+        ConnectionAuthType.NONE,
+        ConnectionAuthType.SASL_PLAINTEXT,
+    ):
+        return Result.fail(
+            ValidationError(
+                code="PLAINTEXT_BROKER_FORBIDDEN",
+                message=(
+                    f"Plaintext Kafka auth_type '{auth_type.value}' is forbidden in non-local Utility Cells."
+                ),
+                remediation_hint=("Use MTLS or SASL_SSL for staging/production Kafka connections."),
+            )
+        )
+    if public_config_json is not None and "sasl_mechanism" in public_config_json:
+        raw_mech = public_config_json.get("sasl_mechanism")
+        if raw_mech is not None and (
+            not isinstance(raw_mech, str)
+            or raw_mech.strip().upper() not in _ALLOWED_KAFKA_SASL_MECHANISMS
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_BROKER_CONFIG",
+                    message=(
+                        "public_config_json.sasl_mechanism must be one of "
+                        "PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, or OAUTHBEARER."
+                    ),
+                    remediation_hint=(
+                        "Specify a supported Kafka SASL mechanism in public_config_json."
+                    ),
+                )
+            )
+    return Result.ok(None)
 
 
 def _validate_connection_url(
@@ -434,7 +545,9 @@ def _validate_connection_url(
     *,
     allow_http: bool,
     protocol: ConnectionProtocol = ConnectionProtocol.REST,
+    ssrf_policy: SsrfPolicy | None = None,
 ) -> Result[str, DomainError]:
+    effective_allow_http = _effective_allow_http(allow_http=allow_http, ssrf_policy=ssrf_policy)
     if protocol in (ConnectionProtocol.KAFKA, ConnectionProtocol.SFTP):
         fmt_res = validate_connection_endpoint_format(protocol, url)
         if fmt_res.is_err:
@@ -443,14 +556,22 @@ def _validate_connection_url(
         if protocol is ConnectionProtocol.KAFKA:
             for broker in cleaned.split(","):
                 host = broker.rsplit(":", 1)[0]
-                ssrf_err = _check_ssrf_hostname(host, allow_http=allow_http)
+                ssrf_err = _check_ssrf_hostname(
+                    host,
+                    allow_http=effective_allow_http,
+                    ssrf_policy=ssrf_policy,
+                )
                 if ssrf_err is not None:
                     return Result.fail(ssrf_err)
         else:
             parsed_sftp = urlparse(
                 cleaned if cleaned.lower().startswith("sftp://") else f"sftp://{cleaned}"
             )
-            ssrf_err = _check_ssrf_hostname(parsed_sftp.hostname or "", allow_http=allow_http)
+            ssrf_err = _check_ssrf_hostname(
+                parsed_sftp.hostname or "",
+                allow_http=effective_allow_http,
+                ssrf_policy=ssrf_policy,
+            )
             if ssrf_err is not None:
                 return Result.fail(ssrf_err)
         return Result.ok(cleaned)
@@ -465,7 +586,7 @@ def _validate_connection_url(
                 remediation_hint="Provide a valid URL (e.g. https://hes.utility.internal/api).",
             )
         )
-    if not allow_http and cleaned.lower().startswith("http://"):
+    if not effective_allow_http and cleaned.lower().startswith("http://"):
         return Result.fail(
             ValidationError(
                 code="INVALID_ENDPOINT_URL",
@@ -474,7 +595,11 @@ def _validate_connection_url(
             )
         )
     parsed = urlparse(cleaned)
-    ssrf_err = _check_ssrf_hostname(parsed.hostname or "", allow_http=allow_http)
+    ssrf_err = _check_ssrf_hostname(
+        parsed.hostname or "",
+        allow_http=effective_allow_http,
+        ssrf_policy=ssrf_policy,
+    )
     if ssrf_err is not None:
         return Result.fail(ssrf_err)
     return Result.ok(cleaned)
@@ -485,43 +610,26 @@ async def _probe_tcp_endpoint(
     port: int,
     *,
     allow_http: bool = False,
+    ssrf_policy: SsrfPolicy | None = None,
     timeout_seconds: float = 5.0,
 ) -> Result[str, DomainError]:
     """Perform an SSRF-checked, DNS-pinned non-blocking TCP connectivity probe for Kafka or SFTP."""
-    norm_res = normalize_hostname_ascii(host)
-    if norm_res.is_err:
-        return Result.fail(norm_res.unwrap_err())
-    clean_host = norm_res.unwrap()
-    if not allow_http and (clean_host == "localhost" or clean_host.endswith(".localhost")):
-        return Result.fail(
-            ValidationError(
-                code="SSRF_BLOCKED",
-                message=f"Loopback hostname '{clean_host}' is forbidden in non-local Utility Cells.",
-                remediation_hint="Target a routable internal/VPC host.",
-            )
-        )
-    ssrf_policy = SsrfPolicy(
-        allow_private_ips=allow_http,
-        allow_loopback=allow_http,
+    effective_policy = _effective_ssrf_policy(
         allow_http=allow_http,
+        ssrf_policy=ssrf_policy,
         dns_timeout_seconds=timeout_seconds,
     )
+    host_res = _validate_ssrf_hostname_and_literal(host, policy=effective_policy)
+    if host_res.is_err:
+        return Result.fail(host_res.unwrap_err())
+    clean_host, literal_ip = host_res.unwrap()
     resolved_ips: tuple[IpAddress, ...]
-    try:
-        literal_ip = ipaddress.ip_address(clean_host)
+    if literal_ip is not None:
         resolved_ips = (literal_ip,)
-    except ValueError:
-        if is_ambiguous_numeric_hostname(clean_host):
-            return Result.fail(
-                ValidationError(
-                    code="SSRF_BLOCKED",
-                    message=f"Ambiguous non-standard numeric IP literal '{clean_host}' is forbidden.",
-                    remediation_hint="Use canonical dotted-quad IPv4, IPv6, or a DNS hostname.",
-                )
-            )
+    else:
         try:
             resolved_ips = await AsyncSystemDnsResolver(
-                timeout_seconds=timeout_seconds
+                timeout_seconds=effective_policy.dns_timeout_seconds
             ).resolve_ips(clean_host)
         except (TimeoutError, OSError, ValueError) as exc:
             logger.exception(
@@ -546,7 +654,7 @@ async def _probe_tcp_endpoint(
             )
         )
     for resolved_ip in resolved_ips:
-        violation = evaluate_ip_ssrf_policy(resolved_ip, ssrf_policy)
+        violation = evaluate_ip_ssrf_policy(resolved_ip, effective_policy)
         if violation is not None:
             logger.error(
                 "tcp_probe_ssrf_blocked",
@@ -784,12 +892,14 @@ class CreateConnectionUseCase:
         ops_store: OpsStorePort | None = None,
         allow_http_endpoints: bool = False,
         allowed_cert_root: Path | None = None,
+        ssrf_policy: SsrfPolicy | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
         self._ops_store = ops_store
         self._allow_http = allow_http_endpoints
         self._allowed_cert_root = allowed_cert_root
+        self._ssrf_policy = ssrf_policy
         self._clock = clock
 
     async def execute(
@@ -805,6 +915,7 @@ class CreateConnectionUseCase:
             cmd.endpoint_url,
             allow_http=self._allow_http,
             protocol=cmd.protocol,
+            ssrf_policy=self._ssrf_policy,
         )
         if url_res.is_err:
             return Result.fail(url_res.unwrap_err())
@@ -839,6 +950,17 @@ class CreateConnectionUseCase:
         if spec_res.is_err:
             return Result.fail(spec_res.unwrap_err())
         spec = spec_res.unwrap()
+        kafka_policy_res = _validate_kafka_create_or_update_policy(
+            spec.protocol,
+            spec.auth_type,
+            spec.public_config_json,
+            allow_http=_effective_allow_http(
+                allow_http=self._allow_http,
+                ssrf_policy=self._ssrf_policy,
+            ),
+        )
+        if kafka_policy_res.is_err:
+            return Result.fail(kafka_policy_res.unwrap_err())
         cert_root_res = _validate_cert_root_containment(
             spec.mtls_cert_path, allowed_cert_root=self._allowed_cert_root
         )
@@ -875,6 +997,7 @@ class UpdateConnectionUseCase:
         oauth2_token_store: OAuth2TokenStorePort | None = None,
         allow_http_endpoints: bool = False,
         allowed_cert_root: Path | None = None,
+        ssrf_policy: SsrfPolicy | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
@@ -882,6 +1005,7 @@ class UpdateConnectionUseCase:
         self._oauth2_token_store = oauth2_token_store
         self._allow_http = allow_http_endpoints
         self._allowed_cert_root = allowed_cert_root
+        self._ssrf_policy = ssrf_policy
         self._clock = clock
 
     async def execute(
@@ -907,6 +1031,7 @@ class UpdateConnectionUseCase:
                 cmd.endpoint_url,
                 allow_http=self._allow_http,
                 protocol=existing.protocol,
+                ssrf_policy=self._ssrf_policy,
             )
             if url_res.is_err:
                 return Result.fail(url_res.unwrap_err())
@@ -929,6 +1054,17 @@ class UpdateConnectionUseCase:
         if updated_res.is_err:
             return Result.fail(updated_res.unwrap_err())
         updated = updated_res.unwrap()
+        kafka_policy_res = _validate_kafka_create_or_update_policy(
+            updated.protocol,
+            updated.auth_type,
+            updated.public_config_json,
+            allow_http=_effective_allow_http(
+                allow_http=self._allow_http,
+                ssrf_policy=self._ssrf_policy,
+            ),
+        )
+        if kafka_policy_res.is_err:
+            return Result.fail(kafka_policy_res.unwrap_err())
         cert_root_res = _validate_cert_root_containment(
             updated.mtls_cert_path, allowed_cert_root=self._allowed_cert_root
         )
@@ -1095,7 +1231,9 @@ class TestConnectionUseCase:
         secret_provider: SecretProviderPort | None = None,
         oauth2_token_manager: OAuth2TokenManagerPort | None = None,
         allow_http_endpoints: bool = False,
+        mtls_dir: Path | None = None,
         mtls_configured: bool = False,
+        ssrf_policy: SsrfPolicy | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._repo = connection_repo
@@ -1103,8 +1241,34 @@ class TestConnectionUseCase:
         self._secrets = secret_provider
         self._oauth2_tokens = oauth2_token_manager
         self._allow_http = allow_http_endpoints
+        self._mtls_dir = mtls_dir
         self._mtls_configured = mtls_configured
+        self._ssrf_policy = ssrf_policy
         self._clock = clock
+
+    async def _persist_preflight_failure(
+        self,
+        conn: ConnectionSpec,
+        *,
+        now: datetime,
+        status: ConnectionTestStatus,
+    ) -> None:
+        if self._repo is None:
+            return
+        updated = replace(
+            conn,
+            last_tested_at_utc=now,
+            last_test_status=status,
+            updated_at_utc=now,
+        )
+        save_res = await self._repo.save_connection(updated)
+        if save_res.is_err:
+            logger.error(
+                "connection_preflight_status_persist_failed",
+                connection_id=conn.id,
+                status=status.value,
+                error_code=save_res.unwrap_err().code,
+            )
 
     async def execute(self, connection_id: str) -> Result[ConnectionTestResultDto, DomainError]:
         if self._repo is None:
@@ -1124,6 +1288,64 @@ class TestConnectionUseCase:
         now = now_res.unwrap()
 
         if conn.protocol is ConnectionProtocol.KAFKA:
+            effective_allow_http = _effective_allow_http(
+                allow_http=self._allow_http,
+                ssrf_policy=self._ssrf_policy,
+            )
+            broker_auth_res = resolve_broker_connection_auth(
+                connection_id=conn.id,
+                auth_type=conn.auth_type,
+                secret_ref=conn.secret_ref,
+                secret_provider=self._secrets,
+                public_config_json=conn.public_config_json,
+                mtls_dir=self._mtls_dir,
+                mtls_cert_path=conn.mtls_cert_path,
+                allow_plaintext_brokers=effective_allow_http,
+            )
+            if broker_auth_res.is_err:
+                auth_err = broker_auth_res.unwrap_err()
+                is_cert_failure = auth_err.code in (
+                    "MTLS_BUNDLE_UNAVAILABLE",
+                    "INVALID_MTLS_CERT_PATH",
+                ) or (
+                    conn.auth_type is ConnectionAuthType.MTLS
+                    and auth_err.code == "INVALID_BROKER_CONFIG"
+                )
+                fail_status = (
+                    ConnectionTestStatus.CERT_ERROR
+                    if is_cert_failure
+                    else ConnectionTestStatus.UNREACHABLE
+                )
+                await self._persist_preflight_failure(conn, now=now, status=fail_status)
+                if (
+                    isinstance(auth_err, ValidationError)
+                    and auth_err.code in _LOCAL_KAFKA_VALIDATION_CODES
+                ):
+                    return Result.fail(auth_err)
+                return Result.fail(_translate_outbound_error(auth_err))
+            resolved_broker_auth = broker_auth_res.unwrap()
+            if (
+                resolved_broker_auth.sasl_mechanism == BrokerSaslMechanism.OAUTHBEARER.value
+                and self._oauth2_tokens is None
+            ):
+                await self._persist_preflight_failure(
+                    conn,
+                    now=now,
+                    status=ConnectionTestStatus.UNREACHABLE,
+                )
+                return Result.fail(
+                    TransientError(
+                        code="OAUTH2_TOKEN_MANAGER_UNAVAILABLE",
+                        message=(
+                            "OAUTHBEARER Kafka authentication requires a configured "
+                            "OAuth2 token manager on this runtime."
+                        ),
+                        remediation_hint=(
+                            "Wire OAuth2TokenManagerPort on ApiRuntime before probing "
+                            "OAUTHBEARER Kafka connections."
+                        ),
+                    )
+                )
             brokers = [part.strip() for part in conn.endpoint_url.split(",") if part.strip()]
             parsed_brokers: list[tuple[str, int]] = []
             parse_err: DomainError | None = None
@@ -1139,6 +1361,8 @@ class TestConnectionUseCase:
                 try:
                     port_num = int(port_s)
                 except ValueError:
+                    port_num = 0
+                if port_num < 1 or port_num > 65535:
                     parse_err = ValidationError(
                         code="INVALID_KAFKA_PORT",
                         message=f"Invalid Kafka broker port in '{broker}'.",
@@ -1151,7 +1375,12 @@ class TestConnectionUseCase:
             else:
                 broker_results = await asyncio.gather(
                     *(
-                        _probe_tcp_endpoint(host, port_num, allow_http=self._allow_http)
+                        _probe_tcp_endpoint(
+                            host,
+                            port_num,
+                            allow_http=effective_allow_http,
+                            ssrf_policy=self._ssrf_policy,
+                        )
                         for host, port_num in parsed_brokers
                     )
                 )
@@ -1184,12 +1413,15 @@ class TestConnectionUseCase:
         elif conn.protocol is ConnectionProtocol.SFTP:
             parsed_sftp = urlparse(
                 conn.endpoint_url
-                if conn.endpoint_url.startswith("sftp://")
+                if conn.endpoint_url.lower().startswith("sftp://")
                 else f"sftp://{conn.endpoint_url}"
             )
             try:
-                sftp_port = parsed_sftp.port or 22
+                raw_sftp_port = parsed_sftp.port
             except ValueError:
+                raw_sftp_port = 0
+            sftp_port = 22 if raw_sftp_port is None else raw_sftp_port
+            if sftp_port < 1 or sftp_port > 65535:
                 probe_res = Result.fail(
                     ValidationError(
                         code="INVALID_SFTP_PORT",
@@ -1201,7 +1433,11 @@ class TestConnectionUseCase:
                 probe_res = await _probe_tcp_endpoint(
                     parsed_sftp.hostname or "",
                     sftp_port,
-                    allow_http=self._allow_http,
+                    allow_http=_effective_allow_http(
+                        allow_http=self._allow_http,
+                        ssrf_policy=self._ssrf_policy,
+                    ),
+                    ssrf_policy=self._ssrf_policy,
                 )
         elif conn.protocol is ConnectionProtocol.WEBHOOK:
             probe_res = Result.ok("Passive inbound webhook gateway configuration verified.")
@@ -1223,7 +1459,14 @@ class TestConnectionUseCase:
                 mtls_configured=self._mtls_configured,
             )
             if auth_res.is_err:
-                return Result.fail(_translate_outbound_error(auth_res.unwrap_err()))
+                auth_err = auth_res.unwrap_err()
+                fail_status = (
+                    ConnectionTestStatus.CERT_ERROR
+                    if auth_err.code == "MTLS_BUNDLE_UNAVAILABLE"
+                    else ConnectionTestStatus.UNREACHABLE
+                )
+                await self._persist_preflight_failure(conn, now=now, status=fail_status)
+                return Result.fail(_translate_outbound_error(auth_err))
             resolved_auth = auth_res.unwrap()
             discovery = self._discovery
             probe_res = await _run_with_oauth2_retry(

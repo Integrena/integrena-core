@@ -21,6 +21,8 @@ from connections import (
     ConnectionProtocol,
     ConnectionRepositoryPort,
     ConnectionSpec,
+    EntityBatchPage,
+    EntityDiscoveryPort,
     SyncRun,
     SyncRunRepositoryPort,
     SyncRunStatus,
@@ -30,10 +32,6 @@ from connections import (
 from energy_canonical import (
     CanonicalSyncEntityType,
     ConnectionCategory,
-)
-from energy_connectors.discovery import (
-    EntityBatchPage,
-    EntityDiscoveryPort,
 )
 from energy_workflows.activities.connection_entity_sync_activities import (
     ConnectionEntitySyncActivities,

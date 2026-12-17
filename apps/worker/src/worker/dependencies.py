@@ -8,7 +8,8 @@ import math
 import os
 import secrets
 import socket
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,10 +21,16 @@ from temporalio.client import Client
 from audit import DatabaseProviderRawEventRepository
 from config import CellEnvironment, CellSettings
 from connections import (
+    ConnectionAuthType,
+    ConnectionProtocol,
+    ConnectionSecretLookupPort,
+    ConnectionSpec,
     ConnectionStatus,
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderSyncRunRepository,
+    GenericRestDiscoveryConnector,
+    resolve_broker_connection_auth,
 )
 from database import DatabaseError, DatabaseProvider
 from delivery_ledger import (
@@ -32,7 +39,7 @@ from delivery_ledger import (
     TwoPhaseDeliveryExecutor,
 )
 from energy_canonical import ConnectionCategory
-from energy_connectors.discovery import GenericRestDiscoveryConnector
+from energy_connectors.discovery import EnergyDiscoveryCatalog
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
     ConnectionRoutedHesCommandAdapter,
@@ -91,12 +98,14 @@ from energy_workflows.activities import (
 from energy_workflows.contracts import HES_COMMAND_RESPONSES_TRIGGER_NAME
 from entity_map import DatabaseProviderGlobalEntityMapRepository, GlobalEntityMapRepositoryPort
 from http_client import (
+    DistributedOAuth2Config,
     DistributedOAuth2TokenManager,
     HttpClientPort,
-    MtlsConfig,
+    OAuth2TokenManagerPort,
     ResilientHttpClient,
     SoapClientPort,
     SoapMtlsClient,
+    resolve_mtls_config_from_dir,
     validate_endpoint_url_format,
 )
 from notification import (
@@ -110,17 +119,23 @@ from notification import (
     build_default_channel_strategies,
 )
 from pubsub import (
+    BrokerAuthMode,
+    BrokerConnectionProfile,
+    BrokerScheme,
+    ConnectionBrokerPool,
     KafkaBrokerPlugin,
     KafkaSaslMechanism,
     KafkaSecurityConfig,
     KafkaSecurityProtocol,
     MessagePublisherPort,
+    OAuthBearerToken,
+    OAuthTokenProviderPort,
     PubSubEnvelope,
 )
 from secret_store import MountedSecretsProvider
-from security import SsrfPolicy, resolve_token_cipher
+from security import SsrfPolicy, resolve_token_cipher, scrub_string_value
 from security.http_ssrf import build_ssrf_pinned_http_client
-from seedwork import DomainError, JsonDict, Result, TransientError
+from seedwork import DomainError, JsonDict, Result, TransientError, ValidationError
 from storage import ClaimCheckPort
 from storage.adapters import ObstoreObjectStorage
 from storage.claim_check import ClaimCheckRouter
@@ -172,37 +187,265 @@ def _unique_client_id(prefix: str) -> str:
     return f"{prefix}-{host}-{os.getpid()}-{secrets.token_hex(3)}"
 
 
-class PubSubCommandMessagePublisher(CommandMessagePublisherPort):
-    """Composition-root adapter bridging ``CommandMessagePublisherPort`` onto ``platform/pubsub``."""
+_BROKER_AUTH_MODE_MAP: Mapping[ConnectionAuthType, BrokerAuthMode] = {
+    ConnectionAuthType.NONE: BrokerAuthMode.NONE,
+    ConnectionAuthType.MTLS: BrokerAuthMode.MTLS,
+    ConnectionAuthType.SASL_PLAINTEXT: BrokerAuthMode.SASL_PLAINTEXT,
+    ConnectionAuthType.SASL_SSL: BrokerAuthMode.SASL_SSL,
+}
+_FATAL_PRODUCER_ERROR_CODES: frozenset[str] = frozenset({"KAFKA_PRODUCER_FATAL", "PRODUCER_CLOSED"})
 
-    def __init__(self, publisher: MessagePublisherPort) -> None:
-        self._publisher = publisher
-        self._started = False
+
+class _DistributedOAuth2KafkaTokenProvider(OAuthTokenProviderPort):
+    """Bridges platform OAuth2TokenManagerPort onto Kafka OAUTHBEARER token callbacks."""
+
+    def __init__(
+        self,
+        token_manager: OAuth2TokenManagerPort,
+        oauth2_config: DistributedOAuth2Config,
+    ) -> None:
+        self._token_manager = token_manager
+        self._oauth2_config = oauth2_config
+        self._last_access_token: str | None = None
+        self._last_expires_at: float = 0.0
+
+    async def token(self) -> OAuthBearerToken:
+        now = time.time()
+        # If librdkafka re-invokes oauth_cb while the previous token is still well inside its
+        # validity window (either broker revocation or librdkafka's 80% proactive refresh window),
+        # perform a CAS-guarded refresh_if_unchanged so pods never loop on a revoked token or
+        # cause an IdP thundering herd.
+        if (
+            self._last_access_token is not None
+            and now < self._last_expires_at - self._oauth2_config.proactive_buffer_seconds
+        ):
+            res = await self._token_manager.refresh_if_unchanged(
+                self._oauth2_config,
+                stale_access_token=self._last_access_token,
+            )
+        else:
+            res = await self._token_manager.get_valid_token(self._oauth2_config)
+        if res.is_err:
+            err = res.unwrap_err()
+            raise RuntimeError(f"OAuth2 token exchange failed ({err.code}): {err.message}")
+        tok = res.unwrap()
+        expires_epoch = tok.expires_at_utc.timestamp()
+        self._last_access_token = tok.access_token
+        self._last_expires_at = expires_epoch
+        return OAuthBearerToken(
+            access_token=tok.access_token,
+            expires_at_epoch=expires_epoch,
+        )
+
+
+class ConnectionBackedCommandMessagePublisher(CommandMessagePublisherPort):
+    """Routes command publishes to per-connection external brokers or the internal cell bus."""
+
+    def __init__(
+        self,
+        *,
+        default_publisher: MessagePublisherPort,
+        broker_pool: ConnectionBrokerPool,
+        default_publisher_factory: Callable[[], MessagePublisherPort] | None = None,
+        secret_provider: ConnectionSecretLookupPort | None = None,
+        oauth2_token_manager: OAuth2TokenManagerPort | None = None,
+        mtls_dir: Path | None = None,
+        allow_plaintext_brokers: bool = False,
+    ) -> None:
+        self._default_publisher = default_publisher
+        self._default_publisher_factory = default_publisher_factory
+        self._broker_pool = broker_pool
+        self._secret_provider = secret_provider
+        self._oauth2_token_manager = oauth2_token_manager
+        self._mtls_dir = mtls_dir
+        self._allow_plaintext_brokers = allow_plaintext_brokers
+        self._default_started = False
+        self._closed = False
         self._start_lock = asyncio.Lock()
 
-    async def _ensure_started(self) -> Result[None, DomainError]:
-        if self._started:
-            return Result.ok(None)
+    async def _ensure_default_started(self) -> Result[MessagePublisherPort, DomainError]:
         async with self._start_lock:
-            if not self._started:
+            if self._closed:
+                return Result.fail(
+                    TransientError(
+                        code="BROKER_POOL_CLOSED",
+                        message="Command message publisher is closing or closed.",
+                        remediation_hint="Retry publication on an active worker instance.",
+                    )
+                )
+            if not self._default_started:
                 try:
-                    await self._publisher.start()
+                    await self._default_publisher.start()
+                except ValueError as exc:
+                    safe_err = scrub_string_value(str(exc))
+                    logger.exception(
+                        "kafka_command_publisher_config_invalid",
+                        error=safe_err,
+                    )
+                    return Result.fail(
+                        ValidationError(
+                            code="INVALID_BROKER_CONFIG",
+                            message=f"Invalid default Kafka command publisher config: {safe_err}",
+                            remediation_hint=(
+                                "Verify INTEGRENA_KAFKA_* bootstrap, TLS, and SASL configuration."
+                            ),
+                        )
+                    )
                 except (OSError, TimeoutError, RuntimeError) as exc:
+                    safe_err = scrub_string_value(str(exc))
                     logger.exception(
                         "kafka_command_publisher_start_failed",
-                        error=str(exc),
+                        error=safe_err,
                     )
                     return Result.fail(
                         TransientError(
-                            code="KAFKA_PUBLISHER_START_FAILED",
-                            message=f"Failed to start Kafka command publisher: {exc}",
+                            code="BROKER_PUBLISHER_START_FAILED",
+                            message=f"Failed to start default Kafka command publisher: {safe_err}",
                             remediation_hint=(
                                 "Verify Kafka broker connectivity, TLS configuration, and credentials."
                             ),
                         )
                     )
-                self._started = True
-        return Result.ok(None)
+                self._default_started = True
+            return Result.ok(self._default_publisher)
+
+    async def _reset_default_publisher(self, failed_publisher: MessagePublisherPort) -> None:
+        to_close: MessagePublisherPort | None = None
+        async with self._start_lock:
+            if self._default_publisher is failed_publisher:
+                to_close = self._default_publisher
+                self._default_started = False
+                if not self._closed and self._default_publisher_factory is not None:
+                    self._default_publisher = self._default_publisher_factory()
+        if to_close is not None:
+            try:
+                await to_close.close()
+            except Exception as exc:  # Cleanup boundary must not mask retryable error
+                logger.exception(
+                    "default_broker_publisher_close_failed",
+                    error=scrub_string_value(str(exc)),
+                )
+
+    async def _publish_external_connection(
+        self,
+        *,
+        connection: ConnectionSpec,
+        dest_uri: str,
+        envelope: PubSubEnvelope,
+    ) -> Result[str, DomainError]:
+        if connection.status is not ConnectionStatus.ACTIVE:
+            return Result.fail(
+                ValidationError(
+                    code="BROKER_CONNECTION_INACTIVE",
+                    message=(
+                        f"External broker connection '{connection.slug}' is not ACTIVE "
+                        f"(status={connection.status.value})."
+                    ),
+                    remediation_hint="Re-activate the broker connection before publishing.",
+                )
+            )
+        if connection.protocol is not ConnectionProtocol.KAFKA:
+            return Result.fail(
+                ValidationError(
+                    code="UNSUPPORTED_BROKER_SCHEME",
+                    message=(
+                        f"Connection '{connection.slug}' uses protocol '{connection.protocol.value}', "
+                        "which is not supported by the broker publisher."
+                    ),
+                    remediation_hint="Configure a KAFKA connection for broker command publishing.",
+                )
+            )
+        auth_res = resolve_broker_connection_auth(
+            connection_id=connection.id,
+            auth_type=connection.auth_type,
+            secret_ref=connection.secret_ref,
+            secret_provider=self._secret_provider,
+            public_config_json=connection.public_config_json,
+            mtls_dir=self._mtls_dir,
+            mtls_cert_path=connection.mtls_cert_path,
+            allow_plaintext_brokers=self._allow_plaintext_brokers,
+        )
+        if auth_res.is_err:
+            return Result.fail(auth_res.unwrap_err())
+        resolved_auth = auth_res.unwrap()
+
+        oauth_provider: OAuthTokenProviderPort | None = None
+        if resolved_auth.sasl_mechanism == KafkaSaslMechanism.OAUTHBEARER.value:
+            if self._oauth2_token_manager is None or resolved_auth.oauth2_config is None:
+                return Result.fail(
+                    TransientError(
+                        code="OAUTH2_TOKEN_MANAGER_UNAVAILABLE",
+                        message=(
+                            f"External broker connection '{connection.slug}' requires OAUTHBEARER "
+                            "but DistributedOAuth2TokenManager is not configured."
+                        ),
+                        remediation_hint=(
+                            "Configure INTEGRENA_TOKEN_CIPHER_KEY so workers can mint OAuth2 tokens."
+                        ),
+                    )
+                )
+            oauth_provider = _DistributedOAuth2KafkaTokenProvider(
+                self._oauth2_token_manager,
+                resolved_auth.oauth2_config,
+            )
+
+        try:
+            profile = BrokerConnectionProfile(
+                connection_id=connection.id,
+                scheme=BrokerScheme.KAFKA.value,
+                endpoints=connection.endpoint_url,
+                auth_mode=_BROKER_AUTH_MODE_MAP[resolved_auth.auth_type],
+                sasl_mechanism=resolved_auth.sasl_mechanism,
+                username=resolved_auth.username,
+                password=resolved_auth.password,
+                auth_fingerprint=resolved_auth.auth_fingerprint,
+                ca_file=resolved_auth.ca_file,
+                cert_file=resolved_auth.cert_file,
+                key_file=resolved_auth.key_file,
+            )
+        except ValueError as exc:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_BROKER_CONFIG",
+                    message=f"Invalid broker profile for '{connection.slug}': {exc}",
+                    remediation_hint="Verify endpoint_url, auth_type, and secret_ref on the connection.",
+                )
+            )
+        leased_pub: MessagePublisherPort | None = None
+        async with self._broker_pool.acquire_publisher(
+            profile,
+            oauth_token_provider=oauth_provider,
+        ) as pub_res:
+            if pub_res.is_err:
+                return Result.fail(pub_res.unwrap_err())
+            leased_pub = pub_res.unwrap()
+            send_res = await leased_pub.publish(dest_uri, envelope)
+
+        if send_res.is_err:
+            err = send_res.unwrap_err()
+            if err.code in _FATAL_PRODUCER_ERROR_CODES:
+                logger.error(
+                    "external_broker_producer_invalidated_after_fatal_error",
+                    connection_id=connection.id,
+                    connection_slug=connection.slug,
+                    error_code=err.code,
+                )
+                await self._broker_pool.invalidate(
+                    connection.id,
+                    expected_publisher=leased_pub,
+                )
+                return Result.fail(
+                    TransientError(
+                        code="BROKER_PUBLISH_FAILED",
+                        message=(
+                            f"External broker producer for '{connection.slug}' entered a fatal "
+                            f"state ({err.code}) and was invalidated for retry."
+                        ),
+                        remediation_hint="DeliveryExecutor will recreate the producer on retry.",
+                    )
+                )
+            return Result.fail(err)
+        return Result.ok(send_res.unwrap().message_id)
 
     async def publish_json(
         self,
@@ -213,10 +456,8 @@ class PubSubCommandMessagePublisher(CommandMessagePublisherPort):
         correlation_id: str | None = None,
         headers: Mapping[str, str] | None = None,
         event_type: str = "energy.device_command",
+        connection: ConnectionSpec | None = None,
     ) -> Result[str, DomainError]:
-        start_res = await self._ensure_started()
-        if start_res.is_err:
-            return Result.fail(start_res.unwrap_err())
         filtered_headers: dict[str, str] = {}
         if headers:
             for k, v in headers.items():
@@ -231,18 +472,60 @@ class PubSubCommandMessagePublisher(CommandMessagePublisherPort):
         )
         if env_res.is_err:
             return Result.fail(env_res.unwrap_err())
-        dest_uri = topic if "://" in topic else f"kafka://{topic}"
-        pub_res = await self._publisher.publish(dest_uri, env_res.unwrap())
+        dest_uri = topic if "://" in topic else f"{BrokerScheme.KAFKA.value}://{topic}"
+        envelope = env_res.unwrap()
+
+        if connection is not None:
+            return await self._publish_external_connection(
+                connection=connection,
+                dest_uri=dest_uri,
+                envelope=envelope,
+            )
+
+        start_res = await self._ensure_default_started()
+        if start_res.is_err:
+            return Result.fail(start_res.unwrap_err())
+        active_default = start_res.unwrap()
+        pub_res = await active_default.publish(dest_uri, envelope)
         if pub_res.is_err:
-            return Result.fail(pub_res.unwrap_err())
-        receipt = pub_res.unwrap()
-        return Result.ok(receipt.message_id)
+            err = pub_res.unwrap_err()
+            if err.code in _FATAL_PRODUCER_ERROR_CODES:
+                logger.error(
+                    "default_broker_producer_reset_after_fatal_error",
+                    error_code=err.code,
+                )
+                await self._reset_default_publisher(active_default)
+                return Result.fail(
+                    TransientError(
+                        code="BROKER_PUBLISH_FAILED",
+                        message=(
+                            f"Default cell broker producer entered a fatal state ({err.code}) "
+                            "and was reset for retry."
+                        ),
+                        remediation_hint="DeliveryExecutor will recreate the producer on retry.",
+                    )
+                )
+            return Result.fail(err)
+        return Result.ok(pub_res.unwrap().message_id)
 
     async def aclose(self) -> None:
-        async with self._start_lock:
-            if self._started:
-                self._started = False
-                await self._publisher.close()
+        try:
+            await self._broker_pool.aclose()
+        finally:
+            to_close: MessagePublisherPort | None = None
+            async with self._start_lock:
+                self._closed = True
+                if self._default_started:
+                    self._default_started = False
+                    to_close = self._default_publisher
+            if to_close is not None:
+                try:
+                    await to_close.close()
+                except Exception as exc:  # Shutdown cleanup must not mask prior errors
+                    logger.exception(
+                        "default_broker_publisher_close_failed",
+                        error=scrub_string_value(str(exc)),
+                    )
 
 
 class DeviceCommandStreamCorrelationResolver(StreamCorrelationResolverPort):
@@ -333,28 +616,6 @@ class DeviceCommandStreamCorrelationResolver(StreamCorrelationResolverPort):
                     remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
                 )
             )
-
-
-def resolve_mtls_config_from_dir(mtls_dir: Path | None) -> MtlsConfig | None:
-    """Load mutual-TLS certificate paths from a mounted K8s ESO directory (fail-fast if partial)."""
-    if mtls_dir is None or not mtls_dir.is_dir():
-        return None
-    cert_path = mtls_dir / "client.crt"
-    key_path = mtls_dir / "client.key"
-    ca_path = mtls_dir / "ca.crt"
-    has_cert = cert_path.is_file()
-    has_key = key_path.is_file()
-    if not has_cert and not has_key:
-        return None
-    if has_cert != has_key:
-        raise ValueError(
-            f"Incomplete mTLS bundle in '{mtls_dir}': both client.crt and client.key are required."
-        )
-    return MtlsConfig(
-        client_cert_path=str(cert_path),
-        client_key_path=str(key_path),
-        ca_bundle_path=str(ca_path) if ca_path.is_file() else None,
-    )
 
 
 _SUPPORTED_HES_URL_KEYS: Mapping[str, str] = {
@@ -650,7 +911,8 @@ class WorkerDependencies:
     replay_activities: ReplayActivities
     connection_entity_sync_activities: ConnectionEntitySyncActivities
     remote_disconnect_activities: RemoteDisconnectActivities
-    command_message_publisher: PubSubCommandMessagePublisher
+    broker_pool: ConnectionBrokerPool
+    command_message_publisher: ConnectionBackedCommandMessagePublisher
     notification_http_client: httpx.AsyncClient
     notification_activities: NotificationActivities
     notification_retention_service: NotificationRetentionService
@@ -767,7 +1029,8 @@ def build_worker_dependencies(
     """Assemble production worker adapters strictly from typed CellSettings & optional manifests."""
     is_local = settings.env is CellEnvironment.LOCAL
 
-    mtls_config = resolve_mtls_config_from_dir(_resolve_mtls_dir(settings, environ))
+    mtls_dir = _resolve_mtls_dir(settings, environ)
+    mtls_config = resolve_mtls_config_from_dir(mtls_dir)
     manifest_path = _resolve_manifest_path(settings, environ)
     parsed_manifest: dict[str, object] | None = (
         validate_connector_manifest_file(manifest_path) if manifest_path is not None else None
@@ -784,7 +1047,13 @@ def build_worker_dependencies(
             allow_http=settings.object_store_allow_http,
             region=settings.object_store_region,
         )
-        ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
+        ssrf_policy = SsrfPolicy.from_cell_config(
+            allow_http=is_local,
+            allow_loopback=is_local,
+            allow_private_ips=settings.egress_allow_private_ips,
+            allowed_hosts=settings.egress_allowed_hosts,
+            allowed_cidrs=settings.egress_allowed_cidrs,
+        )
         http_client = ResilientHttpClient(
             ssrf_policy=ssrf_policy,
             mtls_config=mtls_config,
@@ -829,7 +1098,10 @@ def build_worker_dependencies(
                 token_store=oauth2_token_store,
                 ssrf_policy=ssrf_policy,
             )
-        discovery_connector = GenericRestDiscoveryConnector(http_client)
+        discovery_connector = GenericRestDiscoveryConnector(
+            http_client,
+            catalog=EnergyDiscoveryCatalog(),
+        )
         delivery_executor = TwoPhaseDeliveryExecutor(
             delivery_ledger_repo,
             audit_storage=object_storage,
@@ -922,7 +1194,16 @@ def build_worker_dependencies(
             security=build_kafka_security_config(settings, environ=environ),
             client_id=_unique_client_id(f"{settings.utility_id}-worker-cmd-publisher"),
         )
-        command_message_publisher = PubSubCommandMessagePublisher(kafka_plugin.build_publisher())
+        broker_pool = ConnectionBrokerPool(ssrf_policy=ssrf_policy)
+        command_message_publisher = ConnectionBackedCommandMessagePublisher(
+            default_publisher=kafka_plugin.build_publisher(),
+            default_publisher_factory=kafka_plugin.build_publisher,
+            broker_pool=broker_pool,
+            secret_provider=secret_provider,
+            oauth2_token_manager=oauth2_token_manager,
+            mtls_dir=mtls_dir,
+            allow_plaintext_brokers=is_local,
+        )
         rest_hes_command_adapter = RestHesDeviceCommandAdapter(
             http_client=http_client,
             delivery_executor=delivery_executor,
@@ -1042,6 +1323,7 @@ def build_worker_dependencies(
         replay_activities=replay_activities,
         connection_entity_sync_activities=connection_entity_sync_activities,
         remote_disconnect_activities=remote_disconnect_activities,
+        broker_pool=broker_pool,
         command_message_publisher=command_message_publisher,
         notification_http_client=notification_http_client,
         notification_activities=notification_activities,

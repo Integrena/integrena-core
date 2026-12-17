@@ -53,11 +53,12 @@ def _to_stream_messages(
     return tuple(
         StreamBatchMessageDto.from_raw(
             topic=UtilityTopic.OUTAGES_REALTIME.value,
-            partition=partition,
-            offset=offset,
+            ack_token=f"{partition}:{offset}",
             message_id=f"msg-{offset}",
             payload_bytes=payload_bytes,
             key=key,
+            partition=partition,
+            offset=offset,
         )
         for partition, offset, payload_bytes, key in payloads
     )
@@ -251,10 +252,7 @@ async def test_outage_batch_activities_enriches_topology_and_rejects_corrupt() -
     assert outcome.received_count == 3
     assert outcome.processed_count == 2
     assert len(outcome.rejected_coordinates) == 1
-    assert (outcome.rejected_coordinates[0].partition, outcome.rejected_coordinates[0].offset) == (
-        0,
-        12,
-    )
+    assert outcome.rejected_coordinates[0].ack_token == "0:12"
     assert asset_repo.batch_lookup_calls == 1
     assert len(oms.published) == 1
     assert len(oms.published[0][2]) == 2
@@ -732,7 +730,7 @@ async def test_outage_batch_activities_quarantines_intra_batch_identity_conflict
         correlation_id="batch-conflict-1",
     )
     assert outcome.processed_count == 1
-    assert [(c.partition, c.offset) for c in outcome.rejected_coordinates] == [(0, 11)]
+    assert [c.ack_token for c in outcome.rejected_coordinates] == ["0:11"]
     stored = await event_repo.get_by_external_id("shared-ext-id")
     assert stored is not None
     assert stored.meter_serial == "MTR-A"

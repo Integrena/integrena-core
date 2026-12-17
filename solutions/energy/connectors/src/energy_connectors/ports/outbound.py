@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from connections.domain import ConnectionSpec
 from delivery_ledger.domain import DeliveryReceipt, DeliveryTransportFailure
 from energy_canonical import (
     CommandTransport,
@@ -269,6 +270,7 @@ class CommandMessagePublisherPort(Protocol):
         correlation_id: str | None = None,
         headers: Mapping[str, str] | None = None,
         event_type: str = "energy.device_command",
+        connection: ConnectionSpec | None = None,
     ) -> Result[str, DomainError]: ...
 
 

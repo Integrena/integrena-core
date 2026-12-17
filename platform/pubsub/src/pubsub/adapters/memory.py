@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from types import MappingProxyType
 
 import structlog
@@ -32,6 +33,15 @@ from seedwork import DomainError, InternalError, Result, TransientError, Validat
 logger = structlog.get_logger(__name__)
 
 
+@dataclass(frozen=True)
+class _InMemoryPartitionRecord:
+    """Internal non-optional partition/offset coordinate paired with a ReceivedMessage."""
+
+    partition: int
+    offset: int
+    message: ReceivedMessage
+
+
 class InMemoryEventBus:
     """Partitioned in-memory multi-topic event log with fair round-robin partition reads."""
 
@@ -39,7 +49,7 @@ class InMemoryEventBus:
         if isinstance(num_partitions, bool) or num_partitions <= 0:
             raise ValueError("num_partitions must be positive")
         self._num_partitions = num_partitions
-        self._topics: dict[str, dict[int, list[ReceivedMessage]]] = defaultdict(
+        self._topics: dict[str, dict[int, list[_InMemoryPartitionRecord]]] = defaultdict(
             lambda: defaultdict(list)
         )
         self._committed_offsets: dict[tuple[str, str, int], int] = defaultdict(int)
@@ -64,29 +74,33 @@ class InMemoryEventBus:
         partition = self._select_partition(envelope.partition_key)
         part_log = self._topics[topic][partition]
         offset = len(part_log)
+        ack_token = f"{partition}:{offset}"
         msg_id = f"{topic}:{partition}:{offset}"
-        part_log.append(
-            ReceivedMessage(
-                topic=topic,
-                partition=partition,
-                offset=offset,
-                key=envelope.partition_key,
-                payload_bytes=envelope.payload_bytes,
-                headers=MappingProxyType(envelope.to_wire_headers()),
-                timestamp_utc=envelope.produced_at_utc,
-                message_id=msg_id,
-            )
+        msg = ReceivedMessage(
+            topic=topic,
+            ack_token=ack_token,
+            key=envelope.partition_key,
+            payload_bytes=envelope.payload_bytes,
+            headers=MappingProxyType(envelope.to_wire_headers()),
+            timestamp_utc=envelope.produced_at_utc,
+            message_id=msg_id,
+            partition=partition,
+            offset=offset,
         )
+        part_log.append(_InMemoryPartitionRecord(partition=partition, offset=offset, message=msg))
         return PublishReceipt(
             destination_uri=destination_uri,
             topic=topic,
+            message_id=msg_id,
+            broker_ref=ack_token,
             partition=partition,
             offset=offset,
-            message_id=msg_id,
         )
 
-    def read_batch(self, *, topic: str, group_id: str, max_records: int) -> list[ReceivedMessage]:
-        batch: list[ReceivedMessage] = []
+    def read_partitioned_batch(
+        self, *, topic: str, group_id: str, max_records: int
+    ) -> list[_InMemoryPartitionRecord]:
+        batch: list[_InMemoryPartitionRecord] = []
         partitions = self._topics.get(topic)
         if not partitions:
             return batch
@@ -105,6 +119,14 @@ class InMemoryEventBus:
             batch.extend(part_log[cursor : cursor + remaining])
         return batch
 
+    def read_batch(self, *, topic: str, group_id: str, max_records: int) -> list[ReceivedMessage]:
+        return [
+            rec.message
+            for rec in self.read_partitioned_batch(
+                topic=topic, group_id=group_id, max_records=max_records
+            )
+        ]
+
     def commit_offset(self, *, group_id: str, topic: str, partition: int, next_offset: int) -> None:
         self._committed_offsets[(group_id, topic, partition)] = next_offset
 
@@ -112,7 +134,7 @@ class InMemoryEventBus:
         partitions = self._topics.get(topic, {})
         items: list[ReceivedMessage] = []
         for partition in sorted(partitions.keys()):
-            items.extend(partitions[partition])
+            items.extend(rec.message for rec in partitions[partition])
         return items
 
 
@@ -264,14 +286,15 @@ class InMemoryBatchConsumer(BatchConsumerPort):
                         remediation_hint="Call await consumer.start() before consuming batches.",
                     )
                 )
-            batch = self._bus.read_batch(
+            records = self._bus.read_partitioned_batch(
                 topic=self._topic,
                 group_id=self._group_id,
                 max_records=self._max_batch_size,
             )
-            if not batch:
+            if not records:
                 return Result.ok(0)
 
+            batch = [rec.message for rec in records]
             try:
                 disposition = await self._handler(batch)
             except Exception as exc:  # noqa: BLE001  # Parity with KafkaBatchConsumer boundary safety
@@ -291,27 +314,27 @@ class InMemoryBatchConsumer(BatchConsumerPort):
                     )
                 )
 
-            by_partition: dict[int, list[ReceivedMessage]] = defaultdict(list)
-            for msg in batch:
-                by_partition[msg.partition].append(msg)
+            by_partition: dict[int, list[_InMemoryPartitionRecord]] = defaultdict(list)
+            for rec in records:
+                by_partition[rec.partition].append(rec)
 
             committed_count = 0
             first_dlq_error: DomainError | None = None
 
-            for partition, msgs in by_partition.items():
-                msgs.sort(key=lambda m: m.offset)
+            for partition, part_recs in by_partition.items():
+                part_recs.sort(key=lambda r: r.offset)
                 advance_to: int | None = None
-                for msg in msgs:
-                    verdict = disposition.verdict_for(msg)
+                for rec in part_recs:
+                    verdict = disposition.verdict_for(rec.message)
                     if verdict is ConsumerVerdict.NACK:
                         break
                     if verdict is ConsumerVerdict.REJECT:
-                        dlq_res = await self._route_to_dlq(msg)
+                        dlq_res = await self._route_to_dlq(rec.message)
                         if dlq_res.is_err:
                             if first_dlq_error is None:
                                 first_dlq_error = dlq_res.unwrap_err()
                             break
-                    advance_to = msg.offset + 1
+                    advance_to = rec.offset + 1
                     committed_count += 1
                 if advance_to is not None:
                     self._bus.commit_offset(
@@ -346,6 +369,7 @@ class InMemoryBatchConsumer(BatchConsumerPort):
             logger.error(
                 "in_memory_dlq_publish_unhandled_error",
                 topic=self._topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error=safe_err,
@@ -361,6 +385,7 @@ class InMemoryBatchConsumer(BatchConsumerPort):
             logger.error(
                 "in_memory_dlq_publish_failed",
                 topic=self._topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error_code=dlq_res.unwrap_err().code,

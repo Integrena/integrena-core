@@ -9,6 +9,14 @@ from pubsub.adapters import (
     KafkaBrokerPlugin,
     KafkaMessagePublisher,
 )
+from pubsub.connection_factory import (
+    BrokerAuthMode,
+    BrokerConnectionBuilderPort,
+    BrokerConnectionProfile,
+    ConnectionBrokerPool,
+    KafkaConnectionBuilder,
+    validate_broker_endpoints_ssrf,
+)
 from pubsub.domain import (
     DEFAULT_MAX_PUBSUB_PAYLOAD_BYTES,
     KAFKA_WIRE_FRAMING_HEADROOM_BYTES,
@@ -46,9 +54,13 @@ __all__ = [
     "BatchConsumerPort",
     "BatchDisposition",
     "BatchMessageHandler",
+    "BrokerAuthMode",
+    "BrokerConnectionBuilderPort",
+    "BrokerConnectionProfile",
     "BrokerScheme",
     "BrokerTransportPlugin",
     "BrokerTransportRegistry",
+    "ConnectionBrokerPool",
     "ConsumerVerdict",
     "InMemoryBatchConsumer",
     "InMemoryBrokerPlugin",
@@ -59,6 +71,7 @@ __all__ = [
     "KafkaBatchConsumer",
     "KafkaBrokerPlugin",
     "KafkaCompressionType",
+    "KafkaConnectionBuilder",
     "KafkaConsumerConfig",
     "KafkaMessagePublisher",
     "KafkaProducerConfig",
@@ -75,5 +88,6 @@ __all__ = [
     "build_dlq_envelope",
     "dlq_topic_for",
     "parse_broker_uri",
+    "validate_broker_endpoints_ssrf",
     "validate_topic_name",
 ]

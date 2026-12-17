@@ -433,7 +433,8 @@ async def create_connection(
         connection_repo=runtime.connection_repo,
         ops_store=runtime.ops_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
-        allowed_cert_root=runtime.allowed_cert_root,
+        allowed_cert_root=runtime.mtls_dir,
+        ssrf_policy=runtime.ssrf_policy,
     ).execute(
         CreateConnectionCommand(
             slug=body.slug,
@@ -508,7 +509,8 @@ async def update_connection(
         ops_store=runtime.ops_store,
         oauth2_token_store=runtime.oauth2_token_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
-        allowed_cert_root=runtime.allowed_cert_root,
+        allowed_cert_root=runtime.mtls_dir,
+        ssrf_policy=runtime.ssrf_policy,
     ).execute(
         UpdateConnectionCommand(
             connection_id=connection_id,
@@ -577,7 +579,9 @@ async def test_connection(
         secret_provider=runtime.secret_provider,
         oauth2_token_manager=runtime.oauth2_token_manager,
         allow_http_endpoints=runtime.allow_http_endpoints,
+        mtls_dir=runtime.mtls_dir,
         mtls_configured=runtime.mtls_configured,
+        ssrf_policy=runtime.ssrf_policy,
     ).execute(connection_id)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
@@ -620,11 +624,7 @@ async def discover_connection_entities(
         items=[
             DiscoveredEntityResponse(
                 name=item.schema.name,
-                canonical_entity_type=(
-                    item.schema.canonical_entity_type.value
-                    if item.schema.canonical_entity_type is not None
-                    else None
-                ),
+                canonical_entity_type=item.schema.canonical_entity_type,
                 primary_key=item.schema.primary_key,
                 description=item.schema.description,
                 fields=[

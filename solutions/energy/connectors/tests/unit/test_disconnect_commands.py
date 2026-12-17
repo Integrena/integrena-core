@@ -173,6 +173,7 @@ class _FakeKafkaPublisher(CommandMessagePublisherPort):
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.published: list[tuple[str, str, bytes, str | None]] = []
+        self.connections: list[ConnectionSpec | None] = []
 
     async def publish_json(
         self,
@@ -183,11 +184,13 @@ class _FakeKafkaPublisher(CommandMessagePublisherPort):
         correlation_id: str | None = None,
         headers: Mapping[str, str] | None = None,
         event_type: str = "energy.device_command",
+        connection: ConnectionSpec | None = None,
     ) -> Result[str, DomainError]:
         _ = (headers, event_type)
         if self.fail:
             return Result.fail(TransientError(code="BROKER_DOWN", message="Kafka unreachable"))
         self.published.append((topic, key, payload_bytes, correlation_id))
+        self.connections.append(connection)
         return Result.ok(f"msg-{len(self.published)}")
 
 
@@ -200,6 +203,7 @@ def _make_conn(
     vendor: str,
     endpoint_url: str,
     public_config_json: JsonDict | None = None,
+    status: ConnectionStatus = ConnectionStatus.ACTIVE,
 ) -> ConnectionSpec:
     return ConnectionSpec(
         id=conn_id,
@@ -210,7 +214,7 @@ def _make_conn(
         vendor=vendor,
         endpoint_url=endpoint_url,
         auth_type=ConnectionAuthType.NONE,
-        status=ConnectionStatus.ACTIVE,
+        status=status,
         public_config_json=dict(public_config_json or {}),
     )
 
@@ -997,3 +1001,251 @@ async def test_mdm_callback_adapter_returns_not_found_without_target() -> None:
     )
     assert res.is_err
     assert isinstance(res.unwrap_err(), NotFoundError)
+
+
+@pytest.mark.unit
+async def test_kafka_hes_adapter_forwards_connection_on_dispatch_cancel() -> None:
+    hes_conn = _make_conn(
+        conn_id="ig_conn_hes_ext",
+        slug="itron-kafka-hes",
+        category=ConnectionCategory.HES,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="itron",
+        endpoint_url="hes-kafka.utility.example:9093",
+        public_config_json={"command_topic": "itron.hes.commands"},
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = KafkaHesDeviceCommandAdapter(
+        publisher=pub,
+        delivery_executor=_StubDeliveryExecutor(),
+    )
+    cmd = _make_cmd("ig_cmdb_1", "M-100")
+    disp_res = await adapter.dispatch_to_connection(
+        connection=hes_conn,
+        batch_id="ig_cmdb_1",
+        command=cmd,
+        hes_vendor="itron",
+        hes_device_id="DEV-1",
+        command_type=DeviceCommandType.REMOTE_DISCONNECT,
+        correlation_id="cor-ext-1",
+        expires_at_utc=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+    assert disp_res.is_ok
+    cancel_res = await adapter.cancel_on_connection(
+        connection=hes_conn,
+        batch_id="ig_cmdb_1",
+        command=cmd,
+        reason="expired",
+        correlation_id="cor-ext-2",
+    )
+    assert cancel_res.is_ok
+    assert pub.connections == [hes_conn, hes_conn]
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_fails_closed_when_slug_connection_inactive() -> None:
+    inactive_conn = _make_conn(
+        conn_id="ig_conn_mdm_disabled",
+        slug="oracle_mdm",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-kafka.utility.example:9093",
+        status=ConnectionStatus.DISABLED,
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((inactive_conn,)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target=None,
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-inactive",
+        correlation_id="cor-inactive",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "BROKER_CONNECTION_INACTIVE"
+    assert pub.published == []
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_fails_closed_when_multiple_active_ambiguous() -> None:
+    mdm_a = _make_conn(
+        conn_id="ig_conn_mdm_a",
+        slug="mdm-east",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-east.utility.example:9093",
+    )
+    mdm_b = _make_conn(
+        conn_id="ig_conn_mdm_b",
+        slug="mdm-west",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-west.utility.example:9093",
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((mdm_a, mdm_b)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target=None,
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-ambiguous",
+        correlation_id="cor-ambiguous",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "AMBIGUOUS_MDM_KAFKA_CONNECTION"
+    assert pub.published == []
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_forwards_active_connection_to_publisher() -> None:
+    mdm_conn = _make_conn(
+        conn_id="ig_conn_mdm_active",
+        slug="oracle_mdm",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-kafka.utility.example:9093",
+        public_config_json={"callback_topic": "mdm.disconnect.results"},
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((mdm_conn,)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target="mdm.disconnect.results",
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-active",
+        correlation_id="cor-active",
+    )
+    assert res.is_ok
+    assert pub.connections == [mdm_conn]
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_defaults_topic_to_connection_callback_topic() -> None:
+    mdm_conn = _make_conn(
+        conn_id="ig_conn_mdm_default_topic",
+        slug="oracle_mdm",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-kafka.utility.example:9093",
+        public_config_json={"callback_topic": "mdm.custom.callbacks"},
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((mdm_conn,)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target=None,
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-default-topic",
+        correlation_id="cor-default-topic",
+    )
+    assert res.is_ok
+    assert pub.published[0][0] == "mdm.custom.callbacks"
+    assert pub.connections == [mdm_conn]
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_fails_closed_on_single_active_vendor_mismatch() -> None:
+    other_mdm = _make_conn(
+        conn_id="ig_conn_other_mdm",
+        slug="itron-mdm-kafka",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="itron_ee",
+        endpoint_url="itron-mdm.utility.example:9093",
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((other_mdm,)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target=None,
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-mismatch",
+        correlation_id="cor-mismatch",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "MDM_KAFKA_CONNECTION_MISMATCH"
+    assert pub.published == []
+
+
+@pytest.mark.unit
+async def test_mdm_callback_kafka_fails_closed_when_all_non_matching_connections_inactive() -> None:
+    inactive_other = _make_conn(
+        conn_id="ig_conn_mdm_other_disabled",
+        slug="mdm-east",
+        category=ConnectionCategory.MDM,
+        protocol=ConnectionProtocol.KAFKA,
+        vendor="oracle_mdm",
+        endpoint_url="mdm-east.utility.example:9093",
+        status=ConnectionStatus.DISABLED,
+    )
+    pub = _FakeKafkaPublisher()
+    adapter = MdmCommandCallbackAdapter(
+        connection_repo=_FakeConnRepo((inactive_other,)),
+        http_client=_FakeHttpClient([]),
+        delivery_executor=_StubDeliveryExecutor(),
+        kafka_publisher=pub,
+    )
+    batch = _make_batch(
+        callback_transport=CommandTransport.KAFKA,
+        callback_target=None,
+    )
+    res = await adapter.deliver_command_callback(
+        batch=batch,
+        commands=(),
+        event_kind="AGGREGATED_FINAL",
+        idempotency_key="mdm-cb-all-inactive",
+        correlation_id="cor-all-inactive",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "BROKER_CONNECTION_INACTIVE"
+    assert pub.published == []

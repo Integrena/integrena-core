@@ -71,12 +71,12 @@ async def test_in_memory_bus_handles_ack_nack_reject_dlq() -> None:
     async def _handler(msgs: Sequence[ReceivedMessage]) -> BatchDisposition:
         nonlocal attempts
         attempts += 1
-        overrides: dict[tuple[int, int], ConsumerVerdict] = {}
+        overrides: dict[str, ConsumerVerdict] = {}
         for m in msgs:
             if m.payload_bytes == b"poison":
-                overrides[(m.partition, m.offset)] = ConsumerVerdict.REJECT
+                overrides[m.ack_token] = ConsumerVerdict.REJECT
             elif m.payload_bytes == b"retry-me" and attempts == 1:
-                overrides[(m.partition, m.offset)] = ConsumerVerdict.NACK
+                overrides[m.ack_token] = ConsumerVerdict.NACK
         return BatchDisposition.with_overrides(
             default_verdict=ConsumerVerdict.ACK, overrides=overrides
         )
@@ -201,7 +201,7 @@ async def test_in_memory_consumer_rotates_partitions_fairly() -> None:
         assert (await pub.publish("memory://events.telemetry.realtime", env)).is_ok
 
     async def _collect(msgs: Sequence[ReceivedMessage]) -> BatchDisposition:
-        seen_partitions.extend(m.partition for m in msgs)
+        seen_partitions.extend(m.partition for m in msgs if m.partition is not None)
         return BatchDisposition.ack_all()
 
     consumer = InMemoryBatchConsumer(

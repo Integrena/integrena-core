@@ -78,9 +78,10 @@ class _BatchDeliveryTracker:
                     self._receipts[slot] = PublishReceipt(
                         destination_uri=self._destination_uri,
                         topic=msg_topic,
+                        message_id=f"{msg_topic}:{msg_part}:{msg_off}",
+                        broker_ref=f"{msg_part}:{msg_off}",
                         partition=msg_part,
                         offset=msg_off,
-                        message_id=f"{msg_topic}:{msg_part}:{msg_off}",
                     )
             self._remaining -= 1
             if self._remaining <= 0:
@@ -181,9 +182,14 @@ class KafkaMessagePublisher(MessagePublisherPort):
             if self._producer is None:
                 loop = asyncio.get_running_loop()
                 cfg = self._build_producer_config(event_loop=loop)
-                self._producer = await asyncio.to_thread(
-                    ConfluentProducerAdapter, cfg, on_fatal_error=self._on_fatal_error
-                )
+                try:
+                    self._producer = await asyncio.to_thread(
+                        ConfluentProducerAdapter, cfg, on_fatal_error=self._on_fatal_error
+                    )
+                except KafkaException as exc:
+                    safe_err = scrub_string_value(str(exc))
+                    logger.error("kafka_producer_start_failed", error=safe_err)
+                    raise RuntimeError(f"librdkafka producer start failed: {safe_err}") from None
             self._started = True
 
     async def flush(self) -> None:
@@ -426,8 +432,22 @@ class KafkaMessagePublisher(MessagePublisherPort):
                 "kafka_publish_delivery_failed",
                 topic=topic,
                 batch_size=len(envelopes),
+                fatal=self._fatal_error is not None,
                 error=joined,
             )
+            if self._fatal_error is not None:
+                return Result.fail(
+                    InternalError(
+                        code="KAFKA_PRODUCER_FATAL",
+                        message=(
+                            f"librdkafka producer entered a fatal error state during delivery to "
+                            f"'{topic}': {self._fatal_error}"
+                        ),
+                        remediation_hint=(
+                            "Recreate the KafkaMessagePublisher instance after resolving the broker fault."
+                        ),
+                    )
+                )
             return Result.fail(
                 TransientError(
                     code="KAFKA_PUBLISH_FAILED",

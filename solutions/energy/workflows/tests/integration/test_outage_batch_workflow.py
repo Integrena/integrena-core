@@ -84,19 +84,21 @@ async def test_outage_batch_workflow_processes_valid_messages_rejecting_corrupt(
                     messages=(
                         StreamBatchMessageDto.from_raw(
                             topic=UtilityTopic.OUTAGES_REALTIME.value,
-                            partition=0,
-                            offset=1,
+                            ack_token="0:1",
                             message_id="msg-1",
                             payload_bytes=_valid_outage_bytes(),
                             key="M-100",
+                            partition=0,
+                            offset=1,
                         ),
                         StreamBatchMessageDto.from_raw(
                             topic=UtilityTopic.OUTAGES_REALTIME.value,
-                            partition=0,
-                            offset=2,
+                            ack_token="0:2",
                             message_id="msg-2",
                             payload_bytes=b"{bad-json",
                             key="M-BAD",
+                            partition=0,
+                            offset=2,
                         ),
                     ),
                 ),
@@ -107,10 +109,7 @@ async def test_outage_batch_workflow_processes_valid_messages_rejecting_corrupt(
     assert outcome.received_count == 2
     assert outcome.processed_count == 1
     assert len(outcome.rejected_coordinates) == 1
-    assert (outcome.rejected_coordinates[0].partition, outcome.rejected_coordinates[0].offset) == (
-        0,
-        2,
-    )
+    assert outcome.rejected_coordinates[0].ack_token == "0:2"
     assert "out-wf-100" in meter_event_repo.records
     assert oms.published[0][1] == "FDR-ALPHA"
 
@@ -153,11 +152,12 @@ async def test_outage_batch_workflow_history_replays_deterministically() -> None
                     messages=(
                         StreamBatchMessageDto.from_raw(
                             topic=UtilityTopic.OUTAGES_REALTIME.value,
-                            partition=0,
-                            offset=99,
+                            ack_token="0:99",
                             message_id="msg-replay-99",
                             payload_bytes=_valid_outage_bytes(),
                             key="M-100",
+                            partition=0,
+                            offset=99,
                         ),
                     ),
                 ),

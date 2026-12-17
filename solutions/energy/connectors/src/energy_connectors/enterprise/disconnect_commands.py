@@ -556,6 +556,7 @@ class KafkaHesDeviceCommandAdapter:
                     "command_id": command.id,
                 },
                 event_type=_HES_COMMAND_REQUESTED_EVENT_TYPE,
+                connection=connection,
             )
             if pub_res.is_err:
                 err = pub_res.unwrap_err()
@@ -639,6 +640,7 @@ class KafkaHesDeviceCommandAdapter:
                     "command_id": command.id,
                 },
                 event_type=_HES_COMMAND_CANCEL_EVENT_TYPE,
+                connection=connection,
             )
             if pub_res.is_err:
                 err = pub_res.unwrap_err()
@@ -1131,27 +1133,91 @@ class MdmCommandCallbackAdapter(MdmCommandCallbackPort):
                         remediation_hint="Wire MessagePublisherPort on worker dependencies.",
                     )
                 )
-            active_mdm_kafka = [
+            all_mdm_kafka = [
                 c
                 for c in all_conns
-                if c.status is ConnectionStatus.ACTIVE
-                and c.category == ConnectionCategory.MDM.value
+                if c.category == ConnectionCategory.MDM.value
                 and c.protocol is ConnectionProtocol.KAFKA
             ]
-            mdm_kafka_conn = next((c for c in active_mdm_kafka if c.slug == source_slug), None)
-            if mdm_kafka_conn is None and len(active_mdm_kafka) == 1:
-                mdm_kafka_conn = active_mdm_kafka[0]
+            active_mdm_kafka = [c for c in all_mdm_kafka if c.status is ConnectionStatus.ACTIVE]
+            slug_match = next((c for c in all_mdm_kafka if c.slug == source_slug), None)
+            mdm_kafka_conn: ConnectionSpec | None = None
+            if slug_match is not None:
+                if slug_match.status is not ConnectionStatus.ACTIVE:
+                    return Result.fail(
+                        ValidationError(
+                            code="BROKER_CONNECTION_INACTIVE",
+                            message=(
+                                f"MDM Kafka connection '{slug_match.slug}' is not ACTIVE "
+                                f"(status={slug_match.status.value})."
+                            ),
+                            remediation_hint=(
+                                "Re-activate the MDM Kafka connection before delivering callbacks."
+                            ),
+                        )
+                    )
+                mdm_kafka_conn = slug_match
+            elif len(active_mdm_kafka) == 1:
+                sole_mdm = active_mdm_kafka[0]
+                if (
+                    source_slug
+                    and sole_mdm.slug != source_slug
+                    and sole_mdm.vendor.strip().lower() != source_slug
+                ):
+                    return Result.fail(
+                        ValidationError(
+                            code="MDM_KAFKA_CONNECTION_MISMATCH",
+                            message=(
+                                f"Batch source_system '{source_slug}' does not match active MDM "
+                                f"Kafka connection '{sole_mdm.slug}' (vendor='{sole_mdm.vendor}')."
+                            ),
+                            remediation_hint=(
+                                "Configure a dedicated active MDM Kafka connection matching "
+                                "source_system before delivering callbacks."
+                            ),
+                        )
+                    )
+                mdm_kafka_conn = sole_mdm
+            elif len(active_mdm_kafka) > 1:
+                return Result.fail(
+                    ValidationError(
+                        code="AMBIGUOUS_MDM_KAFKA_CONNECTION",
+                        message=(
+                            "Multiple active MDM Kafka connections exist and none matched "
+                            f"source_system '{source_slug}'."
+                        ),
+                        remediation_hint=(
+                            "Match batch source_system to an explicit MDM Kafka connection slug."
+                        ),
+                    )
+                )
+            elif all_mdm_kafka:
+                return Result.fail(
+                    ValidationError(
+                        code="BROKER_CONNECTION_INACTIVE",
+                        message=(
+                            "Configured MDM Kafka connection(s) are inactive; refusing silent "
+                            "fallback to the internal cell bus."
+                        ),
+                        remediation_hint=(
+                            "Re-activate an MDM Kafka connection to resume callback delivery."
+                        ),
+                    )
+                )
+
             allowed_topics: set[str] = {_DEFAULT_MDM_CALLBACK_TOPIC}
+            default_topic = _DEFAULT_MDM_CALLBACK_TOPIC
             if mdm_kafka_conn is not None:
                 cfg_topic = mdm_kafka_conn.public_config_json.get("callback_topic")
                 if isinstance(cfg_topic, str) and cfg_topic.strip():
-                    allowed_topics.add(cfg_topic.strip())
+                    default_topic = cfg_topic.strip()
+                    allowed_topics.add(default_topic)
                 extra_topics = mdm_kafka_conn.public_config_json.get("allowed_callback_topics")
                 if isinstance(extra_topics, list):
                     allowed_topics.update(
                         t.strip() for t in extra_topics if isinstance(t, str) and t.strip()
                     )
-            topic = (batch.callback_target or "").strip() or _DEFAULT_MDM_CALLBACK_TOPIC
+            topic = (batch.callback_target or "").strip() or default_topic
             if "://" in topic or topic not in allowed_topics:
                 return Result.fail(
                     ValidationError(
@@ -1179,6 +1245,7 @@ class MdmCommandCallbackAdapter(MdmCommandCallbackPort):
                         correlation_id=correlation_id,
                         headers={"event_kind": event_kind, "batch_id": batch.id},
                         event_type=f"mdm.command.{event_kind.lower()}",
+                        connection=mdm_kafka_conn,
                     )
                     if pub_res.is_err:
                         err = pub_res.unwrap_err()
