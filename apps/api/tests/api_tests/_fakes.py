@@ -20,12 +20,16 @@ from api import (
     RecordDetailSnapshot,
     WorkflowPipelineContext,
 )
-from api.adapters.sqlalchemy_ops_store import (
-    _delivery_contains_meter_event,
-    _extract_workflow_batch_records,
-    _extract_workflow_correlation_id,
-)
 from api.auth import LocalPdpAuthzRuntime
+from api.ops_matchers import (
+    delivery_contains_meter_event as _delivery_contains_meter_event,
+)
+from api.ops_matchers import (
+    extract_workflow_batch_records as _extract_workflow_batch_records,
+)
+from api.ops_matchers import (
+    extract_workflow_correlation_id as _extract_workflow_correlation_id,
+)
 from api.ports import derive_delivery_workflow_id
 from audit import (
     OperatorAuditEntry,

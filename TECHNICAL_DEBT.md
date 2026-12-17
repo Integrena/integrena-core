@@ -32,17 +32,17 @@
    - **Remaining Untouched Frontend Large Files (Follow-up):**
      - `apps/web/src/application/use-ops-queries.ts` (746 LOC), `apps/web/src/presentation/pages/LineageSearchPage.tsx` (728 LOC), `apps/web/src/presentation/pages/QuarantineWorkbenchPage.tsx` (511 LOC), `apps/web/src/presentation/pages/RecordDetailPage.tsx` (479 LOC), `apps/web/src/presentation/pages/ConnectionsHealthPage.tsx` (451 LOC), `apps/web/src/presentation/pages/HealthOverviewPage.tsx` (443 LOC).
 
-4. **Split Backend Application & Router God Files + Declarative `EntityHandlerRegistry` — DONE (PR 3A)**
+4. **Split Backend Application, Router, Adapter & Energy Solution God Files + Declarative `EntityHandlerRegistry` — DONE (PR 3A + PR 3C)**
    - **Completed (PR 3A):**
      - Replaced `apps/api/src/api/application/data_explorer.py` (1,669 LOC) with co-located `apps/api/src/api/application/data_explorer/` backed by an immutable `MappingProxyType` `EntityHandlerRegistry` and reusable `_PostgresEntityHandler[TRecord]` + `IntervalReadingEntityHandler`, eliminating all three 11-way `if/elif` chains and unifying pre-DB fail-closed PII list/detail auditing across `CONSUMERS`, `PREMISES`, and `DEVICE_COMMANDS`.
      - Replaced `apps/api/src/api/application/connections.py` (2,129 LOC) with 17 focused co-located CQRS modules under `apps/api/src/api/application/connections/` (plus shared `api/application/_shared.py`, injectable `ConnectionProbeStrategy` registry, timeout-guarded `_tcp_probe.py`, `TestConnectionUseCase.__test__ = False`, and `seedwork.normalize_optional_utc` clock validation).
      - Replaced `apps/api/src/api/application/webhooks.py` (1,608 LOC) with strictly acyclic `apps/api/src/api/application/webhooks/` (`responses.py`, `_shared.py`, `auth.py`, `_dispatch_data.py`, `_dispatch_command.py`, `receive_ingress.py`, `endpoints.py`, `routes.py`), eliminating the duplicate `_UnsetType`/`UNSET` sentinel in favor of `seedwork.UNSET` and normalizing all admin use cases to `NAIVE_TIMESTAMP` clock guards.
      - Replaced `apps/api/src/api/routers/connections.py` (1,041 LOC) with `apps/api/src/api/routers/connections/` (`schemas.py`, `connections_routes.py`, `entities_routes.py`, `entity_records_routes.py`, `__init__.py`) and `apps/api/src/api/routers/webhooks.py` (464 LOC) with `apps/api/src/api/routers/webhooks/` (`schemas.py`, `ingress_routes.py`, `admin_routes.py`, `__init__.py`), preserving 83/83 exact OpenAPI `(method, path, tags, operationId)` parity and static route precedence.
-   - **Remaining Backend Adapter & Energy Solution God Files (PR 3C):**
-     - `solutions/energy/connectors/src/energy_connectors/enterprise/disconnect_commands.py` (~1,476 LOC)
-     - `solutions/energy/workflows/src/energy_workflows/activities/remote_disconnect_activities.py` (~1,767 LOC)
-     - `solutions/energy/store/src/energy_store/repositories/ops_read_repository.py` (~1,620 LOC)
-     - `apps/api/src/api/adapters/sqlalchemy_ops_store.py` (~1,453 LOC)
+   - **Completed (PR 3C):**
+     - Replaced `solutions/energy/connectors/src/energy_connectors/enterprise/disconnect_commands.py` (1,476 LOC) with 10-module acyclic package `solutions/energy/connectors/src/energy_connectors/enterprise/disconnect_commands/` (`<= 279` LOC each; `HesConnectionTransportPort` DIP protocol + `MappingProxyType` router, shared REST/Kafka ledger helpers, scrubbed callback error URLs, fail-closed transport match).
+     - Replaced `solutions/energy/workflows/src/energy_workflows/activities/remote_disconnect_activities.py` (1,767 LOC) with 12-module layered package `solutions/energy/workflows/src/energy_workflows/activities/remote_disconnect/` (`<= 320` LOC each; shared `energy_canonical.classify_hes_terminal_outcome`, typed `BatchOutcomeCounts`, explicit `Result.is_err` handling, single raw-event lookup).
+     - Replaced `solutions/energy/store/src/energy_store/repositories/ops_read_repository.py` (1,620 LOC) with 11-module acyclic package `solutions/energy/store/src/energy_store/repositories/ops_read/` (`<= 297` LOC each; zero platform ORM imports, typed `MeterLifecycleStatus` / `_CatalogEntityKey` / `_OrphanCheckKey` enums, chunked `list_batches_by_ids`).
+     - Replaced `apps/api/src/api/adapters/sqlalchemy_ops_store.py` (1,453 LOC) with 10-module acyclic package `apps/api/src/api/adapters/sqlalchemy_ops_store/` (`<= 335` LOC each) + pure port-layer `apps/api/src/api/ops_matchers.py` (Open-Closed `RecordDetailLoader` `Protocol` + `MappingProxyType` registry with pre-session `entity_type` resolution).
 
 5. **Canonical Model & Arrow Schema Clean V1 Alignment**
    - `solutions/energy/ami/src/energy_ami/schemas/arrow_schemas.py`: rename Arrow columns `service_point_id`/`premise_id` -> `service_point_code`/`premise_code` and update Parquet readers/writers/seeds together.
@@ -66,17 +66,16 @@
 
 1. **Migration & Index Alignment (`0001_initial_utility_cell_schema.py` & `models.py`)**
    - Align explicit `fk_*` constraint names between `0001_initial_utility_cell_schema.py` and `solutions/energy/store/src/energy_store/models.py`.
-   - Add `(effective_from_utc DESC, meter_serial)` index on `meter_assets` to support default Data Explorer sorting (`ops_read_repository.py:850`).
+   - Add `(effective_from_utc DESC, meter_serial)` index on `meter_assets` to support default Data Explorer sorting (`ops_read/meters_bindings.py`).
 2. **Worker & Ingestor Cleanups**
    - Remove unused legacy silent-fallback parsing helpers (`parse_decimal`, `parse_strenum`, `parse_optional_strenum`, `parse_datetime`) from `solutions/energy/workflows/src/energy_workflows/activities/ingestors/base.py`.
    - Deduplicate terminal failure handling in `connection_entity_sync_activities.py:282-304` via `self._fail_run_and_raise(...)`.
    - *(Resolved: `_deterministic_batch_id` now hashes JSON-serialized sorted `ack_token`s, `plan_stream_batch_chunks` recursively bisects on `validate_temporal_payload_size`, and `simulators/fixtures/temporal_histories/outage_batch_v1.json` was regenerated with `heartbeatTimeout=10s` and `ack_token` frames.)*
 3. **Minor Backend Polish**
    - Include `service_point`, `hes_binding`, and `grid_topology` in `has_any` check in `apps/api/src/api/application/lineage.py:160-170`.
-   - Replace magic status tuple in `ops_read_repository.py` with `MeterLifecycleStatus`.
    - Map `updated_at_utc` in `meter_asset_to_record` (`meter_asset_repository.py:52-70`).
    - Raise `platform/notification/src/` coverage floor in `scripts/check_coverage.py` from 65% ratchet floor to 80% as adapter tests expand.
-   - Tighten `OpsStorePort.get_record_detail_snapshot` typing *(resolved: `TestConnectionUseCase.__test__ = False` added in PR 3A)*.
+   - Tighten `OpsStorePort.get_record_detail_snapshot` typing *(resolved: `TestConnectionUseCase.__test__ = False` added in PR 3A; magic status tuple replaced with `MeterLifecycleStatus` in `ops_read/metrics_quality.py` in PR 3C)*.
 
 ---
 
@@ -98,10 +97,10 @@
 
 ## P4 — Testing & Live-Database Verification Debt
 
-1. **Live PostgreSQL Integration Suite (59 tests across 8 integration directories + 3 in `test_sqlalchemy_adapters_pg.py` = 62 total)**
-   - Live-PG integration suites (`platform/{database,replay,strace,notification,audit,delivery_ledger,connections}/tests/integration`, `solutions/energy/store/tests/integration`) all use nested `SAVEPOINT` rollbacks; refactor `apps/api/tests/api_tests/test_sqlalchemy_adapters_pg.py` (3 tests) to also use nested `SAVEPOINT` rollbacks instead of live commits + `finally: DELETE` cleanup, and mark with `@pytest.mark.integration`.
+1. **Live PostgreSQL Integration Suite (62 tests across 8 integration directories + 4 in `apps/api/tests/api_tests/test_pg_*.py` = 66 total)**
+   - Live-PG integration suites (`platform/{database,replay,strace,notification,audit,delivery_ledger,connections}/tests/integration`, `solutions/energy/store/tests/integration`) all use nested `SAVEPOINT` rollbacks; refactor `apps/api/tests/api_tests/test_pg_{connection_stores,replay_ledger_adapter,ops_store_queries,ops_store_lineage}.py` (4 tests) to also use nested `SAVEPOINT` rollbacks instead of live commits + `finally: DELETE` cleanup, and mark with `@pytest.mark.integration`.
 2. **SRP Test Naming & Missing Regression Coverage**
-   - Split remaining conjoined `_and_` test functions across `test_worker_entrypoints.py`, `test_workflow_registry.py`, `test_outage_batch_activities.py`, and `test_connection_entity_sync_workflow.py` *(completed in PR 3A: decomposed the 4 legacy API god test files into focused `<= 350`-LOC SRP test modules; completed in PR 3B: decomposed all frontend god and multi-domain `-and-` test files — `http-ops-repository.test.ts`, `http-ops-repository-uc02.test.ts`, `fetch-http-client.test.ts`, `disconnect-policies.test.tsx`, `architect-remediation-regressions.test.tsx`, `workflows-and-notifications.test.tsx`, `connections-hub.test.tsx`, `pipeline-and-delivery-detail.test.tsx`, and `observability-and-http-telemetry.test.ts` — into single-domain test files all `<= 283` LOC with zero `vi.spyOn` monkeypatching across `@integrena/ui` and `@integrena/web`)*.
+   - Split remaining conjoined `_and_` test functions across `test_worker_entrypoints.py`, `test_workflow_registry.py`, `test_outage_batch_activities.py`, and `test_connection_entity_sync_workflow.py` *(completed in PR 3A: decomposed 4 legacy API god test files into focused `<= 350`-LOC SRP test modules; completed in PR 3B: decomposed 9 frontend god/multi-domain test files into single-domain test files all `<= 283` LOC with zero `vi.spyOn` monkeypatching; completed in PR 3C: decomposed 10 backend god test files — `test_disconnect_commands.py`, `test_transports_ledger_connectors.py`, `test_remote_disconnect_workflow.py`, `test_ops_read_audit_pg.py`, `test_unified_ingress_and_disconnect_pg.py`, `test_sqlalchemy_adapters_pg.py`, `test_workflows_and_notifications_api.py`, `test_disconnect_policies_and_explorer.py`, `test_ops_cockpit_endpoints.py`, and `test_temporal_and_replay_adapters.py` — into 56 single-domain SRP test, helper & fixture files all strictly `<= 337` LOC with zero `_and_` filenames/functions and zero mocks/monkeypatching)*.
    - Add backend security regression tests for: (a) `resource_id` propagation to Local PDP on all 7 entity-scoped connection routes, (b) `premises` PII masking over HTTP, and (c) `source_entity_name` path traversal rejection.
    - Add frontend unit/component tests for: `AppThemeProvider`, `OidcProviderRuntime` 401 silent-renew failure recovery, `resolveConnectionStatusBadge` (`DISABLED` + `HEALTHY`), `EntityDetailPage` paused-entity retry / `CUSTOM` sync window, `DataExplorerPage` entity-switch isolation, and `CodeBlockViewer`.
    - **Mechanical AST Architecture Guards:** Add fast AST checks to `test_architecture_guards.py` (with a shrinking legacy allowlist) enforcing backend `<= 450` LOC / test `<= 350` LOC ceilings, zero `_and_` test function names, zero `MagicMock`/`AsyncMock`/`unittest.mock.patch`/`monkeypatch`, and zero silently discarded `Result` returns in CI.
