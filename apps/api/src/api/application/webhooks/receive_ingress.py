@@ -24,7 +24,7 @@ from audit import (
     RawEventStatus,
 )
 from connections import ConnectionRepositoryPort, SyncRunRepositoryPort
-from energy_canonical import DeviceCommandRepositoryPort
+from http_api import CommandCorrelationResolverPort
 from secret_store import SecretProviderPort
 from security import HmacSha256Verifier
 from seedwork import (
@@ -71,7 +71,7 @@ class ReceiveIngressWebhookUseCase:
         sync_run_repo: SyncRunRepositoryPort | None = None,
         sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
         ingress_dispatcher: IngressTemporalDispatcherPort | None = None,
-        device_command_repo: DeviceCommandRepositoryPort | None = None,
+        command_correlation_resolver: CommandCorrelationResolverPort | None = None,
         object_storage: ObjectStoragePort | None = None,
         secret_provider: SecretProviderPort | None = None,
         verifier: HmacSha256Verifier | None = None,
@@ -85,7 +85,7 @@ class ReceiveIngressWebhookUseCase:
         self._runs = sync_run_repo
         self._sync_orch = sync_orchestrator
         self._dispatcher = ingress_dispatcher
-        self._commands = device_command_repo
+        self._command_correlation_resolver = command_correlation_resolver
         self._storage = object_storage
         self._secrets = secret_provider
         self._verifier = verifier or HmacSha256Verifier()
@@ -323,7 +323,7 @@ class ReceiveIngressWebhookUseCase:
             raw_event_repo=self._raw_events,
             connection_repo=self._connections,
             ingress_dispatcher=self._dispatcher,
-            device_command_repo=self._commands,
+            command_correlation_resolver=self._command_correlation_resolver,
             allowed_command_workflows=self._allowed_command_workflows,
             endpoint=endpoint,
             route=matched_route,

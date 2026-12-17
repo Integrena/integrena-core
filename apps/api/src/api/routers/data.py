@@ -16,20 +16,23 @@ from api.application import (
     ListDataEntityRecordsUseCase,
     default_entity_handler_registry,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers._data_projection import (
-    EntityColumnSchemaResponse,
     EntityRecordDetailResponse,
-    EntityRecordsResponse,
     build_entity_record_detail_response,
     build_entity_records_response,
     resolve_pii_visibility_mode,
     serialize_columns,
 )
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
 from energy_canonical import MeterEventCategory, MeterEventSeverity
+from http_api import (
+    EntityColumnSchemaResponse,
+    EntityRecordsResponse,
+    RequireCapability,
+    raise_http_for_domain_error,
+)
 
 router = APIRouter(prefix="/api/v1/data", tags=["data"])
 
@@ -184,6 +187,7 @@ async def get_entity_record_detail(
     res = await GetDataEntityRecordDetailUseCase(
         ops_store=ops_store,
         registry=registry,
+        delivery_workflow_id_resolver=runtime.plugin_extensions.delivery_workflow_id_resolver,
     ).execute(
         GetDataEntityRecordDetailQuery(
             entity_key=entity_key,

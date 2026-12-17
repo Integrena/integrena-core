@@ -143,7 +143,7 @@ export class WorkflowsHttpClient {
           entityKey: rec.entity_key,
           recordId: rec.record_id,
           displayKey: rec.display_key,
-          meterSerial: rec.meter_serial ?? null,
+          secondaryKey: rec.secondary_key ?? null,
           summary: rec.summary ?? null,
           status: rec.status ?? null,
           deliveryStatus: rec.delivery_status ?? null,

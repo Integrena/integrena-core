@@ -213,7 +213,7 @@ export class InMemoryWorkflowsStore {
           entityKey: 'meter_events',
           recordId: 'ig_mev_001',
           displayKey: 'HES-OUT-001',
-          meterSerial: 'MTR-LG-100001',
+          secondaryKey: 'MTR-LG-100001',
           summary: 'OUTAGE · FEEDER · FDR-NORTH-12',
           status: 'OPEN',
           deliveryStatus: 'DELIVERED',

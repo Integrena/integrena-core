@@ -34,7 +34,6 @@ from api.application.notifications import (
     UpdateOperatorRouteCommand,
     UpdateUserPreferenceUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import (
     ApiRuntime,
     AuthenticatedOperator,
@@ -42,8 +41,9 @@ from api.ports import (
     NotificationInboxPort,
     NotificationPreferencePort,
 )
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 from notification import (
     WILDCARD_AUDIENCE,
     AlertCategory,

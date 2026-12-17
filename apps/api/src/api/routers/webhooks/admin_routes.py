@@ -20,9 +20,7 @@ from api.application.webhooks import (
     UpdateWebhookEndpointCommand,
     UpdateWebhookEndpointUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, resolve_plugin_bundle
-from api.routers.errors import raise_http_for_domain_error
 from api.routers.webhooks.schemas import (
     CreateWebhookEndpointRequest,
     CreateWebhookEventRouteRequest,
@@ -34,7 +32,9 @@ from api.routers.webhooks.schemas import (
     endpoint_to_response,
     route_to_response,
 )
+from api.runtime import get_api_runtime
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 from seedwork import UNSET
 
 router = APIRouter(prefix="/api/v1", tags=["ingress"])

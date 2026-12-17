@@ -25,6 +25,7 @@ from api.ports import (
 )
 from audit import PlatformAuditAction
 from connections import ConnectionRepositoryPort
+from http_api import DeliveryWorkflowIdResolverPort
 from seedwork import AuthorizationError, DomainError, NotFoundError, Result, ValidationError
 
 
@@ -46,10 +47,12 @@ class GetDataEntityRecordDetailUseCase:
         *,
         ops_store: OpsStorePort,
         registry: EntityHandlerRegistry | None = None,
+        delivery_workflow_id_resolver: DeliveryWorkflowIdResolverPort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._ops_store = ops_store
         self._registry = registry if registry is not None else default_entity_handler_registry()
+        self._delivery_workflow_id_resolver = delivery_workflow_id_resolver
         self._clock = clock
 
     async def execute(
@@ -146,6 +149,17 @@ class GetDataEntityRecordDetailUseCase:
             if audit_res.is_err:
                 return Result.fail(audit_res.unwrap_err())
 
+        resolved_workflow_id = snapshot.workflow_id
+        if resolved_workflow_id is None and self._delivery_workflow_id_resolver is not None:
+            first_corr_dlv = next(
+                (d for d in snapshot.deliveries if d.correlation_id and d.correlation_id.strip()),
+                None,
+            )
+            if first_corr_dlv is not None:
+                resolved_workflow_id = self._delivery_workflow_id_resolver.derive_workflow_id(
+                    first_corr_dlv
+                )
+
         return Result.ok(
             DataEntityRecordDetailDto(
                 spec=spec,
@@ -166,7 +180,7 @@ class GetDataEntityRecordDetailUseCase:
                     deliveries=snapshot.deliveries,
                     gem_entries=snapshot.gem_entries,
                     traces=snapshot.traces,
-                    workflow_id=snapshot.workflow_id,
+                    workflow_id=resolved_workflow_id,
                 ),
             )
         )
@@ -191,11 +205,13 @@ class GetConnectionEntityRecordDetailUseCase:
         ops_store: OpsStorePort,
         connection_repo: ConnectionRepositoryPort | None = None,
         registry: EntityHandlerRegistry | None = None,
+        delivery_workflow_id_resolver: DeliveryWorkflowIdResolverPort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._ops_store = ops_store
         self._connections = connection_repo
         self._registry = registry if registry is not None else default_entity_handler_registry()
+        self._delivery_workflow_id_resolver = delivery_workflow_id_resolver
         self._clock = clock
 
     async def execute(
@@ -220,6 +236,7 @@ class GetConnectionEntityRecordDetailUseCase:
         return await GetDataEntityRecordDetailUseCase(
             ops_store=self._ops_store,
             registry=self._registry,
+            delivery_workflow_id_resolver=self._delivery_workflow_id_resolver,
             clock=self._clock,
         ).execute(
             GetDataEntityRecordDetailQuery(

@@ -31,7 +31,6 @@ from api.application.workflows import (
     WorkflowPresentationResolver,
     workflow_types_for_category,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import (
     ApiRuntime,
     AuthenticatedOperator,
@@ -39,19 +38,21 @@ from api.ports import (
     WorkflowOperationsPort,
     resolve_plugin_bundle,
 )
-from api.routers._data_projection import (
-    RecordLineageDeliveryResponse,
-    RecordRawEventLineageResponse,
-    resolve_resource_pii_visibility_mode,
-    serialize_delivery_lineage,
-    serialize_raw_event_lineage,
-)
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
 from authz import PlatformCapability
+from http_api import (
+    RecordLineageDeliveryResponse,
+    RecordRawEventLineageResponse,
+    RequireCapability,
+    raise_http_for_domain_error,
+    resolve_resource_pii_visibility_mode,
+    serialize_delivery_lineage,
+    serialize_raw_event_lineage,
+)
 from seedwork import NotFoundError, TransientError
 from temporal import (
     WorkflowCatalogEntryDto,
@@ -146,7 +147,7 @@ class WorkflowBatchRecordResponse(BaseModel):
     entity_key: str
     record_id: str
     display_key: str
-    meter_serial: str | None = None
+    secondary_key: str | None = None
     summary: str | None = None
     status: str | None = None
     delivery_status: str | None = None
@@ -203,14 +204,19 @@ async def _build_presentation_resolver(
     needs_connection_lookup: bool = True,
 ) -> WorkflowPresentationResolver:
     bundle = resolve_plugin_bundle(runtime)
+    plugin_presenter = runtime.plugin_extensions.workflow_presentation_resolver
     if not needs_connection_lookup or runtime.connection_repo is None:
-        return WorkflowPresentationResolver(workflow_catalog=bundle.workflow_catalog)
+        return WorkflowPresentationResolver(
+            workflow_catalog=bundle.workflow_catalog,
+            presentation_resolver=plugin_presenter,
+        )
     connections = await runtime.connection_repo.list_connections()
     entities = await runtime.connection_repo.list_all_entities()
     return WorkflowPresentationResolver(
         connections=connections,
         entities=entities,
         workflow_catalog=bundle.workflow_catalog,
+        presentation_resolver=plugin_presenter,
     )
 
 
@@ -749,7 +755,7 @@ async def get_workflow_detail(
                     entity_key=r.entity_key,
                     record_id=r.record_id,
                     display_key=r.display_key,
-                    meter_serial=r.meter_serial,
+                    secondary_key=r.secondary_key,
                     summary=r.summary,
                     status=r.status,
                     delivery_status=r.delivery_status,

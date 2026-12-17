@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import ApiRuntime, AuthenticatedOperator, create_app
-from api.auth.dependencies import RequireCapability
 from authz import AuthzReasonCode, PlatformCapability
 from config import CellSettings
+from http_api import RequireCapability
 from seedwork import DomainError, Result
 
 from ._fakes import InMemoryOpsStore, OidcTestHarness, build_test_runtime

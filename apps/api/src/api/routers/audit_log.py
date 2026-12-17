@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AwareDatetime, BaseModel
 
 from api.application import ListAuditLogQuery, ListAuditLogUseCase
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
+from http_api import RequireCapability
 
 router = APIRouter(prefix="/api/v1/audit-log", tags=["audit-log"])
 

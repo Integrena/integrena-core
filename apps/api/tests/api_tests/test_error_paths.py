@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from api import ApiRuntime, create_app
-from api.routers.errors import raise_http_for_domain_error
 from config import CellSettings
 from energy_canonical import (
     BatchManifest,
@@ -19,6 +18,7 @@ from energy_canonical import (
     ExtractionJob,
     ExtractionJobStatus,
 )
+from http_api import raise_http_for_domain_error
 from seedwork import (
     AuthenticationError,
     AuthorizationError,

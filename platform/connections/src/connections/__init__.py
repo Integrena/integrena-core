@@ -24,16 +24,11 @@ from connections.auth import (
     resolve_connection_auth,
 )
 from connections.discovery import (
-    DiscoveredEntityField,
-    DiscoveredEntitySchema,
-    EmptyDiscoveryCatalog,
     EntityBatchPage,
-    EntityDiscoveryCatalogPort,
     EntityDiscoveryPort,
     GenericRestDiscoveryConnector,
 )
 from connections.domain import (
-    PLATFORM_CONNECTOR_CATALOG,
     ConnectionAuthType,
     ConnectionEntityConfig,
     ConnectionProtocol,
@@ -41,7 +36,6 @@ from connections.domain import (
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
-    ConnectorCatalogItemDto,
     PipelineEdge,
     PipelineGraphSpec,
     PipelineStageNode,
@@ -53,6 +47,15 @@ from connections.domain import (
     SyncStrategy,
     SyncTriggerType,
     validate_connection_endpoint_format,
+)
+from connections.manifests import (
+    PLATFORM_CONNECTOR_CATALOG,
+    ConnectorCatalogItemDto,
+    DiscoveredEntityField,
+    DiscoveredEntitySchema,
+    EmptyDiscoveryCatalog,
+    EntityDiscoveryCatalogPort,
+    ManifestDiscoveryCatalog,
 )
 from connections.models import (
     ConnectionEntityRecord,
@@ -94,6 +97,7 @@ __all__ = [
     "EntityDiscoveryPort",
     "GenericRestDiscoveryConnector",
     "JsonMessagePublisherPort",
+    "ManifestDiscoveryCatalog",
     "PipelineEdge",
     "PipelineGraphSpec",
     "PipelineStageNode",

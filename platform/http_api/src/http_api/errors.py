@@ -1,31 +1,36 @@
-"""HTTP error translation mapping typed DomainError categories to HTTPException responses."""
+"""HTTP error translation mapping typed DomainError categories to FastAPI HTTPException."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import NoReturn
 
 import structlog
 from fastapi import HTTPException
 
-from api.ports import ApiRuntime, OpsStorePort
+from http_api.host import ApiHostServices
+from http_api.ports import PlatformOpsStorePort
 from security import scrub_string_value
 from seedwork import DomainError, ErrorCategory, TransientError
 
 logger = structlog.get_logger(__name__)
 
-_CATEGORY_TO_HTTP_STATUS: dict[ErrorCategory, int] = {
-    ErrorCategory.VALIDATION: 422,
-    ErrorCategory.NOT_FOUND: 404,
-    ErrorCategory.CONFLICT: 409,
-    ErrorCategory.AUTHENTICATION: 401,
-    ErrorCategory.AUTHORIZATION: 403,
-    ErrorCategory.PAYLOAD_TOO_LARGE: 413,
-    ErrorCategory.RATE_LIMITED: 429,
-    ErrorCategory.TRANSIENT: 503,
-    ErrorCategory.UPSTREAM_FAILURE: 502,
-    ErrorCategory.INTERNAL: 500,
-}
+_CATEGORY_TO_HTTP_STATUS: Mapping[ErrorCategory, int] = MappingProxyType(
+    {
+        ErrorCategory.VALIDATION: 422,
+        ErrorCategory.NOT_FOUND: 404,
+        ErrorCategory.CONFLICT: 409,
+        ErrorCategory.AUTHENTICATION: 401,
+        ErrorCategory.AUTHORIZATION: 403,
+        ErrorCategory.PAYLOAD_TOO_LARGE: 413,
+        ErrorCategory.RATE_LIMITED: 429,
+        ErrorCategory.TRANSIENT: 503,
+        ErrorCategory.UPSTREAM_FAILURE: 502,
+        ErrorCategory.INTERNAL: 500,
+    }
+)
 
 
 def raise_http_for_domain_error(err: DomainError) -> NoReturn:
@@ -50,12 +55,9 @@ def raise_http_for_domain_error(err: DomainError) -> NoReturn:
     if status_code == 500:
         client_message = "An internal server error occurred."
         client_hint = "Inspect Operations API structured logs or contact platform support."
-    elif status_code >= 500:
+    else:
         client_message = scrub_string_value(err.message)
         client_hint = scrub_string_value(err.remediation_hint)
-    else:
-        client_message = err.message
-        client_hint = err.remediation_hint
 
     raise HTTPException(
         status_code=status_code,
@@ -68,15 +70,15 @@ def raise_http_for_domain_error(err: DomainError) -> NoReturn:
     )
 
 
-def require_ops_store(runtime: ApiRuntime) -> OpsStorePort:
-    """Ensure OpsStorePort is attached to ApiRuntime or fail closed with HTTP 503."""
-    if runtime.ops_store is None:
-        logger.error("ops_store_unconfigured")
+def require_platform_ops_store(host: ApiHostServices) -> PlatformOpsStorePort:
+    """Ensure PlatformOpsStorePort is attached to ApiHostServices or fail closed with HTTP 503."""
+    if host.platform_ops_store is None:
+        logger.error("platform_ops_store_unconfigured")
         raise_http_for_domain_error(
             TransientError(
                 code="OPS_STORE_UNAVAILABLE",
-                message="Operational database store is not configured on ApiRuntime.",
-                remediation_hint="Attach SqlAlchemyOpsStore to ApiRuntime at startup.",
+                message="Operational database store is not configured on ApiHostServices.",
+                remediation_hint="Attach PlatformOpsStorePort to app.state.api_host at startup.",
             )
         )
-    return runtime.ops_store
+    return host.platform_ops_store

@@ -27,7 +27,12 @@ from connections import (
     PipelineGraphSpec,
     PipelineStageNode,
 )
+from energy_api_plugin import (
+    EnergyDeliveryWorkflowIdResolver,
+    EnergyWorkflowRunPresentationResolver,
+)
 from energy_canonical import ConnectionCategory
+from http_api import ApiPluginRuntimeExtensions
 from seedwork import DomainError, Result
 
 from ._cockpit_fixture_helpers import (
@@ -267,5 +272,12 @@ def build_full_cockpit_app(tmp_path: Path) -> CockpitEnv:
         pipeline_catalog=pipeline_catalog,
         connection_health=conn_health,
     )
-    app = create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=runtime,
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            delivery_workflow_id_resolver=EnergyDeliveryWorkflowIdResolver(),
+            workflow_presentation_resolver=EnergyWorkflowRunPresentationResolver(),
+        ),
+    )
     return (TestClient(app), harness, ops_store, temporal_ops, replay_coord)

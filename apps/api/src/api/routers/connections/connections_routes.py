@@ -20,7 +20,6 @@ from api.application import (
     UpdateConnectionCommand,
     UpdateConnectionUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, resolve_plugin_bundle
 from api.routers.connections.schemas import (
     ActiveConnectionCardResponse,
@@ -39,8 +38,9 @@ from api.routers.connections.schemas import (
     run_to_response,
     spec_to_response,
 )
-from api.routers.errors import raise_http_for_domain_error
+from api.runtime import get_api_runtime
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 from seedwork import UNSET
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])

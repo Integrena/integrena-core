@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from api.application import GetHealthOverviewUseCase
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import AuthzReasonCode, PlatformCapability
 from config import CellSettings
+from http_api import RequireCapability
 
 router = APIRouter(tags=["health"])
 

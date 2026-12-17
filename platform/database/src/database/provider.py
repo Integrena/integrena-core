@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import AsyncIterator
 
 import structlog
-from sqlalchemy import exc
+from sqlalchemy import exc, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -131,6 +131,13 @@ class DatabaseProvider:
     @contextlib.asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
         async with self.session_factory() as session:
+            yield session
+
+    @contextlib.asynccontextmanager
+    async def read_only_snapshot_session(self) -> AsyncIterator[AsyncSession]:
+        """Yield a single REPEATABLE READ READ ONLY snapshot transaction."""
+        async with self.session_factory() as session, session.begin():
+            await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             yield session
 
     async def close(self) -> None:

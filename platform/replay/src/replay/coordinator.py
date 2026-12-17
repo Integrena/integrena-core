@@ -59,6 +59,10 @@ class UniversalReplayCoordinator(ReplayCoordinatorPort):
         self._processors: dict[ReplayStage, StageReplayProcessorPort] = {}
 
     def register_processor(self, processor: StageReplayProcessorPort) -> None:
+        if processor.stage in self._processors:
+            raise ValueError(
+                f"Duplicate replay processor registration for stage '{processor.stage.value}'."
+            )
         self._processors[processor.stage] = processor
         logger.info("replay_processor_registered", stage=processor.stage.value)
 

@@ -7,7 +7,6 @@ from typing import Protocol
 
 from api.adapters.sqlalchemy_ops_store._jsonb_patterns import meter_event_cluster_patterns
 from api.ops_matchers import delivery_contains_device_command, delivery_contains_meter_event
-from api.ports import derive_delivery_workflow_id
 from audit import RawEventAudit, SqlAlchemyRawEventAuditRepository
 from delivery_ledger import DeliveryLedgerEntry, SqlAlchemyDeliveryLedgerRepository
 from energy_canonical import (
@@ -153,11 +152,11 @@ async def load_meter_event_detail(
     raw_event: RawEventAudit | None = None
     if first_corr_dlv is not None and first_corr_dlv.correlation_id:
         raw_event = await repos.raw_repo.get_by_correlation_id(first_corr_dlv.correlation_id)
-    resolved_workflow_id: str | None = None
-    if meter_event.escalation_group_workflow_id:
-        resolved_workflow_id = meter_event.escalation_group_workflow_id
-    elif first_corr_dlv is not None:
-        resolved_workflow_id = derive_delivery_workflow_id(first_corr_dlv)
+    resolved_workflow_id: str | None = (
+        meter_event.escalation_group_workflow_id
+        if meter_event.escalation_group_workflow_id
+        else None
+    )
 
     return _RecordDetailResult(
         resolved_id=meter_event.id,

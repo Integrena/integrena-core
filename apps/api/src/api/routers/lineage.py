@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
 from api.application import GlobalLineageSearchQuery, GlobalLineageSearchUseCase
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 from strace import TraceStatus
 
 router = APIRouter(prefix="/api/v1/lineage", tags=["lineage"])

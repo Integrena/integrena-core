@@ -116,11 +116,11 @@ export function WorkflowDetailPage({
         cell: ({ row }) => <CopyableIdPill value={row.original.displayKey} truncateLength={26} />,
       },
       {
-        accessorKey: 'meterSerial',
-        header: 'Meter Serial',
+        accessorKey: 'secondaryKey',
+        header: 'Secondary Key',
         cell: ({ row }) =>
-          row.original.meterSerial ? (
-            <span className="font-mono text-xs">{row.original.meterSerial}</span>
+          row.original.secondaryKey ? (
+            <span className="font-mono text-xs">{row.original.secondaryKey}</span>
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
           ),

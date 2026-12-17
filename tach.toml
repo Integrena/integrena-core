@@ -23,6 +23,7 @@ source_roots = [
     "platform/webhooks/src",
     "platform/policies/src",
     "platform/plugins/src",
+    "platform/http_api/src",
     "platform/storage/src",
     "platform/sftp/src",
     "platform/http_client/src",
@@ -542,11 +543,16 @@ depends_on = [
 ]
 
 [[modules]]
+path = "connections.manifests"
+depends_on = ["seedwork", "connections.domain"]
+
+[[modules]]
 path = "connections.discovery"
 depends_on = [
     "seedwork",
     "security",
     "http_client",
+    "connections.manifests",
 ]
 
 [[modules]]
@@ -569,6 +575,7 @@ depends_on = [
 path = "connections"
 depends_on = [
     "connections.domain",
+    "connections.manifests",
     "connections.ports",
     "connections.auth",
     "connections.discovery",
@@ -728,6 +735,24 @@ depends_on = [
 [[modules]]
 path = "plugins"
 depends_on = ["plugins.loader", "plugins.api", "plugins.worker"]
+
+[[modules]]
+path = "http_api"
+depends_on = [
+    "seedwork",
+    "config",
+    "security",
+    "authz",
+    "database",
+    "audit",
+    "connections",
+    "delivery_ledger",
+    "policies",
+    "plugins.api",
+    "replay",
+    "storage",
+    "temporal",
+]
 
 # =============================================================================
 # LAYER 2: Energy Vertical Solution (solutions/energy/*)
@@ -890,20 +915,26 @@ path = "energy_workflows"
 depends_on = []
 
 [[modules]]
-path = "energy_api_plugin.discovery"
-depends_on = ["connections.discovery", "energy_canonical"]
-
-[[modules]]
 path = "energy_api_plugin"
 depends_on = [
+    "seedwork",
+    "config",
+    "security",
     "plugins.api",
+    "http_api",
     "authz",
+    "audit",
     "connections",
+    "database",
+    "delivery_ledger",
     "policies",
+    "replay",
+    "storage",
+    "strace",
+    "temporal",
     "temporal.contracts",
     "energy_canonical",
     "energy_store",
-    "energy_api_plugin.discovery",
 ]
 
 [[modules]]
@@ -923,7 +954,6 @@ depends_on = [
     "temporal",
     "energy_canonical",
     "energy_store",
-    "energy_api_plugin.discovery",
     "energy_connectors.enterprise",
     "energy_connectors.hes",
     "energy_connectors.ports",
@@ -943,6 +973,7 @@ depends_on = [
     "config",
     "secret_store",
     "security",
+    "http_api",
     "authz",
     "database",
     "temporal",

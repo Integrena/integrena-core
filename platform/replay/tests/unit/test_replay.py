@@ -305,3 +305,11 @@ async def test_replay_coordinator_resolves_concurrent_insert_race_idempotently()
     assert raced.is_ok
     assert raced.unwrap().replay_id == stored_winner.id
     assert racing_proc.call_count == 0
+
+
+@pytest.mark.unit
+def test_replay_coordinator_rejects_duplicate_stage_registration() -> None:
+    coordinator = UniversalReplayCoordinator(_InMemoryReplayLedger())
+    coordinator.register_processor(_StubStageProcessor(ReplayStage.STAGE_3_SILVER_EGRESS))
+    with pytest.raises(ValueError, match="Duplicate replay processor registration"):
+        coordinator.register_processor(_StubStageProcessor(ReplayStage.STAGE_3_SILVER_EGRESS))

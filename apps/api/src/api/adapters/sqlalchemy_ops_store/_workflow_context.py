@@ -67,7 +67,7 @@ async def _build_device_command_batch_context(
             entity_key=DataExplorerEntityKey.DEVICE_COMMANDS.value,
             record_id=cmd.id,
             display_key=cmd.meter_serial,
-            meter_serial=cmd.meter_serial,
+            secondary_key=cmd.meter_serial,
             summary=(
                 cmd.outcome_detail
                 or (cmd.outcome_reason_code.value if cmd.outcome_reason_code else None)

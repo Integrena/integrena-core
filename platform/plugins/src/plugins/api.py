@@ -16,8 +16,8 @@ from authz import (
 from connections import (
     PLATFORM_CONNECTOR_CATALOG,
     ConnectorCatalogItemDto,
-    DiscoveredEntitySchema,
     EntityDiscoveryCatalogPort,
+    ManifestDiscoveryCatalog,
     PipelineGraphSpec,
     PlatformConnectionCategory,
 )
@@ -33,45 +33,6 @@ DEFAULT_API_TITLE = "Integrena Operations Cockpit API"
 _PLATFORM_CONNECTION_CATEGORIES: frozenset[str] = frozenset(
     category.value for category in PlatformConnectionCategory
 )
-
-
-class CompositeDiscoveryCatalog(EntityDiscoveryCatalogPort):
-    """Composes vertical EntityDiscoveryCatalogPort implementations with fail-closed conflict checks."""
-
-    def __init__(self, catalogs: Sequence[EntityDiscoveryCatalogPort] = ()) -> None:
-        self._catalogs: tuple[EntityDiscoveryCatalogPort, ...] = tuple(catalogs)
-
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        matched: set[str] = set()
-        for catalog in self._catalogs:
-            normalized = catalog.normalize_canonical_entity_type(raw_type)
-            if normalized is None:
-                continue
-            clean = normalized.strip()
-            if not clean or clean != normalized:
-                raise ValueError(
-                    f"Discovery catalog returned invalid canonical entity normalization "
-                    f"{normalized!r} for {raw_type!r}."
-                )
-            matched.add(clean)
-        if len(matched) > 1:
-            raise ValueError(
-                f"Conflicting discovery canonical entity normalizations for {raw_type!r}: "
-                f"{sorted(matched)}."
-            )
-        return next(iter(matched)) if matched else None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        matched_fallbacks: list[tuple[DiscoveredEntitySchema, ...]] = []
-        for catalog in self._catalogs:
-            fallback = catalog.fallback_entities_for_vendor(vendor)
-            if fallback:
-                matched_fallbacks.append(fallback)
-        if len(matched_fallbacks) > 1:
-            raise ValueError(
-                f"Multiple discovery catalogs claimed fallback schemas for vendor {vendor!r}."
-            )
-        return matched_fallbacks[0] if matched_fallbacks else ()
 
 
 @runtime_checkable
@@ -96,8 +57,6 @@ class ApiSolutionPlugin(Protocol):
     def webhook_command_workflows(self) -> frozenset[str]: ...
 
     def pipeline_specs(self) -> tuple[PipelineGraphSpec, ...]: ...
-
-    def discovery_catalog(self) -> EntityDiscoveryCatalogPort | None: ...
 
     def policy_type_descriptors(self) -> tuple[PolicyTypeDescriptor, ...]: ...
 
@@ -155,7 +114,6 @@ def compose_api_plugin_bundle(plugins: Sequence[ApiSolutionPlugin] = ()) -> ApiP
     seen_pipelines: set[str] = set()
     pipeline_items: list[PipelineGraphSpec] = []
 
-    discovery_catalogs: list[EntityDiscoveryCatalogPort] = []
     policy_registry = PolicyTypeRegistry()
     extra_caps: list[CapabilityDescriptor] = []
     extra_roles: list[RoleDefinitionDTO] = []
@@ -246,10 +204,6 @@ def compose_api_plugin_bundle(plugins: Sequence[ApiSolutionPlugin] = ()) -> ApiP
             seen_pipelines.add(pipe_id)
             pipeline_items.append(pipe_spec)
 
-        disc = plugin.discovery_catalog()
-        if disc is not None:
-            discovery_catalogs.append(disc)
-
         for descriptor in plugin.policy_type_descriptors():
             policy_registry.register(descriptor)
 
@@ -312,6 +266,10 @@ def compose_api_plugin_bundle(plugins: Sequence[ApiSolutionPlugin] = ()) -> ApiP
         if len(plugin_names) == 1 and len(plugin_titles) == 1
         else DEFAULT_API_TITLE
     )
+    discovery_catalog = ManifestDiscoveryCatalog(
+        connector_items,
+        canonical_entity_types=frozenset(supported_entities),
+    )
     return ApiPluginBundle(
         plugin_names=tuple(plugin_names),
         connector_catalog=tuple(connector_items),
@@ -320,7 +278,7 @@ def compose_api_plugin_bundle(plugins: Sequence[ApiSolutionPlugin] = ()) -> ApiP
         non_pii_workflow_types=non_pii,
         webhook_command_workflows=frozenset(webhook_workflows),
         pipeline_specs=tuple(pipeline_items),
-        discovery_catalog=CompositeDiscoveryCatalog(discovery_catalogs),
+        discovery_catalog=discovery_catalog,
         policy_type_registry=policy_registry,
         capability_catalog=merged_caps,
         role_definitions=merged_roles,

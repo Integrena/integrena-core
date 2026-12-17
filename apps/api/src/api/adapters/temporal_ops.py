@@ -18,6 +18,7 @@ from api.ports import (
     LiveExtractionProgressDto,
     ReplayWorkflowDispatcherPort,
     TemporalOpsPort,
+    TemporalWorkflowQueryPort,
     WorkflowOperationsPort,
 )
 from connections import (
@@ -30,8 +31,10 @@ from seedwork import (
     DomainError,
     ErrorCategory,
     JsonDict,
+    JsonValue,
     Result,
     TransientError,
+    ValidationError,
     generate_id,
 )
 from temporal import (
@@ -96,6 +99,7 @@ type TemporalClientConnector = Callable[[TemporalConnectionConfig], Awaitable[Cl
 
 class TemporalOpsAdapter(
     TemporalOpsPort,
+    TemporalWorkflowQueryPort,
     ReplayWorkflowDispatcherPort,
     ConnectionSyncOrchestratorPort,
     WorkflowOperationsPort,
@@ -171,12 +175,16 @@ class TemporalOpsAdapter(
         """Reset cached Temporal client reference during API shutdown."""
         await self._reset_client()
 
-    async def query_extraction_progress(
-        self, workflow_id: str
-    ) -> Result[LiveExtractionProgressDto | None, DomainError]:
-        """Query live slice counters from a running extraction workflow execution."""
+    async def query_workflow(
+        self,
+        *,
+        workflow_id: str,
+        query_name: str,
+    ) -> Result[JsonValue | None, DomainError]:
+        """Execute a generic Temporal @workflow.query returning a JSON-serializable value."""
         cleaned_wf_id = workflow_id.strip()
-        if not cleaned_wf_id:
+        cleaned_query = query_name.strip()
+        if not cleaned_wf_id or not cleaned_query:
             return Result.ok(None)
 
         client_res = await self._ensure_client()
@@ -186,14 +194,33 @@ class TemporalOpsAdapter(
 
         try:
             handle = client.get_workflow_handle(cleaned_wf_id)
-            raw_result = await handle.query(self._progress_query_name)
+            raw_result: JsonValue | None = await handle.query(cleaned_query)
         except RPCError as exc:
             if exc.status is RPCStatusCode.NOT_FOUND:
                 return Result.ok(None)
+            if exc.status in (RPCStatusCode.INVALID_ARGUMENT, RPCStatusCode.FAILED_PRECONDITION):
+                logger.error(
+                    "temporal_workflow_query_rejected",
+                    workflow_id=cleaned_wf_id,
+                    query_name=cleaned_query,
+                    rpc_status=exc.status.name,
+                    error=scrub_string_value(str(exc)),
+                )
+                return Result.fail(
+                    ValidationError(
+                        code="TEMPORAL_QUERY_REJECTED",
+                        message=(
+                            f"Temporal rejected query '{cleaned_query}' on workflow "
+                            f"'{cleaned_wf_id}' ({exc.status.name})."
+                        ),
+                        remediation_hint="Verify the workflow query name and execution state.",
+                    )
+                )
             await self._reset_client()
             logger.exception(
-                "temporal_progress_query_failed",
+                "temporal_workflow_query_failed",
                 workflow_id=cleaned_wf_id,
+                query_name=cleaned_query,
                 rpc_status=exc.status.name,
                 error=scrub_string_value(str(exc)),
             )
@@ -207,8 +234,9 @@ class TemporalOpsAdapter(
         except (TimeoutError, OSError, RuntimeError) as exc:
             await self._reset_client()
             logger.exception(
-                "temporal_progress_query_error",
+                "temporal_workflow_query_error",
                 workflow_id=cleaned_wf_id,
+                query_name=cleaned_query,
                 error=scrub_string_value(str(exc)),
             )
             return Result.fail(
@@ -219,7 +247,22 @@ class TemporalOpsAdapter(
                 )
             )
 
-        return Result.ok(_parse_progress_payload(raw_result, workflow_id=cleaned_wf_id))
+        return Result.ok(raw_result)
+
+    async def query_extraction_progress(
+        self, workflow_id: str
+    ) -> Result[LiveExtractionProgressDto | None, DomainError]:
+        """Query live slice counters from a running extraction workflow execution."""
+        cleaned_wf_id = workflow_id.strip()
+        if not cleaned_wf_id:
+            return Result.ok(None)
+        raw_res = await self.query_workflow(
+            workflow_id=cleaned_wf_id,
+            query_name=self._progress_query_name,
+        )
+        if raw_res.is_err:
+            return Result.fail(raw_res.unwrap_err())
+        return Result.ok(_parse_progress_payload(raw_res.unwrap(), workflow_id=cleaned_wf_id))
 
     async def _start_replay_workflow(
         self,

@@ -99,7 +99,7 @@ def _build_pipeline_context() -> WorkflowPipelineContext:
                 entity_key="meter_events",
                 record_id="ig_mev_1",
                 display_key="HES-OUT-1",
-                meter_serial="LG-100001",
+                secondary_key="LG-100001",
                 summary="FEEDER · FDR-1",
                 status="OPEN",
                 delivery_status="DELIVERED",

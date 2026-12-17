@@ -5,10 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from api.application.webhooks import ReceiveIngressWebhookCommand, ReceiveIngressWebhookUseCase
-from api.auth import get_api_runtime
 from api.ports import resolve_plugin_bundle
-from api.routers.errors import raise_http_for_domain_error
 from api.routers.webhooks.schemas import IngressAcceptedResponse
+from api.runtime import get_api_runtime
+from http_api import raise_http_for_domain_error
 from seedwork import PayloadTooLargeError
 
 router = APIRouter(prefix="/api/v1", tags=["ingress"])
@@ -54,7 +54,7 @@ async def receive_ingress_webhook(
         sync_run_repo=runtime.sync_run_repo,
         sync_orchestrator=runtime.sync_orchestrator,
         ingress_dispatcher=runtime.ingress_dispatcher,
-        device_command_repo=runtime.device_command_repo,
+        command_correlation_resolver=runtime.plugin_extensions.command_correlation_resolver,
         object_storage=runtime.object_storage,
         secret_provider=runtime.secret_provider,
         trusted_proxy_cidrs=runtime.trusted_proxy_cidrs,

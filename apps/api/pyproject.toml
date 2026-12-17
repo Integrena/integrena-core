@@ -22,6 +22,7 @@ dependencies = [
     "webhooks",
     "policies",
     "plugins",
+    "http-api",
     "http-client",
     "storage",
     "energy-canonical",
@@ -52,6 +53,7 @@ entity-map = { workspace = true }
 webhooks = { workspace = true }
 policies = { workspace = true }
 plugins = { workspace = true }
+http-api = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }
 energy-canonical = { workspace = true }

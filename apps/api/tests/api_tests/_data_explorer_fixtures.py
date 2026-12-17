@@ -13,6 +13,7 @@ from api.adapters import ParquetSilverQueryAdapter
 from audit import RawEventAudit
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
 from energy_ami.schemas.arrow_schemas import SILVER_READINGS_SCHEMA, table_to_parquet_bytes
+from energy_api_plugin import EnergyDeliveryWorkflowIdResolver
 from energy_canonical import (
     BatchManifest,
     CommodityType,
@@ -38,6 +39,7 @@ from energy_canonical import (
     WorkOrderPriority,
     WorkOrderStatus,
 )
+from http_api import ApiPluginRuntimeExtensions
 
 from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
 
@@ -326,6 +328,11 @@ def build_explorer_app() -> tuple[OidcTestHarness, InMemoryOpsStore, httpx.Async
         object_storage=storage,
         silver_query=ParquetSilverQueryAdapter(object_storage=storage),
     )
-    app = create_app(runtime=runtime)
+    app = create_app(
+        runtime=runtime,
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            delivery_workflow_id_resolver=EnergyDeliveryWorkflowIdResolver(),
+        ),
+    )
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     return harness, store, client
