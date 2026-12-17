@@ -17,6 +17,22 @@ class EnergyAuditAction(StrEnum):
 
 
 @dataclass(frozen=True)
+class EnergyHealthMetricsSnapshot:
+    """Aggregated 24-hour Energy-only health counters composed with platform delivery counts at API."""
+
+    raw_rows_24h: int
+    valid_rows_24h: int
+    quarantined_rows_24h: int
+    active_extraction_jobs: int
+    open_meter_events: int
+    escalated_meter_events: int
+    duplicate_rows_24h: int = 0
+    open_outage_events: int = 0
+    escalated_outage_events_24h: int = 0
+    outage_events_24h: int = 0
+
+
+@dataclass(frozen=True)
 class OpsHealthMetricsSnapshot:
     """Aggregated 24-hour operational health counters for the Energy Operations Cockpit."""
 

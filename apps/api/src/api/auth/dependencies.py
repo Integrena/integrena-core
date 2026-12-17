@@ -13,10 +13,10 @@ from authz import (
     AuthorizationEnginePort,
     AuthzReasonCode,
     AuthzRequest,
+    PlatformCapability,
     PrincipalContext,
     ResourceContext,
     TokenVerifierPort,
-    UtilityCapability,
 )
 from security import scrub_string_value
 from seedwork import (
@@ -139,12 +139,21 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
         self,
         *,
         bearer_token: str | None,
-        required_capability: UtilityCapability,
+        required_capability: PlatformCapability | str,
         resource_type: str,
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
+        cap_code = str(required_capability).strip()
+        if not cap_code or "*" in cap_code:
+            return Result.fail(
+                AuthorizationError(
+                    code=AuthzReasonCode.DENIED_MISSING_CAPABILITY.value,
+                    message="Required capability must be a concrete non-empty capability without wildcards.",
+                    remediation_hint="Configure a valid platform or solution capability on the route.",
+                )
+            )
         if not bearer_token or not bearer_token.strip():
             return Result.fail(
                 AuthenticationError(
@@ -191,7 +200,7 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
                 AuthzRequest(
                     principal=principal,
                     target_org_unit_id=target_org,
-                    action=required_capability.value,
+                    action=cap_code,
                     resource=ResourceContext(
                         resource_type=resource_type,
                         resource_id=resource_id,
@@ -221,12 +230,10 @@ class LocalPdpAuthzRuntime(AuthzRuntimePort):
                 else ""
             )
             deny_message = (
-                f"Access denied for capability '{required_capability.value}' "
+                f"Access denied for capability '{cap_code}' "
                 f"in org unit '{target_org}' ({decision.reason_code.value}).{obligations_suffix}"
             )
-            deny_hint = (
-                "Verify utility org-unit membership, assigned role, and MFA/policy requirements."
-            )
+            deny_hint = "Verify org-unit membership, assigned role, and MFA/policy requirements."
             if decision.reason_code is AuthzReasonCode.DENIED_PDP_UNAVAILABLE:
                 return Result.fail(
                     TransientError(
@@ -288,14 +295,27 @@ class RequireCapability:
 
     def __init__(
         self,
-        capability: UtilityCapability,
+        capability: PlatformCapability | str,
         *,
         resource_type: str,
         resource_id_param: str | None = None,
     ) -> None:
-        self._capability = capability
+        clean_cap = str(capability).strip()
+        if not clean_cap or "*" in clean_cap:
+            raise ValueError(
+                "RequireCapability capability must be non-empty and must not contain wildcards"
+            )
+        self._capability: PlatformCapability | str = (
+            capability if isinstance(capability, PlatformCapability) else clean_cap
+        )
+        self._capability_code = clean_cap
         self._resource_type = resource_type
         self._resource_id_param = resource_id_param
+
+    @property
+    def capability_code(self) -> str:
+        """Canonical string capability code enforced by this dependency."""
+        return self._capability_code
 
     async def __call__(self, request: Request) -> AuthenticatedOperator:
         runtime = get_api_runtime(request)
@@ -337,7 +357,7 @@ class RequireCapability:
             logger.exception(
                 "authz_runtime_unexpected_exception",
                 path=request.url.path,
-                capability=self._capability.value,
+                capability=self._capability_code,
             )
             raise HTTPException(
                 status_code=503,
@@ -354,7 +374,7 @@ class RequireCapability:
             logger.error(
                 "api_request_authz_rejected",
                 path=request.url.path,
-                capability=self._capability.value,
+                capability=self._capability_code,
                 error_code=err.code,
                 error_category=err.category.value,
                 status_code=status_code,

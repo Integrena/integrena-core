@@ -1,4 +1,4 @@
-"""Pure ltree utility org-unit hierarchy resolution (OpCo -> Region -> Division -> Sub-Division)."""
+"""Pure ltree org-unit hierarchy resolution (OpCo -> Region -> Division -> Sub-Division)."""
 
 from __future__ import annotations
 

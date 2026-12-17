@@ -1,4 +1,4 @@
-"""Abstract repository port for the generic Platform Policy Registry."""
+"""Abstract repository ports for the generic Platform Policy Registry."""
 
 from __future__ import annotations
 
@@ -26,3 +26,12 @@ class PolicyRepositoryPort(Protocol):
     async def save(self, policy: Policy) -> Result[Policy, DomainError]: ...
 
     async def delete(self, policy_id: str) -> Result[bool, DomainError]: ...
+
+
+@runtime_checkable
+class TransactionalPolicyRepositoryPort(PolicyRepositoryPort, Protocol):
+    """Session-scoped policy repository supporting caller-owned UoW row locks."""
+
+    async def get_by_id_or_key_for_update(
+        self, *, policy_id: str, policy_key: str
+    ) -> Result[Policy | None, DomainError]: ...

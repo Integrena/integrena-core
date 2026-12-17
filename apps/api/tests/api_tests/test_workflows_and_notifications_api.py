@@ -36,13 +36,13 @@ from authz import (
     MembershipDTO,
     OrgUnitLevel,
     OrgUnitNodeDTO,
+    PlatformCapability,
     PrincipalContext,
     PrincipalSnapshotDTO,
     ResourceContext,
     RoleAssignmentDTO,
     RoleDefinitionDTO,
     UserStatus,
-    UtilityCapability,
 )
 from config import CellSettings
 from connections import (
@@ -106,7 +106,7 @@ from ._fakes import InMemoryOpsStore, OidcTestHarness
 class _StubAuthzRuntime:
     def __init__(
         self,
-        allowed_caps: set[UtilityCapability],
+        allowed_caps: set[PlatformCapability],
         subject: str = "op@utility.local",
         roles: tuple[str, ...] = ("role_ops_operator",),
     ) -> None:
@@ -118,18 +118,18 @@ class _StubAuthzRuntime:
         self,
         *,
         bearer_token: str | None,
-        required_capability: UtilityCapability,
+        required_capability: PlatformCapability | str,
         resource_type: str,
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
         _ = (bearer_token, resource_type, resource_id, client_ip)
-        if required_capability not in self._allowed:
+        if str(required_capability) not in {str(c) for c in self._allowed}:
             return Result.fail(
                 AuthorizationError(
                     code="DENIED_MISSING_CAPABILITY",
-                    message=f"Missing capability {required_capability.value}",
+                    message=f"Missing capability {required_capability}",
                 )
             )
         return Result.ok(
@@ -483,9 +483,9 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
         runtime=ApiRuntime(
             authz_runtime=_StubAuthzRuntime(
                 {
-                    UtilityCapability.OPS_VIEWER,
-                    UtilityCapability.OPS_OPERATOR,
-                    UtilityCapability.OPS_REPLAY_ADMIN,
+                    PlatformCapability.OPS_VIEWER,
+                    PlatformCapability.OPS_OPERATOR,
+                    PlatformCapability.OPS_REPLAY_ADMIN,
                 }
             ),
             ops_store=cast("OpsStorePort", ops_store),
@@ -588,7 +588,7 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             ops_store=cast("OpsStorePort", _StubOpsStore(pipeline_context=ctx)),
             workflow_ops=_StubWorkflowOps(detail_workflow_type="energy.OutageBatchWorkflow"),
         ),
@@ -613,7 +613,7 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
     pii_app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             ops_store=cast("OpsStorePort", _StubOpsStore(pipeline_context=ctx)),
             workflow_ops=_StubWorkflowOps(detail_workflow_type="energy.ReplayWorkflow"),
         ),
@@ -695,7 +695,14 @@ def test_workflow_catalog_and_enriched_sync_names_and_schedules() -> None:
                     history_length=11,
                 ),
             )
-            allowed_types = set(workflow_types) if workflow_types else None
+            if workflow_types is not None and not workflow_types:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_WORKFLOW_FILTER",
+                        message="workflow_types filter must be non-empty.",
+                    )
+                )
+            allowed_types = set(workflow_types) if workflow_types is not None else None
             filtered = tuple(
                 i
                 for i in all_items
@@ -728,7 +735,7 @@ def test_workflow_catalog_and_enriched_sync_names_and_schedules() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             ops_store=cast("OpsStorePort", _StubOpsStore()),
             workflow_ops=_RichWorkflowOps(),
             connection_repo=cast("ConnectionRepositoryPort", _StubConnRepo()),
@@ -774,7 +781,7 @@ def test_workflow_cancel_rejects_whitespace_reason_before_mutation() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -797,7 +804,7 @@ def test_workflow_cancel_rejects_invalid_run_id_before_audit() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -821,7 +828,7 @@ def test_workflow_cancel_fails_closed_when_audit_write_fails() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -842,7 +849,7 @@ def test_schedule_get_control_path_returns_405_with_allow_post() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             workflow_ops=wf_ops,
         ),
     )
@@ -861,7 +868,7 @@ def test_workflow_get_cancel_path_returns_405_with_allow_post() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             workflow_ops=wf_ops,
         ),
     )
@@ -881,7 +888,7 @@ def test_workflow_post_schedules_cancel_path_returns_404() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -904,7 +911,7 @@ def test_schedule_trigger_audits_before_executing() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -927,7 +934,7 @@ def test_workflow_terminate_forbids_operator_without_replay_admin() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             workflow_ops=wf_ops,
         ),
@@ -949,7 +956,7 @@ def test_notifications_mark_read_enforces_audience_isolation() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=_StubAuthzRuntime(
-                {UtilityCapability.OPS_VIEWER}, roles=("role_ops_viewer",)
+                {PlatformCapability.OPS_VIEWER}, roles=("role_ops_viewer",)
             ),
             notification_inbox=inbox,
         ),
@@ -970,7 +977,7 @@ def test_notifications_preference_enforces_non_suppressible_lock() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_prefs=prefs,
         ),
@@ -993,7 +1000,7 @@ def test_notifications_preference_audits_before_mutating_within_128_chars() -> N
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_prefs=prefs,
         ),
@@ -1019,7 +1026,7 @@ def test_notification_route_create_fails_closed_when_audit_fails() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_REPLAY_ADMIN}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_admin=admin,
         ),
@@ -1046,7 +1053,7 @@ def test_notification_route_delete_returns_404_without_audit_when_missing() -> N
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_REPLAY_ADMIN}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_admin=admin,
         ),
@@ -1066,7 +1073,7 @@ def test_notifications_update_unknown_route_returns_404() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_REPLAY_ADMIN}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_admin=_StubAdminPort(),
         ),
@@ -1093,7 +1100,7 @@ def test_notification_delivery_retry_returns_202_with_audit() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_OPERATOR}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_admin=admin,
         ),
@@ -1116,7 +1123,7 @@ def test_notification_test_send_returns_202_with_audit() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_REPLAY_ADMIN}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             ops_store=cast("OpsStorePort", ops_store),
             notification_admin=admin,
         ),
@@ -1142,7 +1149,7 @@ def test_notifications_endpoints_fail_closed_when_unconfigured() -> None:
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
-            authz_runtime=_StubAuthzRuntime({UtilityCapability.OPS_VIEWER}),
+            authz_runtime=_StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
         ),
     )
     client = TestClient(app)
@@ -1168,7 +1175,7 @@ async def test_m2m_service_account_honors_role_targeted_explicit_deny() -> None:
                 role_id="role_svc_restricted",
                 name="Restricted Service Role",
                 capabilities=frozenset(),
-                deny_capabilities=frozenset({UtilityCapability.OPS_OPERATOR.value}),
+                deny_capabilities=frozenset({PlatformCapability.OPS_OPERATOR.value}),
             ),
         ),
         principals=(
@@ -1193,11 +1200,11 @@ async def test_m2m_service_account_honors_role_targeted_explicit_deny() -> None:
             principal=PrincipalContext(
                 user_id="svc_scheduler",
                 actor_type=ActorType.SERVICE_ACCOUNT,
-                token_scopes=(UtilityCapability.OPS_OPERATOR.value,),
+                token_scopes=(PlatformCapability.OPS_OPERATOR.value,),
                 bound_org_unit_id="opco_root",
             ),
             target_org_unit_id="opco_root",
-            action=UtilityCapability.OPS_OPERATOR.value,
+            action=PlatformCapability.OPS_OPERATOR.value,
             resource=ResourceContext(resource_type="workflow", resource_id="wf-1"),
         )
     )

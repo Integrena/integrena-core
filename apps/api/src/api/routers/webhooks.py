@@ -26,9 +26,9 @@ from api.application.webhooks import (
     UpdateWebhookEndpointUseCase,
 )
 from api.auth import RequireCapability, get_api_runtime
-from api.ports import AuthenticatedOperator
+from api.ports import AuthenticatedOperator, resolve_plugin_bundle
 from api.routers.errors import raise_http_for_domain_error
-from authz import UtilityCapability
+from authz import PlatformCapability
 from seedwork import PayloadTooLargeError
 from webhooks import (
     PayloadSemantic,
@@ -191,6 +191,7 @@ async def receive_ingress_webhook(
 ) -> IngressAcceptedResponse:
     """Universal clean domain-agnostic ingress URL multiplexing DATA sync & COMMAND workflows."""
     runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     raw_body = await _read_bounded_body(request, max_bytes=MAX_WEBHOOK_BODY_BYTES)
     res = await ReceiveIngressWebhookUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
@@ -203,6 +204,7 @@ async def receive_ingress_webhook(
         object_storage=runtime.object_storage,
         secret_provider=runtime.secret_provider,
         trusted_proxy_cidrs=runtime.trusted_proxy_cidrs,
+        allowed_command_workflows=bundle.webhook_command_workflows,
     ).execute(
         ReceiveIngressWebhookCommand(
             endpoint_slug=endpoint_slug,
@@ -235,7 +237,7 @@ async def list_webhook_endpoints(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="webhook_endpoint")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="webhook_endpoint")),
     ],
     bound_connection_id: Annotated[str | None, Query()] = None,
 ) -> WebhookEndpointListResponse:
@@ -255,7 +257,7 @@ async def create_webhook_endpoint(
     operator: Annotated[
         AuthenticatedOperator,
         Depends(
-            RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="webhook_endpoint")
+            RequireCapability(PlatformCapability.OPS_OPERATOR, resource_type="webhook_endpoint")
         ),
     ],
 ) -> WebhookEndpointResponse:
@@ -289,7 +291,7 @@ async def update_webhook_endpoint(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="webhook_endpoint",
                 resource_id_param="endpoint_id",
             )
@@ -337,7 +339,7 @@ async def rotate_webhook_secret(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="webhook_endpoint",
                 resource_id_param="endpoint_id",
             )
@@ -369,7 +371,7 @@ async def delete_webhook_endpoint(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="webhook_endpoint",
                 resource_id_param="endpoint_id",
             )
@@ -399,7 +401,7 @@ async def create_webhook_event_route(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="webhook_endpoint",
                 resource_id_param="endpoint_id",
             )
@@ -407,10 +409,12 @@ async def create_webhook_event_route(
     ],
 ) -> WebhookEventRouteResponse:
     runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     res = await CreateWebhookEventRouteUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         connection_repo=runtime.connection_repo,
         ops_store=runtime.ops_store,
+        allowed_command_workflows=bundle.webhook_command_workflows,
     ).execute(
         CreateWebhookEventRouteCommand(
             endpoint_id=endpoint_id,
@@ -438,7 +442,7 @@ async def delete_webhook_event_route(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="webhook_endpoint",
                 resource_id_param="endpoint_id",
             )

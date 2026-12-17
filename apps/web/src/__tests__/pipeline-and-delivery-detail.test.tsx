@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { KnownDataEntityKey, UtilityCapability } from '../domain';
+import { KnownDataEntityKey, PlatformCapability } from '../domain';
 import {
   DeliveriesPage,
   DeliveryDetailPage,
@@ -14,7 +14,7 @@ describe('Full-Page Pipeline & Delivery Detail Inspectors', () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();
     renderWithCockpit(<DeliveriesPage onNavigate={onNavigate} />, {
-      session: { capabilities: new Set([UtilityCapability.OPS_VIEWER]) },
+      session: { capabilities: new Set([PlatformCapability.OPS_VIEWER]) },
     });
 
     const firstDelivery = SEED_DELIVERIES[0]!;
@@ -40,7 +40,7 @@ describe('Full-Page Pipeline & Delivery Detail Inspectors', () => {
       <DeliveryDetailPage deliveryId={firstDelivery.id} onNavigate={onNavigate} />,
       {
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_REPLAY_ADMIN]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_REPLAY_ADMIN]),
         },
       },
     );
@@ -66,7 +66,7 @@ describe('Full-Page Pipeline & Delivery Detail Inspectors', () => {
     renderWithCockpit(
       <WorkflowDetailPage workflowId="outage-esc:FDR-NORTH-12" onNavigate={onNavigate} />,
       {
-        session: { capabilities: new Set([UtilityCapability.OPS_VIEWER]) },
+        session: { capabilities: new Set([PlatformCapability.OPS_VIEWER]) },
       },
     );
 

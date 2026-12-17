@@ -1,4 +1,4 @@
-"""Pure domain exports for Single-Tenant Utility Local PDP authorization."""
+"""Pure domain exports for Single-Tenant Cell Local PDP authorization."""
 
 from authz.domain.abac import (
     evaluate_abac_ownership,
@@ -28,10 +28,10 @@ from authz.domain.enums import (
     GrantSubjectType,
     MembershipScope,
     OrgUnitLevel,
+    PlatformCapability,
     PolicyEngineType,
-    StandardUtilityRole,
+    StandardPlatformRole,
     UserStatus,
-    UtilityCapability,
 )
 from authz.domain.hierarchy import (
     build_hierarchy_path,
@@ -46,14 +46,16 @@ from authz.domain.hierarchy import (
     validate_ltree_label,
 )
 from authz.domain.roles import (
-    BUILTIN_UTILITY_ROLES,
-    UTILITY_CAPABILITY_CATALOG,
+    BUILTIN_PLATFORM_ROLES,
+    PLATFORM_CAPABILITY_CATALOG,
     CapabilityDescriptor,
+    merge_capability_catalog,
+    merge_role_definitions,
 )
 
 __all__ = [
-    "BUILTIN_UTILITY_ROLES",
-    "UTILITY_CAPABILITY_CATALOG",
+    "BUILTIN_PLATFORM_ROLES",
+    "PLATFORM_CAPABILITY_CATALOG",
     "ActorType",
     "AuthzDecision",
     "AuthzEffect",
@@ -66,6 +68,7 @@ __all__ = [
     "MembershipScope",
     "OrgUnitLevel",
     "OrgUnitNodeDTO",
+    "PlatformCapability",
     "PolicyEngineType",
     "PolicyRuleDTO",
     "PrincipalContext",
@@ -74,11 +77,10 @@ __all__ = [
     "ResourceGrantDTO",
     "RoleAssignmentDTO",
     "RoleDefinitionDTO",
-    "StandardUtilityRole",
+    "StandardPlatformRole",
     "TokenClaims",
     "TrustedIssuerDTO",
     "UserStatus",
-    "UtilityCapability",
     "build_hierarchy_path",
     "detect_hierarchy_cycle",
     "evaluate_abac_ownership",
@@ -86,6 +88,8 @@ __all__ = [
     "evaluate_m2m_guard",
     "is_membership_active",
     "is_role_assignment_active",
+    "merge_capability_catalog",
+    "merge_role_definitions",
     "parse_ancestor_ids",
     "resolve_effective_org_unit_scopes",
     "resolve_effective_role_ids",

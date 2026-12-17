@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.exceptions import DatabaseError, DuplicateEntityError
@@ -11,7 +11,7 @@ from database.provider import DatabaseProvider
 from database.runners import run_db_read, run_db_write_result
 from policies.domain import Policy, policy_key_immutable_error
 from policies.models import PolicyRecord
-from policies.ports import PolicyRepositoryPort
+from policies.ports import PolicyRepositoryPort, TransactionalPolicyRepositoryPort
 from seedwork import ConflictError, DomainError, Result, ValidationError
 
 
@@ -49,7 +49,7 @@ def policy_to_record(policy: Policy) -> PolicyRecord:
     )
 
 
-class SqlAlchemyPolicyRepository(PolicyRepositoryPort):
+class SqlAlchemyPolicyRepository(TransactionalPolicyRepositoryPort):
     """Session-scoped PostgreSQL repository for generic named policies."""
 
     def __init__(self, session: AsyncSession) -> None:
@@ -64,6 +64,43 @@ class SqlAlchemyPolicyRepository(PolicyRepositoryPort):
         stmt = select(PolicyRecord).where(PolicyRecord.policy_key == policy_key.strip().lower())
         record = (await self._session.execute(stmt)).scalar_one_or_none()
         return None if record is None else policy_to_domain(record)
+
+    async def get_by_id_or_key_for_update(
+        self, *, policy_id: str, policy_key: str
+    ) -> Result[Policy | None, DomainError]:
+        clean_id = policy_id.strip()
+        clean_key = policy_key.strip().lower()
+        predicates: list[ColumnElement[bool]] = []
+        if clean_id:
+            predicates.append(PolicyRecord.id == clean_id)
+        if clean_key:
+            predicates.append(PolicyRecord.policy_key == clean_key)
+        if not predicates:
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_POLICY_LOOKUP",
+                    message="At least one of policy_id or policy_key must be non-empty.",
+                    remediation_hint="Provide a non-blank policy_id or policy_key.",
+                )
+            )
+        where_clause = predicates[0] if len(predicates) == 1 else or_(*predicates)
+        stmt = (
+            select(PolicyRecord)
+            .where(where_clause)
+            .order_by(PolicyRecord.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        existing_rows = (await self._session.execute(stmt)).scalars().all()
+        if len(existing_rows) > 1:
+            return Result.fail(
+                ConflictError(
+                    code="DUPLICATE_POLICY",
+                    message=f"Policy '{clean_key or clean_id}' conflicts with an existing row.",
+                    remediation_hint="Update the existing policy without duplicating policy_key.",
+                )
+            )
+        return Result.ok(policy_to_domain(existing_rows[0]) if existing_rows else None)
 
     async def list_policies(
         self,

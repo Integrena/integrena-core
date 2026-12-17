@@ -8,11 +8,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Never
+from typing import Never, Protocol
 
 from temporalio.converter import DataConverter
 
-from seedwork import DomainError, PayloadTooLargeError, Result, ValidationError
+from seedwork import DomainError, JsonDict, PayloadTooLargeError, Result, ValidationError
 
 # Safe ceiling below Temporal Server's hard 2 MiB gRPC blob payload limit (Claim-Check Law).
 MAX_TEMPORAL_PAYLOAD_BYTES = 1_500_000
@@ -48,6 +48,64 @@ class StreamDispatchMode(StrEnum):
     EXECUTE_SYNC = "EXECUTE_SYNC"
     START_ASYNC = "START_ASYNC"
     SIGNAL_WORKFLOW = "SIGNAL_WORKFLOW"
+
+
+class WorkflowCategory(StrEnum):
+    """Operator-facing grouping separating business workflows from connection syncs and system jobs."""
+
+    BUSINESS = "BUSINESS"
+    CONNECTION_SYNC = "CONNECTION_SYNC"
+    SYSTEM = "SYSTEM"
+
+
+class WorkflowTriggerKind(StrEnum):
+    """Primary trigger mechanism for a workflow definition or execution."""
+
+    STREAM = "STREAM"
+    SCHEDULED = "SCHEDULED"
+    MANUAL = "MANUAL"
+    WEBHOOK = "WEBHOOK"
+    EVENT = "EVENT"
+
+
+@dataclass(frozen=True)
+class WorkflowCatalogEntryDto:
+    """Declarative metadata for a registered Temporal workflow type exposed to the Cockpit API."""
+
+    workflow_type: str
+    display_name: str
+    category: WorkflowCategory
+    trigger_kind: WorkflowTriggerKind
+    task_queue: str
+    description: str
+    contains_pii: bool = True
+
+
+@dataclass(frozen=True)
+class StreamSignalTarget:
+    """Resolved target workflow execution for an inbound ``SIGNAL_WORKFLOW`` broker event."""
+
+    workflow_id: str
+    record_id: str | None = None
+    is_terminal: bool = False
+
+
+class StreamCorrelationResolverPort(Protocol):
+    """Domain-agnostic Port resolving a correlation key to a running Temporal workflow ID."""
+
+    async def resolve_signal_target(
+        self,
+        *,
+        correlation_key: str,
+        payload: JsonDict,
+    ) -> Result[StreamSignalTarget | None, DomainError]: ...
+
+    async def record_late_signal(
+        self,
+        *,
+        record_id: str,
+        payload: JsonDict,
+    ) -> Result[None, DomainError]: ...
 
 
 def egress_task_queue(connection_slug: str) -> str:

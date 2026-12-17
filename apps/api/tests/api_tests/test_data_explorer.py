@@ -25,7 +25,7 @@ from audit import (
     PlatformAuditAction,
     RawEventAudit,
 )
-from authz import UtilityCapability
+from authz import PlatformCapability
 from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
@@ -650,13 +650,13 @@ async def test_data_explorer_fails_closed_when_pdp_unavailable_on_pii() -> None:
             self,
             *,
             bearer_token: str | None,
-            required_capability: UtilityCapability,
+            required_capability: PlatformCapability | str,
             resource_type: str,
             resource_id: str | None = None,
             org_unit_id: str | None = None,
             client_ip: str | None = None,
         ) -> Result[AuthenticatedOperator, DomainError]:
-            if required_capability is UtilityCapability.PII_VIEWER:
+            if required_capability == PlatformCapability.PII_VIEWER:
                 return Result.fail(
                     TransientError(
                         code="AUTHZ_UNAVAILABLE",

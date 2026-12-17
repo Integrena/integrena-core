@@ -16,7 +16,7 @@ from api.application import (
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from replay import (
     ReplayPreviewRequestDTO,
     ReplayStage,
@@ -76,7 +76,7 @@ async def preview_replay(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="replay")),
+        Depends(RequireCapability(PlatformCapability.OPS_OPERATOR, resource_type="replay")),
     ],
 ) -> ReplayPreviewResponse:
     runtime = get_api_runtime(request)
@@ -111,7 +111,7 @@ async def execute_replay(
     request: Request,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_REPLAY_ADMIN, resource_type="replay")),
+        Depends(RequireCapability(PlatformCapability.OPS_REPLAY_ADMIN, resource_type="replay")),
     ],
     idempotency_key_header: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ReplayExecuteResponse:

@@ -31,6 +31,7 @@ COPY platform/delivery_ledger/pyproject.toml ./platform/delivery_ledger/pyprojec
 COPY platform/entity_map/pyproject.toml ./platform/entity_map/pyproject.toml
 COPY platform/webhooks/pyproject.toml ./platform/webhooks/pyproject.toml
 COPY platform/policies/pyproject.toml ./platform/policies/pyproject.toml
+COPY platform/plugins/pyproject.toml ./platform/plugins/pyproject.toml
 COPY platform/storage/pyproject.toml ./platform/storage/pyproject.toml
 COPY platform/sftp/pyproject.toml ./platform/sftp/pyproject.toml
 COPY platform/http_client/pyproject.toml ./platform/http_client/pyproject.toml
@@ -40,6 +41,8 @@ COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.to
 COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
 COPY solutions/energy/connectors/pyproject.toml ./solutions/energy/connectors/pyproject.toml
 COPY solutions/energy/workflows/pyproject.toml ./solutions/energy/workflows/pyproject.toml
+COPY solutions/energy/api_plugin/pyproject.toml ./solutions/energy/api_plugin/pyproject.toml
+COPY solutions/energy/worker_plugin/pyproject.toml ./solutions/energy/worker_plugin/pyproject.toml
 COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
 COPY apps/worker/pyproject.toml ./apps/worker/pyproject.toml
 # Manifest-only copy for uv workspace lockfile resolution; simulators are NEVER installed into runtime images.
@@ -64,6 +67,7 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package entity-map \
     --package webhooks \
     --package policies \
+    --package plugins \
     --package storage \
     --package sftp \
     --package http-client \
@@ -73,6 +77,8 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package energy-ami \
     --package energy-connectors \
     --package energy-workflows \
+    --package energy-api-plugin \
+    --package energy-worker-plugin \
     --package api \
     --package worker
 
@@ -95,6 +101,7 @@ COPY platform/delivery_ledger/ ./platform/delivery_ledger/
 COPY platform/entity_map/ ./platform/entity_map/
 COPY platform/webhooks/ ./platform/webhooks/
 COPY platform/policies/ ./platform/policies/
+COPY platform/plugins/ ./platform/plugins/
 COPY platform/storage/ ./platform/storage/
 COPY platform/sftp/ ./platform/sftp/
 COPY platform/http_client/ ./platform/http_client/
@@ -123,6 +130,7 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package entity-map \
     --package webhooks \
     --package policies \
+    --package plugins \
     --package storage \
     --package sftp \
     --package http-client \
@@ -132,6 +140,8 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package energy-ami \
     --package energy-connectors \
     --package energy-workflows \
+    --package energy-api-plugin \
+    --package energy-worker-plugin \
     --package api \
     --package worker \
     && rm -f /app/apps/api/package.json /app/apps/worker/package.json \
@@ -161,6 +171,6 @@ COPY --from=builder --chown=root:10001 /app/apps/worker /app/apps/worker
 COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
-# Enforce strict test/prod separation and runtime/migrator completeness at image build time.
-RUN python -c "import importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; sys.exit(1 if bad or pathlib.Path('/app/platform/ui').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+# Enforce strict test/prod separation, runtime/migrator completeness, and plugin entry-point registration.
+RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/platform/ui').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

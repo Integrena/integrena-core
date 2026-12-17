@@ -43,7 +43,7 @@ from api.application import (
     resolve_connection_entity_target,
 )
 from api.auth import RequireCapability, get_api_runtime
-from api.ports import AuthenticatedOperator, ConnectionHealthDto
+from api.ports import AuthenticatedOperator, ConnectionHealthDto, resolve_plugin_bundle
 from api.routers._data_projection import (
     EntityRecordDetailResponse,
     EntityRecordsResponse,
@@ -52,7 +52,7 @@ from api.routers._data_projection import (
     resolve_pii_visibility_mode,
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from connections import (
     ConnectionAuthType,
     ConnectionEntityConfig,
@@ -64,7 +64,6 @@ from connections import (
     SyncRun,
     SyncStrategy,
 )
-from energy_canonical import ConnectionCategory
 from seedwork import UNSET, JsonDict
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
@@ -182,7 +181,7 @@ class ConnectionDetailResponse(BaseModel):
 class CreateConnectionRequest(BaseModel):
     slug: str
     name: str
-    category: ConnectionCategory
+    category: str = Field(..., min_length=1, max_length=32)
     vendor: str
     protocol: ConnectionProtocol
     endpoint_url: str
@@ -353,7 +352,7 @@ async def get_connections_health(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="connection")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="connection")),
     ],
 ) -> ConnectionsHealthResponse:
     runtime = get_api_runtime(request)
@@ -365,18 +364,20 @@ async def get_connections_health(
 
 @router.get("/catalog", response_model=ConnectorCatalogResponse)
 async def list_connector_catalog(
+    request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="connection")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="connection")),
     ],
 ) -> ConnectorCatalogResponse:
-    items = ListConnectorCatalogUseCase().execute()
+    bundle = resolve_plugin_bundle(get_api_runtime(request))
+    items = ListConnectorCatalogUseCase(catalog=bundle.connector_catalog).execute()
     return ConnectorCatalogResponse(
         items=[
             ConnectorCatalogItemResponse(
                 vendor=item.vendor,
                 name=item.name,
-                category=item.category.value,
+                category=str(item.category),
                 protocol=item.protocol.value,
                 description=item.description,
                 default_auth_type=item.default_auth_type.value,
@@ -394,7 +395,7 @@ async def list_connections(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="connection")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="connection")),
     ],
 ) -> ConnectionListResponse:
     runtime = get_api_runtime(request)
@@ -425,16 +426,18 @@ async def create_connection(
     body: CreateConnectionRequest,
     operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_OPERATOR, resource_type="connection")),
+        Depends(RequireCapability(PlatformCapability.OPS_OPERATOR, resource_type="connection")),
     ],
 ) -> ConnectionSpecResponse:
     runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     res = await CreateConnectionUseCase(
         connection_repo=runtime.connection_repo,
         ops_store=runtime.ops_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
         allowed_cert_root=runtime.mtls_dir,
         ssrf_policy=runtime.ssrf_policy,
+        allowed_categories=bundle.allowed_connection_categories,
     ).execute(
         CreateConnectionCommand(
             slug=body.slug,
@@ -463,7 +466,7 @@ async def get_connection_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -496,7 +499,7 @@ async def update_connection(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -539,7 +542,7 @@ async def delete_connection(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -565,7 +568,7 @@ async def test_connection(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -602,7 +605,7 @@ async def discover_connection_entities(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -651,7 +654,7 @@ async def save_connection_entities(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -659,10 +662,12 @@ async def save_connection_entities(
     ],
 ) -> ConnectionEntitiesResponse:
     runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     res = await SaveConnectionEntitiesUseCase(
         connection_repo=runtime.connection_repo,
         sync_orchestrator=runtime.sync_orchestrator,
         ops_store=runtime.ops_store,
+        supported_entity_types=bundle.supported_canonical_entity_types,
     ).execute(
         SaveConnectionEntitiesCommand(
             connection_id=connection_id,
@@ -701,7 +706,7 @@ async def trigger_entity_sync(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -740,7 +745,7 @@ async def stop_entity_sync(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -788,7 +793,7 @@ async def remove_connection_entity(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -824,7 +829,7 @@ async def list_entity_runs(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -863,7 +868,7 @@ async def reset_entity_checkpoint(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -895,7 +900,7 @@ async def list_connection_runs(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -926,7 +931,7 @@ async def list_connection_entity_records(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )
@@ -994,7 +999,7 @@ async def get_connection_entity_record_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="connection",
                 resource_id_param="connection_id",
             )

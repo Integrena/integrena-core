@@ -3,7 +3,7 @@ import { AlertCircle, Loader2, Zap } from 'lucide-react';
 import React, { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { OpsCockpitProvider } from '../application';
-import { expandUtilityClaimsToCapabilities } from '../domain';
+import { expandClaimsToCapabilities } from '../domain';
 import type { OperatorSessionState } from '../ports';
 
 export interface OidcRuntimeConfig {
@@ -244,7 +244,7 @@ function OidcSessionBridge({
       ...extractStringListClaim(profile.roles),
     ];
     // Fail-closed: zero recognized capabilities stays empty (no elevated fallback)
-    const capabilities = expandUtilityClaimsToCapabilities(rawClaims);
+    const capabilities = expandClaimsToCapabilities(rawClaims);
 
     const orgUnits = extractStringListClaim(profile.org_units);
     const primaryOrgUnit =
@@ -275,7 +275,7 @@ function OidcSessionBridge({
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
-          <span>Validating utility OIDC session…</span>
+          <span>Validating OIDC session…</span>
         </div>
       </div>
     );

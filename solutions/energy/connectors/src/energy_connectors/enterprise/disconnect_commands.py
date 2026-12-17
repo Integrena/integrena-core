@@ -15,6 +15,7 @@ from connections import (
     ConnectionSecretLookupPort,
     ConnectionSpec,
     ConnectionStatus,
+    JsonMessagePublisherPort,
     resolve_connection_auth,
 )
 from delivery_ledger import (
@@ -39,7 +40,6 @@ from energy_canonical import (
 )
 from energy_connectors.ports.outbound import (
     CisBillingPort,
-    CommandMessagePublisherPort,
     HesCommandCancelResult,
     HesCommandDispatchResult,
     HesDeviceCommandPort,
@@ -503,12 +503,12 @@ class RestHesDeviceCommandAdapter:
 
 
 class KafkaHesDeviceCommandAdapter:
-    """Kafka HES command publisher reusing platform/pubsub via CommandMessagePublisherPort."""
+    """Kafka HES command publisher reusing platform/pubsub via JsonMessagePublisherPort."""
 
     def __init__(
         self,
         *,
-        publisher: CommandMessagePublisherPort,
+        publisher: JsonMessagePublisherPort,
         delivery_executor: DeliveryExecutorPort,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
@@ -1031,7 +1031,7 @@ class MdmCommandCallbackAdapter(MdmCommandCallbackPort):
         connection_repo: ConnectionRepositoryPort,
         http_client: HttpClientPort,
         delivery_executor: DeliveryExecutorPort,
-        kafka_publisher: CommandMessagePublisherPort | None = None,
+        kafka_publisher: JsonMessagePublisherPort | None = None,
         secret_provider: ConnectionSecretLookupPort | None = None,
         oauth2_token_manager: OAuth2TokenManagerPort | None = None,
         mtls_configured: bool = False,

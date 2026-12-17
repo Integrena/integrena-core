@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.exceptions import DatabaseError, DuplicateEntityError
@@ -17,7 +17,7 @@ from energy_canonical import (
 )
 from energy_store.models import UtilityCalendarEventRecord
 from energy_store.policy_schemas import ENERGY_REMOTE_DISCONNECT_POLICY_TYPE
-from policies import Policy, PolicyRecord, SqlAlchemyPolicyRepository, policy_to_domain
+from policies import Policy, SqlAlchemyPolicyRepository
 from seedwork import ConflictError, DomainError, Result, ValidationError
 
 
@@ -80,28 +80,13 @@ class SqlAlchemyDisconnectPolicyRepository(DisconnectPolicyRepositoryPort):
         return _generic_policy_to_disconnect(generic)
 
     async def save_policy(self, policy: DisconnectPolicy) -> Result[DisconnectPolicy, DomainError]:
-        stmt = (
-            select(PolicyRecord)
-            .where(
-                or_(
-                    PolicyRecord.id == policy.id,
-                    PolicyRecord.policy_key == policy.policy_key,
-                )
-            )
-            .order_by(PolicyRecord.id.asc())
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        existing_res = await self._policies.get_by_id_or_key_for_update(
+            policy_id=policy.id,
+            policy_key=policy.policy_key,
         )
-        existing_rows = (await self._session.execute(stmt)).scalars().all()
-        if len(existing_rows) > 1:
-            return Result.fail(
-                ConflictError(
-                    code="DUPLICATE_POLICY",
-                    message=f"Policy '{policy.policy_key}' conflicts with an existing row.",
-                    remediation_hint="Update the existing policy without duplicating policy_key.",
-                )
-            )
-        existing = policy_to_domain(existing_rows[0]) if existing_rows else None
+        if existing_res.is_err:
+            return Result.fail(existing_res.unwrap_err())
+        existing = existing_res.unwrap()
         if existing is None:
             created_res = Policy.create(
                 policy_id=policy.id,

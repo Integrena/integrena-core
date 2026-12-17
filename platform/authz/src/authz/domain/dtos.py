@@ -1,4 +1,4 @@
-"""Immutable domain DTOs for Single-Tenant Utility 4-Layer Local PDP authorization."""
+"""Immutable domain DTOs for Single-Tenant Cell 4-Layer Local PDP authorization."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class TrustedIssuerDTO:
 
 @dataclass(frozen=True)
 class OrgUnitNodeDTO:
-    """Node in the utility's single-tenant ltree org hierarchy (OpCo -> Region -> Division)."""
+    """Node in the cell's single-tenant ltree org hierarchy (OpCo -> Region -> Division)."""
 
     org_unit_id: str
     name: str
@@ -87,7 +87,7 @@ class OrgUnitNodeDTO:
 
 @dataclass(frozen=True)
 class MembershipDTO:
-    """Principal membership binding to a utility org unit with DIRECT or SUBTREE scope."""
+    """Principal membership binding to an org unit with DIRECT or SUBTREE scope."""
 
     org_unit_id: str
     scope: MembershipScope = MembershipScope.SUBTREE
@@ -97,7 +97,7 @@ class MembershipDTO:
 
 @dataclass(frozen=True)
 class RoleAssignmentDTO:
-    """Scoped assignment of a role to a principal within a utility org unit."""
+    """Scoped assignment of a role to a principal within an org unit."""
 
     org_unit_id: str
     role_id: str
@@ -117,7 +117,7 @@ class RoleDefinitionDTO:
 
 @dataclass(frozen=True)
 class PrincipalSnapshotDTO:
-    """Cached directory snapshot for a utility principal (human or service account)."""
+    """Cached directory snapshot for a principal (human or service account)."""
 
     user_id: str
     status: UserStatus = UserStatus.ACTIVE
@@ -160,7 +160,7 @@ class PolicyRuleDTO:
 
 @dataclass(frozen=True)
 class ResourceGrantDTO:
-    """Layer 4 indexed ReBAC resource-level grant (per-batch, per-feeder, per-meter)."""
+    """Layer 4 indexed ReBAC resource-level grant (per-batch, per-connection, per-resource)."""
 
     grant_id: str
     org_unit_id: str

@@ -18,12 +18,10 @@ dependencies = [
     "delivery-ledger",
     "entity-map",
     "http-client",
+    "plugins",
     "storage",
-    "energy-canonical",
-    "energy-store",
-    "energy-connectors",
-    "energy-workflows",
     "httpx>=0.28.0",
+    "sqlalchemy[asyncio]>=2.0.36",
     "structlog>=24.4.0",
     "temporalio>=1.9.0",
 ]
@@ -43,11 +41,8 @@ connections = { workspace = true }
 delivery-ledger = { workspace = true }
 entity-map = { workspace = true }
 http-client = { workspace = true }
+plugins = { workspace = true }
 storage = { workspace = true }
-energy-canonical = { workspace = true }
-energy-store = { workspace = true }
-energy-connectors = { workspace = true }
-energy-workflows = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -1,45 +1,67 @@
 import {
-  StandardUtilityRole,
-  UtilityCapability,
-  type UtilityCapabilityValue,
+  PlatformCapability,
+  StandardPlatformRole,
+  type PlatformCapabilityValue,
 } from './enums';
 
-const ROLE_TO_CAPABILITIES: ReadonlyMap<string, readonly UtilityCapabilityValue[]> = new Map([
-  [StandardUtilityRole.OPS_VIEWER, [UtilityCapability.OPS_VIEWER]],
+const ROLE_TO_CAPABILITIES: ReadonlyMap<string, readonly PlatformCapabilityValue[]> = new Map([
+  [StandardPlatformRole.OPS_VIEWER, [PlatformCapability.OPS_VIEWER]],
   [
-    StandardUtilityRole.OPS_OPERATOR,
-    [UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR],
+    StandardPlatformRole.OPS_OPERATOR,
+    [PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR],
   ],
   [
-    StandardUtilityRole.OPS_REPLAY_ADMIN,
+    StandardPlatformRole.OPS_REPLAY_ADMIN,
     [
-      UtilityCapability.OPS_VIEWER,
-      UtilityCapability.OPS_OPERATOR,
-      UtilityCapability.OPS_REPLAY_ADMIN,
+      PlatformCapability.OPS_VIEWER,
+      PlatformCapability.OPS_OPERATOR,
+      PlatformCapability.OPS_REPLAY_ADMIN,
     ],
   ],
   [
-    StandardUtilityRole.SECURITY_AUDITOR,
-    [UtilityCapability.OPS_VIEWER, UtilityCapability.SECURITY_AUDITOR],
+    StandardPlatformRole.SECURITY_AUDITOR,
+    [PlatformCapability.OPS_VIEWER, PlatformCapability.SECURITY_AUDITOR],
   ],
   [
-    StandardUtilityRole.PII_VIEWER,
-    [UtilityCapability.OPS_VIEWER, UtilityCapability.PII_VIEWER],
+    StandardPlatformRole.PII_VIEWER,
+    [PlatformCapability.OPS_VIEWER, PlatformCapability.PII_VIEWER],
   ],
 ]);
 
-const VALID_CAPABILITIES = new Set<string>(Object.values(UtilityCapability));
+const VALID_CAPABILITIES = new Set<string>(Object.values(PlatformCapability));
 
-export function expandUtilityClaimsToCapabilities(
+const FORBIDDEN_ROLE_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+function isValidCapabilityToken(value: string): boolean {
+  return value.length > 0 && !value.includes('*');
+}
+
+export function expandClaimsToCapabilities(
   claims: readonly string[],
+  extraCapabilities?: ReadonlySet<string>,
+  extraRoleCapabilities?: Readonly<Record<string, readonly string[]>>,
 ): ReadonlySet<string> {
+  const allowedCapabilities = new Set<string>(VALID_CAPABILITIES);
+  if (extraCapabilities) {
+    for (const rawCap of extraCapabilities) {
+      const clean = rawCap.trim();
+      if (isValidCapabilityToken(clean) && !ROLE_TO_CAPABILITIES.has(clean)) {
+        allowedCapabilities.add(clean);
+      }
+    }
+  }
+
   const expanded = new Set<string>();
   for (const raw of claims) {
     const token = raw.trim();
     if (!token) {
       continue;
     }
-    if (VALID_CAPABILITIES.has(token)) {
+    if (isValidCapabilityToken(token) && allowedCapabilities.has(token)) {
       expanded.add(token);
       continue;
     }
@@ -48,6 +70,25 @@ export function expandUtilityClaimsToCapabilities(
       for (const cap of roleCaps) {
         expanded.add(cap);
       }
+      continue;
+    }
+    if (
+      extraRoleCapabilities &&
+      !FORBIDDEN_ROLE_KEYS.has(token) &&
+      Object.prototype.hasOwnProperty.call(extraRoleCapabilities, token)
+    ) {
+      const extraCaps = extraRoleCapabilities[token];
+      if (Array.isArray(extraCaps)) {
+        for (const cap of extraCaps) {
+          if (typeof cap !== 'string') {
+            continue;
+          }
+          const clean = cap.trim();
+          if (isValidCapabilityToken(clean) && allowedCapabilities.has(clean)) {
+            expanded.add(clean);
+          }
+        }
+      }
     }
   }
   return expanded;
@@ -55,26 +96,27 @@ export function expandUtilityClaimsToCapabilities(
 
 export function hasCapability(
   granted: ReadonlySet<string>,
-  required: UtilityCapabilityValue,
+  required: PlatformCapabilityValue | (string & {}),
 ): boolean {
-  return granted.has(required);
+  const clean = required.trim();
+  return isValidCapabilityToken(clean) && granted.has(clean);
 }
 
 export function canOperateCockpit(granted: ReadonlySet<string>): boolean {
   return (
-    hasCapability(granted, UtilityCapability.OPS_OPERATOR) ||
-    hasCapability(granted, UtilityCapability.OPS_REPLAY_ADMIN)
+    hasCapability(granted, PlatformCapability.OPS_OPERATOR) ||
+    hasCapability(granted, PlatformCapability.OPS_REPLAY_ADMIN)
   );
 }
 
 export function canExecuteReplay(granted: ReadonlySet<string>): boolean {
-  return hasCapability(granted, UtilityCapability.OPS_REPLAY_ADMIN);
+  return hasCapability(granted, PlatformCapability.OPS_REPLAY_ADMIN);
 }
 
 export function canViewAuditLog(granted: ReadonlySet<string>): boolean {
-  return hasCapability(granted, UtilityCapability.SECURITY_AUDITOR);
+  return hasCapability(granted, PlatformCapability.SECURITY_AUDITOR);
 }
 
 export function canViewUnmaskedPii(granted: ReadonlySet<string>): boolean {
-  return hasCapability(granted, UtilityCapability.PII_VIEWER);
+  return hasCapability(granted, PlatformCapability.PII_VIEWER);
 }

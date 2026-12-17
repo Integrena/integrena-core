@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, NoReturn
 
@@ -27,7 +28,6 @@ from api.application.workflows import (
     TriggerScheduleUseCase,
     UnpauseScheduleCommand,
     UnpauseScheduleUseCase,
-    WorkflowCategory,
     WorkflowPresentationResolver,
     workflow_types_for_category,
 )
@@ -37,6 +37,7 @@ from api.ports import (
     AuthenticatedOperator,
     PiiVisibilityMode,
     WorkflowOperationsPort,
+    resolve_plugin_bundle,
 )
 from api.routers._data_projection import (
     RecordLineageDeliveryResponse,
@@ -50,9 +51,11 @@ from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
-from authz import UtilityCapability
+from authz import PlatformCapability
 from seedwork import NotFoundError, TransientError
 from temporal import (
+    WorkflowCatalogEntryDto,
+    WorkflowCategory,
     WorkflowExecutionStatus,
     WorkflowExecutionSummary,
     WorkflowScheduleSummary,
@@ -60,15 +63,6 @@ from temporal import (
 
 logger = structlog.get_logger(__name__)
 
-_NON_PII_WORKFLOW_TYPES: frozenset[str] = frozenset(
-    {
-        "energy.OutageBatchWorkflow",
-        "energy.OutageEscalationSweepWorkflow",
-        "energy.AmiBatchProcessingWorkflow",
-        "energy.ExtractionOrchestratorWorkflow",
-        "energy.HesVendorExtractChildWorkflow",
-    }
-)
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflows"])
 
 _RESERVED_WORKFLOW_POST_SUFFIXES: tuple[str, ...] = ("/cancel", "/terminate")
@@ -208,25 +202,44 @@ async def _build_presentation_resolver(
     *,
     needs_connection_lookup: bool = True,
 ) -> WorkflowPresentationResolver:
+    bundle = resolve_plugin_bundle(runtime)
     if not needs_connection_lookup or runtime.connection_repo is None:
-        return WorkflowPresentationResolver()
+        return WorkflowPresentationResolver(workflow_catalog=bundle.workflow_catalog)
     connections = await runtime.connection_repo.list_connections()
     entities = await runtime.connection_repo.list_all_entities()
-    return WorkflowPresentationResolver(connections=connections, entities=entities)
+    return WorkflowPresentationResolver(
+        connections=connections,
+        entities=entities,
+        workflow_catalog=bundle.workflow_catalog,
+    )
 
 
-def _needs_sync_lookup_for_workflows(items: tuple[WorkflowExecutionSummary, ...]) -> bool:
+def _sync_workflow_types(
+    workflow_catalog: Sequence[WorkflowCatalogEntryDto],
+) -> frozenset[str]:
+    return frozenset(
+        workflow_types_for_category(WorkflowCategory.CONNECTION_SYNC, catalog=workflow_catalog)
+    )
+
+
+def _needs_sync_lookup_for_workflows(
+    items: tuple[WorkflowExecutionSummary, ...],
+    *,
+    sync_workflow_types: frozenset[str] = frozenset(),
+) -> bool:
     return any(
-        item.workflow_id.startswith("sync:")
-        or item.workflow_type == "energy.ConnectionEntitySyncWorkflow"
+        item.workflow_id.startswith("sync:") or item.workflow_type in sync_workflow_types
         for item in items
     )
 
 
-def _needs_sync_lookup_for_schedules(items: tuple[WorkflowScheduleSummary, ...]) -> bool:
+def _needs_sync_lookup_for_schedules(
+    items: tuple[WorkflowScheduleSummary, ...],
+    *,
+    sync_workflow_types: frozenset[str] = frozenset(),
+) -> bool:
     return any(
-        item.schedule_id.startswith("sync-sched-")
-        or item.workflow_type == "energy.ConnectionEntitySyncWorkflow"
+        item.schedule_id.startswith("sync-sched-") or item.workflow_type in sync_workflow_types
         for item in items
     )
 
@@ -236,11 +249,14 @@ async def list_workflow_catalog(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="workflows")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="workflows")),
     ],
 ) -> WorkflowCatalogListResponse:
+    runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     use_case = ListWorkflowCatalogUseCase(
-        workflow_ops=_require_workflow_ops(get_api_runtime(request))
+        workflow_ops=_require_workflow_ops(runtime),
+        catalog=bundle.workflow_catalog,
     )
     res = await use_case.execute()
     if res.is_err:
@@ -270,7 +286,7 @@ async def list_workflows(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="workflows")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="workflows")),
     ],
     status: WorkflowExecutionStatus | None = None,
     category: WorkflowCategory | None = None,
@@ -281,14 +297,17 @@ async def list_workflows(
     next_page_token: str | None = Query(default=None, max_length=4096),
 ) -> WorkflowListResponse:
     runtime = get_api_runtime(request)
+    bundle = resolve_plugin_bundle(runtime)
     workflow_ops = _require_workflow_ops(runtime)
     use_case = ListWorkflowsUseCase(workflow_ops=workflow_ops)
 
     cat_types = (
-        workflow_types_for_category(category)
+        workflow_types_for_category(category, catalog=bundle.workflow_catalog)
         if category is not None and workflow_type is None
         else None
     )
+    if cat_types is not None and not cat_types:
+        return WorkflowListResponse(items=[], next_page_token=None)
     res = await use_case.execute(
         ListWorkflowsQuery(
             status=status,
@@ -305,8 +324,13 @@ async def list_workflows(
     page = res.unwrap()
     raw_items = page.items
     out_next_token = page.next_page_token
+    sync_types = _sync_workflow_types(bundle.workflow_catalog)
     resolver = await _build_presentation_resolver(
-        runtime, needs_connection_lookup=_needs_sync_lookup_for_workflows(raw_items)
+        runtime,
+        needs_connection_lookup=_needs_sync_lookup_for_workflows(
+            raw_items,
+            sync_workflow_types=sync_types,
+        ),
     )
 
     enriched: list[WorkflowSummaryResponse] = []
@@ -342,7 +366,7 @@ async def list_schedules(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="schedules")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="schedules")),
     ],
     page_size: int = Query(default=25, ge=1, le=100),
     next_page_token: str | None = Query(default=None, max_length=4096),
@@ -355,8 +379,14 @@ async def list_schedules(
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     page = res.unwrap()
+    bundle = resolve_plugin_bundle(runtime)
+    sync_types = _sync_workflow_types(bundle.workflow_catalog)
     resolver = await _build_presentation_resolver(
-        runtime, needs_connection_lookup=_needs_sync_lookup_for_schedules(page.items)
+        runtime,
+        needs_connection_lookup=_needs_sync_lookup_for_schedules(
+            page.items,
+            sync_workflow_types=sync_types,
+        ),
     )
     return ScheduleListResponse(
         items=[
@@ -387,7 +417,7 @@ async def pause_schedule(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="schedule",
                 resource_id_param="schedule_id",
             )
@@ -425,7 +455,7 @@ async def unpause_schedule(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="schedule",
                 resource_id_param="schedule_id",
             )
@@ -466,7 +496,7 @@ async def trigger_schedule(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="schedule",
                 resource_id_param="schedule_id",
             )
@@ -498,7 +528,7 @@ async def cancel_workflow(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_OPERATOR,
+                PlatformCapability.OPS_OPERATOR,
                 resource_type="workflow",
                 resource_id_param="workflow_id",
             )
@@ -544,7 +574,7 @@ async def terminate_workflow(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="workflow",
                 resource_id_param="workflow_id",
             )
@@ -589,7 +619,7 @@ async def get_workflow_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="workflow",
                 resource_id_param="workflow_id",
             )
@@ -623,8 +653,14 @@ async def get_workflow_detail(
         raise_http_for_domain_error(res.unwrap_err())
     detail = res.unwrap()
     summary = detail.summary
+    bundle = resolve_plugin_bundle(runtime)
+    sync_types = _sync_workflow_types(bundle.workflow_catalog)
     resolver = await _build_presentation_resolver(
-        runtime, needs_connection_lookup=_needs_sync_lookup_for_workflows((summary,))
+        runtime,
+        needs_connection_lookup=_needs_sync_lookup_for_workflows(
+            (summary,),
+            sync_workflow_types=sync_types,
+        ),
     )
     pres = resolver.resolve_run(summary)
     pipeline_ctx = (
@@ -635,10 +671,10 @@ async def get_workflow_detail(
         if runtime.ops_store is not None
         else None
     )
-    # Fail CLOSED by default: only allowlisted non-PII telemetry/grid workflows expose payloads
+    # Fail CLOSED by default: only allowlisted non-PII workflows expose payloads
     # without PII_VIEWER + audit-first PII_RECORD_VIEW.
     pipeline_visibility = PiiVisibilityMode.MASKED
-    if summary.workflow_type in _NON_PII_WORKFLOW_TYPES:
+    if summary.workflow_type in bundle.non_pii_workflow_types:
         pipeline_visibility = PiiVisibilityMode.UNMASKED
     elif runtime.ops_store is not None:
         pii_mode = await resolve_resource_pii_visibility_mode(

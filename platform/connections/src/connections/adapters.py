@@ -32,6 +32,7 @@ from connections.models import (
 )
 from connections.ports import (
     ConnectionRepositoryPort,
+    SyncRunQueryPort,
     SyncRunRepositoryPort,
 )
 from database import DatabaseProvider, run_db_read, run_db_write_result
@@ -458,7 +459,7 @@ class SqlAlchemyConnectionRepository(ConnectionRepositoryPort):
         return Result.ok(True)
 
 
-class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
+class SqlAlchemySyncRunRepository(SyncRunRepositoryPort, SyncRunQueryPort):
     """PostgreSQL repository for connection entity sync execution history."""
 
     def __init__(self, session: AsyncSession) -> None:
@@ -581,6 +582,18 @@ class SqlAlchemySyncRunRepository(SyncRunRepositoryPort):
             .where(ConnectionEntityRecord.connection_id == connection_id.strip())
         )
         return int((await self._session.execute(stmt)).scalar_one())
+
+    async def get_correlation_id_by_workflow_id(self, temporal_workflow_id: str) -> str | None:
+        clean = temporal_workflow_id.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(SyncRunRecord.correlation_id)
+            .where(SyncRunRecord.temporal_workflow_id == clean)
+            .order_by(desc(SyncRunRecord.started_at_utc), desc(SyncRunRecord.id))
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
 
 class SqlAlchemyOAuth2TokenRepository(OAuth2TokenStorePort):
@@ -825,7 +838,7 @@ class DatabaseProviderConnectionRepository(ConnectionRepositoryPort):
         )
 
 
-class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort):
+class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort, SyncRunQueryPort):
     """Session-per-operation SyncRunRepositoryPort backed by DatabaseProvider."""
 
     def __init__(self, db_provider: DatabaseProvider) -> None:
@@ -884,6 +897,14 @@ class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort):
         return await run_db_read(
             self._db,
             lambda s: SqlAlchemySyncRunRepository(s).count_runs_by_connection(connection_id),
+        )
+
+    async def get_correlation_id_by_workflow_id(self, temporal_workflow_id: str) -> str | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemySyncRunRepository(s).get_correlation_id_by_workflow_id(
+                temporal_workflow_id
+            ),
         )
 
 

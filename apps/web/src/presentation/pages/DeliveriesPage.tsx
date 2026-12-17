@@ -26,7 +26,7 @@ import {
   canExecuteReplay,
   type DeliveryLedgerItem,
   DeliveryStatus,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -174,7 +174,7 @@ export function DeliveriesPage({
               disabled={!canReplay || isImmutable}
               title={
                 !canReplay
-                  ? `Requires ${UtilityCapability.OPS_REPLAY_ADMIN} capability`
+                  ? `Requires ${PlatformCapability.OPS_REPLAY_ADMIN} capability`
                   : isImmutable
                     ? 'Delivered or in-flight egress records cannot be replayed'
                     : 'Replay failed delivery with mandatory audit reason'

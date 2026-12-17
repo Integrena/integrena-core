@@ -1,4 +1,4 @@
-"""Hexagonal Ports (Protocols) for Single-Tenant Utility 4-Layer Local PDP."""
+"""Hexagonal Ports (Protocols) for Single-Tenant Cell 4-Layer Local PDP."""
 
 from __future__ import annotations
 

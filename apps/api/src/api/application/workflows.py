@@ -28,155 +28,19 @@ from connections import (
 )
 from seedwork import DomainError, Result
 from temporal import (
+    WorkflowCatalogEntryDto,
+    WorkflowCategory,
     WorkflowExecutionDetail,
     WorkflowExecutionPage,
     WorkflowExecutionStatus,
     WorkflowExecutionSummary,
     WorkflowSchedulePage,
     WorkflowScheduleSummary,
+    WorkflowTriggerKind,
 )
 
 logger = structlog.get_logger(__name__)
 
-
-class WorkflowCategory(StrEnum):
-    """Operator-facing grouping separating business workflows from connection syncs and system jobs."""
-
-    BUSINESS = "BUSINESS"
-    CONNECTION_SYNC = "CONNECTION_SYNC"
-    SYSTEM = "SYSTEM"
-
-
-class WorkflowTriggerKind(StrEnum):
-    """Primary trigger mechanism for a workflow definition or execution."""
-
-    STREAM = "STREAM"
-    SCHEDULED = "SCHEDULED"
-    MANUAL = "MANUAL"
-    WEBHOOK = "WEBHOOK"
-    EVENT = "EVENT"
-
-
-@dataclass(frozen=True)
-class WorkflowCatalogDefinition:
-    """Declarative metadata for a registered Temporal workflow type."""
-
-    workflow_type: str
-    display_name: str
-    category: WorkflowCategory
-    trigger_kind: WorkflowTriggerKind
-    task_queue: str
-    description: str
-
-
-WORKFLOW_CATALOG: tuple[WorkflowCatalogDefinition, ...] = (
-    WorkflowCatalogDefinition(
-        workflow_type="energy.OutageBatchWorkflow",
-        display_name="Real-Time Outage Processing",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.STREAM,
-        task_queue="critical",
-        description=(
-            "Ingests HES outage telemetry micro-batches, enriches feeder/transformer topology, "
-            "and delivers clustered alerts to OMS."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.OutageEscalationSweepWorkflow",
-        display_name="Outage Escalation Sweep",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.SCHEDULED,
-        task_queue="critical",
-        description=(
-            "Sweeps overdue open outages and escalates unresolved feeder or transformer incidents."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.MdmHesExtractWorkflow",
-        display_name="MDM ↔ HES Interval Extraction",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.MANUAL,
-        task_queue="batch",
-        description=(
-            "Orchestrates multi-HES scatter-gather interval extraction jobs and delivers "
-            "validated slices to MDM."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.HesVendorExtractChildWorkflow",
-        display_name="HES Vendor Slice Extraction",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue="batch",
-        description=(
-            "Child workflow extracting and validating a single HES vendor interval reading slice."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.RemoteDisconnectBatchWorkflow",
-        display_name="Credit-Driven Remote Disconnection",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.WEBHOOK,
-        task_queue="default",
-        description=(
-            "Evaluates regulatory windows, Happy Hours, holidays, moratoriums, life-support safety, "
-            "and live CIS billing before dispatching remote disconnects to HES."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.MeterAssetSyncWorkflow",
-        display_name="Meter Asset Synchronization",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue="default",
-        description=(
-            "Synchronizes meter lifecycle records across ERP, HES, and the canonical registry."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.ServiceOrderSyncWorkflow",
-        display_name="Service Order Orchestration",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue="default",
-        description=(
-            "Orchestrates connect/disconnect service orders from CIS/ERP to HES endpoints."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.WorkOrderSyncWorkflow",
-        display_name="Work Order Orchestration",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue="default",
-        description="Synchronizes field maintenance work orders across EAM and OMS.",
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.ConnectionEntitySyncWorkflow",
-        display_name="Connection Entity Sync",
-        category=WorkflowCategory.CONNECTION_SYNC,
-        trigger_kind=WorkflowTriggerKind.SCHEDULED,
-        task_queue="default",
-        description=(
-            "Syncs canonical entities (Consumers, Premises, Meters, Topology, Orders) from "
-            "configured utility connections."
-        ),
-    ),
-    WorkflowCatalogDefinition(
-        workflow_type="energy.ReplayWorkflow",
-        display_name="Pipeline Stage Replay",
-        category=WorkflowCategory.SYSTEM,
-        trigger_kind=WorkflowTriggerKind.MANUAL,
-        task_queue="default",
-        description=(
-            "Executes audited replay of failed deliveries, quarantined rows, or extraction slices."
-        ),
-    ),
-)
-
-_WORKFLOW_CATALOG_BY_TYPE: dict[str, WorkflowCatalogDefinition] = {
-    item.workflow_type: item for item in WORKFLOW_CATALOG
-}
 _CAMEL_BOUNDARY_RE = re.compile(r"(?<!^)(?=[A-Z])")
 _SYNC_SCHED_ID_RE = re.compile(
     rf"^sync-sched-({ConnectionsIdPrefix.CONNECTION.value}_[a-zA-Z0-9_]+)-({ConnectionsIdPrefix.CONNECTION_ENTITY.value}_[a-zA-Z0-9_]+)$"
@@ -252,11 +116,15 @@ class WorkflowPresentationResolver:
         *,
         connections: Sequence[ConnectionSpec] = (),
         entities: Sequence[ConnectionEntityConfig] = (),
+        workflow_catalog: Sequence[WorkflowCatalogEntryDto] = (),
     ) -> None:
         self._connections_by_id: dict[str, ConnectionSpec] = {c.id: c for c in connections}
         self._entities_by_id: dict[str, ConnectionEntityConfig] = {e.id: e for e in entities}
         self._entities_by_schedule: dict[str, ConnectionEntityConfig] = {
             e.temporal_schedule_id: e for e in entities if e.temporal_schedule_id
+        }
+        self._catalog_by_type: dict[str, WorkflowCatalogEntryDto] = {
+            item.workflow_type: item for item in workflow_catalog
         }
 
     def _resolve_sync_pair(
@@ -277,7 +145,7 @@ class WorkflowPresentationResolver:
         return (None, None)
 
     def resolve_run(self, summary: WorkflowExecutionSummary) -> ResolvedWorkflowPresentation:
-        defn = _WORKFLOW_CATALOG_BY_TYPE.get(summary.workflow_type)
+        defn = self._catalog_by_type.get(summary.workflow_type)
         base_name = (
             defn.display_name
             if defn is not None
@@ -365,14 +233,6 @@ class WorkflowPresentationResolver:
                 target_summary=wf_id,
             )
 
-        if summary.workflow_type == "energy.HesVendorExtractChildWorkflow":
-            return ResolvedWorkflowPresentation(
-                display_name="HES Vendor Slice Extraction",
-                category=WorkflowCategory.BUSINESS,
-                trigger_label="Child Workflow",
-                target_summary=wf_id,
-            )
-
         return ResolvedWorkflowPresentation(
             display_name=base_name,
             category=category,
@@ -381,7 +241,7 @@ class WorkflowPresentationResolver:
         )
 
     def resolve_schedule(self, schedule: WorkflowScheduleSummary) -> ResolvedWorkflowPresentation:
-        defn = _WORKFLOW_CATALOG_BY_TYPE.get(schedule.workflow_type)
+        defn = self._catalog_by_type.get(schedule.workflow_type)
         base_name = (
             defn.display_name
             if defn is not None
@@ -433,23 +293,31 @@ class WorkflowPresentationResolver:
 
 
 class ListWorkflowCatalogUseCase:
-    """Return all registered utility workflows enriched with their most recent execution status."""
+    """Return all registered cell workflows enriched with their most recent execution status."""
 
-    def __init__(self, *, workflow_ops: WorkflowOperationsPort) -> None:
+    def __init__(
+        self,
+        *,
+        workflow_ops: WorkflowOperationsPort,
+        catalog: Sequence[WorkflowCatalogEntryDto] = (),
+    ) -> None:
         self._workflow_ops = workflow_ops
+        self._catalog: tuple[WorkflowCatalogEntryDto, ...] = tuple(catalog)
 
     async def execute(self) -> Result[tuple[WorkflowCatalogItemDto, ...], DomainError]:
+        if not self._catalog:
+            return Result.ok(())
         per_type_results = await asyncio.gather(
             *(
                 self._workflow_ops.list_workflows(
                     workflow_type=defn.workflow_type,
                     page_size=1,
                 )
-                for defn in WORKFLOW_CATALOG
+                for defn in self._catalog
             )
         )
         entries: list[WorkflowCatalogItemDto] = []
-        for defn, res in zip(WORKFLOW_CATALOG, per_type_results, strict=True):
+        for defn, res in zip(self._catalog, per_type_results, strict=True):
             if res.is_err:
                 return Result.fail(res.unwrap_err())
             page = res.unwrap()
@@ -472,9 +340,13 @@ class ListWorkflowCatalogUseCase:
         return Result.ok(tuple(entries))
 
 
-def workflow_types_for_category(category: WorkflowCategory) -> tuple[str, ...]:
+def workflow_types_for_category(
+    category: WorkflowCategory,
+    *,
+    catalog: Sequence[WorkflowCatalogEntryDto] = (),
+) -> tuple[str, ...]:
     """Return all registered Temporal workflow types belonging to one operator category."""
-    return tuple(d.workflow_type for d in WORKFLOW_CATALOG if d.category is category)
+    return tuple(d.workflow_type for d in catalog if d.category is category)
 
 
 class WorkflowControlActionStatus(StrEnum):

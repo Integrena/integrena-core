@@ -12,7 +12,7 @@ from api.application import GlobalLineageSearchQuery, GlobalLineageSearchUseCase
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from strace import TraceStatus
 
 router = APIRouter(prefix="/api/v1/lineage", tags=["lineage"])
@@ -87,7 +87,7 @@ async def search_lineage(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="lineage")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="lineage")),
     ],
     q: Annotated[str, Query(min_length=1, max_length=256)],
 ) -> LineageSearchResponse:

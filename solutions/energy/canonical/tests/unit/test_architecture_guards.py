@@ -33,7 +33,16 @@ _ALLOWED_AMI_STORAGE_MODULES: frozenset[str] = frozenset(
     {"storage", "storage.ports", "storage.codecs"}
 )
 _FORBIDDEN_API_TOP_LEVEL_IMPORTS: frozenset[str] = frozenset(
-    {"energy_workflows", "worker", "pubsub", "sftp", "olap", "simulators", "alembic"}
+    {
+        "energy_workflows",
+        "energy_worker_plugin",
+        "worker",
+        "pubsub",
+        "sftp",
+        "olap",
+        "simulators",
+        "alembic",
+    }
 )
 _FORBIDDEN_CONNECTORS_TOP_LEVEL_IMPORTS: frozenset[str] = frozenset(
     {
@@ -284,7 +293,7 @@ def test_all_platform_packages_are_strictly_domain_agnostic() -> None:
         if p.is_dir() and (p / "pyproject.toml").is_file() and (p / "src").is_dir()
     )
     assert "database" in platform_pkgs
-    assert len(platform_pkgs) >= 21
+    assert len(platform_pkgs) >= 22
     for pkg in platform_pkgs:
         for subdir in ("src", "tests"):
             pkg_dir = platform_root / pkg / subdir
@@ -640,8 +649,9 @@ def test_api_main_runtime_import_does_not_load_worker_only_sdks() -> None:
             (
                 "import sys, api.main; "
                 "forbidden = ("
-                "'duckdb', 'pyiceberg', 'lxml', 'confluent_kafka', 'pubsub', 'olap', "
-                "'energy_workflows', 'energy_connectors.hes', 'energy_connectors.enterprise', "
+                "'plugins.worker', 'duckdb', 'pyiceberg', 'confluent_kafka', 'pubsub', 'olap', "
+                "'energy_workflows', 'energy_worker_plugin', 'energy_connectors', "
+                "'energy_connectors.hes', 'energy_connectors.enterprise', "
                 "'energy_connectors.parsers', 'energy_connectors.sinks'"
                 "); "
                 "loaded = [m for m in forbidden if m in sys.modules]; "
@@ -653,3 +663,234 @@ def test_api_main_runtime_import_does_not_load_worker_only_sdks() -> None:
         text=True,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.unit
+def test_worker_pyproject_has_zero_solution_dependencies() -> None:
+    solution_names: set[str] = set()
+    solutions_root = _REPO_ROOT / "solutions"
+    for pyproject_file in sorted(solutions_root.rglob("pyproject.toml")):
+        data = tomllib.loads(pyproject_file.read_text(encoding="utf-8"))
+        pkg_name = str(data.get("project", {}).get("name", "")).strip().lower()
+        if pkg_name:
+            solution_names.add(pkg_name)
+    assert "energy-canonical" in solution_names
+    worker_pyproject = tomllib.loads(
+        (_REPO_ROOT / "apps" / "worker" / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    deps = worker_pyproject.get("project", {}).get("dependencies", [])
+    dep_names = {
+        str(d).split("[")[0].split(">")[0].split("<")[0].split("=")[0].strip().lower() for d in deps
+    }
+    bad = sorted(dep_names & solution_names)
+    assert not bad, f"apps/worker/pyproject.toml must have zero solution dependencies: {bad}"
+
+
+@pytest.mark.unit
+def test_worker_app_has_zero_solution_imports() -> None:
+    solution_pkgs = _discover_solution_packages()
+    assert solution_pkgs, "Expected at least one solution package under solutions/"
+    worker_src = _REPO_ROOT / "apps" / "worker" / "src"
+    violations: list[str] = []
+    for py_file in sorted(worker_src.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        imported = _extract_top_level_imports(py_file)
+        bad = sorted(imported & solution_pkgs)
+        if bad:
+            violations.append(f"{py_file.relative_to(_REPO_ROOT)}: {bad}")
+    assert not violations, f"apps/worker must have zero solution imports: {violations}"
+
+
+@pytest.mark.unit
+def test_energy_store_repositories_have_zero_platform_orm_imports() -> None:
+    forbidden_top = frozenset(
+        {
+            "audit",
+            "connections",
+            "delivery_ledger",
+            "entity_map",
+            "webhooks",
+            "replay",
+            "strace",
+            "notification",
+        }
+    )
+    repos_dir = (
+        _REPO_ROOT / "solutions" / "energy" / "store" / "src" / "energy_store" / "repositories"
+    )
+    violations: list[str] = []
+    for py_file in sorted(repos_dir.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        imported = _extract_top_level_imports(py_file)
+        bad_top = sorted(imported & forbidden_top)
+        if bad_top:
+            violations.append(f"{py_file.relative_to(_REPO_ROOT)}: {bad_top}")
+        full_mods = _extract_imported_modules(py_file)
+        bad_models = sorted(
+            m for m in full_mods if m.endswith(".models") and not m.startswith("energy_store.")
+        )
+        if bad_models:
+            violations.append(
+                f"{py_file.relative_to(_REPO_ROOT)} imports platform models: {bad_models}"
+            )
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "policies":
+                for alias in node.names:
+                    if alias.name.endswith("Record"):
+                        violations.append(
+                            f"{py_file.relative_to(_REPO_ROOT)} imports ORM model {alias.name} from policies"
+                        )
+    assert not violations, (
+        f"energy_store/repositories must not query platform tables directly: {violations}"
+    )
+
+
+@pytest.mark.unit
+def test_platform_plugins_has_zero_pubsub_or_solution_imports() -> None:
+    solution_pkgs = _discover_solution_packages()
+    forbidden = solution_pkgs | {
+        "pubsub",
+        "fastapi",
+        "sftp",
+        "olap",
+        "confluent_kafka",
+        "alembic",
+        "worker",
+        "simulators",
+    }
+    plugins_src = _REPO_ROOT / "platform" / "plugins" / "src"
+    for py_file in sorted(plugins_src.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        imported = _extract_top_level_imports(py_file)
+        bad = sorted(imported & forbidden)
+        assert not bad, f"{py_file.relative_to(_REPO_ROOT)} imports forbidden modules: {bad}"
+    api_mod_imports = _extract_imported_modules(plugins_src / "plugins" / "api.py")
+    forbidden_api_prefixes = ("plugins.worker", "temporal.runtime", "database")
+    bad_api_mods = sorted(
+        m
+        for m in api_mod_imports
+        if any(m == pref or m.startswith(f"{pref}.") for pref in forbidden_api_prefixes)
+    )
+    assert not bad_api_mods, f"plugins/api.py imports worker-only modules: {bad_api_mods}"
+    loader_file = plugins_src / "plugins" / "loader.py"
+    loader_imports = _extract_top_level_imports(loader_file)
+    non_stdlib = sorted(loader_imports - _STDLIB_NAMES)
+    assert not non_stdlib, f"plugins/loader.py must remain 100% stdlib (found: {non_stdlib})"
+
+
+@pytest.mark.unit
+def test_platform_authz_contains_zero_utility_symbols() -> None:
+    legacy_tokens = (
+        "UtilityCapability",
+        "StandardUtilityRole",
+        "UTILITY_CAPABILITY_CATALOG",
+        "BUILTIN_UTILITY_ROLES",
+        "expandUtilityClaimsToCapabilities",
+    )
+    roots = (
+        _REPO_ROOT / "platform",
+        _REPO_ROOT / "solutions",
+        _REPO_ROOT / "apps" / "api" / "src",
+        _REPO_ROOT / "apps" / "worker" / "src",
+        _REPO_ROOT / "apps" / "web" / "src",
+    )
+    violations: list[str] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for src_file in sorted(root.rglob("*")):
+            if (
+                not src_file.is_file()
+                or src_file.suffix not in {".py", ".ts", ".tsx"}
+                or "tests" in src_file.parts
+                or "__pycache__" in src_file.parts
+            ):
+                continue
+            text = src_file.read_text(encoding="utf-8")
+            for token in legacy_tokens:
+                if token in text:
+                    violations.append(f"{src_file.relative_to(_REPO_ROOT)} contains '{token}'")
+    assert not violations, "Legacy utility authz symbols remain:\n" + "\n".join(violations)
+
+    forbidden_authz_vocab = ("nerc cip", "outage", "feeder", "meter", "utility")
+    authz_src = _REPO_ROOT / "platform" / "authz" / "src"
+    vocab_violations: list[str] = []
+    for py_file in sorted(authz_src.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        lowered = py_file.read_text(encoding="utf-8").lower()
+        for word in forbidden_authz_vocab:
+            if word in lowered:
+                vocab_violations.append(f"{py_file.relative_to(_REPO_ROOT)} contains '{word}'")
+    assert not vocab_violations, (
+        "Vertical vocabulary leaked into platform/authz/src:\n" + "\n".join(vocab_violations)
+    )
+
+
+@pytest.mark.unit
+def test_api_plugin_has_zero_worker_or_workflow_imports() -> None:
+    forbidden_top = frozenset(
+        {
+            "energy_connectors",
+            "energy_workflows",
+            "energy_worker_plugin",
+            "worker",
+            "pubsub",
+            "sftp",
+            "olap",
+            "fastapi",
+            "duckdb",
+            "pyiceberg",
+            "confluent_kafka",
+            "alembic",
+            "simulators",
+        }
+    )
+    api_plugin_src = _REPO_ROOT / "solutions" / "energy" / "api_plugin" / "src"
+    for py_file in sorted(api_plugin_src.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        bad_top = sorted(_extract_top_level_imports(py_file) & forbidden_top)
+        assert not bad_top, (
+            f"{py_file.relative_to(_REPO_ROOT)} imports forbidden modules: {bad_top}"
+        )
+        full_imports = _extract_imported_modules(py_file)
+        bad_sub = sorted(
+            m for m in full_imports if m == "plugins.worker" or m.startswith("plugins.worker.")
+        )
+        assert not bad_sub, f"{py_file.relative_to(_REPO_ROOT)} imports plugins.worker: {bad_sub}"
+
+
+@pytest.mark.unit
+def test_dockerfiles_enforce_plugin_container_isolation() -> None:
+    api_df = (_REPO_ROOT / "docker" / "Dockerfile.api").read_text(encoding="utf-8")
+    for expected in (
+        "'energy_worker_plugin'",
+        "'energy_connectors'",
+        "'duckdb'",
+        "'pyiceberg'",
+        "'plugins.worker'",
+        "'energy_api_plugin'",
+        "'plugins'",
+        "/app/solutions/energy/worker_plugin",
+        "/app/solutions/energy/connectors",
+        "integrena.api_plugins",
+        "integrena.worker_plugins",
+        "import api.main",
+    ):
+        assert expected in api_df, f"Dockerfile.api missing isolation guard token: {expected}"
+
+    runtime_df = (_REPO_ROOT / "docker" / "Dockerfile.runtime").read_text(encoding="utf-8")
+    for expected in (
+        "--package plugins",
+        "--package energy-api-plugin",
+        "--package energy-worker-plugin",
+        "'energy_worker_plugin'",
+        "integrena.api_plugins",
+        "integrena.worker_plugins",
+    ):
+        assert expected in runtime_df, f"Dockerfile.runtime missing token: {expected}"

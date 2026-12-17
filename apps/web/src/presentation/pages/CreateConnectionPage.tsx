@@ -26,7 +26,7 @@ import {
   type ConnectionProtocolValue,
   type ConnectorCatalogItem,
   getProtocolEndpointMeta,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   AccessRestrictedCard,
@@ -142,7 +142,7 @@ export function CreateConnectionPage({
         <AccessRestrictedCard
           title="Connection Provisioning Restricted"
           description="Creating or modifying external utility connections requires operator write privileges."
-          requiredCapability={UtilityCapability.OPS_OPERATOR}
+          requiredCapability={PlatformCapability.OPS_OPERATOR}
         />
       </div>
     );

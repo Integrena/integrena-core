@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -20,13 +22,46 @@ from api.adapters import (
     ParquetQuarantineQueryAdapter,
     inspect_pem_cert_file,
 )
-from api.application import GetHealthOverviewUseCase
+from api.application import (
+    CreateWebhookEventRouteCommand,
+    CreateWebhookEventRouteUseCase,
+    GetHealthOverviewUseCase,
+    SaveConnectionEntitiesCommand,
+    SaveConnectionEntitiesUseCase,
+    UpsertConnectionEntityInput,
+)
 from api.auth import resolve_client_ip
+from api.ports import AuthenticatedOperator, OpsStorePort, WorkflowOperationsPort
+from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
 from config import CellSettings
+from connections import (
+    ConnectionAuthType,
+    ConnectionProtocol,
+    ConnectionRepositoryPort,
+    ConnectionSpec,
+    PlatformConnectionCategory,
+)
+from delivery_ledger import DeliveryLedgerEntry, DeliveryTransport
+from energy_api_plugin import default_energy_pipeline_specs
 from energy_canonical import (
     BatchManifest,
     BatchStatus,
     OpsHealthMetricsSnapshot,
+)
+from plugins.api import compose_api_plugin_bundle
+from seedwork import DomainError, Result
+from temporal import (
+    WorkflowExecutionDetail,
+    WorkflowExecutionPage,
+    WorkflowExecutionStatus,
+    WorkflowExecutionSummary,
+)
+from webhooks import (
+    PayloadSemantic,
+    VerificationStrategy,
+    WebhookDispatchMode,
+    WebhookEndpoint,
+    WebhookEndpointRepositoryPort,
 )
 
 from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
@@ -214,11 +249,36 @@ async def test_health_overview_returns_none_completeness_for_inflight_received_b
 
 @pytest.mark.unit
 async def test_declarative_pipeline_catalog_enriches_default_specs_with_live_metrics() -> None:
-    catalog = DeclarativePipelineCatalogAdapter(ops_store=InMemoryOpsStore())
+    catalog = DeclarativePipelineCatalogAdapter(
+        ops_store=InMemoryOpsStore(),
+        specs=default_energy_pipeline_specs(),
+    )
     pipelines = await catalog.list_pipelines()
     assert len(pipelines) == 3
     ids = {p.spec.pipeline_id for p in pipelines}
     assert ids == {"ami_interval_ingest", "mdm_scheduled_extraction", "outage_feeder_escalation"}
+
+
+@pytest.mark.unit
+def test_create_app_platform_only_mode_exposes_platform_connectors_only() -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=harness.authz_runtime,
+            ops_store=InMemoryOpsStore(),
+        ),
+        plugins=(),
+    )
+    client = TestClient(app)
+    resp = client.get(
+        "/api/v1/connections/catalog",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    vendors = {item["vendor"] for item in resp.json()["items"]}
+    assert vendors == {"generic_rest", "kafka", "sftp", "webhook"}
 
 
 @pytest.mark.unit
@@ -265,6 +325,7 @@ def test_create_production_app_lifespan_wires_all_adapters_resets_on_shutdown(
         }
     )
     app = create_production_app(settings=settings)
+    assert app.title == "Integrena Energy Operations Cockpit API"
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
         runtime = app.state.runtime
@@ -275,4 +336,350 @@ def test_create_production_app_lifespan_wires_all_adapters_resets_on_shutdown(
         assert runtime.replay_coordinator is not None
         assert runtime.pipeline_catalog is not None
         assert runtime.connection_health is not None
+        assert runtime.plugin_bundle is not None
+        assert runtime.plugin_bundle.plugin_names == ("energy",)
+        assert runtime.policy_registry is runtime.plugin_bundle.policy_type_registry
+        assert runtime.discovery_connector is not None
     assert app.state.runtime.authz_runtime is None
+
+
+@pytest.mark.unit
+def test_create_production_app_platform_only_mode_wires_empty_bundle(
+    tmp_path: Path,
+) -> None:
+    manifest_path = tmp_path / "authz_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "org_units": [
+                    {
+                        "org_unit_id": "opco_root",
+                        "name": "Platform Root",
+                        "level": "OPERATING_COMPANY",
+                        "hierarchy_path": "opco_root",
+                    }
+                ],
+                "principals": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = CellSettings.from_env(
+        {
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_ENABLED_SOLUTIONS": "",
+            "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://integrena-prod-platform-only",
+            "INTEGRENA_AUTHZ_MANIFEST_PATH": str(manifest_path),
+            "INTEGRENA_SECRETS_DIR": str(tmp_path),
+        }
+    )
+    app = create_production_app(settings=settings)
+    assert app.title == "Integrena Operations Cockpit API"
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        runtime = app.state.runtime
+        assert runtime.plugin_bundle is not None
+        assert runtime.plugin_bundle.plugin_names == ()
+        assert runtime.plugin_bundle.workflow_catalog == ()
+        assert runtime.plugin_bundle.pipeline_specs == ()
+    assert app.state.runtime.authz_runtime is None
+
+
+@pytest.mark.unit
+def test_create_app_rejects_duplicate_plugin_configuration() -> None:
+    with pytest.raises(ValueError, match="Cannot pass both 'plugins' and a 'runtime'"):
+        create_app(
+            settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+            runtime=ApiRuntime(
+                authz_runtime=None,
+                plugin_bundle=compose_api_plugin_bundle(()),
+            ),
+            plugins=(),
+        )
+
+
+@pytest.mark.unit
+def test_platform_only_mode_rejects_energy_connection_category() -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_operator")
+    ops_store = InMemoryOpsStore()
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=harness.authz_runtime,
+            ops_store=ops_store,
+            connection_repo=cast("ConnectionRepositoryPort", object()),
+            allow_http_endpoints=True,
+        ),
+        plugins=(),
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/connections",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "slug": "hes-blocked",
+            "name": "Blocked HES",
+            "category": "HES",
+            "vendor": "landis_gyr",
+            "protocol": "REST",
+            "endpoint_url": "https://hes.example.com/api",
+            "auth_type": "NONE",
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "UNSUPPORTED_CONNECTION_CATEGORY"
+
+
+@pytest.mark.unit
+def test_platform_only_mode_masks_delivery_payload_without_pii_viewer() -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    ops_store = InMemoryOpsStore()
+    entry = DeliveryLedgerEntry.in_flight(
+        idempotency_key="idem-plat-only-pii",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type="METER_EVENT",
+        source_ref_id="mev-1",
+        correlation_id="corr-1",
+        payload_sha256="a" * 64,
+        request_payload_json={"secret_customer": "Jane Doe"},
+        record_count=1,
+        created_at_utc=datetime(2026, 6, 1, tzinfo=UTC),
+    ).unwrap()
+    ops_store.deliveries[entry.id] = entry
+
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=harness.authz_runtime,
+            ops_store=ops_store,
+        ),
+        plugins=(),
+    )
+    client = TestClient(app)
+    resp = client.get(
+        f"/api/v1/deliveries/{entry.id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["request_payload_json"] is None
+
+
+@pytest.mark.unit
+def test_platform_only_mode_list_workflows_empty_category_returns_200_empty() -> None:
+    class _StrictWorkflowOps:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def list_workflows(
+            self,
+            *,
+            status: WorkflowExecutionStatus | None = None,
+            workflow_type: str | None = None,
+            workflow_types: Sequence[str] | None = None,
+            task_queue: str | None = None,
+            workflow_id_prefix: str | None = None,
+            page_size: int = 25,
+            next_page_token: str | None = None,
+        ) -> Result[WorkflowExecutionPage, DomainError]:
+            _ = (
+                status,
+                workflow_type,
+                workflow_types,
+                task_queue,
+                workflow_id_prefix,
+                page_size,
+                next_page_token,
+            )
+            self.calls += 1
+            raise AssertionError("list_workflows must not be called for an empty category filter")
+
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    wf_ops = _StrictWorkflowOps()
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=harness.authz_runtime,
+            workflow_ops=cast("WorkflowOperationsPort", wf_ops),
+        ),
+        plugins=(),
+    )
+    client = TestClient(app)
+    resp = client.get(
+        "/api/v1/workflows?category=BUSINESS",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"items": [], "next_page_token": None}
+    assert wf_ops.calls == 0
+
+
+@pytest.mark.unit
+async def test_declarative_pipeline_catalog_skips_health_metrics_when_specs_empty() -> None:
+    class _NoCallOpsStore:
+        async def get_24h_health_metrics(self) -> OpsHealthMetricsSnapshot:
+            raise AssertionError("get_24h_health_metrics must not be called when specs is empty")
+
+    catalog = DeclarativePipelineCatalogAdapter(
+        ops_store=cast("OpsStorePort", _NoCallOpsStore()),
+        specs=(),
+    )
+    assert await catalog.list_pipelines() == ()
+
+
+def _make_operator(subject: str, roles: tuple[str, ...]) -> AuthenticatedOperator:
+    return AuthenticatedOperator(
+        subject=subject,
+        org_unit_id="opco_root",
+        actor_type=ActorType.HUMAN,
+        decision=AuthzDecision(
+            effect=AuthzEffect.ALLOW,
+            reason_code=AuthzReasonCode.ALLOWED_BY_RBAC,
+            effective_role_ids=roles,
+        ),
+        client_ip="127.0.0.1",
+        roles=roles,
+    )
+
+
+@pytest.mark.unit
+async def test_save_connection_entities_platform_only_rejects_unregistered_entity_type() -> None:
+    conn = ConnectionSpec.create(
+        slug="generic-api",
+        name="Generic API",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="https://api.example.com",
+        auth_type=ConnectionAuthType.NONE,
+        now_utc=datetime(2026, 6, 1, tzinfo=UTC),
+    ).unwrap()
+
+    class _SingleConnectionRepo:
+        async def get_by_id(self, connection_id: str) -> ConnectionSpec | None:
+            return conn if connection_id == conn.id else None
+
+        async def list_entities(self, connection_id: str) -> tuple[object, ...]:
+            _ = connection_id
+            return ()
+
+    use_case = SaveConnectionEntitiesUseCase(
+        connection_repo=cast("ConnectionRepositoryPort", _SingleConnectionRepo()),
+        clock=lambda: datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    operator = _make_operator("usr_operator", ("operator",))
+    res = await use_case.execute(
+        SaveConnectionEntitiesCommand(
+            connection_id=conn.id,
+            entities=(
+                UpsertConnectionEntityInput(
+                    source_entity_name="meters",
+                    canonical_entity_type="METER_ASSET",
+                ),
+            ),
+        ),
+        operator=operator,
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "UNSUPPORTED_ENTITY"
+
+
+@pytest.mark.unit
+async def test_create_webhook_event_route_platform_only_rejects_unallowlisted_workflow() -> None:
+    endpoint = WebhookEndpoint.create(
+        endpoint_slug="inbound-events",
+        name="Inbound Events",
+        verification_strategy=VerificationStrategy.HMAC_SHA256,
+        primary_secret_ref="env://WEBHOOK_SECRET",
+        now_utc=datetime(2026, 6, 1, tzinfo=UTC),
+    ).unwrap()
+
+    class _SingleWebhookRepo:
+        async def get_by_id(self, endpoint_id: str) -> WebhookEndpoint | None:
+            return endpoint if endpoint_id == endpoint.id else None
+
+    use_case = CreateWebhookEventRouteUseCase(
+        webhook_endpoint_repo=cast("WebhookEndpointRepositoryPort", _SingleWebhookRepo()),
+        clock=lambda: datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    operator = _make_operator("usr_admin", ("admin",))
+    res = await use_case.execute(
+        CreateWebhookEventRouteCommand(
+            endpoint_id=endpoint.id,
+            event_pattern="disconnect.requested",
+            payload_semantic=PayloadSemantic.COMMAND,
+            dispatch_mode=WebhookDispatchMode.START_WORKFLOW,
+            target_ref="energy.RemoteDisconnectBatchWorkflow",
+        ),
+        operator=operator,
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "WORKFLOW_NOT_WEBHOOK_TRIGGERABLE"
+
+
+@pytest.mark.unit
+def test_workflow_detail_platform_only_masks_outage_pipeline_payload() -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    ops_store = InMemoryOpsStore()
+    entry = DeliveryLedgerEntry.in_flight(
+        idempotency_key="idem-wf-detail-mask",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type="METER_EVENT",
+        source_ref_id="wf-outage-1",
+        correlation_id="wf-outage-1",
+        payload_sha256="b" * 64,
+        request_payload_json={"customer_name": "Sensitive Utility Customer"},
+        record_count=1,
+        created_at_utc=datetime(2026, 6, 1, tzinfo=UTC),
+    ).unwrap()
+    ops_store.deliveries[entry.id] = entry
+
+    summary = WorkflowExecutionSummary(
+        workflow_id="wf-outage-1",
+        run_id="run-1",
+        workflow_type="energy.OutageBatchWorkflow",
+        status=WorkflowExecutionStatus.COMPLETED,
+        task_queue="integrena-critical",
+        start_time_utc=datetime(2026, 6, 1, tzinfo=UTC),
+        close_time_utc=datetime(2026, 6, 1, 0, 1, tzinfo=UTC),
+        execution_duration_ms=60_000,
+        history_length=5,
+    )
+
+    class _DetailWorkflowOps:
+        async def get_workflow_detail(
+            self, workflow_id: str, *, run_id: str | None = None
+        ) -> Result[WorkflowExecutionDetail, DomainError]:
+            _ = (workflow_id, run_id)
+            return Result.ok(
+                WorkflowExecutionDetail(
+                    summary=summary,
+                    steps=(),
+                    history_truncated=False,
+                    total_history_length=5,
+                )
+            )
+
+    app = create_app(
+        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        runtime=ApiRuntime(
+            authz_runtime=harness.authz_runtime,
+            ops_store=ops_store,
+            workflow_ops=cast("WorkflowOperationsPort", _DetailWorkflowOps()),
+        ),
+        plugins=(),
+    )
+    client = TestClient(app)
+    resp = client.get(
+        "/api/v1/workflows/wf-outage-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["deliveries"]) == 1
+    assert body["deliveries"][0]["request_payload_json"] is None

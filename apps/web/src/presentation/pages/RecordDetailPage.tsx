@@ -30,7 +30,7 @@ import {
   KnownDataEntityKey,
   ReplayStage,
   ReplayTargetType,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -378,7 +378,7 @@ export function RecordDetailPage(props: RecordDetailPageProps): React.JSX.Elemen
             Protected Personal Information Masked
           </AlertTitle>
           <AlertDescription className="text-xs text-muted-foreground">
-            Grant the {UtilityCapability.PII_VIEWER} capability to inspect unmasked customer
+            Grant the {PlatformCapability.PII_VIEWER} capability to inspect unmasked customer
             attributes (audited).
           </AlertDescription>
         </Alert>

@@ -12,7 +12,7 @@ from api.application import GetHealthOverviewUseCase
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import require_ops_store
-from authz import AuthzReasonCode, UtilityCapability
+from authz import AuthzReasonCode, PlatformCapability
 from config import CellSettings
 
 router = APIRouter(tags=["health"])
@@ -89,7 +89,7 @@ async def get_health_overview(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="health_overview")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="health_overview")),
     ],
 ) -> HealthOverviewResponse:
     runtime = get_api_runtime(request)

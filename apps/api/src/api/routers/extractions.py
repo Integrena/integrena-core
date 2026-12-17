@@ -19,7 +19,7 @@ from api.application import (
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from energy_canonical import (
     ExtractionJob,
     ExtractionJobStatus,
@@ -133,7 +133,7 @@ async def list_extractions(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="extraction_job")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="extraction_job")),
     ],
     status: Annotated[ExtractionJobStatus | None, Query()] = None,
     requested_by_system: Annotated[str | None, Query()] = None,
@@ -170,7 +170,7 @@ async def get_extraction_detail(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_VIEWER,
+                PlatformCapability.OPS_VIEWER,
                 resource_type="extraction_job",
                 resource_id_param="job_id",
             )
@@ -219,7 +219,7 @@ async def replay_extraction_slice(
         AuthenticatedOperator,
         Depends(
             RequireCapability(
-                UtilityCapability.OPS_REPLAY_ADMIN,
+                PlatformCapability.OPS_REPLAY_ADMIN,
                 resource_type="extraction_slice",
                 resource_id_param="slice_id",
             )

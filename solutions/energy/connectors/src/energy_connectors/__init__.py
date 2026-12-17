@@ -1,8 +1,8 @@
-"""Energy utility HES parsers, Enterprise adapters, discovery & AMI Silver sinks.
+"""Energy utility HES parsers, Enterprise adapters & AMI Silver sinks.
 
 Subpackages are loaded lazily via PEP 562 ``__getattr__`` so importing lightweight
-submodules such as ``energy_connectors.discovery`` in ``apps/api`` does not eagerly
-pull worker-only analytics/SOAP dependencies (``duckdb``, ``pyiceberg``, ``lxml``).
+submodules does not eagerly pull heavy analytics/SOAP dependencies (``duckdb``,
+``pyiceberg``, ``lxml``).
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from energy_connectors import (
-        discovery,
         enterprise,
         hes,
         parsers,
@@ -21,9 +20,7 @@ if TYPE_CHECKING:
         sinks,
     )
 else:
-    _SUBPACKAGES: frozenset[str] = frozenset(
-        {"discovery", "enterprise", "hes", "parsers", "ports", "sinks"}
-    )
+    _SUBPACKAGES: frozenset[str] = frozenset({"enterprise", "hes", "parsers", "ports", "sinks"})
 
     def __getattr__(name: str) -> ModuleType:
         if name in _SUBPACKAGES:
@@ -37,7 +34,6 @@ else:
 
 
 __all__ = [
-    "discovery",
     "enterprise",
     "hes",
     "parsers",

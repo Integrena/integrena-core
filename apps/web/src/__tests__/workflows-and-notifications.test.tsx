@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { KnownDataEntityKey, UtilityCapability } from '../domain';
+import { KnownDataEntityKey, PlatformCapability } from '../domain';
 import { CockpitShell } from '../presentation/layout/CockpitShell';
 import { NotificationsPage, WorkflowDetailPage, WorkflowsPage } from '../presentation/pages';
 import { parseCockpitDeepLink } from '../presentation/shared';
@@ -52,10 +52,10 @@ describe('CockpitShell', () => {
       {
         session: {
           capabilities: new Set([
-            UtilityCapability.OPS_VIEWER,
-            UtilityCapability.OPS_OPERATOR,
-            UtilityCapability.OPS_REPLAY_ADMIN,
-            UtilityCapability.SECURITY_AUDITOR,
+            PlatformCapability.OPS_VIEWER,
+            PlatformCapability.OPS_OPERATOR,
+            PlatformCapability.OPS_REPLAY_ADMIN,
+            PlatformCapability.SECURITY_AUDITOR,
           ]),
         },
       },
@@ -85,7 +85,7 @@ describe('WorkflowsPage', () => {
     const user = userEvent.setup();
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
       },
     });
 
@@ -114,7 +114,7 @@ describe('WorkflowsPage', () => {
     const user = userEvent.setup();
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
       },
     });
 
@@ -140,7 +140,7 @@ describe('WorkflowsPage', () => {
     });
     renderWithCockpit(<WorkflowsPage onNavigate={vi.fn()} />, {
       repository: repo,
-      session: { capabilities: new Set([UtilityCapability.OPS_VIEWER]) },
+      session: { capabilities: new Set([PlatformCapability.OPS_VIEWER]) },
     });
 
     await waitFor(() => {
@@ -155,7 +155,7 @@ describe('WorkflowDetailPage', () => {
       <WorkflowDetailPage workflowId="outage-esc:FDR-NORTH-12" onNavigate={vi.fn()} />,
       {
         session: {
-          capabilities: new Set([UtilityCapability.OPS_VIEWER, UtilityCapability.OPS_OPERATOR]),
+          capabilities: new Set([PlatformCapability.OPS_VIEWER, PlatformCapability.OPS_OPERATOR]),
         },
       },
     );
@@ -171,7 +171,7 @@ describe('WorkflowDetailPage', () => {
 
   it('renders invalid identifier alert when workflowId is whitespace', () => {
     renderWithCockpit(<WorkflowDetailPage workflowId="   " onNavigate={vi.fn()} />, {
-      session: { capabilities: new Set([UtilityCapability.OPS_VIEWER]) },
+      session: { capabilities: new Set([PlatformCapability.OPS_VIEWER]) },
     });
     expect(screen.getByText('Invalid Workflow Identifier')).toBeInTheDocument();
   });
@@ -183,7 +183,7 @@ describe('NotificationsPage', () => {
     const onNavigate = vi.fn();
     renderWithCockpit(<NotificationsPage onNavigate={onNavigate} />, {
       session: {
-        capabilities: new Set([UtilityCapability.OPS_VIEWER]),
+        capabilities: new Set([PlatformCapability.OPS_VIEWER]),
       },
     });
 
@@ -208,9 +208,9 @@ describe('NotificationsPage', () => {
     renderWithCockpit(<NotificationsPage onNavigate={vi.fn()} />, {
       session: {
         capabilities: new Set([
-          UtilityCapability.OPS_VIEWER,
-          UtilityCapability.OPS_OPERATOR,
-          UtilityCapability.OPS_REPLAY_ADMIN,
+          PlatformCapability.OPS_VIEWER,
+          PlatformCapability.OPS_OPERATOR,
+          PlatformCapability.OPS_REPLAY_ADMIN,
         ]),
       },
     });
@@ -231,8 +231,8 @@ describe('NotificationsPage', () => {
     renderWithCockpit(<NotificationsPage onNavigate={vi.fn()} />, {
       session: {
         capabilities: new Set([
-          UtilityCapability.OPS_VIEWER,
-          UtilityCapability.OPS_REPLAY_ADMIN,
+          PlatformCapability.OPS_VIEWER,
+          PlatformCapability.OPS_REPLAY_ADMIN,
         ]),
       },
     });

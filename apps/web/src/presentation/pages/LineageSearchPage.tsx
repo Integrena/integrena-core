@@ -49,7 +49,7 @@ import {
   type LineageDeliverySummary,
   ReplayStage,
   ReplayTargetType,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import {
   ApiProblemBanner,
@@ -273,7 +273,7 @@ export function LineageSearchPage({
                 disabled={!canOperate}
                 title={
                   !canOperate
-                    ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
+                    ? `Requires ${PlatformCapability.OPS_OPERATOR} capability`
                     : undefined
                 }
                 onClick={() =>
@@ -358,7 +358,7 @@ export function LineageSearchPage({
             size="xs"
             disabled={!canOperate}
             title={
-              !canOperate ? `Requires ${UtilityCapability.OPS_OPERATOR} capability` : undefined
+              !canOperate ? `Requires ${PlatformCapability.OPS_OPERATOR} capability` : undefined
             }
             onClick={() =>
               setReplaySeed({
@@ -514,7 +514,7 @@ export function LineageSearchPage({
                   disabled={!canOperate}
                   title={
                     !canOperate
-                      ? `Requires ${UtilityCapability.OPS_OPERATOR} capability`
+                      ? `Requires ${PlatformCapability.OPS_OPERATOR} capability`
                       : 'Stage 0 single-meter source refetch'
                   }
                   onClick={() => {

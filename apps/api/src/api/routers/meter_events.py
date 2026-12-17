@@ -12,7 +12,7 @@ from api.application import ListMeterEventsQuery, ListMeterEventsUseCase
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
-from authz import UtilityCapability
+from authz import PlatformCapability
 from energy_canonical import MeterEventCategory, MeterEventSeverity, MeterEventStatus
 from seedwork import JsonDict, unfreeze_json_mapping
 
@@ -48,7 +48,7 @@ async def list_meter_events(
     request: Request,
     _operator: Annotated[
         AuthenticatedOperator,
-        Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="meter_event")),
+        Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="meter_event")),
     ],
     q: Annotated[str | None, Query(max_length=256)] = None,
     event_category: Annotated[MeterEventCategory | None, Query()] = None,

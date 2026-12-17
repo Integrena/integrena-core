@@ -347,3 +347,13 @@ async def test_database_provider_policy_repository_roundtrip() -> None:
     finally:
         await repo.delete(policy.id)
         await provider.close()
+
+
+@pytest.mark.narrow_integration
+async def test_sqlalchemy_policy_repository_for_update_rejects_blank_lookup(
+    policy_db_session: AsyncSession,
+) -> None:
+    repo = SqlAlchemyPolicyRepository(policy_db_session)
+    blank_res = await repo.get_by_id_or_key_for_update(policy_id="   ", policy_key=" ")
+    assert blank_res.is_err
+    assert blank_res.unwrap_err().code == "INVALID_POLICY_LOOKUP"

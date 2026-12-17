@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import ApiRuntime, AuthenticatedOperator, create_app
-from authz import AuthzReasonCode, UtilityCapability
+from api.auth.dependencies import RequireCapability
+from authz import AuthzReasonCode, PlatformCapability
 from config import CellSettings
 from seedwork import DomainError, Result
 
@@ -18,7 +19,7 @@ class _CrashingAuthzRuntime:
         self,
         *,
         bearer_token: str | None,
-        required_capability: UtilityCapability,
+        required_capability: PlatformCapability | str,
         resource_type: str,
         resource_id: str | None = None,
         org_unit_id: str | None = None,
@@ -160,3 +161,51 @@ def test_unhandled_authz_runtime_crash_fails_closed_503() -> None:
     )
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value
+
+
+@pytest.mark.unit
+def test_require_capability_accepts_vertical_string() -> None:
+    guard = RequireCapability("vertical:custom:execute", resource_type="vertical_resource")
+    assert guard.capability_code == "vertical:custom:execute"
+
+
+@pytest.mark.unit
+def test_require_capability_rejects_blank_string() -> None:
+    with pytest.raises(ValueError, match="non-empty"):
+        RequireCapability("   ", resource_type="vertical_resource")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wildcard_cap", ["*", "ops:*", "energy:*"])
+def test_require_capability_rejects_wildcard_strings(wildcard_cap: str) -> None:
+    with pytest.raises(ValueError, match="wildcards"):
+        RequireCapability(wildcard_cap, resource_type="vertical_resource")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_cap", ["", "   ", "*", "ops:*"])
+async def test_local_pdp_authorize_request_rejects_blank_or_wildcard_capability(
+    bad_cap: str,
+) -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    res = await harness.authz_runtime.authorize_request(
+        bearer_token=token,
+        required_capability=bad_cap,
+        resource_type="vertical_resource",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == AuthzReasonCode.DENIED_MISSING_CAPABILITY.value
+
+
+@pytest.mark.unit
+async def test_local_pdp_authorize_request_denies_ungranted_vertical_capability() -> None:
+    harness = OidcTestHarness()
+    token = harness.mint_token("usr_viewer")
+    res = await harness.authz_runtime.authorize_request(
+        bearer_token=token,
+        required_capability="energy:disconnect:execute",
+        resource_type="device_command",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == AuthzReasonCode.DENIED_MISSING_CAPABILITY.value

@@ -35,8 +35,8 @@ from energy_workflows.contracts import (
     ConnectionEntitySyncOutcomeDto,
 )
 from http_client import (
-    DistributedOAuth2TokenManager,
     HttpAuthExpiredError,
+    OAuth2TokenManagerPort,
 )
 from secret_store import SecretProviderPort
 from security import scrub_string_value
@@ -92,7 +92,7 @@ class ConnectionEntitySyncActivities:
         raw_event_repo: RawEventAuditRepositoryPort | None = None,
         object_storage: ObjectStoragePort | None = None,
         secret_provider: SecretProviderPort | None = None,
-        oauth2_token_manager: DistributedOAuth2TokenManager | None = None,
+        oauth2_token_manager: OAuth2TokenManagerPort | None = None,
         mtls_configured: bool = False,
         max_pages_per_run: int = MAX_SYNC_PAGES_PER_RUN,
         clock: Callable[[], datetime] = _utc_now,

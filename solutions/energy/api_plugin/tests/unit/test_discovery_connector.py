@@ -8,8 +8,8 @@ from collections.abc import Callable, Mapping
 import pytest
 
 from connections import GenericRestDiscoveryConnector
+from energy_api_plugin.discovery import EnergyDiscoveryCatalog
 from energy_canonical import CanonicalSyncEntityType
-from energy_connectors.discovery import EnergyDiscoveryCatalog
 from http_client import HttpResponseSnapshot
 from seedwork import DomainError, JsonDict, Result
 
@@ -81,7 +81,7 @@ def test_energy_discovery_catalog_normalizes_all_canonical_sync_types() -> None:
         ("landis_gyr", {"MeterHesBindings", "IntervalReadings"}),
         ("oracle_mdm", {"IntervalReadings"}),
         ("oms", {"WorkOrders", "ServiceOrders"}),
-        ("custom_unknown", {"MeterAssets", "IntervalReadings"}),
+        ("custom_unknown", set()),
     ],
 )
 def test_energy_discovery_catalog_returns_vendor_fallback_schemas(

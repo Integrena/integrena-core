@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import structlog
 from sqlalchemy import ColumnElement, Select, desc, func, select
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from audit.domain import (
@@ -14,11 +16,70 @@ from audit.domain import (
     RawEventStatus,
 )
 from audit.models import AuditLogRecord, RawEventAuditRecord
-from audit.ports import AuditLogRepositoryPort, RawEventAuditRepositoryPort
+from audit.ports import (
+    AuditLogRepositoryPort,
+    RawEventAuditQueryPort,
+    RawEventAuditRepositoryPort,
+)
 from database import DatabaseProvider, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError
-from database.interceptors import intercept_db_errors
-from seedwork import ConflictError, DomainError, Result, ValidationError, require_aware_utc
+from database.interceptors import (
+    PostgresErrorCodes,
+    extract_postgres_error_metadata,
+    intercept_db_errors,
+)
+from seedwork import (
+    ConflictError,
+    DomainError,
+    Result,
+    TransientError,
+    ValidationError,
+    require_aware_utc,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+def _audit_persist_error_from_exception(entry: OperatorAuditEntry, exc: Exception) -> DomainError:
+    if isinstance(exc, DuplicateEntityError):
+        return ConflictError(
+            code="DUPLICATE_AUDIT_LOG_ID",
+            message=f"Audit log entry '{entry.id}' already exists.",
+            remediation_hint="Generate a fresh audit log ID via AuditIdPrefix.AUDIT_LOG.",
+        )
+    if isinstance(exc, IntegrityError):
+        sqlstate, _ = extract_postgres_error_metadata(exc)
+        if sqlstate == PostgresErrorCodes.UNIQUE_VIOLATION.value:
+            return ConflictError(
+                code="DUPLICATE_AUDIT_LOG_ID",
+                message=f"Audit log entry '{entry.id}' already exists.",
+                remediation_hint="Generate a fresh audit log ID via AuditIdPrefix.AUDIT_LOG.",
+            )
+    if isinstance(exc, DatabaseError | DataError | IntegrityError):
+        logger.exception(
+            "audit_log_constraint_violation",
+            audit_id=entry.id,
+            action=entry.action,
+            resource_type=entry.resource_type,
+            resource_id=entry.resource_id,
+        )
+        return ValidationError(
+            code="AUDIT_LOG_CONSTRAINT_VIOLATION",
+            message=f"Operator audit record '{entry.id}' violated database constraints.",
+            remediation_hint="Verify audit_log field lengths and schema constraints.",
+        )
+    logger.exception(
+        "audit_log_persist_transient_failure",
+        audit_id=entry.id,
+        action=entry.action,
+        resource_type=entry.resource_type,
+        resource_id=entry.resource_id,
+    )
+    return TransientError(
+        code="AUDIT_LOG_PERSIST_FAILED",
+        message="Failed to persist immutable operator audit record.",
+        remediation_hint="Verify PostgreSQL connectivity and retry the audited operation.",
+    )
 
 
 def _validate_pagination(limit: int, offset: int) -> tuple[int, int]:
@@ -118,7 +179,7 @@ def build_raw_event_by_sha_stmt(payload_sha256: str) -> Select[RawEventAuditReco
     return (
         select(RawEventAuditRecord)
         .where(RawEventAuditRecord.payload_sha256 == payload_sha256.strip().lower())
-        .order_by(RawEventAuditRecord.received_at_utc.desc())
+        .order_by(RawEventAuditRecord.received_at_utc.desc(), RawEventAuditRecord.id.desc())
         .limit(1)
     )
 
@@ -232,14 +293,8 @@ class SqlAlchemyAuditLogRepository(AuditLogRepositoryPort):
             async with self._session.begin_nested(), intercept_db_errors():
                 self._session.add(record)
                 await self._session.flush()
-        except DuplicateEntityError:
-            return Result.fail(
-                ConflictError(
-                    code="DUPLICATE_AUDIT_LOG_ID",
-                    message=f"Audit log entry '{entry.id}' already exists.",
-                    remediation_hint="Generate a fresh audit log ID via AuditIdPrefix.AUDIT_LOG.",
-                )
-            )
+        except (DatabaseError, SQLAlchemyError) as exc:
+            return Result.fail(_audit_persist_error_from_exception(entry, exc))
         return Result.ok(audit_log_to_domain(record))
 
     async def list_recent(
@@ -295,15 +350,97 @@ class SqlAlchemyAuditLogRepository(AuditLogRepositoryPort):
         return int((await self._session.execute(stmt)).scalar_one())
 
 
-class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort):
+class DatabaseProviderAuditLogRepository(AuditLogRepositoryPort):
+    """Session-per-operation AuditLogRepositoryPort backed by DatabaseProvider."""
+
+    def __init__(self, db_provider: DatabaseProvider) -> None:
+        self._db = db_provider
+
+    async def append(self, entry: OperatorAuditEntry) -> Result[OperatorAuditEntry, DomainError]:
+        try:
+            return await run_db_write_result(
+                self._db, lambda s: SqlAlchemyAuditLogRepository(s).append(entry)
+            )
+        except (DatabaseError, SQLAlchemyError) as exc:
+            return Result.fail(_audit_persist_error_from_exception(entry, exc))
+
+    async def list_recent(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[OperatorAuditEntry, ...]:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyAuditLogRepository(s).list_recent(
+                actor_subject=actor_subject,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                from_utc=from_utc,
+                to_utc=to_utc,
+                limit=limit,
+                offset=offset,
+            ),
+        )
+
+    async def count_recent(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+    ) -> int:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyAuditLogRepository(s).count_recent(
+                actor_subject=actor_subject,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                from_utc=from_utc,
+                to_utc=to_utc,
+            ),
+        )
+
+
+class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort, RawEventAuditQueryPort):
     """PostgreSQL repository for inbound transactional raw request/response audit records."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def get_by_id(self, event_id: str) -> RawEventAudit | None:
-        record = await self._session.get(RawEventAuditRecord, event_id.strip())
+        clean_id = event_id.strip()
+        if not clean_id:
+            return None
+        record = await self._session.get(RawEventAuditRecord, clean_id)
         return None if record is None else raw_event_audit_to_domain(record)
+
+    async def get_by_correlation_id(self, correlation_id: str) -> RawEventAudit | None:
+        clean = correlation_id.strip()
+        if not clean:
+            return None
+        stmt = (
+            select(RawEventAuditRecord)
+            .where(
+                RawEventAuditRecord.correlation_id.is_not(None),
+                RawEventAuditRecord.correlation_id == clean,
+            )
+            .order_by(desc(RawEventAuditRecord.received_at_utc), desc(RawEventAuditRecord.id))
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return None if row is None else raw_event_audit_to_domain(row)
 
     async def get_by_sha256(self, payload_sha256: str) -> RawEventAudit | None:
         record = (
@@ -342,7 +479,7 @@ class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort):
                 RawEventAuditRecord.source_system == clean_src,
                 RawEventAuditRecord.external_dedup_key == clean_key,
             )
-            .order_by(desc(RawEventAuditRecord.received_at_utc))
+            .order_by(desc(RawEventAuditRecord.received_at_utc), desc(RawEventAuditRecord.id))
             .limit(1)
         )
         record = (await self._session.execute(stmt)).scalar_one_or_none()
@@ -382,7 +519,7 @@ class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort):
         return Result.ok(raw_event_audit_to_domain(existing))
 
 
-class DatabaseProviderRawEventRepository(RawEventAuditRepositoryPort):
+class DatabaseProviderRawEventRepository(RawEventAuditRepositoryPort, RawEventAuditQueryPort):
     """Session-per-operation RawEventAuditRepositoryPort backed by DatabaseProvider."""
 
     def __init__(self, db_provider: DatabaseProvider) -> None:
@@ -391,6 +528,12 @@ class DatabaseProviderRawEventRepository(RawEventAuditRepositoryPort):
     async def get_by_id(self, event_id: str) -> RawEventAudit | None:
         return await run_db_read(
             self._db, lambda s: SqlAlchemyRawEventAuditRepository(s).get_by_id(event_id)
+        )
+
+    async def get_by_correlation_id(self, correlation_id: str) -> RawEventAudit | None:
+        return await run_db_read(
+            self._db,
+            lambda s: SqlAlchemyRawEventAuditRepository(s).get_by_correlation_id(correlation_id),
         )
 
     async def get_by_sha256(self, payload_sha256: str) -> RawEventAudit | None:

@@ -1590,6 +1590,7 @@ async def test_webhook_mtls_trusted_proxy_and_kafka_probe_error_paths() -> None:
         connection_repo=conn_repo,
         ingress_dispatcher=dispatcher,
         trusted_proxy_cidrs=("10.0.0.0/8",),
+        allowed_command_workflows=frozenset({"energy.RemoteDisconnectBatchWorkflow"}),
     )
 
     bad_verify = await uc.execute(

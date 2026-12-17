@@ -43,7 +43,7 @@ import {
   type ReplayStageValue,
   ReplayTargetType,
   type ReplayTargetTypeValue,
-  UtilityCapability,
+  PlatformCapability,
 } from '../../domain';
 import { ApiProblemBanner } from './ApiProblemBanner';
 import { CodeBlockViewer } from './CodeBlockViewer';
@@ -500,7 +500,7 @@ export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Elem
               size="sm"
               onClick={() => void handlePreview()}
               disabled={!canPreview || previewMutation.isPending || isBusy || !targetId.trim()}
-              title={!canPreview ? `Requires ${UtilityCapability.OPS_OPERATOR} capability` : undefined}
+              title={!canPreview ? `Requires ${PlatformCapability.OPS_OPERATOR} capability` : undefined}
               className="shrink-0 gap-1.5"
             >
               {previewMutation.isPending ? (
@@ -604,15 +604,15 @@ export function ReplaySheet({ seed, onClose }: ReplaySheetProps): React.JSX.Elem
                   {canPreview ? (
                     <>
                       Executing replays requires the{' '}
-                      <code className="font-mono">{UtilityCapability.OPS_REPLAY_ADMIN}</code>{' '}
+                      <code className="font-mono">{PlatformCapability.OPS_REPLAY_ADMIN}</code>{' '}
                       capability.
                     </>
                   ) : (
                     <>
                       Dry-run replay previews require{' '}
-                      <code className="font-mono">{UtilityCapability.OPS_OPERATOR}</code> and
+                      <code className="font-mono">{PlatformCapability.OPS_OPERATOR}</code> and
                       execution requires{' '}
-                      <code className="font-mono">{UtilityCapability.OPS_REPLAY_ADMIN}</code>.
+                      <code className="font-mono">{PlatformCapability.OPS_REPLAY_ADMIN}</code>.
                     </>
                   )}
                 </AlertDescription>

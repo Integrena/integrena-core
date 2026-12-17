@@ -13,7 +13,6 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
 
 import structlog
 from sqlalchemy.exc import SQLAlchemyError
@@ -41,6 +40,7 @@ from temporal import (
     StreamBatchMessageDto,
     StreamBatchWorkflowInput,
     StreamBatchWorkflowOutcome,
+    StreamCorrelationResolverPort,
     StreamDispatchMode,
     StreamMessageCoordinateDto,
     WorkflowStreamTriggerSpec,
@@ -59,33 +59,6 @@ WorkflowBatchDispatcher = Callable[
 ]
 WorkflowAsyncStartDispatcher = Callable[[str, JsonDict], Awaitable[None]]
 WorkflowSignalDispatcher = Callable[[str, str, JsonDict], Awaitable[bool]]
-
-
-@dataclass(frozen=True)
-class StreamSignalTarget:
-    """Resolved target workflow execution for an inbound ``SIGNAL_WORKFLOW`` Kafka event."""
-
-    workflow_id: str
-    record_id: str | None = None
-    is_terminal: bool = False
-
-
-class StreamCorrelationResolverPort(Protocol):
-    """Domain-agnostic Port resolving a correlation key to a running Temporal workflow ID."""
-
-    async def resolve_signal_target(
-        self,
-        *,
-        correlation_key: str,
-        payload: JsonDict,
-    ) -> Result[StreamSignalTarget | None, DomainError]: ...
-
-    async def record_late_signal(
-        self,
-        *,
-        record_id: str,
-        payload: JsonDict,
-    ) -> Result[None, DomainError]: ...
 
 
 @dataclass(frozen=True)

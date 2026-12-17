@@ -25,6 +25,7 @@ from energy_canonical import (
     DeviceCommandType,
 )
 from energy_store import DatabaseProviderDeviceCommandRepository
+from energy_worker_plugin import DeviceCommandStreamCorrelationResolver
 from http_client import DistributedOAuth2Config, OAuth2TokenRecord
 from pubsub import (
     BatchConsumerPort,
@@ -44,15 +45,18 @@ from pubsub import (
 from security import IpAddress, SsrfPolicy
 from seedwork import DomainError, InternalError, JsonDict, Result, TransientError
 from storage.adapters import ObstoreObjectStorage
-from temporal import StreamDispatchMode, WorkflowStreamTriggerSpec, WorkflowTaskQueue
+from temporal import (
+    StreamDispatchMode,
+    StreamSignalTarget,
+    WorkflowStreamTriggerSpec,
+    WorkflowTaskQueue,
+)
 from worker.dependencies import (
     ConnectionBackedCommandMessagePublisher,
-    DeviceCommandStreamCorrelationResolver,
     _DistributedOAuth2KafkaTokenProvider,
     build_kafka_security_config,
 )
 from worker.stream_bridge import (
-    StreamSignalTarget,
     TemporalStreamBridge,
     _deterministic_batch_id,
     build_temporal_async_start_dispatcher,

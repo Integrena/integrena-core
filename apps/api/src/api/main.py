@@ -1,9 +1,10 @@
-"""Pure HTTP FastAPI Energy Operations Cockpit API (zero background worker loops)."""
+"""Pure HTTP FastAPI Operations Cockpit API (zero background worker loops)."""
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import replace
 
 import structlog
 from fastapi import FastAPI, Request
@@ -42,11 +43,9 @@ from connections import (
     GenericRestDiscoveryConnector,
 )
 from database import DatabaseError, DatabaseProvider
-from energy_connectors.discovery import EnergyDiscoveryCatalog
 from energy_store import (
     DatabaseProviderDeviceCommandRepository,
     DatabaseProviderDisconnectPolicyRepository,
-    build_energy_policy_type_registry,
 )
 from http_client import (
     DistributedOAuth2TokenManager,
@@ -59,6 +58,11 @@ from notification import (
     NotificationPreferenceService,
     SqlAlchemyNotificationUnitOfWork,
     TemporalNotificationDispatchTrigger,
+)
+from plugins.api import (
+    ApiSolutionPlugin,
+    compose_api_plugin_bundle,
+    load_api_plugins,
 )
 from policies import DatabaseProviderPolicyRepository
 from replay import UniversalReplayCoordinator
@@ -130,21 +134,41 @@ def create_app(
     settings: CellSettings | None = None,
     *,
     runtime: ApiRuntime | None = None,
+    plugins: Sequence[ApiSolutionPlugin] | None = None,
 ) -> FastAPI:
-    """Build the pure HTTP Energy Operations Cockpit FastAPI application.
+    """Build the pure HTTP Operations Cockpit FastAPI application.
 
     Strict API/Worker Decoupling: zero background pollers, queue consumers, or Temporal
     worker loops are ever started in FastAPI lifespan. Protected /api/v1/* endpoints fail
     closed with HTTP 503 when ``runtime`` or ``runtime.authz_runtime`` is not wired.
     """
     resolved = settings or CellSettings.from_env()
+    if runtime is not None and runtime.plugin_bundle is not None:
+        if plugins is not None:
+            raise ValueError(
+                "Cannot pass both 'plugins' and a 'runtime' that already defines 'plugin_bundle'."
+            )
+        hydrated_runtime = runtime
+        plugin_bundle = runtime.plugin_bundle
+    else:
+        resolved_plugins = (
+            tuple(plugins) if plugins is not None else load_api_plugins(resolved.enabled_solutions)
+        )
+        plugin_bundle = compose_api_plugin_bundle(resolved_plugins)
+        if runtime is None:
+            hydrated_runtime = ApiRuntime(
+                authz_runtime=None,
+                plugin_bundle=plugin_bundle,
+            )
+        else:
+            hydrated_runtime = replace(runtime, plugin_bundle=plugin_bundle)
 
     app = FastAPI(
-        title="Integrena Energy Operations Cockpit API",
+        title=plugin_bundle.api_title,
         version="0.1.0",
     )
     app.state.settings = resolved
-    app.state.runtime = runtime if runtime is not None else ApiRuntime(authz_runtime=None)
+    app.state.runtime = hydrated_runtime
     _register_exception_handlers(app)
 
     for router in ALL_ROUTERS:
@@ -153,7 +177,11 @@ def create_app(
     return app
 
 
-def create_production_app(settings: CellSettings | None = None) -> FastAPI:
+def create_production_app(
+    settings: CellSettings | None = None,
+    *,
+    plugins: Sequence[ApiSolutionPlugin] | None = None,
+) -> FastAPI:
     """Production Composition Root wiring pure HTTP clients, DB pool, and Local PDP via lifespan.
 
     Zero background loops or worker threads are started: lifespan solely initializes and
@@ -161,6 +189,10 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
     all operational adapters strictly from typed ``CellSettings``.
     """
     resolved = settings or CellSettings.from_env()
+    resolved_plugins = (
+        tuple(plugins) if plugins is not None else load_api_plugins(resolved.enabled_solutions)
+    )
+    plugin_bundle = compose_api_plugin_bundle(resolved_plugins)
 
     @contextlib.asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -182,7 +214,7 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 db_provider=db_provider
             )
             policy_repo = DatabaseProviderPolicyRepository(db_provider=db_provider)
-            policy_registry = build_energy_policy_type_registry()
+            policy_registry = plugin_bundle.policy_type_registry
             disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(
                 db_provider=db_provider
             )
@@ -202,7 +234,7 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             )
             discovery_connector = GenericRestDiscoveryConnector(
                 discovery_http_client,
-                catalog=EnergyDiscoveryCatalog(),
+                catalog=plugin_bundle.discovery_catalog,
             )
             secret_provider = (
                 MountedSecretsProvider(resolved.secrets_dir)
@@ -229,7 +261,11 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                     target_host=resolved.temporal_address,
                     namespace=resolved.temporal_namespace,
                     identity=f"{resolved.utility_id}-ops-api",
-                )
+                ),
+                replay_workflow_name=plugin_bundle.default_replay_workflow_name,
+                connection_entity_sync_workflow_name=(
+                    plugin_bundle.default_connection_sync_workflow_name
+                ),
             )
             resolved_db = db_provider
 
@@ -255,7 +291,10 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 workflow_dispatcher=temporal_ops,
             ):
                 replay_coordinator.register_processor(processor)
-            pipeline_catalog = DeclarativePipelineCatalogAdapter(ops_store=ops_store)
+            pipeline_catalog = DeclarativePipelineCatalogAdapter(
+                ops_store=ops_store,
+                specs=plugin_bundle.pipeline_specs,
+            )
             connection_health = RepositoryConnectionHealthAdapter(
                 connection_repo=connection_repo,
                 allowed_cert_root=resolved.mtls_dir,
@@ -284,6 +323,8 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                         allowed_audiences=resolved.oidc_allowed_audiences,
                     ),
                 ),
+                capabilities=plugin_bundle.capability_catalog,
+                system_roles=plugin_bundle.role_definitions,
                 policy_rules=policy_rules,
             )
             token_verifier = OidcJwksTokenVerifierAdapter(
@@ -337,6 +378,7 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 ssrf_policy=ssrf_policy,
                 trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
                 cell_org_unit_id=cell_org_unit_id,
+                plugin_bundle=plugin_bundle,
             )
             logger.info(
                 "ops_api_production_runtime_initialized",
@@ -374,7 +416,7 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             logger.info("ops_api_production_runtime_closed", utility_id=resolved.utility_id)
 
     app = FastAPI(
-        title="Integrena Energy Operations Cockpit API",
+        title=plugin_bundle.api_title,
         version="0.1.0",
         lifespan=_lifespan,
     )

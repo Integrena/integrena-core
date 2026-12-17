@@ -18,11 +18,11 @@ from authz.domain import (
     CapabilityDescriptor,
     GrantSubjectType,
     OrgUnitNodeDTO,
+    PlatformCapability,
     PrincipalSnapshotDTO,
     ResourceGrantDTO,
     RoleDefinitionDTO,
     UserStatus,
-    UtilityCapability,
     evaluate_abac_ownership,
     evaluate_abac_policy_rules,
     evaluate_m2m_guard,
@@ -46,19 +46,19 @@ logger = structlog.get_logger(__name__)
 _RELATION_CAPABILITIES: dict[str, frozenset[str]] = {
     "owner": frozenset(
         {
-            UtilityCapability.OPS_VIEWER.value,
-            UtilityCapability.OPS_OPERATOR.value,
+            PlatformCapability.OPS_VIEWER.value,
+            PlatformCapability.OPS_OPERATOR.value,
         }
     ),
     "editor": frozenset(
         {
-            UtilityCapability.OPS_VIEWER.value,
-            UtilityCapability.OPS_OPERATOR.value,
+            PlatformCapability.OPS_VIEWER.value,
+            PlatformCapability.OPS_OPERATOR.value,
         }
     ),
     "viewer": frozenset(
         {
-            UtilityCapability.OPS_VIEWER.value,
+            PlatformCapability.OPS_VIEWER.value,
         }
     ),
 }
@@ -91,7 +91,7 @@ def _grant_matches_action(grant: ResourceGrantDTO, action: str) -> bool:
 
 
 class HybridLocalAuthorizationEngine:
-    """In-process 4-Layer Local PDP for single-tenant utility hierarchies.
+    """In-process 4-Layer Local PDP for single-tenant cell hierarchies.
 
     - Layer 1: JTI revocation, org-unit ancestor health & leaf integrity, M2M guard,
       principal directory health, step-up MFA.
