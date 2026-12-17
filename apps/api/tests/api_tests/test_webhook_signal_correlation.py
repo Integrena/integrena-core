@@ -15,6 +15,7 @@ from api.application.webhooks import (
 from api.main import create_app
 from api.ports import ApiRuntime
 from connections import ConnectionProtocol, ConnectionSpec
+from energy_api_plugin import EnergyCommandCorrelationResolver
 from energy_canonical import (
     CommandResponseMode,
     CommandTransport,
@@ -23,6 +24,7 @@ from energy_canonical import (
     DeviceCommandBatch,
     DeviceCommandType,
 )
+from http_api import ApiPluginRuntimeExtensions
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -144,7 +146,10 @@ async def test_signal_workflow_blocks_cross_connection_idor_enforces_claim_check
             ingress_dispatcher=dispatcher,
             device_command_repo=cmd_repo,
             secret_provider=secrets,
-        )
+        ),
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+        ),
     )
     client = TestClient(app)
     ts = int(now.timestamp())
@@ -238,7 +243,7 @@ async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None
         webhook_endpoint_repo=wh_repo,
         raw_event_repo=raw_repo,
         connection_repo=conn_repo,
-        device_command_repo=cmd_repo,
+        command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
         ingress_dispatcher=dispatcher,
         secret_provider=secrets,
     )
@@ -260,3 +265,51 @@ async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None
     assert sig_name == "payment_cleared"
     assert sig_payload["correlation_key"] == "ACC-PAY-1"
     assert isinstance(sig_payload["raw_event_id"], str)
+
+
+@pytest.mark.unit
+async def test_signal_workflow_fails_closed_503_when_correlation_resolver_unwired() -> None:
+    wh_repo = InMemoryWebhookEndpointRepo()
+    raw_repo = InMemoryRawEventRepo()
+    dispatcher = FakeIngressDispatcher(signal_delivered=True)
+    secrets = FakeSecretProvider({"cis-wh-secret": "top-secret-cis"})
+
+    ep = WebhookEndpoint.create(
+        endpoint_slug="cis-payments-unwired",
+        name="CIS Payments",
+        verification_strategy=VerificationStrategy.BEARER_TOKEN,
+        primary_secret_ref="cis-wh-secret",
+    ).unwrap()
+    await wh_repo.save_endpoint(ep)
+    await wh_repo.save_route(
+        WebhookEventRoute.create(
+            endpoint_id=ep.id,
+            event_pattern="cis.payment.posted",
+            payload_semantic=PayloadSemantic.COMMAND,
+            dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
+            target_ref="payment_cleared",
+            correlation_key_path="account_number",
+            priority=10,
+        ).unwrap()
+    )
+
+    uc = ReceiveIngressWebhookUseCase(
+        webhook_endpoint_repo=wh_repo,
+        raw_event_repo=raw_repo,
+        command_correlation_resolver=None,
+        ingress_dispatcher=dispatcher,
+        secret_provider=secrets,
+    )
+    res = await uc.execute(
+        ReceiveIngressWebhookCommand(
+            endpoint_slug="cis-payments-unwired",
+            raw_body=json.dumps({"account_number": "ACC-PAY-1"}).encode(),
+            headers={
+                "Authorization": "Bearer top-secret-cis",
+                "X-Event-Type": "cis.payment.posted",
+            },
+            query_params={},
+        )
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "COMMAND_CORRELATION_UNAVAILABLE"

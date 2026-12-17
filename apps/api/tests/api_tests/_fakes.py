@@ -20,7 +20,6 @@ from api import (
     RecordDetailSnapshot,
     WorkflowPipelineContext,
 )
-from api.auth import LocalPdpAuthzRuntime
 from api.ops_matchers import (
     delivery_contains_meter_event as _delivery_contains_meter_event,
 )
@@ -30,7 +29,6 @@ from api.ops_matchers import (
 from api.ops_matchers import (
     extract_workflow_correlation_id as _extract_workflow_correlation_id,
 )
-from api.ports import derive_delivery_workflow_id
 from audit import (
     OperatorAuditEntry,
     RawEventAudit,
@@ -54,6 +52,7 @@ from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
 )
+from energy_api_plugin import EnergyDeliveryWorkflowIdResolver
 from energy_canonical import (
     BatchManifest,
     BatchStatus,
@@ -77,6 +76,7 @@ from energy_canonical import (
     ServicePoint,
     WorkOrder,
 )
+from http_api import LocalPdpAuthzRuntime
 from replay import (
     ExecuteReplayCommandDTO,
     ReplayExecutionResultDTO,
@@ -1260,7 +1260,7 @@ class InMemoryOpsStore:
             if meter_event.escalation_group_workflow_id:
                 resolved_wf_id = meter_event.escalation_group_workflow_id
             elif first_dlv is not None:
-                resolved_wf_id = derive_delivery_workflow_id(first_dlv)
+                resolved_wf_id = EnergyDeliveryWorkflowIdResolver().derive_workflow_id(first_dlv)
             meter = self.meters.get(meter_event.meter_serial)
             sp_code = meter_event.service_point_id or (meter.service_point_code if meter else None)
             sp = self.service_points.get(sp_code) if sp_code else None

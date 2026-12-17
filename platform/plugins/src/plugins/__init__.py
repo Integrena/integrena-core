@@ -23,7 +23,6 @@ if TYPE_CHECKING:
         DEFAULT_API_TITLE,
         ApiPluginBundle,
         ApiSolutionPlugin,
-        CompositeDiscoveryCatalog,
         compose_api_plugin_bundle,
         load_api_plugins,
     )
@@ -38,7 +37,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "DEFAULT_API_TITLE": "plugins.api",
     "ApiPluginBundle": "plugins.api",
     "ApiSolutionPlugin": "plugins.api",
-    "CompositeDiscoveryCatalog": "plugins.api",
     "compose_api_plugin_bundle": "plugins.api",
     "load_api_plugins": "plugins.api",
     "WorkerPlatformContext": "plugins.worker",
@@ -70,7 +68,6 @@ __all__ = [
     "WORKER_PLUGIN_ENTRY_POINT_GROUP",
     "ApiPluginBundle",
     "ApiSolutionPlugin",
-    "CompositeDiscoveryCatalog",
     "EntryPointPort",
     "WorkerPlatformContext",
     "WorkerPluginBundle",

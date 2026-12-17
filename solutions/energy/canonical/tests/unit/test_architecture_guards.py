@@ -842,7 +842,6 @@ def test_api_plugin_has_zero_worker_or_workflow_imports() -> None:
             "pubsub",
             "sftp",
             "olap",
-            "fastapi",
             "duckdb",
             "pyiceberg",
             "confluent_kafka",

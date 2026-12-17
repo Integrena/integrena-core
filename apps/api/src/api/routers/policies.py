@@ -20,10 +20,10 @@ from api.application.policies import (
     UpdatePolicyCommand,
     UpdatePolicyUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 from policies import Policy, PolicyFieldSpec, PolicyTypeDescriptor
 from seedwork import UNSET, JsonDict, JsonValue, TransientError
 

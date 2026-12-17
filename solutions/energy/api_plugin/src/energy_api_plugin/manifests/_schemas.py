@@ -1,22 +1,11 @@
-"""Energy-vertical EntityDiscoveryCatalogPort implementation injected via Energy plugins."""
+"""Reusable Energy canonical entity schemas declared by Energy connector manifests."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
-from connections.discovery import (
-    DiscoveredEntityField,
-    DiscoveredEntitySchema,
-    EntityDiscoveryCatalogPort,
-)
+from connections import DiscoveredEntityField, DiscoveredEntitySchema
 from energy_canonical import CanonicalSyncEntityType
 
-_CANONICAL_ENTITY_TYPES: frozenset[str] = frozenset(
-    member.value for member in CanonicalSyncEntityType
-)
-
-_CONSUMER_SCHEMA = DiscoveredEntitySchema(
+CONSUMER_SCHEMA = DiscoveredEntitySchema(
     name="Consumers",
     canonical_entity_type=CanonicalSyncEntityType.CONSUMER.value,
     primary_key="account_number",
@@ -31,7 +20,8 @@ _CONSUMER_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("lifecycle_status", "string", False),
     ),
 )
-_PREMISE_SCHEMA = DiscoveredEntitySchema(
+
+PREMISE_SCHEMA = DiscoveredEntitySchema(
     name="Premises",
     canonical_entity_type=CanonicalSyncEntityType.PREMISE.value,
     primary_key="premise_code",
@@ -45,7 +35,8 @@ _PREMISE_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("premise_type", "string", True),
     ),
 )
-_SERVICE_POINT_SCHEMA = DiscoveredEntitySchema(
+
+SERVICE_POINT_SCHEMA = DiscoveredEntitySchema(
     name="ServicePoints",
     canonical_entity_type=CanonicalSyncEntityType.SERVICE_POINT.value,
     primary_key="service_point_code",
@@ -59,7 +50,8 @@ _SERVICE_POINT_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("lifecycle_status", "string", False),
     ),
 )
-_METER_SCHEMA = DiscoveredEntitySchema(
+
+METER_ASSET_SCHEMA = DiscoveredEntitySchema(
     name="MeterAssets",
     canonical_entity_type=CanonicalSyncEntityType.METER_ASSET.value,
     primary_key="meter_serial",
@@ -74,7 +66,8 @@ _METER_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("lifecycle_status", "string", False),
     ),
 )
-_HES_BINDING_SCHEMA = DiscoveredEntitySchema(
+
+METER_HES_BINDING_SCHEMA = DiscoveredEntitySchema(
     name="MeterHesBindings",
     canonical_entity_type=CanonicalSyncEntityType.METER_HES_BINDING.value,
     primary_key="meter_serial",
@@ -87,7 +80,8 @@ _HES_BINDING_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("protocol", "string", False),
     ),
 )
-_TOPOLOGY_SCHEMA = DiscoveredEntitySchema(
+
+GRID_TOPOLOGY_SCHEMA = DiscoveredEntitySchema(
     name="GridTopology",
     canonical_entity_type=CanonicalSyncEntityType.GRID_TOPOLOGY.value,
     primary_key="service_point_code",
@@ -100,7 +94,8 @@ _TOPOLOGY_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("phase_configuration", "string", True),
     ),
 )
-_SERVICE_ORDER_SCHEMA = DiscoveredEntitySchema(
+
+SERVICE_ORDER_SCHEMA = DiscoveredEntitySchema(
     name="ServiceOrders",
     canonical_entity_type=CanonicalSyncEntityType.SERVICE_ORDER.value,
     primary_key="external_order_id",
@@ -114,7 +109,8 @@ _SERVICE_ORDER_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("premise_id", "string", True),
     ),
 )
-_WORK_ORDER_SCHEMA = DiscoveredEntitySchema(
+
+WORK_ORDER_SCHEMA = DiscoveredEntitySchema(
     name="WorkOrders",
     canonical_entity_type=CanonicalSyncEntityType.WORK_ORDER.value,
     primary_key="external_work_order_id",
@@ -129,7 +125,8 @@ _WORK_ORDER_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("assigned_crew", "string", True),
     ),
 )
-_READINGS_SCHEMA = DiscoveredEntitySchema(
+
+INTERVAL_READINGS_SCHEMA = DiscoveredEntitySchema(
     name="IntervalReadings",
     canonical_entity_type=CanonicalSyncEntityType.INTERVAL_READINGS.value,
     primary_key="meter_serial",
@@ -142,54 +139,3 @@ _READINGS_SCHEMA = DiscoveredEntitySchema(
         DiscoveredEntityField("quality_flag", "string", False),
     ),
 )
-
-_ERP_FALLBACK: tuple[DiscoveredEntitySchema, ...] = (
-    _CONSUMER_SCHEMA,
-    _PREMISE_SCHEMA,
-    _SERVICE_POINT_SCHEMA,
-    _METER_SCHEMA,
-    _SERVICE_ORDER_SCHEMA,
-    _WORK_ORDER_SCHEMA,
-)
-_GIS_FALLBACK: tuple[DiscoveredEntitySchema, ...] = (_TOPOLOGY_SCHEMA, _PREMISE_SCHEMA)
-_HES_FALLBACK: tuple[DiscoveredEntitySchema, ...] = (_HES_BINDING_SCHEMA, _READINGS_SCHEMA)
-_MDM_FALLBACK: tuple[DiscoveredEntitySchema, ...] = (_READINGS_SCHEMA,)
-_OMS_FALLBACK: tuple[DiscoveredEntitySchema, ...] = (_WORK_ORDER_SCHEMA, _SERVICE_ORDER_SCHEMA)
-
-_ENERGY_VENDOR_FALLBACKS: Mapping[str, tuple[DiscoveredEntitySchema, ...]] = MappingProxyType(
-    {
-        "sap_isu": _ERP_FALLBACK,
-        "sap": _ERP_FALLBACK,
-        "erp": _ERP_FALLBACK,
-        "oracle_ccb": _ERP_FALLBACK,
-        "esri_gis": _GIS_FALLBACK,
-        "gis": _GIS_FALLBACK,
-        "landis_gyr": _HES_FALLBACK,
-        "itron": _HES_FALLBACK,
-        "siemens": _HES_FALLBACK,
-        "zonos": _HES_FALLBACK,
-        "sensus": _HES_FALLBACK,
-        "hes": _HES_FALLBACK,
-        "oracle_mdm": _MDM_FALLBACK,
-        "itron_ee": _MDM_FALLBACK,
-        "mdm": _MDM_FALLBACK,
-        "oms": _OMS_FALLBACK,
-        "utility_oms": _OMS_FALLBACK,
-        "ibm_maximo": _OMS_FALLBACK,
-        "eam": _OMS_FALLBACK,
-    }
-)
-
-
-class EnergyDiscoveryCatalog(EntityDiscoveryCatalogPort):
-    """Energy-vertical canonical type normalizer & SOAP/legacy vendor fallback catalog."""
-
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        candidate = raw_type.strip().upper()
-        return candidate if candidate in _CANONICAL_ENTITY_TYPES else None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        return _ENERGY_VENDOR_FALLBACKS.get(vendor.strip().lower(), ())
-
-
-__all__ = ["EnergyDiscoveryCatalog"]

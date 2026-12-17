@@ -14,7 +14,6 @@ from temporalio.client import Client
 from config import CellSettings
 from connections import ConnectionRepositoryPort, ConnectionStatus, GenericRestDiscoveryConnector
 from database import DatabaseError
-from energy_api_plugin.discovery import EnergyDiscoveryCatalog
 from energy_canonical import ConnectionCategory, DeviceCommand, DeviceCommandBatch
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
@@ -262,10 +261,7 @@ class EnergyWorkerPlugin(WorkerSolutionPlugin):
         final_mdm = self._mdm_registry if self._mdm_registry is not None else loaded_mdm
         final_erp = self._erp_registry if self._erp_registry is not None else loaded_erp
 
-        discovery_connector = GenericRestDiscoveryConnector(
-            context.http_client,
-            catalog=EnergyDiscoveryCatalog(),
-        )
+        discovery_connector = GenericRestDiscoveryConnector(context.http_client)
         mdm_activities = MdmExtractActivities(
             hes_binding_repo=meter_hes_binding_repo,
             extraction_job_repo=extraction_job_repo,

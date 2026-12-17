@@ -13,6 +13,7 @@ from api.main import create_app
 from api.ports import ApiRuntime
 from audit import RawEventStatus
 from connections import ConnectionEntityConfig, ConnectionProtocol, ConnectionSpec, SyncMode
+from energy_api_plugin import EnergyCommandCorrelationResolver
 from energy_canonical import (
     CanonicalSyncEntityType,
     CommandResponseMode,
@@ -22,6 +23,7 @@ from energy_canonical import (
     DeviceCommandBatch,
     DeviceCommandType,
 )
+from http_api import ApiPluginRuntimeExtensions
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -156,7 +158,10 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
             ingress_dispatcher=dispatcher,
             device_command_repo=cmd_repo,
             secret_provider=secrets,
-        )
+        ),
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+        ),
     )
     client = TestClient(app)
     ts = int(now.timestamp())

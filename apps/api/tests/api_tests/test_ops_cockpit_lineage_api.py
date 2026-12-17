@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from api.ports import derive_delivery_workflow_id
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
+from energy_api_plugin import EnergyDeliveryWorkflowIdResolver
 from energy_canonical import (
     DeliverySourceRefType,
     MeterEvent,
@@ -62,8 +62,9 @@ def test_escalation_delivery_workflow_id_preserves_workflow_id_directly() -> Non
         updated_at_utc=now,
         delivered_at_utc=now,
     )
+    resolver = EnergyDeliveryWorkflowIdResolver()
     assert (
-        derive_delivery_workflow_id(esc_dlv) == "outage-escalation-sweep:2026-12-08T12:00:00+00:00"
+        resolver.derive_workflow_id(esc_dlv) == "outage-escalation-sweep:2026-12-08T12:00:00+00:00"
     )
 
     rt_dlv = DeliveryLedgerEntry(
@@ -82,7 +83,7 @@ def test_escalation_delivery_workflow_id_preserves_workflow_id_directly() -> Non
         updated_at_utc=now,
         delivered_at_utc=now,
     )
-    assert derive_delivery_workflow_id(rt_dlv) == "stream-outage_telemetry-batchhash123"
+    assert resolver.derive_workflow_id(rt_dlv) == "stream-outage_telemetry-batchhash123"
 
     replay_dlv = DeliveryLedgerEntry(
         id="ig_dlv_replay_1",
@@ -100,7 +101,7 @@ def test_escalation_delivery_workflow_id_preserves_workflow_id_directly() -> Non
         updated_at_utc=now,
         delivered_at_utc=now,
     )
-    assert derive_delivery_workflow_id(replay_dlv) == "wf-replay-01J9TEST"
+    assert resolver.derive_workflow_id(replay_dlv) == "wf-replay-01J9TEST"
 
 
 @pytest.mark.unit

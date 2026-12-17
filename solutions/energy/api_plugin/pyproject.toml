@@ -1,26 +1,48 @@
 [project]
 name = "energy-api-plugin"
 version = "0.1.0"
-description = "Container-isolated Energy vertical API plugin (catalogs, discovery, policies, pipelines)"
+description = "Container-isolated Energy vertical API plugin (manifests, routers, pipeline metrics, command correlation)"
 requires-python = ">=3.13"
 dependencies = [
+    "seedwork",
+    "config",
+    "security",
     "plugins",
+    "http-api",
     "authz",
+    "audit",
     "connections",
+    "database",
+    "delivery-ledger",
     "policies",
+    "replay",
+    "storage",
+    "strace",
     "temporal",
     "energy-canonical",
     "energy-store",
+    "fastapi>=0.115.0",
+    "structlog>=25.1.0",
 ]
 
 [project.entry-points."integrena.api_plugins"]
 energy = "energy_api_plugin:build_energy_api_plugin"
 
 [tool.uv.sources]
+seedwork = { workspace = true }
+config = { workspace = true }
+security = { workspace = true }
 plugins = { workspace = true }
+http-api = { workspace = true }
 authz = { workspace = true }
+audit = { workspace = true }
 connections = { workspace = true }
+database = { workspace = true }
+delivery-ledger = { workspace = true }
 policies = { workspace = true }
+replay = { workspace = true }
+storage = { workspace = true }
+strace = { workspace = true }
 temporal = { workspace = true }
 energy-canonical = { workspace = true }
 energy-store = { workspace = true }

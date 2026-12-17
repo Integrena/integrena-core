@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import structlog
 
+from connections.manifests import (
+    DiscoveredEntityField,
+    DiscoveredEntitySchema,
+    EmptyDiscoveryCatalog,
+    EntityDiscoveryCatalogPort,
+    ManifestDiscoveryCatalog,
+)
 from http_client import (
     HttpAuthExpiredError,
     HttpAuthForbiddenError,
@@ -34,41 +41,6 @@ _ENTITY_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 @dataclass(frozen=True)
-class DiscoveredEntityField:
-    """Single field schema reported by an external system during entity discovery."""
-
-    name: str
-    field_type: str
-    nullable: bool = True
-
-
-@dataclass(frozen=True)
-class DiscoveredEntitySchema:
-    """Entity metadata discovered from an external endpoint."""
-
-    name: str
-    canonical_entity_type: str | None
-    primary_key: str
-    description: str = ""
-    fields: tuple[DiscoveredEntityField, ...] = field(default_factory=tuple)
-
-    def to_schema_json(self) -> JsonDict:
-        """Serialize discovered entity metadata into a JSON-safe dict for persistence."""
-        return {
-            "primary_key": self.primary_key,
-            "description": self.description,
-            "fields": [
-                {
-                    "name": item.name,
-                    "field_type": item.field_type,
-                    "nullable": item.nullable,
-                }
-                for item in self.fields
-            ],
-        }
-
-
-@dataclass(frozen=True)
 class EntityBatchPage:
     """Paginated batch of raw entity records returned by an external endpoint."""
 
@@ -76,26 +48,6 @@ class EntityBatchPage:
     records: tuple[JsonDict, ...]
     next_cursor: str | None = None
     has_more: bool = False
-
-
-class EntityDiscoveryCatalogPort(Protocol):
-    """Vertical IoC plugin supplying canonical type normalization & fallback vendor catalogs."""
-
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None: ...
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]: ...
-
-
-class EmptyDiscoveryCatalog:
-    """Fail-closed default Layer-1 catalog (zero known canonical types, zero vendor fallbacks)."""
-
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        _ = raw_type
-        return None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        _ = vendor
-        return ()
 
 
 class EntityDiscoveryPort(Protocol):
@@ -500,4 +452,5 @@ __all__ = [
     "EntityDiscoveryCatalogPort",
     "EntityDiscoveryPort",
     "GenericRestDiscoveryConnector",
+    "ManifestDiscoveryCatalog",
 ]

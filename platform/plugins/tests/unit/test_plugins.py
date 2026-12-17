@@ -16,7 +16,6 @@ from connections import (
     ConnectionProtocol,
     ConnectorCatalogItemDto,
     DiscoveredEntitySchema,
-    EntityDiscoveryCatalogPort,
     PipelineEdge,
     PipelineGraphSpec,
     PipelineStageNode,
@@ -25,7 +24,6 @@ from plugins import (
     API_PLUGIN_ENTRY_POINT_GROUP,
     WORKER_PLUGIN_ENTRY_POINT_GROUP,
     ApiSolutionPlugin,
-    CompositeDiscoveryCatalog,
     WorkerPlatformContext,
     WorkerPluginBundle,
     WorkerSolutionPlugin,
@@ -50,34 +48,6 @@ class _FakeEntryPoint:
         return self.target
 
 
-class _CatalogA:
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        return "WIDGET" if raw_type.strip().lower() == "widget" else None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        if vendor == "acme":
-            return (
-                DiscoveredEntitySchema(
-                    name="widgets", canonical_entity_type="WIDGET", primary_key="id"
-                ),
-            )
-        return ()
-
-
-class _CatalogB:
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        return "SHIPMENT" if raw_type.strip().lower() == "shipment" else None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        if vendor == "globex":
-            return (
-                DiscoveredEntitySchema(
-                    name="shipments", canonical_entity_type="SHIPMENT", primary_key="id"
-                ),
-            )
-        return ()
-
-
 def _passthrough_validator(cfg: JsonDict) -> Result[JsonDict, DomainError]:
     return Result.ok(cfg)
 
@@ -88,6 +58,12 @@ class _StubApiPlugin:
         *,
         name: str = "demo",
         vendor: str = "acme_erp",
+        vendor_aliases: tuple[str, ...] = (),
+        fallback_entities: tuple[DiscoveredEntitySchema, ...] = (
+            DiscoveredEntitySchema(
+                name="widgets", canonical_entity_type="WIDGET", primary_key="id"
+            ),
+        ),
         workflow_type: str = "demo.SyncWorkflow",
         contains_pii: bool = False,
         pipeline_id: str = "demo_pipeline",
@@ -95,10 +71,11 @@ class _StubApiPlugin:
         replay_wf: str | None = "demo.ReplayWorkflow",
         sync_wf: str | None = "demo.SyncWorkflow",
         extra_cap: str | None = "demo:execute",
-        catalog: EntityDiscoveryCatalogPort | None = None,
     ) -> None:
         self._name = name
         self._vendor = vendor
+        self._vendor_aliases = vendor_aliases
+        self._fallback_entities = fallback_entities
         self._workflow_type = workflow_type
         self._contains_pii = contains_pii
         self._pipeline_id = pipeline_id
@@ -106,7 +83,6 @@ class _StubApiPlugin:
         self._replay_wf = replay_wf
         self._sync_wf = sync_wf
         self._extra_cap = extra_cap
-        self._catalog = catalog
 
     @property
     def name(self) -> str:
@@ -124,6 +100,8 @@ class _StubApiPlugin:
                 protocol=ConnectionProtocol.REST,
                 description="Demo ERP connector",
                 default_auth_type=ConnectionAuthType.API_KEY,
+                vendor_aliases=self._vendor_aliases,
+                fallback_entities=self._fallback_entities,
             ),
         )
 
@@ -161,9 +139,6 @@ class _StubApiPlugin:
                 edges=(PipelineEdge(source_stage_id="in", target_stage_id="in"),),
             ),
         )
-
-    def discovery_catalog(self) -> EntityDiscoveryCatalogPort | None:
-        return self._catalog
 
     def policy_type_descriptors(self) -> tuple[PolicyTypeDescriptor, ...]:
         return (
@@ -273,17 +248,6 @@ def test_load_entry_point_factories_fails_closed_on_duplicate_entry_point() -> N
 
 
 @pytest.mark.unit
-def test_composite_discovery_catalog_delegates_in_order() -> None:
-    composite = CompositeDiscoveryCatalog((_CatalogA(), _CatalogB()))
-    assert composite.normalize_canonical_entity_type("widget") == "WIDGET"
-    assert composite.normalize_canonical_entity_type("shipment") == "SHIPMENT"
-    assert composite.normalize_canonical_entity_type("unknown") is None
-    assert len(composite.fallback_entities_for_vendor("acme")) == 1
-    assert len(composite.fallback_entities_for_vendor("globex")) == 1
-    assert composite.fallback_entities_for_vendor("missing") == ()
-
-
-@pytest.mark.unit
 def test_compose_api_plugin_bundle_platform_only_includes_platform_connectors() -> None:
     bundle = compose_api_plugin_bundle(())
     assert bundle.plugin_names == ()
@@ -296,7 +260,7 @@ def test_compose_api_plugin_bundle_platform_only_includes_platform_connectors() 
 
 @pytest.mark.unit
 def test_compose_api_plugin_bundle_merges_vertical_extensions() -> None:
-    plugin = _StubApiPlugin(catalog=_CatalogA())
+    plugin = _StubApiPlugin(vendor_aliases=("acme",))
     assert isinstance(plugin, ApiSolutionPlugin)
     bundle = compose_api_plugin_bundle((plugin,))
     assert bundle.plugin_names == ("demo",)
@@ -307,6 +271,7 @@ def test_compose_api_plugin_bundle_merges_vertical_extensions() -> None:
     assert "role_demo_exec" in bundle.role_definitions
     assert bundle.policy_type_registry.get("demo.rule") is not None
     assert bundle.discovery_catalog.normalize_canonical_entity_type("widget") == "WIDGET"
+    assert len(bundle.discovery_catalog.fallback_entities_for_vendor("acme")) == 1
     assert bundle.default_replay_workflow_name == "demo.ReplayWorkflow"
 
 
@@ -359,32 +324,32 @@ def test_load_worker_plugins_loads_protocol_conformant_plugin() -> None:
     assert plugins[0].name == "demo"
 
 
-class _ConflictingCatalog:
-    def normalize_canonical_entity_type(self, raw_type: str) -> str | None:
-        return "ALT_WIDGET" if raw_type.strip().lower() == "widget" else None
-
-    def fallback_entities_for_vendor(self, vendor: str) -> tuple[DiscoveredEntitySchema, ...]:
-        if vendor == "acme":
-            return (
-                DiscoveredEntitySchema(
-                    name="alt_widgets", canonical_entity_type="ALT_WIDGET", primary_key="id"
-                ),
-            )
-        return ()
-
-
 @pytest.mark.unit
-def test_composite_discovery_catalog_fails_closed_on_conflicting_normalization() -> None:
-    composite = CompositeDiscoveryCatalog((_CatalogA(), _ConflictingCatalog()))
-    with pytest.raises(ValueError, match="Conflicting discovery canonical entity normalizations"):
-        composite.normalize_canonical_entity_type("widget")
-
-
-@pytest.mark.unit
-def test_composite_discovery_catalog_fails_closed_on_overlapping_vendor_fallback() -> None:
-    composite = CompositeDiscoveryCatalog((_CatalogA(), _ConflictingCatalog()))
-    with pytest.raises(ValueError, match="Multiple discovery catalogs claimed fallback schemas"):
-        composite.fallback_entities_for_vendor("acme")
+def test_compose_api_plugin_bundle_fails_closed_on_overlapping_vendor_alias() -> None:
+    p1 = _StubApiPlugin(
+        name="a",
+        vendor="v1",
+        vendor_aliases=("shared_alias",),
+        workflow_type="a.Wf",
+        pipeline_id="p1",
+        policy_type="a.rule",
+        extra_cap="a:x",
+        replay_wf=None,
+        sync_wf=None,
+    )
+    p2 = _StubApiPlugin(
+        name="b",
+        vendor="v2",
+        vendor_aliases=("shared_alias",),
+        workflow_type="b.Wf",
+        pipeline_id="p2",
+        policy_type="b.rule",
+        extra_cap="b:x",
+        replay_wf=None,
+        sync_wf=None,
+    )
+    with pytest.raises(ValueError, match="Conflicting connector discovery key 'shared_alias'"):
+        compose_api_plugin_bundle((p1, p2))
 
 
 @pytest.mark.unit

@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from api.application import ListPipelinesUseCase
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import raise_http_for_domain_error
+from api.runtime import get_api_runtime
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 
 router = APIRouter(prefix="/api/v1/pipelines", tags=["pipelines"])
 

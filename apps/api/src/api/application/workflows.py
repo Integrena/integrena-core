@@ -26,6 +26,7 @@ from connections import (
     ConnectionsIdPrefix,
     ConnectionSpec,
 )
+from http_api import WorkflowRunPresentationResolverPort
 from seedwork import DomainError, Result
 from temporal import (
     WorkflowCatalogEntryDto,
@@ -117,6 +118,7 @@ class WorkflowPresentationResolver:
         connections: Sequence[ConnectionSpec] = (),
         entities: Sequence[ConnectionEntityConfig] = (),
         workflow_catalog: Sequence[WorkflowCatalogEntryDto] = (),
+        presentation_resolver: WorkflowRunPresentationResolverPort | None = None,
     ) -> None:
         self._connections_by_id: dict[str, ConnectionSpec] = {c.id: c for c in connections}
         self._entities_by_id: dict[str, ConnectionEntityConfig] = {e.id: e for e in entities}
@@ -126,6 +128,7 @@ class WorkflowPresentationResolver:
         self._catalog_by_type: dict[str, WorkflowCatalogEntryDto] = {
             item.workflow_type: item for item in workflow_catalog
         }
+        self._presentation_resolver = presentation_resolver
 
     def _resolve_sync_pair(
         self, connection_id: str | None, entity_id: str | None
@@ -172,24 +175,15 @@ class WorkflowPresentationResolver:
                 target_summary=resolved_target or "Connection Entity Sync",
             )
 
-        if wf_id.startswith("stream-outage_telemetry-"):
-            batch_id = wf_id.removeprefix("stream-outage_telemetry-")
-            short_batch = batch_id[:10] if len(batch_id) > 10 else batch_id
-            return ResolvedWorkflowPresentation(
-                display_name=base_name,
-                category=category,
-                trigger_label="Stream",
-                target_summary=f"energy.outages.realtime · Batch {short_batch}",
-            )
-
-        if wf_id.startswith("outage-esc:"):
-            scope = wf_id.removeprefix("outage-esc:").strip()
-            return ResolvedWorkflowPresentation(
-                display_name=base_name,
-                category=category,
-                trigger_label="Scheduled",
-                target_summary=f"Feeder {scope}" if scope else None,
-            )
+        if self._presentation_resolver is not None:
+            plugin_pres = self._presentation_resolver.resolve_workflow_presentation(summary)
+            if plugin_pres is not None:
+                return ResolvedWorkflowPresentation(
+                    display_name=plugin_pres.display_name or base_name,
+                    category=plugin_pres.category or category,
+                    trigger_label=plugin_pres.trigger_label or trigger_label,
+                    target_summary=plugin_pres.target_summary,
+                )
 
         if wf_id.startswith("cmd:"):
             parts = wf_id.split(":", 2)
@@ -204,28 +198,7 @@ class WorkflowPresentationResolver:
                 else endpoint_slug,
             )
 
-        if wf_id.startswith("cmd-remote_disconnect_commands-"):
-            batch_hash = wf_id.removeprefix("cmd-remote_disconnect_commands-")
-            short_hash = batch_hash[:10] if len(batch_hash) > 10 else batch_hash
-            return ResolvedWorkflowPresentation(
-                display_name=base_name,
-                category=category,
-                trigger_label="Stream",
-                target_summary=f"energy.commands.inbound · Batch {short_hash}",
-            )
-
-        if wf_id.startswith("mdm-extract:"):
-            corr = wf_id.removeprefix("mdm-extract:").strip()
-            return ResolvedWorkflowPresentation(
-                display_name=base_name,
-                category=category,
-                trigger_label="On-Demand",
-                target_summary=f"Correlation {corr}" if corr else None,
-            )
-
-        if wf_id.startswith(
-            ("replay:", "wf-replay-", "wf-slice-replay-", "wf-quarantine-reprocess-")
-        ):
+        if wf_id.startswith(("replay:", "wf-replay-")):
             return ResolvedWorkflowPresentation(
                 display_name=base_name,
                 category=WorkflowCategory.SYSTEM,

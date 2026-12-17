@@ -20,15 +20,15 @@ from api.application.energy_operations import (
     ListDeviceCommandBatchesQuery,
     ListDeviceCommandBatchesUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
 from energy_canonical import (
     CalendarEventKind,
     DeviceCommandBatch,
     UtilityCalendarEvent,
 )
+from http_api import RequireCapability, raise_http_for_domain_error
 from seedwork import TransientError
 
 router = APIRouter(prefix="/api/v1/energy", tags=["energy-operations"])

@@ -16,6 +16,7 @@ from api.application.webhooks.auth import is_ip_in_trusted_cidrs
 from api.main import create_app
 from api.ports import ApiRuntime
 from connections import ConnectionProtocol, ConnectionSpec
+from energy_api_plugin import EnergyCommandCorrelationResolver
 from energy_canonical import (
     CommandResponseMode,
     CommandTransport,
@@ -24,6 +25,7 @@ from energy_canonical import (
     DeviceCommandBatch,
     DeviceCommandType,
 )
+from http_api import ApiPluginRuntimeExtensions
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -143,7 +145,10 @@ async def test_ingress_security_blocks_mtls_spoofing_signal_injection_route_idor
             device_command_repo=cmd_repo,
             secret_provider=secrets,
             trusted_proxy_cidrs=(),
-        )
+        ),
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+        ),
     )
     client = TestClient(app)
     ts = int(now.timestamp())

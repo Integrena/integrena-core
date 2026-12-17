@@ -2,23 +2,34 @@
 
 from __future__ import annotations
 
+from fastapi import APIRouter
+
 from authz import CapabilityDescriptor, RoleDefinitionDTO
 from connections import (
-    ConnectionAuthType,
-    ConnectionProtocol,
     ConnectorCatalogItemDto,
-    EntityDiscoveryCatalogPort,
     PipelineEdge,
     PipelineGraphSpec,
     PipelineStageNode,
 )
-from energy_api_plugin.discovery import EnergyDiscoveryCatalog
+from energy_api_plugin.command_correlation import EnergyCommandCorrelationResolver
+from energy_api_plugin.delivery_resolver import EnergyDeliveryWorkflowIdResolver
+from energy_api_plugin.manifests import ENERGY_CONNECTOR_CATALOG
+from energy_api_plugin.pipeline_metrics import EnergyPipelineMetricsProvider
+from energy_api_plugin.workflow_presentation import EnergyWorkflowRunPresentationResolver
 from energy_canonical import (
     CanonicalSyncEntityType,
     ConnectionCategory,
     DeliverySourceRefType,
 )
-from energy_store import build_remote_disconnect_policy_descriptor
+from energy_store import (
+    DatabaseProviderDeviceCommandRepository,
+    build_remote_disconnect_policy_descriptor,
+)
+from http_api import (
+    ApiHttpPlugin,
+    ApiPluginRuntimeContext,
+    ApiPluginRuntimeExtensions,
+)
 from plugins.api import ApiSolutionPlugin
 from policies import PolicyTypeDescriptor
 from temporal.contracts import (
@@ -45,90 +56,6 @@ ENERGY_NON_PII_DELIVERY_SOURCE_REF_TYPES: frozenset[str] = frozenset(
         DeliverySourceRefType.METER_EVENT.value,
         DeliverySourceRefType.METER_EVENT_CLUSTER.value,
     }
-)
-
-ENERGY_CONNECTOR_CATALOG: tuple[ConnectorCatalogItemDto, ...] = (
-    ConnectorCatalogItemDto(
-        vendor="landis_gyr",
-        name="Landis+Gyr Command Center HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Smart-meter interval extracts, on-demand reads, and remote connect/disconnect.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://landis-gyr.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="itron",
-        name="Itron OpenWay Collection Engine",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.SOAP,
-        description="MultiSpeak SOAP 1.1/1.2 collection engine for AMI intervals and outage pings.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://itron-openway.utility.internal/soap",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="zonos",
-        name="Zonos AMI Head-End System",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="High-throughput REST HES for urban AMI meter fleets and outage telemetry.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://zonos.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="siemens",
-        name="Siemens EnergyIP HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Enterprise smart-grid HES for commercial & industrial interval metering.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://energyip.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="sensus",
-        name="Sensus FlexNet HES",
-        category=ConnectionCategory.HES,
-        protocol=ConnectionProtocol.REST,
-        description="Two-way RF AMI collection engine for electric, water, and gas endpoints.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://flexnet.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="oracle_mdm",
-        name="Oracle Utilities Meter Data Management",
-        category=ConnectionCategory.MDM,
-        protocol=ConnectionProtocol.REST,
-        description="Validated interval reading delivery and master meter directory.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://oracle-mdm.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="itron_ee",
-        name="Itron Enterprise Edition (IEE) MDM",
-        category=ConnectionCategory.MDM,
-        protocol=ConnectionProtocol.SOAP,
-        description="SOAP/XML meter data delivery and enterprise validation acknowledgments.",
-        default_auth_type=ConnectionAuthType.MTLS,
-        sample_endpoint_url="https://itron-ee.utility.internal/soap",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="sap_isu",
-        name="SAP IS-U / S/4HANA Utilities ERP",
-        category=ConnectionCategory.ERP,
-        protocol=ConnectionProtocol.REST,
-        description="Authoritative Meter Assets, Service Orders, and Work Orders master data sync.",
-        default_auth_type=ConnectionAuthType.OAUTH2_CC,
-        sample_endpoint_url="https://sap-isu.utility.internal/api",
-    ),
-    ConnectorCatalogItemDto(
-        vendor="utility_oms",
-        name="Utility Outage Management System (OMS)",
-        category=ConnectionCategory.OMS,
-        protocol=ConnectionProtocol.REST,
-        description="Real-time feeder/transformer outage alerts and restoration dispatch.",
-        default_auth_type=ConnectionAuthType.API_KEY,
-        sample_endpoint_url="https://oms.utility.internal/api",
-    ),
 )
 
 ENERGY_WORKFLOW_CATALOG: tuple[WorkflowCatalogEntryDto, ...] = (
@@ -316,7 +243,7 @@ def default_energy_pipeline_specs() -> tuple[PipelineGraphSpec, ...]:
     )
 
 
-class EnergyApiPlugin(ApiSolutionPlugin):
+class EnergyApiPlugin(ApiSolutionPlugin, ApiHttpPlugin):
     """Energy & Utilities vertical solution plugin for the pure-HTTP Cockpit API."""
 
     @property
@@ -347,9 +274,6 @@ class EnergyApiPlugin(ApiSolutionPlugin):
     def pipeline_specs(self) -> tuple[PipelineGraphSpec, ...]:
         return default_energy_pipeline_specs()
 
-    def discovery_catalog(self) -> EntityDiscoveryCatalogPort | None:
-        return EnergyDiscoveryCatalog()
-
     def policy_type_descriptors(self) -> tuple[PolicyTypeDescriptor, ...]:
         return (build_remote_disconnect_policy_descriptor(),)
 
@@ -364,6 +288,29 @@ class EnergyApiPlugin(ApiSolutionPlugin):
 
     def default_connection_sync_workflow_name(self) -> str | None:
         return ENERGY_CONNECTION_SYNC_WORKFLOW_NAME
+
+    def build_http_routers(self) -> tuple[APIRouter, ...]:
+        return ()
+
+    def build_runtime_extensions(self, ctx: ApiPluginRuntimeContext) -> ApiPluginRuntimeExtensions:
+        cmd_resolver = (
+            EnergyCommandCorrelationResolver(
+                command_repo=DatabaseProviderDeviceCommandRepository(db_provider=ctx.db_provider)
+            )
+            if ctx.db_provider is not None
+            else None
+        )
+        metrics_provider = (
+            EnergyPipelineMetricsProvider(db_provider=ctx.db_provider)
+            if ctx.db_provider is not None
+            else None
+        )
+        return ApiPluginRuntimeExtensions(
+            command_correlation_resolver=cmd_resolver,
+            pipeline_metrics_provider=metrics_provider,
+            delivery_workflow_id_resolver=EnergyDeliveryWorkflowIdResolver(),
+            workflow_presentation_resolver=EnergyWorkflowRunPresentationResolver(),
+        )
 
 
 def build_energy_api_plugin() -> EnergyApiPlugin:

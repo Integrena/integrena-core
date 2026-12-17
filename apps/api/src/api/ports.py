@@ -14,11 +14,9 @@ from audit import (
     RawEventAudit,
     RawEventAuditRepositoryPort,
 )
-from authz import ActorType, AuthzDecision, PlatformCapability
 from connections import (
     ConnectionRepositoryPort,
     EntityDiscoveryPort,
-    PipelineGraphSpec,
     SyncRunRepositoryPort,
 )
 from delivery_ledger import (
@@ -30,7 +28,6 @@ from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
-    DeliverySourceRefType,
     DeviceCommand,
     DeviceCommandBatch,
     DeviceCommandRepositoryPort,
@@ -53,6 +50,24 @@ from energy_canonical import (
     WorkOrder,
 )
 from entity_map import GlobalEntityMapEntry
+from http_api import (
+    ApiHostServices,
+    AuthenticatedOperator,
+    AuthzRuntimePort,
+    ConnectionSyncOrchestratorPort,
+    IngressTemporalDispatcherPort,
+    OpsPage,
+    PiiVisibilityMode,
+    PipelineCatalogPort,
+    PipelineStageStatusDto,
+    PipelineWithLiveMetricsDto,
+    PlatformOpsStorePort,
+    ReplayWorkflowDispatcherPort,
+    TemporalWorkflowQueryPort,
+    WorkflowOperationsPort,
+    WorkflowPipelineBatchRecord,
+    WorkflowPipelineContext,
+)
 from http_client import OAuth2TokenManagerPort, OAuth2TokenStorePort
 from notification import (
     AcknowledgeNotificationCommand,
@@ -69,7 +84,7 @@ from notification import (
     UpsertNotificationRouteCommand,
     UserNotificationPreference,
 )
-from plugins.api import ApiPluginBundle, compose_api_plugin_bundle
+from plugins.api import ApiPluginBundle
 from policies import PolicyRepositoryPort, PolicyTypeRegistry
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
@@ -77,12 +92,6 @@ from security import SsrfPolicy
 from seedwork import DomainError, JsonDict, Result
 from storage import ObjectStoragePort
 from strace import TraceLineageItemDTO
-from temporal import (
-    WorkflowExecutionDetail,
-    WorkflowExecutionPage,
-    WorkflowExecutionStatus,
-    WorkflowSchedulePage,
-)
 from webhooks import WebhookEndpointRepositoryPort
 
 
@@ -119,21 +128,6 @@ class DataExplorerEntityKey(StrEnum):
     METER_EVENTS = "meter_events"
     DEVICE_COMMANDS = "device_commands"
     INTERVAL_READINGS = "interval_readings"
-
-
-class PiiVisibilityMode(StrEnum):
-    """Explicit PII rendering strategy resolved from operator capability."""
-
-    MASKED = "MASKED"
-    UNMASKED = "UNMASKED"
-
-
-@dataclass(frozen=True)
-class OpsPage[TItem]:
-    """Paginated read-only result returned by OpsStorePort list queries."""
-
-    items: tuple[TItem, ...]
-    total_count: int
 
 
 @dataclass(frozen=True)
@@ -179,71 +173,6 @@ class RecordDetailSnapshot:
 
 
 @dataclass(frozen=True)
-class WorkflowPipelineBatchRecord:
-    """Normalized record summary processed inside one batch/workflow execution."""
-
-    entity_key: str
-    record_id: str
-    display_key: str
-    meter_serial: str | None = None
-    summary: str | None = None
-    status: str | None = None
-    delivery_status: str | None = None
-
-
-@dataclass(frozen=True)
-class WorkflowPipelineContext:
-    """Single-session batch inbound, outbound delivery, and record context for a workflow run."""
-
-    correlation_id: str | None = None
-    raw_event: RawEventAudit | None = None
-    deliveries: tuple[DeliveryLedgerEntry, ...] = ()
-    batch_records: tuple[WorkflowPipelineBatchRecord, ...] = ()
-
-
-@dataclass(frozen=True)
-class AuthenticatedOperator:
-    """Verified caller identity injected into protected FastAPI routes after Local PDP approval."""
-
-    subject: str
-    org_unit_id: str
-    actor_type: ActorType
-    decision: AuthzDecision
-    email: str | None = None
-    mfa_verified: bool = False
-    client_ip: str | None = None
-    roles: tuple[str, ...] = ()
-
-    def audit_context_metadata(self) -> dict[str, str]:
-        """Build structured operator context fields recorded on every immutable audit_log row."""
-        ctx: dict[str, str] = {
-            "org_unit_id": self.org_unit_id,
-            "actor_type": self.actor_type.value,
-            "mfa_verified": "true" if self.mfa_verified else "false",
-        }
-        if self.email:
-            ctx["email"] = self.email
-        if self.client_ip:
-            ctx["client_ip"] = self.client_ip
-        return ctx
-
-
-class AuthzRuntimePort(Protocol):
-    """Fail-closed authentication + 4-Layer Local PDP authorization runtime port."""
-
-    async def authorize_request(
-        self,
-        *,
-        bearer_token: str | None,
-        required_capability: PlatformCapability | str,
-        resource_type: str,
-        resource_id: str | None = None,
-        org_unit_id: str | None = None,
-        client_ip: str | None = None,
-    ) -> Result[AuthenticatedOperator, DomainError]: ...
-
-
-@dataclass(frozen=True)
 class LiveExtractionProgressDto:
     """Real-time Temporal @workflow.query snapshot of an active multi-HES extraction."""
 
@@ -253,27 +182,6 @@ class LiveExtractionProgressDto:
     completed_slices: int
     failed_slices: int
     timed_out_slices: int
-
-
-class IngressTemporalDispatcherPort(Protocol):
-    """Domain-agnostic Temporal dispatcher for unified COMMAND ingress routes (zero api->energy coupling)."""
-
-    async def start_command_workflow(
-        self,
-        *,
-        workflow_type: str,
-        workflow_id: str,
-        payload: JsonDict,
-        task_queue: str | None = None,
-    ) -> Result[str, DomainError]: ...
-
-    async def signal_command_workflow(
-        self,
-        *,
-        workflow_id: str,
-        signal_name: str,
-        payload: JsonDict,
-    ) -> Result[bool, DomainError]: ...
 
 
 class TemporalOpsPort(Protocol):
@@ -303,60 +211,6 @@ class TemporalOpsPort(Protocol):
         reason: str,
         payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]: ...
-
-
-class WorkflowOperationsPort(Protocol):
-    """Outbound port powering the native /workflows & Schedules Operations Cockpit UI."""
-
-    async def list_workflows(
-        self,
-        *,
-        status: WorkflowExecutionStatus | None = None,
-        workflow_type: str | None = None,
-        workflow_types: Sequence[str] | None = None,
-        task_queue: str | None = None,
-        workflow_id_prefix: str | None = None,
-        page_size: int = 25,
-        next_page_token: str | None = None,
-    ) -> Result[WorkflowExecutionPage, DomainError]: ...
-
-    async def get_workflow_detail(
-        self,
-        *,
-        workflow_id: str,
-        run_id: str | None = None,
-    ) -> Result[WorkflowExecutionDetail, DomainError]: ...
-
-    async def cancel_workflow(
-        self,
-        *,
-        workflow_id: str,
-        reason: str = "",
-        run_id: str | None = None,
-    ) -> Result[None, DomainError]: ...
-
-    async def terminate_workflow(
-        self,
-        *,
-        workflow_id: str,
-        reason: str,
-        run_id: str | None = None,
-    ) -> Result[None, DomainError]: ...
-
-    async def list_schedules(
-        self,
-        *,
-        page_size: int = 25,
-        next_page_token: str | None = None,
-    ) -> Result[WorkflowSchedulePage, DomainError]: ...
-
-    async def pause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]: ...
-
-    async def unpause_schedule(
-        self, *, schedule_id: str, note: str
-    ) -> Result[None, DomainError]: ...
-
-    async def trigger_schedule(self, *, schedule_id: str) -> Result[None, DomainError]: ...
 
 
 class NotificationInboxPort(Protocol):
@@ -429,52 +283,6 @@ class NotificationPreferencePort(Protocol):
     ) -> Result[UserNotificationPreference, DomainError]: ...
 
 
-class ReplayWorkflowDispatcherPort(Protocol):
-    """Outbound port launching durable Temporal workflows for 4-stage pipeline replays."""
-
-    async def trigger_stage_replay(
-        self,
-        *,
-        replay_kind: str,
-        target_id: str,
-        correlation_id: str,
-        actor_subject: str,
-        reason: str,
-        artifact_uri: str | None = None,
-        trace_id: str | None = None,
-        payload_override: JsonDict | None = None,
-    ) -> Result[str, DomainError]: ...
-
-
-class ConnectionSyncOrchestratorPort(Protocol):
-    """Outbound port managing Temporal Schedules & on-demand Connection Entity Sync workflows."""
-
-    async def upsert_sync_schedule(
-        self,
-        *,
-        schedule_id: str,
-        connection_id: str,
-        connection_entity_id: str,
-        schedule_interval: str,
-    ) -> Result[str, DomainError]: ...
-
-    async def delete_sync_schedule(self, *, schedule_id: str) -> Result[None, DomainError]: ...
-
-    async def trigger_connection_entity_sync(
-        self,
-        *,
-        connection_id: str,
-        connection_entity_id: str,
-        trigger_type: str,
-        correlation_id: str,
-        sync_run_id: str | None = None,
-        raw_event_audit_id: str | None = None,
-        sync_strategy: str | None = None,
-    ) -> Result[str, DomainError]: ...
-
-    async def cancel_entity_sync(self, *, workflow_id: str) -> Result[None, DomainError]: ...
-
-
 @dataclass(frozen=True)
 class QuarantineRowDto:
     """Single quarantined interval row enriched with canonical plain-English remediation hint."""
@@ -511,30 +319,6 @@ class QuarantineQueryPort(Protocol):
         limit: int = 50,
         offset: int = 0,
     ) -> Result[QuarantinePageResultDto, DomainError]: ...
-
-
-@dataclass(frozen=True)
-class PipelineStageStatusDto:
-    """Live per-stage operational metrics merged onto PipelineGraphSpec nodes."""
-
-    stage_id: str
-    processed_24h: int = 0
-    failed_24h: int = 0
-    lag_count: int = 0
-
-
-@dataclass(frozen=True)
-class PipelineWithLiveMetricsDto:
-    """Declarative Git-engineered PipelineGraphSpec combined with live stage counters."""
-
-    spec: PipelineGraphSpec
-    stage_metrics: tuple[PipelineStageStatusDto, ...] = ()
-
-
-class PipelineCatalogPort(Protocol):
-    """Read-only port returning Git-configured PipelineGraphSpec definitions and live counts."""
-
-    async def list_pipelines(self) -> tuple[PipelineWithLiveMetricsDto, ...]: ...
 
 
 @dataclass(frozen=True)
@@ -777,14 +561,14 @@ class OpsStorePort(Protocol):
 
 
 @dataclass(frozen=True)
-class ApiRuntime:
-    """Explicit DI container attached to FastAPI app.state (zero global mutable singletons)."""
+class ApiRuntime(ApiHostServices):
+    """Explicit unified DI container attached solely at ``app.state.api_host``."""
 
-    authz_runtime: AuthzRuntimePort | None
     ops_store: OpsStorePort | None = None
     object_storage: ObjectStoragePort | None = None
     replay_coordinator: ReplayCoordinatorPort | None = None
     temporal_ops: TemporalOpsPort | None = None
+    workflow_query: TemporalWorkflowQueryPort | None = None
     workflow_ops: WorkflowOperationsPort | None = None
     notification_inbox: NotificationInboxPort | None = None
     notification_admin: NotificationAdminPort | None = None
@@ -811,47 +595,52 @@ class ApiRuntime:
     mtls_configured: bool = False
     allow_http_endpoints: bool = False
     ssrf_policy: SsrfPolicy | None = None
-    trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None
-    plugin_bundle: ApiPluginBundle | None = None
     extra_metadata: JsonDict = field(default_factory=dict)
 
-
-_EMPTY_API_PLUGIN_BUNDLE: ApiPluginBundle = compose_api_plugin_bundle(())
+    def __post_init__(self) -> None:
+        if self.platform_ops_store is None and self.ops_store is not None:
+            object.__setattr__(self, "platform_ops_store", self.ops_store)
 
 
 def resolve_plugin_bundle(runtime: ApiRuntime) -> ApiPluginBundle:
     """Return the active ApiPluginBundle on runtime or a fail-closed empty platform bundle."""
-    return runtime.plugin_bundle if runtime.plugin_bundle is not None else _EMPTY_API_PLUGIN_BUNDLE
+    return runtime.resolved_plugin_bundle()
 
 
-_DIRECT_WORKFLOW_ID_PREFIXES: tuple[str, ...] = (
-    "stream-",
-    "outage-esc:",
-    "outage-escalation-sweep:",
-    "sched:",
-    "cmd:",
-    "sync:",
-    "replay:",
-    "wf-replay-",
-    "wf-slice-replay-",
-    "wf-quarantine-reprocess-",
-    "mdm-extract:",
-)
-
-
-def derive_delivery_workflow_id(entry: DeliveryLedgerEntry) -> str | None:
-    """Resolve the originating Temporal workflow_id for a meter-event OMS delivery."""
-    corr = entry.correlation_id.strip() if entry.correlation_id else ""
-    if not corr:
-        return None
-    if entry.source_ref_type not in (
-        DeliverySourceRefType.METER_EVENT,
-        DeliverySourceRefType.METER_EVENT_CLUSTER,
-    ):
-        return None
-    if entry.idempotency_key.startswith("oms:esc:") or corr.startswith(
-        _DIRECT_WORKFLOW_ID_PREFIXES
-    ):
-        return corr
-    return f"stream-outage_telemetry-{corr}"
+__all__ = [
+    "ApiHostServices",
+    "ApiRuntime",
+    "AuthenticatedOperator",
+    "AuthzRuntimePort",
+    "CertExpiryStatus",
+    "CircuitBreakerState",
+    "ConnectionHealthDto",
+    "ConnectionHealthPort",
+    "ConnectionSyncOrchestratorPort",
+    "DataExplorerEntityKey",
+    "IngressTemporalDispatcherPort",
+    "LineageDbSnapshot",
+    "LiveExtractionProgressDto",
+    "NotificationAdminPort",
+    "NotificationInboxPort",
+    "NotificationPreferencePort",
+    "OpsPage",
+    "OpsStorePort",
+    "PiiVisibilityMode",
+    "PipelineCatalogPort",
+    "PipelineStageStatusDto",
+    "PipelineWithLiveMetricsDto",
+    "PlatformOpsStorePort",
+    "QuarantinePageResultDto",
+    "QuarantineQueryPort",
+    "QuarantineRowDto",
+    "RecordDetailSnapshot",
+    "ReplayWorkflowDispatcherPort",
+    "TemporalOpsPort",
+    "TemporalWorkflowQueryPort",
+    "WorkflowOperationsPort",
+    "WorkflowPipelineBatchRecord",
+    "WorkflowPipelineContext",
+    "resolve_plugin_bundle",
+]

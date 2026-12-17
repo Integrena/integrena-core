@@ -23,7 +23,6 @@ from api.application import (
     TriggerEntitySyncUseCase,
     UpsertConnectionEntityInput,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, resolve_plugin_bundle
 from api.routers.connections.schemas import (
     ConnectionEntitiesResponse,
@@ -41,8 +40,9 @@ from api.routers.connections.schemas import (
     entity_to_response,
     run_to_response,
 )
-from api.routers.errors import raise_http_for_domain_error
+from api.runtime import get_api_runtime
 from authz import PlatformCapability
+from http_api import RequireCapability, raise_http_for_domain_error
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
 

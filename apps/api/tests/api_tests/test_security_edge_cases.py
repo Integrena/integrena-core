@@ -30,8 +30,7 @@ from api.application import (
     SaveConnectionEntitiesUseCase,
     UpsertConnectionEntityInput,
 )
-from api.auth import resolve_client_ip
-from api.ports import AuthenticatedOperator, OpsStorePort, WorkflowOperationsPort
+from api.ports import AuthenticatedOperator, WorkflowOperationsPort
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
 from config import CellSettings
 from connections import (
@@ -42,12 +41,16 @@ from connections import (
     PlatformConnectionCategory,
 )
 from delivery_ledger import DeliveryLedgerEntry, DeliveryTransport
-from energy_api_plugin import default_energy_pipeline_specs
+from energy_api_plugin import (
+    EnergyPipelineMetricsProvider,
+    default_energy_pipeline_specs,
+)
 from energy_canonical import (
     BatchManifest,
     BatchStatus,
     OpsHealthMetricsSnapshot,
 )
+from http_api import resolve_client_ip
 from plugins.api import compose_api_plugin_bundle
 from seedwork import DomainError, Result
 from temporal import (
@@ -249,9 +252,12 @@ async def test_health_overview_returns_none_completeness_for_inflight_received_b
 
 @pytest.mark.unit
 async def test_declarative_pipeline_catalog_enriches_default_specs_with_live_metrics() -> None:
+    store = InMemoryOpsStore()
     catalog = DeclarativePipelineCatalogAdapter(
-        ops_store=InMemoryOpsStore(),
         specs=default_energy_pipeline_specs(),
+        metrics_provider=EnergyPipelineMetricsProvider(
+            metrics_reader=lambda since_utc: store.get_24h_health_metrics(since_utc=since_utc)
+        ),
     )
     pipelines = await catalog.list_pipelines()
     assert len(pipelines) == 3
@@ -328,7 +334,7 @@ def test_create_production_app_lifespan_wires_all_adapters_resets_on_shutdown(
     assert app.title == "Integrena Energy Operations Cockpit API"
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
-        runtime = app.state.runtime
+        runtime = app.state.api_host
         assert runtime.authz_runtime is not None
         assert runtime.ops_store is not None
         assert runtime.object_storage is not None
@@ -340,7 +346,7 @@ def test_create_production_app_lifespan_wires_all_adapters_resets_on_shutdown(
         assert runtime.plugin_bundle.plugin_names == ("energy",)
         assert runtime.policy_registry is runtime.plugin_bundle.policy_type_registry
         assert runtime.discovery_connector is not None
-    assert app.state.runtime.authz_runtime is None
+    assert app.state.api_host.authz_runtime is None
 
 
 @pytest.mark.unit
@@ -377,12 +383,12 @@ def test_create_production_app_platform_only_mode_wires_empty_bundle(
     assert app.title == "Integrena Operations Cockpit API"
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
-        runtime = app.state.runtime
+        runtime = app.state.api_host
         assert runtime.plugin_bundle is not None
         assert runtime.plugin_bundle.plugin_names == ()
         assert runtime.plugin_bundle.workflow_catalog == ()
         assert runtime.plugin_bundle.pipeline_specs == ()
-    assert app.state.runtime.authz_runtime is None
+    assert app.state.api_host.authz_runtime is None
 
 
 @pytest.mark.unit
@@ -519,13 +525,12 @@ def test_platform_only_mode_list_workflows_empty_category_returns_200_empty() ->
 
 @pytest.mark.unit
 async def test_declarative_pipeline_catalog_skips_health_metrics_when_specs_empty() -> None:
-    class _NoCallOpsStore:
-        async def get_24h_health_metrics(self) -> OpsHealthMetricsSnapshot:
-            raise AssertionError("get_24h_health_metrics must not be called when specs is empty")
+    async def _fail_reader(_since_utc: datetime) -> OpsHealthMetricsSnapshot:
+        raise AssertionError("metrics_reader must not be called when specs is empty")
 
     catalog = DeclarativePipelineCatalogAdapter(
-        ops_store=cast("OpsStorePort", _NoCallOpsStore()),
         specs=(),
+        metrics_provider=EnergyPipelineMetricsProvider(metrics_reader=_fail_reader),
     )
     assert await catalog.list_pipelines() == ()
 

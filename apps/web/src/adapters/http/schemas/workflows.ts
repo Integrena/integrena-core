@@ -75,7 +75,7 @@ export const WorkflowBatchRecordWireSchema = z.object({
   entity_key: z.string(),
   record_id: z.string(),
   display_key: z.string(),
-  meter_serial: z.string().nullable().optional(),
+  secondary_key: z.string().nullable().optional(),
   summary: z.string().nullable().optional(),
   status: z.string().nullable().optional(),
   delivery_status: z.string().nullable().optional(),

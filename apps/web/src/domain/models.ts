@@ -656,7 +656,7 @@ export interface WorkflowBatchRecord {
   readonly entityKey: string;
   readonly recordId: string;
   readonly displayKey: string;
-  readonly meterSerial: string | null;
+  readonly secondaryKey: string | null;
   readonly summary: string | null;
   readonly status: string | null;
   readonly deliveryStatus: string | null;

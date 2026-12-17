@@ -14,17 +14,16 @@ from api.application import (
     default_entity_handler_registry,
     resolve_connection_entity_target,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
 from api.routers._data_projection import (
     EntityRecordDetailResponse,
-    EntityRecordsResponse,
     build_entity_record_detail_response,
     build_entity_records_response,
     resolve_pii_visibility_mode,
 )
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from authz import PlatformCapability
+from http_api import EntityRecordsResponse, RequireCapability, raise_http_for_domain_error
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
 
@@ -142,6 +141,7 @@ async def get_connection_entity_record_detail(
         ops_store=ops_store,
         connection_repo=runtime.connection_repo,
         registry=registry,
+        delivery_workflow_id_resolver=runtime.plugin_extensions.delivery_workflow_id_resolver,
     ).execute(
         GetConnectionEntityRecordDetailQuery(
             connection_id=connection_id,

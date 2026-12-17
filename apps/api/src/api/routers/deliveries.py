@@ -16,16 +16,19 @@ from api.application import (
     ReplayDeliveryCommand,
     ReplayDeliveryUseCase,
 )
-from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode, resolve_plugin_bundle
-from api.routers._data_projection import resolve_resource_pii_visibility_mode
-from api.routers.errors import raise_http_for_domain_error, require_ops_store
+from api.runtime import get_api_runtime, require_ops_store
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
 from authz import PlatformCapability
 from delivery_ledger import DeliveryStatus
+from http_api import (
+    RequireCapability,
+    raise_http_for_domain_error,
+    resolve_resource_pii_visibility_mode,
+)
 from seedwork import JsonDict
 
 router = APIRouter(prefix="/api/v1/deliveries", tags=["deliveries"])
@@ -155,9 +158,10 @@ async def get_delivery_detail(
 ) -> DeliveryDetailResponse:
     runtime = get_api_runtime(request)
     ops_store = require_ops_store(runtime)
-    res = await GetDeliveryDetailUseCase(ops_store=ops_store).execute(
-        GetDeliveryDetailQuery(delivery_id=delivery_id)
-    )
+    res = await GetDeliveryDetailUseCase(
+        ops_store=ops_store,
+        delivery_workflow_id_resolver=runtime.plugin_extensions.delivery_workflow_id_resolver,
+    ).execute(GetDeliveryDetailQuery(delivery_id=delivery_id))
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     detail = res.unwrap()

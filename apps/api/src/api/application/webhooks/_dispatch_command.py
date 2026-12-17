@@ -1,4 +1,4 @@
-"""COMMAND route dispatcher (START_WORKFLOW + SIGNAL_WORKFLOW / callback correlation)."""
+"""COMMAND route dispatcher (START_WORKFLOW + SIGNAL_WORKFLOW / plugin callback correlation)."""
 
 from __future__ import annotations
 
@@ -9,22 +9,13 @@ import structlog
 
 from api.application.webhooks._shared import extract_dotted_value, mark_raw_event_failed
 from api.application.webhooks.responses import IngressAcceptedDto
-from api.ports import IngressTemporalDispatcherPort
 from audit import RawEventAudit, RawEventAuditRepositoryPort
 from connections import ConnectionRepositoryPort
-from energy_canonical import DeviceCommandRepositoryPort
+from http_api import CommandCorrelationResolverPort, IngressTemporalDispatcherPort
 from seedwork import DomainError, JsonDict, NotFoundError, Result, TransientError, ValidationError
 from webhooks import PayloadSemantic, WebhookDispatchMode, WebhookEndpoint, WebhookEventRoute
 
 logger = structlog.get_logger(__name__)
-
-_ACCOUNT_SIGNAL_NAMES: frozenset[str] = frozenset(
-    {
-        "payment_cleared",
-        "payment_received",
-        "account_payment_posted",
-    }
-)
 
 
 async def dispatch_command_route(
@@ -32,7 +23,7 @@ async def dispatch_command_route(
     raw_event_repo: RawEventAuditRepositoryPort | None,
     connection_repo: ConnectionRepositoryPort | None,
     ingress_dispatcher: IngressTemporalDispatcherPort | None,
-    device_command_repo: DeviceCommandRepositoryPort | None,
+    command_correlation_resolver: CommandCorrelationResolverPort | None,
     allowed_command_workflows: frozenset[str],
     endpoint: WebhookEndpoint,
     route: WebhookEventRoute,
@@ -140,7 +131,6 @@ async def dispatch_command_route(
             )
         )
 
-    # SIGNAL_WORKFLOW
     corr_value = extract_dotted_value(parsed_dict, route.correlation_key_path)
     if corr_value is None:
         await mark_raw_event_failed(
@@ -161,45 +151,39 @@ async def dispatch_command_route(
             )
         )
 
-    hes_vendor_key = endpoint.endpoint_slug.replace("-", "_")
+    if command_correlation_resolver is None:
+        await mark_raw_event_failed(
+            raw_event_repo,
+            saved_raw,
+            http_status_code=503,
+            reason_code="COMMAND_CORRELATION_UNAVAILABLE",
+            now=now,
+        )
+        return Result.fail(
+            TransientError(
+                code="COMMAND_CORRELATION_UNAVAILABLE",
+                message="CommandCorrelationResolverPort is not wired for SIGNAL_WORKFLOW routes.",
+                remediation_hint=(
+                    "Enable a vertical API plugin supplying command_correlation_resolver."
+                ),
+            )
+        )
+
+    bound_vendor: str | None = None
     if endpoint.bound_connection_id is not None and connection_repo is not None:
         bound_conn = await connection_repo.get_by_id(endpoint.bound_connection_id)
         if bound_conn is not None and bound_conn.vendor.strip():
-            hes_vendor_key = bound_conn.vendor.strip().lower()
+            bound_vendor = bound_conn.vendor.strip().lower()
 
-    target_workflows: list[str] = []
-    matched_command_id: str | None = None
-    if device_command_repo is not None:
-        cmd_by_id = await device_command_repo.get_command_by_id(corr_value)
-        if cmd_by_id is not None:
-            if endpoint.bound_connection_id is not None:
-                if cmd_by_id.hes_connection_id != endpoint.bound_connection_id:
-                    cmd_by_id = None
-            elif cmd_by_id.hes_vendor != hes_vendor_key:
-                cmd_by_id = None
-        if cmd_by_id is None:
-            candidate = await device_command_repo.get_command_by_hes_command_id(
-                hes_vendor=hes_vendor_key,
-                hes_command_id=corr_value,
-            )
-            if candidate is not None and (
-                endpoint.bound_connection_id is None
-                or candidate.hes_connection_id == endpoint.bound_connection_id
-            ):
-                cmd_by_id = candidate
-        if cmd_by_id is not None:
-            matched_command_id = cmd_by_id.id
-            batch = await device_command_repo.get_batch_by_id(cmd_by_id.batch_id)
-            if batch is not None and batch.temporal_workflow_id:
-                target_workflows.append(batch.temporal_workflow_id)
-        elif route.target_ref.strip().lower() in _ACCOUNT_SIGNAL_NAMES:
-            active_cmds = await device_command_repo.list_active_commands_by_account(corr_value)
-            unique_batch_ids = list(dict.fromkeys(c.batch_id for c in active_cmds))
-            if unique_batch_ids:
-                batches = await device_command_repo.get_batches_by_ids(unique_batch_ids)
-                for batch in batches:
-                    if batch.temporal_workflow_id:
-                        target_workflows.append(batch.temporal_workflow_id)
+    resolved_target = await command_correlation_resolver.resolve_signal_targets(
+        endpoint_slug=endpoint.endpoint_slug,
+        bound_connection_id=endpoint.bound_connection_id,
+        bound_vendor=bound_vendor,
+        signal_name=route.target_ref,
+        correlation_value=corr_value,
+    )
+    target_workflows = resolved_target.workflow_ids
+    matched_command_id = resolved_target.matched_command_id
 
     if not target_workflows and matched_command_id is None:
         await mark_raw_event_failed(
@@ -252,44 +236,30 @@ async def dispatch_command_route(
             delivered_any = True
 
     late_recorded = False
-    if not delivered_any and matched_command_id is not None and device_command_repo is not None:
-        late_cmd = await device_command_repo.get_command_by_id(matched_command_id)
-        if late_cmd is not None:
-            late_entry: JsonDict = {
-                "raw_event_id": saved_raw.id,
-                "correlation_id": correlation_id,
-                "received_at_utc": saved_raw.received_at_utc.isoformat(),
-            }
-            if saved_raw.bronze_uri is not None:
-                late_entry["bronze_uri"] = saved_raw.bronze_uri
-            else:
-                late_entry["payload"] = dict(parsed_dict) if parsed_dict is not None else {}
-            recorded_cmd = late_cmd.record_late_callback(late_entry)
-            save_late_res = await device_command_repo.save_commands((recorded_cmd,))
-            if save_late_res.is_err:
-                save_err = save_late_res.unwrap_err()
-                logger.error(
-                    "late_command_callback_persist_failed",
-                    command_id=matched_command_id,
-                    endpoint_slug=endpoint.endpoint_slug,
-                    raw_event_id=saved_raw.id,
-                    error_code=save_err.code,
-                )
-                await mark_raw_event_failed(
-                    raw_event_repo,
-                    saved_raw,
-                    http_status_code=503,
-                    reason_code=save_err.code,
-                    now=now,
-                )
-                return Result.fail(save_err)
-            late_recorded = True
-            logger.info(
-                "late_command_callback_audited",
-                command_id=matched_command_id,
-                endpoint_slug=endpoint.endpoint_slug,
-                raw_event_id=saved_raw.id,
+    if (
+        not delivered_any
+        and matched_command_id is not None
+        and command_correlation_resolver is not None
+    ):
+        late_res = await command_correlation_resolver.record_late_callback(
+            matched_command_id=matched_command_id,
+            raw_event_id=saved_raw.id,
+            correlation_id=correlation_id,
+            received_at_utc=saved_raw.received_at_utc,
+            bronze_uri=saved_raw.bronze_uri,
+            parsed_payload=parsed_dict,
+        )
+        if late_res.is_err:
+            late_err = late_res.unwrap_err()
+            await mark_raw_event_failed(
+                raw_event_repo,
+                saved_raw,
+                http_status_code=503,
+                reason_code=late_err.code,
+                now=now,
             )
+            return Result.fail(late_err)
+        late_recorded = late_res.unwrap()
 
     return Result.ok(
         IngressAcceptedDto(

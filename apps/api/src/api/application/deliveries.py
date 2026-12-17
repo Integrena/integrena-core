@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from api.ports import OpsPage, OpsStorePort, derive_delivery_workflow_id
+from api.ports import OpsPage, OpsStorePort
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
@@ -17,6 +17,7 @@ from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
 )
+from http_api import DeliveryWorkflowIdResolverPort
 from replay import (
     REPLAY_ID_PREFIX,
     ExecuteReplayCommandDTO,
@@ -104,8 +105,14 @@ class DeliveryDetailDto:
 class GetDeliveryDetailUseCase:
     """Fetch a single DeliveryLedgerEntry including request and response JSON payloads."""
 
-    def __init__(self, *, ops_store: OpsStorePort) -> None:
+    def __init__(
+        self,
+        *,
+        ops_store: OpsStorePort,
+        delivery_workflow_id_resolver: DeliveryWorkflowIdResolverPort | None = None,
+    ) -> None:
         self._ops_store = ops_store
+        self._workflow_id_resolver = delivery_workflow_id_resolver
 
     async def execute(
         self, query: GetDeliveryDetailQuery
@@ -128,10 +135,15 @@ class GetDeliveryDetailUseCase:
                     remediation_hint="Verify delivery_id from GET /api/v1/deliveries.",
                 )
             )
+        resolved_wf_id = (
+            self._workflow_id_resolver.derive_workflow_id(entry)
+            if self._workflow_id_resolver is not None
+            else None
+        )
         return Result.ok(
             DeliveryDetailDto(
                 entry=entry,
-                workflow_id=derive_delivery_workflow_id(entry),
+                workflow_id=resolved_wf_id,
             )
         )
 

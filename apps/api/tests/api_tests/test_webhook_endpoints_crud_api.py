@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from api.main import create_app
 from api.ports import ApiRuntime
 from connections import ConnectionEntityConfig, ConnectionProtocol, ConnectionSpec, SyncMode
+from energy_api_plugin import EnergyCommandCorrelationResolver
 from energy_canonical import (
     CanonicalSyncEntityType,
     CommandResponseMode,
@@ -19,6 +20,7 @@ from energy_canonical import (
     DeviceCommandBatch,
     DeviceCommandType,
 )
+from http_api import ApiPluginRuntimeExtensions
 
 from ._connection_test_fakes import (
     FakeSecretProvider,
@@ -90,7 +92,10 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
             secret_provider=secrets,
             trusted_proxy_cidrs=("10.0.0.0/8", "127.0.0.1/32"),
             allow_http_endpoints=True,
-        )
+        ),
+        plugin_extensions=ApiPluginRuntimeExtensions(
+            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}

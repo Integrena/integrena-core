@@ -18,7 +18,6 @@ dependencies = [
     "temporal",
     "energy-canonical",
     "energy-store",
-    "energy-api-plugin",
     "energy-connectors",
     "energy-workflows",
     "sqlalchemy[asyncio]>=2.0.36",
@@ -44,7 +43,6 @@ storage = { workspace = true }
 temporal = { workspace = true }
 energy-canonical = { workspace = true }
 energy-store = { workspace = true }
-energy-api-plugin = { workspace = true }
 energy-connectors = { workspace = true }
 energy-workflows = { workspace = true }
 
