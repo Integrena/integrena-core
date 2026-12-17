@@ -14,7 +14,7 @@ from api.application import (
     ListDataEntitiesUseCase,
     ListDataEntityRecordsQuery,
     ListDataEntityRecordsUseCase,
-    resolve_entity_spec,
+    default_entity_handler_registry,
 )
 from api.auth import RequireCapability, get_api_runtime
 from api.ports import AuthenticatedOperator
@@ -73,7 +73,8 @@ async def list_data_entities(
 ) -> ListDataEntitiesResponse:
     runtime = get_api_runtime(request)
     ops_store = require_ops_store(runtime)
-    res = await ListDataEntitiesUseCase(ops_store=ops_store).execute()
+    registry = default_entity_handler_registry()
+    res = await ListDataEntitiesUseCase(ops_store=ops_store, registry=registry).execute()
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     return ListDataEntitiesResponse(
@@ -120,7 +121,8 @@ async def list_entity_records(
 ) -> EntityRecordsResponse:
     runtime = get_api_runtime(request)
     ops_store = require_ops_store(runtime)
-    spec = resolve_entity_spec(entity_key)
+    registry = default_entity_handler_registry()
+    spec = registry.resolve_spec(entity_key)
     visibility_mode = await resolve_pii_visibility_mode(
         request,
         operator=operator,
@@ -130,6 +132,7 @@ async def list_entity_records(
         ops_store=ops_store,
         silver_query=runtime.silver_query,
         connection_repo=runtime.connection_repo,
+        registry=registry,
     ).execute(
         ListDataEntityRecordsQuery(
             entity_key=entity_key,
@@ -170,14 +173,18 @@ async def get_entity_record_detail(
 ) -> EntityRecordDetailResponse:
     runtime = get_api_runtime(request)
     ops_store = require_ops_store(runtime)
-    spec = resolve_entity_spec(entity_key)
+    registry = default_entity_handler_registry()
+    spec = registry.resolve_spec(entity_key)
     visibility_mode = await resolve_pii_visibility_mode(
         request,
         operator=operator,
         spec=spec,
         record_id=record_id,
     )
-    res = await GetDataEntityRecordDetailUseCase(ops_store=ops_store).execute(
+    res = await GetDataEntityRecordDetailUseCase(
+        ops_store=ops_store,
+        registry=registry,
+    ).execute(
         GetDataEntityRecordDetailQuery(
             entity_key=entity_key,
             record_id=record_id,
