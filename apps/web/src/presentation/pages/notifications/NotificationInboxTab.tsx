@@ -1,12 +1,7 @@
 import {
-  type ApiProblem,
-  Badge,
   Button,
   Card,
   CardContent,
-  formatLocalTimestamp,
-  formatRelativeTime,
-  formatUtcTimestamp,
   Input,
   Label,
   Select,
@@ -15,107 +10,78 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
-  StatusBadge,
   Switch,
 } from '@integrena/ui';
+import { Bell, CheckCheck, Search, X } from 'lucide-react';
+import React, { useId, useState } from 'react';
 import {
-  Bell,
-  Check,
-  CheckCheck,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Search,
-  X,
-} from 'lucide-react';
-import React, { useId } from 'react';
+  useAcknowledgeNotification,
+  useDebouncedValue,
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotificationInbox,
+  useOperatorSession,
+} from '../../../application';
+import { AlertCategory, NotificationSeverity } from '../../../domain';
+import { ApiProblemBanner, type CockpitNavigateFn, OffsetPaginationBar } from '../../shared';
 import {
-  AlertCategory,
-  type NotificationInboxItem,
-  NotificationSeverity,
-  type NotificationSeverityValue,
-} from '../../../domain';
-import {
-  ApiProblemBanner,
-  type CockpitNavigateFn,
-  mapOpsStatusTone,
-  parseCockpitDeepLink,
-  stripSeverityPrefix,
-} from '../../shared';
+  ALL_NOTIFICATION_FILTER,
+  CATEGORY_VALUES,
+  SEVERITY_VALUES,
+} from './notification-constants';
+import { NotificationInboxCard } from './NotificationInboxCard';
 
-const ALL_VALUE = '__ALL__';
-
-function severityBorderStripe(severity: NotificationSeverityValue): string {
-  switch (severity) {
-    case NotificationSeverity.CRITICAL:
-      return 'border-l-4 border-l-destructive';
-    case NotificationSeverity.HIGH:
-    case NotificationSeverity.WARNING:
-      return 'border-l-4 border-l-warning';
-    default:
-      return 'border-l-4 border-l-primary';
-  }
-}
+const PAGE_SIZE = 25;
 
 export interface NotificationInboxTabProps {
-  readonly items: readonly NotificationInboxItem[];
-  readonly total: number;
-  readonly unreadCount: number;
-  readonly pageSize: number;
-  readonly offset: number;
-  readonly isLoading: boolean;
-  readonly isFetching: boolean;
-  readonly problem: ApiProblem | null;
-  readonly severityFilter: string;
-  readonly categoryFilter: string;
-  readonly unreadOnly: boolean;
-  readonly search: string;
-  readonly onSeverityChange: (v: string) => void;
-  readonly onCategoryChange: (v: string) => void;
-  readonly onUnreadOnlyChange: (v: boolean) => void;
-  readonly onSearchChange: (v: string) => void;
-  readonly onOffsetChange: (nextOffset: number) => void;
-  readonly onRetry: () => void;
-  readonly onMarkRead: (id: string) => void;
-  readonly onMarkAllRead: () => void;
-  readonly onAcknowledge: (id: string) => void;
-  readonly markingId?: string;
-  readonly acknowledgingId?: string;
-  readonly isMarkingAllRead: boolean;
   readonly onNavigate: CockpitNavigateFn;
 }
 
 export function NotificationInboxTab({
-  items,
-  total,
-  unreadCount,
-  pageSize,
-  offset,
-  isLoading,
-  isFetching,
-  problem,
-  severityFilter,
-  categoryFilter,
-  unreadOnly,
-  search,
-  onSeverityChange,
-  onCategoryChange,
-  onUnreadOnlyChange,
-  onSearchChange,
-  onOffsetChange,
-  onRetry,
-  onMarkRead,
-  onMarkAllRead,
-  onAcknowledge,
-  markingId,
-  acknowledgingId,
-  isMarkingAllRead,
   onNavigate,
 }: NotificationInboxTabProps): React.JSX.Element {
+  const { orgUnitId, subject } = useOperatorSession();
   const unreadOnlySwitchId = useId();
+
+  const [severityFilter, setSeverityFilter] = useState<string>(ALL_NOTIFICATION_FILTER);
+  const [categoryFilter, setCategoryFilter] = useState<string>(ALL_NOTIFICATION_FILTER);
+  const [unreadOnly, setUnreadOnly] = useState<boolean>(false);
+  const [search, setSearch] = useState<string>('');
+  const debouncedSearch = useDebouncedValue(search.trim(), 300);
+
+  const scopeKey = `${orgUnitId}::${subject}::${severityFilter}::${categoryFilter}::${String(unreadOnly)}::${debouncedSearch}`;
+  const [pagination, setPagination] = useState<{
+    readonly scopeKey: string;
+    readonly offset: number;
+  }>({ scopeKey, offset: 0 });
+  const offset = pagination.scopeKey === scopeKey ? pagination.offset : 0;
+
+  const inboxQuery = useNotificationInbox({
+    severity:
+      severityFilter === ALL_NOTIFICATION_FILTER
+        ? undefined
+        : SEVERITY_VALUES.find((v) => v === severityFilter),
+    category:
+      categoryFilter === ALL_NOTIFICATION_FILTER
+        ? undefined
+        : CATEGORY_VALUES.find((v) => v === categoryFilter),
+    unreadOnly,
+    search: debouncedSearch || undefined,
+    limit: PAGE_SIZE,
+    offset,
+  });
+
+  const markRead = useMarkNotificationRead();
+  const markAllRead = useMarkAllNotificationsRead();
+  const acknowledge = useAcknowledgeNotification();
+
+  const items = inboxQuery.data?.items ?? [];
+  const total = inboxQuery.data?.total ?? 0;
+  const unreadCount = inboxQuery.data?.unreadCount ?? 0;
+
   const hasFilters =
-    severityFilter !== ALL_VALUE ||
-    categoryFilter !== ALL_VALUE ||
+    severityFilter !== ALL_NOTIFICATION_FILTER ||
+    categoryFilter !== ALL_NOTIFICATION_FILTER ||
     unreadOnly ||
     search.trim().length > 0;
 
@@ -130,7 +96,7 @@ export function NotificationInboxTab({
             />
             <Input
               value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder="Search alerts, event, correlation…"
               aria-label="Search inbox alerts"
               className="h-9 pl-8 pr-8 text-xs"
@@ -139,7 +105,7 @@ export function NotificationInboxTab({
               <button
                 type="button"
                 aria-label="Clear inbox search"
-                onClick={() => onSearchChange('')}
+                onClick={() => setSearch('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
                 <X aria-hidden="true" className="h-3.5 w-3.5" />
@@ -147,12 +113,12 @@ export function NotificationInboxTab({
             ) : null}
           </div>
 
-          <Select value={severityFilter} onValueChange={onSeverityChange}>
+          <Select value={severityFilter} onValueChange={setSeverityFilter}>
             <SelectTrigger className="h-9 w-36 text-xs" aria-label="Filter inbox by severity">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL_VALUE}>All Severities</SelectItem>
+              <SelectItem value={ALL_NOTIFICATION_FILTER}>All Severities</SelectItem>
               <SelectItem value={NotificationSeverity.CRITICAL}>Critical</SelectItem>
               <SelectItem value={NotificationSeverity.HIGH}>High</SelectItem>
               <SelectItem value={NotificationSeverity.WARNING}>Warning</SelectItem>
@@ -160,12 +126,12 @@ export function NotificationInboxTab({
             </SelectContent>
           </Select>
 
-          <Select value={categoryFilter} onValueChange={onCategoryChange}>
+          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
             <SelectTrigger className="h-9 w-36 text-xs" aria-label="Filter inbox by category">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL_VALUE}>All Categories</SelectItem>
+              <SelectItem value={ALL_NOTIFICATION_FILTER}>All Categories</SelectItem>
               <SelectItem value={AlertCategory.OUTAGE}>Outage</SelectItem>
               <SelectItem value={AlertCategory.DATA_QUALITY}>Data Quality</SelectItem>
               <SelectItem value={AlertCategory.SYNC}>Sync</SelectItem>
@@ -176,11 +142,7 @@ export function NotificationInboxTab({
           </Select>
 
           <div className="flex items-center gap-2 pl-1 text-xs text-muted-foreground">
-            <Switch
-              id={unreadOnlySwitchId}
-              checked={unreadOnly}
-              onCheckedChange={onUnreadOnlyChange}
-            />
+            <Switch id={unreadOnlySwitchId} checked={unreadOnly} onCheckedChange={setUnreadOnly} />
             <Label htmlFor={unreadOnlySwitchId} className="cursor-pointer text-xs font-normal">
               Unread only
             </Label>
@@ -193,10 +155,10 @@ export function NotificationInboxTab({
               size="sm"
               className="h-8 text-xs text-muted-foreground"
               onClick={() => {
-                onSeverityChange(ALL_VALUE);
-                onCategoryChange(ALL_VALUE);
-                onUnreadOnlyChange(false);
-                onSearchChange('');
+                setSeverityFilter(ALL_NOTIFICATION_FILTER);
+                setCategoryFilter(ALL_NOTIFICATION_FILTER);
+                setUnreadOnly(false);
+                setSearch('');
               }}
             >
               Clear filters
@@ -210,8 +172,8 @@ export function NotificationInboxTab({
             variant="outline"
             size="sm"
             className="gap-1.5 text-xs"
-            disabled={isMarkingAllRead}
-            onClick={onMarkAllRead}
+            disabled={markAllRead.isPending}
+            onClick={() => markAllRead.mutate()}
           >
             <CheckCheck aria-hidden="true" className="h-3.5 w-3.5" />
             <span>Mark all read</span>
@@ -219,10 +181,14 @@ export function NotificationInboxTab({
         ) : null}
       </div>
 
-      <ApiProblemBanner problem={problem} titlePrefix="Unable to Load Inbox" onRetry={onRetry} />
+      <ApiProblemBanner
+        problem={inboxQuery.problem}
+        titlePrefix="Unable to Load Inbox"
+        onRetry={() => void inboxQuery.refetch()}
+      />
 
       <div className="space-y-2.5">
-        {isLoading ? (
+        {inboxQuery.isLoading ? (
           <div className="space-y-2.5">
             <Skeleton className="h-24 w-full rounded-lg" />
             <Skeleton className="h-24 w-full rounded-lg" />
@@ -240,130 +206,30 @@ export function NotificationInboxTab({
             </CardContent>
           </Card>
         ) : (
-          items.map((item) => {
-            const deepTarget = parseCockpitDeepLink(item.deepLinkPath);
-            const cleanTitle = stripSeverityPrefix(item.title);
-            return (
-              <Card
-                key={item.id}
-                className={`overflow-hidden transition-colors ${severityBorderStripe(item.severity)} ${
-                  item.isRead ? 'bg-card opacity-85' : 'bg-accent/20 shadow-2xs'
-                }`}
-              >
-                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge
-                        label={item.severity}
-                        tone={mapOpsStatusTone(item.severity)}
-                      />
-                      <Badge variant="outline" className="text-xs">
-                        {item.category}
-                      </Badge>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {item.eventType}
-                      </span>
-                      {item.suppressedCount > 0 ? (
-                        <Badge variant="secondary" className="text-xs">
-                          +{item.suppressedCount} coalesced during cooldown
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    <p className="text-sm font-semibold leading-snug text-foreground">
-                      {cleanTitle}
-                    </p>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{item.body}</p>
-                    <p
-                      title={formatUtcTimestamp(item.createdAt)}
-                      className="text-xs text-muted-foreground"
-                    >
-                      <span className="font-mono tabular-nums text-foreground">
-                        {formatLocalTimestamp(item.createdAt)}
-                      </span>{' '}
-                      ({formatRelativeTime(item.createdAt)}) · Source:{' '}
-                      <span className="font-mono">{item.sourceService}</span>
-                      {item.acknowledgedAt
-                        ? ` · Acknowledged ${formatLocalTimestamp(item.acknowledgedAt)}`
-                        : ''}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {deepTarget ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        className="gap-1"
-                        onClick={() => onNavigate(deepTarget)}
-                      >
-                        <ExternalLink aria-hidden="true" className="h-3 w-3" />
-                        <span>Inspect</span>
-                      </Button>
-                    ) : null}
-                    {!item.isRead ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="gap-1"
-                        disabled={markingId === item.id}
-                        onClick={() => onMarkRead(item.id)}
-                      >
-                        <Check aria-hidden="true" className="h-3 w-3" />
-                        <span>Read</span>
-                      </Button>
-                    ) : null}
-                    {!item.acknowledgedAt ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="xs"
-                        disabled={acknowledgingId === item.id}
-                        onClick={() => onAcknowledge(item.id)}
-                      >
-                        Acknowledge
-                      </Button>
-                    ) : null}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })
+          items.map((item) => (
+            <NotificationInboxCard
+              key={item.id}
+              item={item}
+              isMarkingRead={markRead.isPending && markRead.variables === item.id}
+              isAcknowledging={acknowledge.isPending && acknowledge.variables === item.id}
+              onMarkRead={(id) => markRead.mutate(id)}
+              onAcknowledge={(id) => acknowledge.mutate(id)}
+              onNavigate={onNavigate}
+            />
+          ))
         )}
       </div>
 
-      {total > pageSize ? (
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>
-            Showing {offset + 1}–{Math.min(offset + pageSize, total)} of {total}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1 text-xs"
-              disabled={offset === 0 || isFetching}
-              onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
-            >
-              <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
-              Previous
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1 text-xs"
-              disabled={offset + pageSize >= total || isFetching}
-              onClick={() => onOffsetChange(offset + pageSize)}
-            >
-              Next
-              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
+      {total > PAGE_SIZE ? (
+        <OffsetPaginationBar
+          offset={offset}
+          pageSize={PAGE_SIZE}
+          itemCount={items.length}
+          totalCount={total}
+          isFetching={inboxQuery.isFetching}
+          onPrevious={() => setPagination({ scopeKey, offset: Math.max(0, offset - PAGE_SIZE) })}
+          onNext={() => setPagination({ scopeKey, offset: offset + PAGE_SIZE })}
+        />
       ) : null}
     </div>
   );

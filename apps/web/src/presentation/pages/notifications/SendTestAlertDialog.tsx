@@ -20,13 +20,7 @@ import React, { useId, useState } from 'react';
 import { useSendTestNotification } from '../../../application';
 import { NotificationSeverity, type NotificationSeverityValue } from '../../../domain';
 import { ApiProblemBanner } from '../../shared';
-
-const SEVERITY_VALUES: readonly NotificationSeverityValue[] = [
-  NotificationSeverity.INFO,
-  NotificationSeverity.WARNING,
-  NotificationSeverity.HIGH,
-  NotificationSeverity.CRITICAL,
-];
+import { SEVERITY_VALUES } from './notification-constants';
 
 export interface SendTestAlertDialogProps {
   readonly open: boolean;

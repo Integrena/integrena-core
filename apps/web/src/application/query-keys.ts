@@ -59,6 +59,21 @@ export const opsQueryKeys = {
     ['integrena-ops', orgUnitId, subject, 'connections', 'runs', connectionId] as const,
   entityRuns: (orgUnitId: string, subject: string, connectionId: string, entityId: string) =>
     ['integrena-ops', orgUnitId, subject, 'connections', 'entity-runs', connectionId, entityId] as const,
+  connectionEntityRecordsPrefix: (
+    orgUnitId: string,
+    subject: string,
+    connectionId: string,
+    entityId: string,
+  ) =>
+    [
+      'integrena-ops',
+      orgUnitId,
+      subject,
+      'connections',
+      'entity-records',
+      connectionId,
+      entityId,
+    ] as const,
   connectionEntityRecords: (
     orgUnitId: string,
     subject: string,
