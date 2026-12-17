@@ -188,4 +188,16 @@ describe('Canonical Data Explorer & Batches screens', () => {
       q: 'FDR-7',
     });
   });
+
+  it('displays device_commands canonical records cleanly', async () => {
+    renderWithCockpit(
+      <DataExplorerPage
+        initialEntityKey={KnownDataEntityKey.DEVICE_COMMANDS}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('MDM-DISC-001')).toBeInTheDocument();
+    expect(screen.getByText('HES_DISCONNECTED')).toBeInTheDocument();
+  });
 });
