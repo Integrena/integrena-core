@@ -211,16 +211,32 @@ def test_pubsub_envelope_validation_prevents_canonical_header_spoofing() -> None
 def test_received_message_wraps_headers_in_immutable_proxy() -> None:
     msg = ReceivedMessage(
         topic="events.telemetry.realtime",
-        partition=2,
-        offset=42,
+        ack_token="2:42",
         key="K1",
         payload_bytes=b"{}",
         headers={"x-trace": "t1"},
         timestamp_utc=datetime(2026, 1, 1, tzinfo=UTC),
         message_id="events.telemetry.realtime:2:42",
+        partition=2,
+        offset=42,
     )
     assert isinstance(msg.headers, MappingProxyType)
     assert msg.headers["x-trace"] == "t1"
+    assert msg.ack_token == "2:42"
+
+
+@pytest.mark.unit
+def test_received_message_rejects_blank_ack_token() -> None:
+    with pytest.raises(ValueError, match="ack_token"):
+        ReceivedMessage(
+            topic="events.telemetry.realtime",
+            ack_token="   ",
+            key=None,
+            payload_bytes=b"{}",
+            headers={},
+            timestamp_utc=datetime(2026, 1, 1, tzinfo=UTC),
+            message_id="events.telemetry.realtime:0:0",
+        )
 
 
 @pytest.mark.unit
@@ -228,30 +244,75 @@ def test_batch_disposition_verdict_for_resolves_overrides() -> None:
     ts = datetime(2026, 1, 1, tzinfo=UTC)
     m42 = ReceivedMessage(
         topic="events.telemetry.realtime",
-        partition=2,
-        offset=42,
+        ack_token="2:42",
         key="K1",
         payload_bytes=b"{}",
         headers={},
         timestamp_utc=ts,
         message_id="events.telemetry.realtime:2:42",
+        partition=2,
+        offset=42,
     )
     m43 = ReceivedMessage(
         topic="events.telemetry.realtime",
-        partition=2,
-        offset=43,
+        ack_token="amqp:ch1:43",
         key="K2",
         payload_bytes=b"{}",
         headers={},
         timestamp_utc=ts,
-        message_id="events.telemetry.realtime:2:43",
+        message_id="events.telemetry.realtime:amqp:ch1:43",
     )
     disp = BatchDisposition.with_overrides(
         default_verdict=ConsumerVerdict.ACK,
-        overrides={(2, 42): ConsumerVerdict.REJECT},
+        overrides={"2:42": ConsumerVerdict.REJECT},
     )
     assert disp.verdict_for(m42) is ConsumerVerdict.REJECT
     assert disp.verdict_for(m43) is ConsumerVerdict.ACK
+
+
+@pytest.mark.unit
+def test_batch_disposition_rejects_blank_override_token() -> None:
+    with pytest.raises(ValueError, match="non-empty"):
+        BatchDisposition.with_overrides(overrides={"  ": ConsumerVerdict.REJECT})
+
+
+@pytest.mark.unit
+def test_batch_disposition_rejects_duplicate_override_tokens() -> None:
+    with pytest.raises(ValueError, match="Duplicate"):
+        BatchDisposition(
+            overrides=(
+                ("0:1", ConsumerVerdict.REJECT),
+                (" 0:1 ", ConsumerVerdict.NACK),
+            )
+        )
+
+
+@pytest.mark.unit
+def test_batch_disposition_normalizes_stripped_override_keys() -> None:
+    d1 = BatchDisposition(overrides=((" 0:1 ", ConsumerVerdict.REJECT),))
+    d2 = BatchDisposition(overrides=(("0:1", ConsumerVerdict.REJECT),))
+    assert d1 == d2
+    assert hash(d1) == hash(d2)
+
+
+@pytest.mark.unit
+async def test_kafka_oauthbearer_callback_rejects_same_loop_thread() -> None:
+    loop = asyncio.get_running_loop()
+    cb = _build_sync_oauth_cb(_StaticOAuthProvider(expires_in_seconds=600.0), event_loop=loop)
+    with pytest.raises(RuntimeError, match="active event loop thread"):
+        cb(None)
+
+
+@pytest.mark.unit
+def test_kafka_oauthbearer_callback_rejects_closed_event_loop() -> None:
+    closed_loop = asyncio.new_event_loop()
+    closed_loop.close()
+    cb = _build_sync_oauth_cb(
+        _StaticOAuthProvider(expires_in_seconds=600.0),
+        event_loop=closed_loop,
+    )
+    with pytest.raises(RuntimeError, match="closed or not running"):
+        cb(None)
 
 
 @pytest.mark.unit
@@ -273,20 +334,44 @@ async def test_kafka_oauthbearer_callback_bridges_live_running_loop_from_worker_
 def test_build_dlq_envelope_strips_spoofed_mixed_case_dlq_headers() -> None:
     msg = ReceivedMessage(
         topic="events.real",
-        partition=1,
-        offset=7,
+        ack_token="1:7",
         key="K1",
         payload_bytes=b"bad",
         headers={
             "X-DLQ-Source-Topic": "spoofed.topic",
+            "X-DLQ-Source-Ack-Token": "spoofed-token",
             "x-event-type": "events.bad",
             "x-custom": "keep-me",
         },
         timestamp_utc=datetime(2026, 1, 1, tzinfo=UTC),
         message_id="events.real:1:7",
+        partition=1,
+        offset=7,
     )
     env = build_dlq_envelope(msg).unwrap()
     wire = env.to_wire_headers()
     assert wire["x-dlq-source-topic"] == "events.real"
+    assert wire["x-dlq-source-ack-token"] == "1:7"
+    assert wire["x-dlq-source-partition"] == "1"
+    assert wire["x-dlq-source-offset"] == "7"
     assert "X-DLQ-Source-Topic" not in wire
+    assert "X-DLQ-Source-Ack-Token" not in wire
     assert wire["x-custom"] == "keep-me"
+
+
+@pytest.mark.unit
+def test_build_dlq_envelope_omits_kafka_coordinates_for_non_kafka_broker() -> None:
+    msg = ReceivedMessage(
+        topic="events.amqp",
+        ack_token="amqp:ch2:99",
+        key="K1",
+        payload_bytes=b"bad",
+        headers={"x-event-type": "events.bad"},
+        timestamp_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        message_id="events.amqp:amqp:ch2:99",
+    )
+    env = build_dlq_envelope(msg).unwrap()
+    wire = env.to_wire_headers()
+    assert wire["x-dlq-source-ack-token"] == "amqp:ch2:99"
+    assert "x-dlq-source-partition" not in wire
+    assert "x-dlq-source-offset" not in wire

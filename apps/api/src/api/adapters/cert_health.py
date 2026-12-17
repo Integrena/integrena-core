@@ -106,6 +106,9 @@ def _read_bounded_file_bytes(path: Path, *, max_bytes: int) -> bytes:
     return data
 
 
+_DEFAULT_MTLS_CERT_FILENAME = "client.crt"
+
+
 def inspect_pem_cert_file(
     cert_path: str | Path,
     *,
@@ -113,15 +116,38 @@ def inspect_pem_cert_file(
     allowed_cert_root: Path | None = None,
     max_file_bytes: int = _MAX_CERT_FILE_BYTES,
 ) -> CertInspectionResult:
-    """Safely inspect a mounted PEM file (K8s ..data atomic symlink rotation & root confinement safe)."""
+    """Safely inspect a mounted PEM file or bundle dir (K8s ..data & root confinement safe)."""
     symlink_path = Path(cert_path)
+    root_resolved = (
+        allowed_cert_root.resolve(strict=False) if allowed_cert_root is not None else None
+    )
     last_err: Exception | None = None
     for attempt in range(2):
         try:
+            if root_resolved is not None and not symlink_path.resolve(strict=False).is_relative_to(
+                root_resolved
+            ):
+                return CertInspectionResult(
+                    status=CertExpiryStatus.ERROR,
+                    detail="Certificate path escapes allowed_cert_root boundary.",
+                )
             resolved = symlink_path.resolve(strict=True)
-            if allowed_cert_root is not None:
-                root_resolved = allowed_cert_root.resolve(strict=False)
-                if not resolved.is_relative_to(root_resolved):
+            if root_resolved is not None and not resolved.is_relative_to(root_resolved):
+                return CertInspectionResult(
+                    status=CertExpiryStatus.ERROR,
+                    detail="Certificate path escapes allowed_cert_root boundary.",
+                )
+            if resolved.is_dir():
+                dir_cert_link = resolved / _DEFAULT_MTLS_CERT_FILENAME
+                if root_resolved is not None and not dir_cert_link.resolve(
+                    strict=False
+                ).is_relative_to(root_resolved):
+                    return CertInspectionResult(
+                        status=CertExpiryStatus.ERROR,
+                        detail="Certificate path escapes allowed_cert_root boundary.",
+                    )
+                resolved = dir_cert_link.resolve(strict=True)
+                if root_resolved is not None and not resolved.is_relative_to(root_resolved):
                     return CertInspectionResult(
                         status=CertExpiryStatus.ERROR,
                         detail="Certificate path escapes allowed_cert_root boundary.",
@@ -142,7 +168,7 @@ def inspect_pem_cert_file(
                 status=CertExpiryStatus.ERROR,
                 detail="Certificate file not found on mounted secret volume.",
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             return CertInspectionResult(
                 status=CertExpiryStatus.ERROR,
                 detail=f"Unable to read certificate file: {exc}",

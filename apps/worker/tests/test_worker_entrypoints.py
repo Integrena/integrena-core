@@ -49,7 +49,7 @@ from energy_workflows.contracts import (
     DEFAULT_OUTAGE_CONSUMER_GROUP,
     OUTAGE_TELEMETRY_TRIGGER_NAME,
 )
-from http_client import HttpResponseSnapshot
+from http_client import HttpResponseSnapshot, resolve_mtls_config_from_dir
 from pubsub import (
     BatchDisposition,
     ConsumerVerdict,
@@ -75,7 +75,6 @@ from worker.dependencies import (
     build_temporal_connection_config,
     build_worker_dependencies,
     load_connector_registries_from_manifest,
-    resolve_mtls_config_from_dir,
     validate_worker_startup_config,
 )
 from worker.runner import (
@@ -830,13 +829,14 @@ def _sample_stream_messages(count: int = 4) -> list[ReceivedMessage]:
     return [
         ReceivedMessage(
             topic="energy.outages.realtime",
-            partition=0,
-            offset=i,
+            ack_token=f"0:{i}",
             key=f"M-{i}",
             payload_bytes=b'{"x":1}' * 50,
             headers={},
             timestamp_utc=now,
             message_id=f"id-{i}",
+            partition=0,
+            offset=i,
         )
         for i in range(count)
     ]
@@ -872,12 +872,7 @@ async def test_temporal_stream_bridge_routes_rejected_coordinates_to_dlq() -> No
         return StreamBatchWorkflowOutcome(
             received_count=len(inp.messages),
             processed_count=len(inp.messages) - 1,
-            rejected_coordinates=(
-                StreamMessageCoordinateDto(
-                    partition=inp.messages[0].partition,
-                    offset=inp.messages[0].offset,
-                ),
-            ),
+            rejected_coordinates=(StreamMessageCoordinateDto(ack_token=inp.messages[0].ack_token),),
         )
 
     bridge = TemporalStreamBridge(trigger=spec, dispatch_workflow=_dispatch_ok)
@@ -920,13 +915,14 @@ async def test_temporal_stream_bridge_rejects_oversized_messages_before_dispatch
     bridge = TemporalStreamBridge(trigger=spec, dispatch_workflow=_dispatch_ok)
     oversized_msg = ReceivedMessage(
         topic="energy.outages.realtime",
-        partition=0,
-        offset=99,
+        ack_token="0:99",
         key="M-BIG",
         payload_bytes=b"x" * 1_200_000,
         headers={},
         timestamp_utc=datetime(2026, 6, 1, 10, 0, tzinfo=UTC),
         message_id="id-big",
+        partition=0,
+        offset=99,
     )
     mixed_disp = await bridge.handle_batch([oversized_msg, msgs[1]])
     assert mixed_disp.verdict_for(oversized_msg) is ConsumerVerdict.REJECT

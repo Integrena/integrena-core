@@ -377,8 +377,8 @@ async def test_kafka_consumer_commits_partial_offset_seeks_nack_skips_eof() -> N
         return BatchDisposition.with_overrides(
             default_verdict=ConsumerVerdict.ACK,
             overrides={
-                (msgs[1].partition, msgs[1].offset): ConsumerVerdict.REJECT,
-                (msgs[2].partition, msgs[2].offset): ConsumerVerdict.NACK,
+                msgs[1].ack_token: ConsumerVerdict.REJECT,
+                msgs[2].ack_token: ConsumerVerdict.NACK,
             },
         )
 
@@ -619,9 +619,10 @@ async def test_kafka_consumer_applies_nack_seeks_despite_partial_commit_error() 
     )
 
     async def _handler(msgs: Sequence[ReceivedMessage]) -> BatchDisposition:
+        _ = msgs
         return BatchDisposition.with_overrides(
             default_verdict=ConsumerVerdict.ACK,
-            overrides={(0, 10): ConsumerVerdict.NACK},
+            overrides={"0:10": ConsumerVerdict.NACK},
         )
 
     consumer = KafkaBatchConsumer(

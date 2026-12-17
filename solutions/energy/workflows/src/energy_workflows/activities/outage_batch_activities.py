@@ -321,9 +321,7 @@ def _deduplicate_events(
                 existing_hes_vendor=existing.hes_vendor,
                 incoming_hes_vendor=ev.hes_vendor,
             )
-            conflicting.append(
-                StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset)
-            )
+            conflicting.append(StreamMessageCoordinateDto(ack_token=msg.ack_token))
             continue
         higher_sev = (
             ev.severity
@@ -674,9 +672,7 @@ class OutageBatchActivities:
                     topic=msg.topic,
                     error=str(exc),
                 )
-                rejected.append(
-                    StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset)
-                )
+                rejected.append(StreamMessageCoordinateDto(ack_token=msg.ack_token))
                 continue
 
             parsed_res = parse_outage_event_bytes(raw_bytes)
@@ -690,15 +686,14 @@ class OutageBatchActivities:
                     error_code=err.code,
                     error=err.message,
                 )
-                rejected.append(
-                    StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset)
-                )
+                rejected.append(StreamMessageCoordinateDto(ack_token=msg.ack_token))
                 continue
             ev = parsed_res.unwrap()
             parsed_entries.append((msg, ev))
             inbound_event_snapshots.append(
                 {
                     "messageId": msg.message_id,
+                    "ackToken": msg.ack_token,
                     "partition": msg.partition,
                     "offset": msg.offset,
                     "externalEventId": ev.external_event_id,

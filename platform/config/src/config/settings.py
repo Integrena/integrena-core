@@ -75,6 +75,9 @@ class CellSettings:
     object_store_allow_http: bool = False
     object_store_scheme: ObjectStoreScheme = ObjectStoreScheme.S3
     object_store_region: str = ""
+    egress_allow_private_ips: bool = False
+    egress_allowed_cidrs: tuple[str, ...] = ()
+    egress_allowed_hosts: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CellSettings:
@@ -110,6 +113,10 @@ class CellSettings:
         )
         raw_allow_http = env_map.get(
             "INTEGRENA_OBJECT_STORE_ALLOW_HTTP",
+            "true" if is_local else "false",
+        )
+        raw_egress_private = env_map.get(
+            "INTEGRENA_EGRESS_ALLOW_PRIVATE_IPS",
             "true" if is_local else "false",
         )
         raw_scheme = (
@@ -231,5 +238,12 @@ class CellSettings:
             object_store_region=(
                 env_map.get("INTEGRENA_OBJECT_STORE_REGION", "").strip()
                 or env_map.get("AWS_REGION", "").strip()
+            ),
+            egress_allow_private_ips=raw_egress_private.strip().lower() == "true",
+            egress_allowed_cidrs=_parse_csv_tuple(
+                env_map.get("INTEGRENA_EGRESS_ALLOWED_CIDRS", "")
+            ),
+            egress_allowed_hosts=_parse_csv_tuple(
+                env_map.get("INTEGRENA_EGRESS_ALLOWED_HOSTS", "")
             ),
         )

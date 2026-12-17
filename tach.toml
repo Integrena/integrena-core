@@ -152,15 +152,24 @@ path = "pubsub.adapters"
 depends_on = ["pubsub.adapters.memory", "pubsub.adapters.kafka"]
 
 [[modules]]
-path = "pubsub"
+path = "pubsub.connection_factory"
 depends_on = [
     "seedwork",
     "security",
+    "pubsub.domain",
+    "pubsub.ports",
+    "pubsub.adapters.kafka",
+]
+
+[[modules]]
+path = "pubsub"
+depends_on = [
     "pubsub.topics",
     "pubsub.domain",
     "pubsub.ports",
     "pubsub.registry",
     "pubsub.adapters",
+    "pubsub.connection_factory",
 ]
 
 # 100% domain-agnostic Temporal runtime engine: isolate deterministic contracts/errors from I/O runtime!
@@ -524,8 +533,17 @@ depends_on = ["seedwork", "connections.domain"]
 path = "connections.auth"
 depends_on = [
     "seedwork",
+    "security",
     "connections.domain",
     "http_client.oauth2",
+]
+
+[[modules]]
+path = "connections.discovery"
+depends_on = [
+    "seedwork",
+    "security",
+    "http_client",
 ]
 
 [[modules]]
@@ -550,6 +568,7 @@ depends_on = [
     "connections.domain",
     "connections.ports",
     "connections.auth",
+    "connections.discovery",
     "connections.models",
     "connections.adapters",
 ]
@@ -711,11 +730,17 @@ depends_on = ["seedwork", "storage", "storage.ports", "storage.codecs", "energy_
 # Zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
 [[modules]]
 path = "energy_connectors.ports"
-depends_on = ["seedwork", "delivery_ledger.domain", "http_client.ports", "energy_canonical"]
+depends_on = [
+    "seedwork",
+    "connections.domain",
+    "delivery_ledger.domain",
+    "http_client.ports",
+    "energy_canonical",
+]
 
 [[modules]]
 path = "energy_connectors.discovery"
-depends_on = ["seedwork", "security", "http_client", "energy_canonical"]
+depends_on = ["connections.discovery", "energy_canonical"]
 
 [[modules]]
 path = "energy_connectors.hes"
@@ -807,7 +832,6 @@ depends_on = [
     "energy_canonical",
     "energy_ami",
     "energy_connectors",
-    "energy_connectors.discovery",
     "energy_connectors.enterprise",
     "energy_connectors.hes",
     "energy_connectors.ports",
@@ -828,7 +852,6 @@ path = "api"
 depends_on = [
     "seedwork",
     "config",
-    "observability",
     "secret_store",
     "security",
     "authz",
@@ -844,7 +867,6 @@ depends_on = [
     "webhooks",
     "policies",
     "storage",
-    "storage.ports",
     "storage.codecs",
     "storage.adapters",
     "http_client",
@@ -878,7 +900,6 @@ depends_on = [
     "http_client",
     "energy_canonical",
     "energy_store",
-    "energy_connectors",
     "energy_connectors.discovery",
     "energy_connectors.enterprise",
     "energy_connectors.hes",
@@ -886,7 +907,6 @@ depends_on = [
     "energy_workflows.contracts",
     "energy_workflows.workflows",
     "energy_workflows.activities",
-    "energy_workflows.activities.ingestors",
 ]
 
 # =============================================================================

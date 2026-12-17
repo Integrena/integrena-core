@@ -347,6 +347,49 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+_KAFKA_ALLOWED_AUTH_TYPES: frozenset[ConnectionAuthType] = frozenset(
+    {
+        ConnectionAuthType.NONE,
+        ConnectionAuthType.MTLS,
+        ConnectionAuthType.SASL_PLAINTEXT,
+        ConnectionAuthType.SASL_SSL,
+    }
+)
+_BROKER_ONLY_AUTH_TYPES: frozenset[ConnectionAuthType] = frozenset(
+    {
+        ConnectionAuthType.SASL_PLAINTEXT,
+        ConnectionAuthType.SASL_SSL,
+    }
+)
+
+
+def _validate_protocol_auth_compatibility(
+    protocol: ConnectionProtocol,
+    auth_type: ConnectionAuthType,
+) -> Result[None, DomainError]:
+    if protocol is ConnectionProtocol.KAFKA and auth_type not in _KAFKA_ALLOWED_AUTH_TYPES:
+        return Result.fail(
+            ValidationError(
+                code="UNSUPPORTED_BROKER_AUTH_TYPE",
+                message=(f"auth_type '{auth_type.value}' is not supported for KAFKA connections."),
+                remediation_hint=(
+                    "Use NONE, MTLS, SASL_PLAINTEXT, or SASL_SSL for KAFKA connections."
+                ),
+            )
+        )
+    if protocol is not ConnectionProtocol.KAFKA and auth_type in _BROKER_ONLY_AUTH_TYPES:
+        return Result.fail(
+            ValidationError(
+                code="UNSUPPORTED_HTTP_AUTH_TYPE",
+                message=(
+                    f"auth_type '{auth_type.value}' is not supported for {protocol.value} connections."
+                ),
+                remediation_hint="Use NONE, API_KEY, BEARER_TOKEN, BASIC, OAUTH2_CC, HMAC, or MTLS.",
+            )
+        )
+    return Result.ok(None)
+
+
 @dataclass(frozen=True)
 class ConnectionSpec:
     """Authoritative external endpoint connection (secret_ref only, never plaintext)."""
@@ -424,6 +467,9 @@ class ConnectionSpec:
                     remediation_hint="Shorten name, vendor, or endpoint_url within schema limits.",
                 )
             )
+        auth_compat = _validate_protocol_auth_compatibility(protocol, auth_type)
+        if auth_compat.is_err:
+            return Result.fail(auth_compat.unwrap_err())
         ep_res = validate_connection_endpoint_format(protocol, clean_url)
         if ep_res.is_err:
             return Result.fail(ep_res.unwrap_err())
@@ -498,6 +544,9 @@ class ConnectionSpec:
         now_utc: datetime | None = None,
     ) -> Result[ConnectionSpec, DomainError]:
         next_auth = auth_type if auth_type is not None else self.auth_type
+        auth_compat = _validate_protocol_auth_compatibility(self.protocol, next_auth)
+        if auth_compat.is_err:
+            return Result.fail(auth_compat.unwrap_err())
         if isinstance(secret_ref, UnsetType):
             raw_secret = self.secret_ref if next_auth in _AUTH_REQUIRING_SECRET_REF else None
         else:

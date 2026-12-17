@@ -1,4 +1,13 @@
-"""Platform HTTP/SOAP Client capability (IP-pinned SSRF, mTLS, OAuth2, retry, circuit breaker, SOAP)."""
+"""Platform HTTP/SOAP Client capability (IP-pinned SSRF, mTLS, OAuth2, retry, circuit breaker, SOAP).
+
+SOAP helpers are loaded lazily via PEP 562 ``__getattr__`` so lightweight REST-only
+callers (such as ``apps/api``) do not eagerly import ``lxml``.
+"""
+
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
 
 from http_client.circuit_breaker import (
     CircuitBreakerConfig,
@@ -66,25 +75,53 @@ from http_client.retry import (
     parse_rate_limit_headers,
     parse_retry_after_seconds,
 )
-from http_client.soap import (
-    DEFAULT_MAX_SOAP_RESPONSE_BYTES,
-    SoapMtlsClient,
-    WsSecurityPasswordMode,
-    WsSecurityUsernameToken,
-    build_soap_envelope_bytes,
-    inspect_soap_vendor_body,
-    parse_soap_response_bytes,
-    safe_xml_parser,
-)
 from http_client.tls import (
     MtlsConfig,
     build_default_tls_context,
     build_mtls_ssl_context,
+    resolve_mtls_config_from_dir,
 )
 from security.http_ssrf import (
     DEFAULT_MAX_RESPONSE_BYTES,
     SsrfPinnedAsyncNetworkBackend,
 )
+
+if TYPE_CHECKING:
+    from http_client.soap import (
+        DEFAULT_MAX_SOAP_RESPONSE_BYTES,
+        SoapMtlsClient,
+        WsSecurityPasswordMode,
+        WsSecurityUsernameToken,
+        build_soap_envelope_bytes,
+        inspect_soap_vendor_body,
+        parse_soap_response_bytes,
+        safe_xml_parser,
+    )
+else:
+    _SOAP_EXPORTS: frozenset[str] = frozenset(
+        {
+            "DEFAULT_MAX_SOAP_RESPONSE_BYTES",
+            "SoapMtlsClient",
+            "WsSecurityPasswordMode",
+            "WsSecurityUsernameToken",
+            "build_soap_envelope_bytes",
+            "inspect_soap_vendor_body",
+            "parse_soap_response_bytes",
+            "safe_xml_parser",
+        }
+    )
+
+    def __getattr__(name: str) -> object:
+        if name in _SOAP_EXPORTS:
+            soap_mod = importlib.import_module("http_client.soap")
+            value = vars(soap_mod)[name]
+            globals()[name] = value
+            return value
+        raise AttributeError(f"module 'http_client' has no attribute {name!r}")
+
+    def __dir__() -> list[str]:
+        return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "DEFAULT_MAX_OAUTH2_RESPONSE_BYTES",
@@ -149,6 +186,7 @@ __all__ = [
     "parse_rate_limit_headers",
     "parse_retry_after_seconds",
     "parse_soap_response_bytes",
+    "resolve_mtls_config_from_dir",
     "safe_xml_parser",
     "to_domain_error",
     "try_parse_json_dict",

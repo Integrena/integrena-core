@@ -11,10 +11,11 @@ from confluent_kafka import KafkaError, KafkaException, TopicPartition
 
 from pubsub.adapters.kafka._auth import (
     ConfluentConsumerAdapter,
+    FetchedPartitionRecord,
     LibrdkafkaConfigValue,
     LibrdkafkaConsumerProtocol,
     build_librdkafka_security_config,
-    parse_librdkafka_message,
+    parse_librdkafka_record,
 )
 from pubsub.domain import (
     BrokerScheme,
@@ -204,7 +205,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
                     )
                 )
 
-            by_partition: dict[tuple[str, int], list[ReceivedMessage]] = defaultdict(list)
+            by_partition: dict[tuple[str, int], list[FetchedPartitionRecord]] = defaultdict(list)
             first_poll_error: DomainError | None = None
             for raw_msg in raw_messages:
                 msg_err = raw_msg.error()
@@ -222,21 +223,21 @@ class KafkaBatchConsumer(BatchConsumerPort):
                             remediation_hint="Inspect broker partition health and ACL permissions.",
                         )
                     continue
-                parsed_res = parse_librdkafka_message(raw_msg)
+                parsed_res = parse_librdkafka_record(raw_msg)
                 if parsed_res.is_err:
                     if first_poll_error is None:
                         first_poll_error = parsed_res.unwrap_err()
                     continue
-                parsed_msg = parsed_res.unwrap()
-                if not self._is_partition_owned(parsed_msg.topic, parsed_msg.partition):
+                parsed_rec = parsed_res.unwrap()
+                if not self._is_partition_owned(parsed_rec.topic, parsed_rec.partition):
                     continue
-                by_partition[(parsed_msg.topic, parsed_msg.partition)].append(parsed_msg)
+                by_partition[(parsed_rec.topic, parsed_rec.partition)].append(parsed_rec)
 
             if first_poll_error is not None:
                 if by_partition:
                     rewind_all = [
-                        (tp_key, sorted(msgs, key=lambda m: m.offset))
-                        for tp_key, msgs in sorted(by_partition.items())
+                        (tp_key, sorted(recs, key=lambda r: r.offset))
+                        for tp_key, recs in sorted(by_partition.items())
                     ]
                     await self._rewind_batches(consumer, rewind_all)
                 return Result.fail(first_poll_error)
@@ -244,12 +245,12 @@ class KafkaBatchConsumer(BatchConsumerPort):
             if not by_partition:
                 return Result.ok(0)
 
-            ordered_batches: list[tuple[tuple[str, int], list[ReceivedMessage]]] = []
+            ordered_batches: list[tuple[tuple[str, int], list[FetchedPartitionRecord]]] = []
             flat_messages: list[ReceivedMessage] = []
             for tp_key in sorted(by_partition.keys()):
-                msgs = sorted(by_partition[tp_key], key=lambda m: m.offset)
-                ordered_batches.append((tp_key, msgs))
-                flat_messages.extend(msgs)
+                recs = sorted(by_partition[tp_key], key=lambda r: r.offset)
+                ordered_batches.append((tp_key, recs))
+                flat_messages.extend(rec.message for rec in recs)
 
             try:
                 disposition = await self._handler(flat_messages)
@@ -279,25 +280,25 @@ class KafkaBatchConsumer(BatchConsumerPort):
             processed_count = 0
             first_dlq_error: DomainError | None = None
 
-            for (msg_topic, part_id), msgs in ordered_batches:
+            for (msg_topic, part_id), recs in ordered_batches:
                 if not self._is_partition_owned(msg_topic, part_id):
                     continue
                 next_commit_offset: int | None = None
                 rewind_offset: int | None = None
                 partition_processed = 0
-                for msg in msgs:
-                    verdict = disposition.verdict_for(msg)
+                for rec in recs:
+                    verdict = disposition.verdict_for(rec.message)
                     if verdict is ConsumerVerdict.NACK:
-                        rewind_offset = msg.offset
+                        rewind_offset = rec.offset
                         break
                     if verdict is ConsumerVerdict.REJECT:
-                        dlq_ok = await self._route_to_dlq(msg)
+                        dlq_ok = await self._route_to_dlq(rec.message)
                         if dlq_ok.is_err:
                             if first_dlq_error is None:
                                 first_dlq_error = dlq_ok.unwrap_err()
-                            rewind_offset = msg.offset
+                            rewind_offset = rec.offset
                             break
-                    next_commit_offset = msg.offset + 1
+                    next_commit_offset = rec.offset + 1
                     partition_processed += 1
 
                 if next_commit_offset is not None and self._is_partition_owned(msg_topic, part_id):
@@ -331,7 +332,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
         consumer: LibrdkafkaConsumerProtocol,
         *,
         commit_offsets: list[TopicPartition],
-        ordered_batches: list[tuple[tuple[str, int], list[ReceivedMessage]]],
+        ordered_batches: list[tuple[tuple[str, int], list[FetchedPartitionRecord]]],
     ) -> tuple[DomainError | None, set[tuple[str, int]]]:
         try:
             committed = await asyncio.to_thread(
@@ -408,11 +409,11 @@ class KafkaBatchConsumer(BatchConsumerPort):
     async def _rewind_batches(
         self,
         consumer: LibrdkafkaConsumerProtocol,
-        ordered_batches: list[tuple[tuple[str, int], list[ReceivedMessage]]],
+        ordered_batches: list[tuple[tuple[str, int], list[FetchedPartitionRecord]]],
     ) -> None:
         targets = [
-            TopicPartition(msg_topic, part_id, msgs[0].offset)
-            for (msg_topic, part_id), msgs in ordered_batches
+            TopicPartition(msg_topic, part_id, recs[0].offset)
+            for (msg_topic, part_id), recs in ordered_batches
             if self._is_partition_owned(msg_topic, part_id)
         ]
         if targets:
@@ -423,6 +424,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
             logger.error(
                 "kafka_dlq_publisher_missing_refusing_offset_advance",
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
             )
@@ -445,6 +447,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
             logger.error(
                 "kafka_dlq_publish_unhandled_error",
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error=safe_err,
@@ -460,6 +463,7 @@ class KafkaBatchConsumer(BatchConsumerPort):
             logger.error(
                 "kafka_dlq_publish_failed",
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error_code=pub_res.unwrap_err().code,

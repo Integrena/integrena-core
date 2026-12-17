@@ -209,10 +209,15 @@ class WorkerPoolSpec:
 
 @dataclass(frozen=True)
 class StreamMessageCoordinateDto:
-    """Partition/offset coordinate identifying one broker message inside a micro-batch."""
+    """Opaque broker acknowledgment token identifying one message inside a micro-batch."""
 
-    partition: int
-    offset: int
+    ack_token: str
+
+    def __post_init__(self) -> None:
+        cleaned = self.ack_token.strip()
+        if not cleaned:
+            raise ValueError("StreamMessageCoordinateDto.ack_token must be non-empty")
+        object.__setattr__(self, "ack_token", cleaned)
 
 
 @dataclass(frozen=True)
@@ -220,31 +225,40 @@ class StreamBatchMessageDto:
     """Broker-agnostic immutable frame passed into a ``@stream_trigger`` Temporal workflow."""
 
     topic: str
-    partition: int
-    offset: int
+    ack_token: str
     message_id: str
     payload_b64: str
     key: str | None = None
+    partition: int | None = None
+    offset: int | None = None
+
+    def __post_init__(self) -> None:
+        cleaned = self.ack_token.strip()
+        if not cleaned:
+            raise ValueError("StreamBatchMessageDto.ack_token must be non-empty")
+        object.__setattr__(self, "ack_token", cleaned)
 
     @classmethod
     def from_raw(
         cls,
         *,
         topic: str,
-        partition: int,
-        offset: int,
+        ack_token: str,
         message_id: str,
         payload_bytes: bytes,
         key: str | None = None,
+        partition: int | None = None,
+        offset: int | None = None,
     ) -> StreamBatchMessageDto:
         """Encode raw broker bytes deterministically into a JSON-safe DTO."""
         return cls(
             topic=topic,
-            partition=partition,
-            offset=offset,
+            ack_token=ack_token,
             message_id=message_id,
             payload_b64=base64.b64encode(payload_bytes).decode("ascii"),
             key=key,
+            partition=partition,
+            offset=offset,
         )
 
     def decode_payload_bytes(self) -> bytes:

@@ -39,9 +39,10 @@ from connections import (
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderSyncRunRepository,
+    GenericRestDiscoveryConnector,
 )
 from database import DatabaseError, DatabaseProvider
-from energy_connectors.discovery import GenericRestDiscoveryConnector
+from energy_connectors.discovery import EnergyDiscoveryCatalog
 from energy_store import (
     DatabaseProviderDeviceCommandRepository,
     DatabaseProviderDisconnectPolicyRepository,
@@ -50,6 +51,7 @@ from energy_store import (
 from http_client import (
     DistributedOAuth2TokenManager,
     ResilientHttpClient,
+    resolve_mtls_config_from_dir,
 )
 from notification import (
     NotificationAdminService,
@@ -185,12 +187,23 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 db_provider=db_provider
             )
             device_command_repo = DatabaseProviderDeviceCommandRepository(db_provider=db_provider)
-            ssrf_policy = SsrfPolicy(allow_http=is_local, allow_loopback=is_local)
+            ssrf_policy = SsrfPolicy.from_cell_config(
+                allow_http=is_local,
+                allow_loopback=is_local,
+                allow_private_ips=resolved.egress_allow_private_ips,
+                allowed_hosts=resolved.egress_allowed_hosts,
+                allowed_cidrs=resolved.egress_allowed_cidrs,
+            )
+            mtls_config = resolve_mtls_config_from_dir(resolved.mtls_dir)
             discovery_http_client = ResilientHttpClient(
                 ssrf_policy=ssrf_policy,
                 timeout_seconds=10.0,
+                mtls_config=mtls_config,
             )
-            discovery_connector = GenericRestDiscoveryConnector(discovery_http_client)
+            discovery_connector = GenericRestDiscoveryConnector(
+                discovery_http_client,
+                catalog=EnergyDiscoveryCatalog(),
+            )
             secret_provider = (
                 MountedSecretsProvider(resolved.secrets_dir)
                 if resolved.secrets_dir is not None and resolved.secrets_dir.is_dir()
@@ -243,10 +256,9 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
             ):
                 replay_coordinator.register_processor(processor)
             pipeline_catalog = DeclarativePipelineCatalogAdapter(ops_store=ops_store)
-            cert_root = resolved.mtls_dir or resolved.secrets_dir
             connection_health = RepositoryConnectionHealthAdapter(
                 connection_repo=connection_repo,
-                allowed_cert_root=cert_root,
+                allowed_cert_root=resolved.mtls_dir,
             )
 
             if not is_local and resolved.authz_manifest_path is None:
@@ -319,8 +331,10 @@ def create_production_app(settings: CellSettings | None = None) -> FastAPI:
                 secret_provider=secret_provider,
                 oauth2_token_store=oauth2_token_store,
                 oauth2_token_manager=oauth2_token_manager,
-                allowed_cert_root=cert_root,
+                mtls_dir=resolved.mtls_dir,
+                mtls_configured=mtls_config is not None,
                 allow_http_endpoints=is_local,
+                ssrf_policy=ssrf_policy,
                 trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
                 cell_org_unit_id=cell_org_unit_id,
             )

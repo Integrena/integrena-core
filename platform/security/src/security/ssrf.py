@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import math
 import re
@@ -166,6 +167,29 @@ class SsrfPolicy:
         if not math.isfinite(self.dns_timeout_seconds) or self.dns_timeout_seconds <= 0.0:
             raise ValueError("dns_timeout_seconds must be finite and positive")
 
+    @classmethod
+    def from_cell_config(
+        cls,
+        *,
+        allow_http: bool,
+        allow_loopback: bool,
+        allow_private_ips: bool,
+        allowed_hosts: Sequence[str] = (),
+        allowed_cidrs: Sequence[str] = (),
+    ) -> SsrfPolicy:
+        """Build a validated SsrfPolicy from typed CellSettings egress fields."""
+        parsed_cidrs = tuple(
+            ipaddress.ip_network(raw.strip(), strict=False) for raw in allowed_cidrs if raw.strip()
+        )
+        parsed_hosts = frozenset(h.strip() for h in allowed_hosts if h.strip())
+        return cls(
+            allow_private_ips=allow_private_ips,
+            allow_loopback=allow_loopback,
+            allow_http=allow_http,
+            allowed_hosts=parsed_hosts,
+            allowed_cidrs=parsed_cidrs,
+        )
+
 
 def _ip_in_cidrs(ip: IpAddress, cidrs: tuple[IpNetwork, ...]) -> bool:
     return any(ip.version == net.version and ip in net for net in cidrs)
@@ -227,7 +251,10 @@ def evaluate_ip_ssrf_policy(ip: IpAddress, policy: SsrfPolicy) -> SsrfViolationR
 
 
 def normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
-    cleaned = raw_hostname.strip().lower().rstrip(".")
+    cleaned = raw_hostname.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1].strip()
+    cleaned = cleaned.lower().rstrip(".")
     if not cleaned:
         return Result.fail(
             ValidationError(
@@ -255,6 +282,8 @@ def normalize_hostname_ascii(raw_hostname: str) -> Result[str, DomainError]:
                     remediation_hint="Provide a valid ASCII or IDNA-encodable DNS hostname.",
                 )
             )
+    with contextlib.suppress(ValueError):
+        cleaned = str(ipaddress.ip_address(cleaned))
     return Result.ok(cleaned)
 
 

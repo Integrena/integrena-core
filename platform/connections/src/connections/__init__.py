@@ -16,9 +16,21 @@ from connections.adapters import (
     sync_run_to_record,
 )
 from connections.auth import (
+    BrokerSaslMechanism,
     ConnectionSecretLookupPort,
+    ResolvedBrokerAuth,
     ResolvedConnectionAuth,
+    resolve_broker_connection_auth,
     resolve_connection_auth,
+)
+from connections.discovery import (
+    DiscoveredEntityField,
+    DiscoveredEntitySchema,
+    EmptyDiscoveryCatalog,
+    EntityBatchPage,
+    EntityDiscoveryCatalogPort,
+    EntityDiscoveryPort,
+    GenericRestDiscoveryConnector,
 )
 from connections.domain import (
     ConnectionAuthType,
@@ -51,6 +63,7 @@ from connections.ports import (
 )
 
 __all__ = [
+    "BrokerSaslMechanism",
     "ConnectionAuthType",
     "ConnectionEntityConfig",
     "ConnectionEntityRecord",
@@ -66,9 +79,17 @@ __all__ = [
     "DatabaseProviderConnectionRepository",
     "DatabaseProviderOAuth2TokenRepository",
     "DatabaseProviderSyncRunRepository",
+    "DiscoveredEntityField",
+    "DiscoveredEntitySchema",
+    "EmptyDiscoveryCatalog",
+    "EntityBatchPage",
+    "EntityDiscoveryCatalogPort",
+    "EntityDiscoveryPort",
+    "GenericRestDiscoveryConnector",
     "PipelineEdge",
     "PipelineGraphSpec",
     "PipelineStageNode",
+    "ResolvedBrokerAuth",
     "ResolvedConnectionAuth",
     "SqlAlchemyConnectionRepository",
     "SqlAlchemyOAuth2TokenRepository",
@@ -86,6 +107,7 @@ __all__ = [
     "connection_to_domain",
     "connection_to_record",
     "oauth2_token_to_domain",
+    "resolve_broker_connection_auth",
     "resolve_connection_auth",
     "sync_run_to_domain",
     "sync_run_to_record",

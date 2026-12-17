@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Protocol, TypedDict
@@ -242,7 +243,11 @@ def _build_sync_oauth_cb(
 
     def _oauth_cb(_oauth_config: str | None) -> tuple[str, float]:
         try:
-            if event_loop is not None and event_loop.is_running():
+            if event_loop is not None:
+                if not event_loop.is_running():
+                    raise RuntimeError(
+                        "Target event loop for OAUTHBEARER token callback is closed or not running"
+                    )
                 try:
                     running_here = asyncio.get_running_loop()
                 except RuntimeError:
@@ -251,7 +256,12 @@ def _build_sync_oauth_cb(
                     raise RuntimeError(
                         "OAUTHBEARER callback cannot execute synchronously on the active event loop thread"
                     )
-                fut = asyncio.run_coroutine_threadsafe(provider.token(), event_loop)
+                coro = provider.token()
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(coro, event_loop)
+                except BaseException:
+                    coro.close()
+                    raise
                 try:
                     tok = fut.result(timeout=_OAUTH_FETCH_TIMEOUT_SECONDS)
                 except TimeoutError:
@@ -319,10 +329,20 @@ def build_librdkafka_security_config(
     return cfg
 
 
-def parse_librdkafka_message(
+@dataclass(frozen=True)
+class FetchedPartitionRecord:
+    """Strictly-typed Kafka partition/offset coordinate paired with a broker-agnostic ReceivedMessage."""
+
+    topic: str
+    partition: int
+    offset: int
+    message: ReceivedMessage
+
+
+def parse_librdkafka_record(
     msg: LibrdkafkaMessageProtocol,
-) -> Result[ReceivedMessage, DomainError]:
-    """Translate a librdkafka Message into an immutable ReceivedMessage without sentinel coercion."""
+) -> Result[FetchedPartitionRecord, DomainError]:
+    """Translate a librdkafka Message into non-optional partition/offset coordinates + ReceivedMessage."""
     raw_topic = msg.topic()
     raw_part = msg.partition()
     raw_off = msg.offset()
@@ -369,15 +389,33 @@ def parse_librdkafka_message(
         ts_utc = datetime.now(UTC)
 
     raw_val = msg.value()
+    ack_token = f"{raw_part}:{raw_off}"
+    received = ReceivedMessage(
+        topic=raw_topic,
+        ack_token=ack_token,
+        key=key_str,
+        payload_bytes=raw_val if raw_val is not None else b"",
+        headers=MappingProxyType(headers),
+        timestamp_utc=ts_utc,
+        message_id=f"{raw_topic}:{raw_part}:{raw_off}",
+        partition=raw_part,
+        offset=raw_off,
+    )
     return Result.ok(
-        ReceivedMessage(
+        FetchedPartitionRecord(
             topic=raw_topic,
             partition=raw_part,
             offset=raw_off,
-            key=key_str,
-            payload_bytes=raw_val if raw_val is not None else b"",
-            headers=MappingProxyType(headers),
-            timestamp_utc=ts_utc,
-            message_id=f"{raw_topic}:{raw_part}:{raw_off}",
+            message=received,
         )
     )
+
+
+def parse_librdkafka_message(
+    msg: LibrdkafkaMessageProtocol,
+) -> Result[ReceivedMessage, DomainError]:
+    """Translate a librdkafka Message into an immutable ReceivedMessage without sentinel coercion."""
+    rec_res = parse_librdkafka_record(msg)
+    if rec_res.is_err:
+        return Result.fail(rec_res.unwrap_err())
+    return Result.ok(rec_res.unwrap().message)

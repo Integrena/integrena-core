@@ -44,6 +44,7 @@ from temporal import (
     StreamDispatchMode,
     StreamMessageCoordinateDto,
     WorkflowStreamTriggerSpec,
+    validate_temporal_payload_size,
 )
 
 logger = structlog.get_logger(__name__)
@@ -99,13 +100,24 @@ def _estimate_encoded_wire_bytes(msg: ReceivedMessage) -> int:
     b64_len = ((len(msg.payload_bytes) + 2) // 3) * 4
     key_len = len(msg.key.encode("utf-8")) if msg.key is not None else 0
     topic_len = len(msg.topic.encode("utf-8"))
+    ack_token_len = len(msg.ack_token.encode("utf-8"))
     message_id_len = len(msg.message_id.encode("utf-8"))
-    return b64_len + key_len + topic_len + message_id_len + _PER_MESSAGE_ENVELOPE_OVERHEAD_BYTES
+    return (
+        b64_len
+        + key_len
+        + topic_len
+        + ack_token_len
+        + message_id_len
+        + _PER_MESSAGE_ENVELOPE_OVERHEAD_BYTES
+    )
 
 
 def _deterministic_batch_id(trigger_name: str, messages: Sequence[ReceivedMessage]) -> str:
-    coords = ",".join(f"{msg.partition}:{msg.offset}" for msg in messages)
-    raw = f"{trigger_name}:{messages[0].topic}:{coords}"
+    sorted_ids_json = json.dumps(
+        sorted(msg.message_id for msg in messages),
+        separators=(",", ":"),
+    )
+    raw = f"{trigger_name}:{messages[0].topic}:{sorted_ids_json}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -134,42 +146,72 @@ def plan_stream_batch_chunks(
     if max_chunk_wire_bytes <= 0:
         raise ValueError("max_chunk_wire_bytes must be positive.")
 
+    effective_wire_limit = min(max_chunk_wire_bytes, MAX_TEMPORAL_PAYLOAD_BYTES)
     chunks: list[StreamBatchWorkflowInput] = []
     oversized: list[StreamMessageCoordinateDto] = []
     current_raw: list[ReceivedMessage] = []
     current_dtos: list[StreamBatchMessageDto] = []
     current_bytes = 256
 
+    def _emit_verified(
+        raw_slice: Sequence[ReceivedMessage],
+        dto_slice: Sequence[StreamBatchMessageDto],
+    ) -> None:
+        if not raw_slice:
+            return
+        candidate = StreamBatchWorkflowInput(
+            batch_id=_deterministic_batch_id(trigger.trigger_name, raw_slice),
+            source_topic=raw_slice[0].topic,
+            messages=tuple(dto_slice),
+        )
+        size_res = validate_temporal_payload_size(candidate, max_bytes=effective_wire_limit)
+        if size_res.is_ok:
+            chunks.append(candidate)
+            return
+        if len(raw_slice) > 1:
+            mid = len(raw_slice) // 2
+            _emit_verified(raw_slice[:mid], dto_slice[:mid])
+            _emit_verified(raw_slice[mid:], dto_slice[mid:])
+            return
+        msg_single = raw_slice[0]
+        logger.error(
+            "stream_bridge_oversized_message_rejected",
+            trigger_name=trigger.trigger_name,
+            topic=msg_single.topic,
+            ack_token=msg_single.ack_token,
+            partition=msg_single.partition,
+            offset=msg_single.offset,
+            message_id=msg_single.message_id,
+            max_chunk_wire_bytes=effective_wire_limit,
+            error=size_res.unwrap_err().message,
+        )
+        oversized.append(StreamMessageCoordinateDto(ack_token=msg_single.ack_token))
+
     def _flush() -> None:
         if not current_raw:
             return
-        chunks.append(
-            StreamBatchWorkflowInput(
-                batch_id=_deterministic_batch_id(trigger.trigger_name, current_raw),
-                source_topic=current_raw[0].topic,
-                messages=tuple(current_dtos),
-            )
-        )
+        _emit_verified(tuple(current_raw), tuple(current_dtos))
         current_raw.clear()
         current_dtos.clear()
 
     for msg in messages:
         msg_bytes = _estimate_encoded_wire_bytes(msg)
-        if 256 + msg_bytes > max_chunk_wire_bytes:
+        if 256 + msg_bytes > effective_wire_limit:
             logger.error(
                 "stream_bridge_oversized_message_rejected",
                 trigger_name=trigger.trigger_name,
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 message_id=msg.message_id,
                 estimated_wire_bytes=256 + msg_bytes,
-                max_chunk_wire_bytes=max_chunk_wire_bytes,
+                max_chunk_wire_bytes=effective_wire_limit,
             )
-            oversized.append(StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset))
+            oversized.append(StreamMessageCoordinateDto(ack_token=msg.ack_token))
             continue
 
-        if current_dtos and (current_bytes + msg_bytes > max_chunk_wire_bytes):
+        if current_dtos and (current_bytes + msg_bytes > effective_wire_limit):
             _flush()
             current_bytes = 256
 
@@ -177,11 +219,12 @@ def plan_stream_batch_chunks(
         current_dtos.append(
             StreamBatchMessageDto.from_raw(
                 topic=msg.topic,
-                partition=msg.partition,
-                offset=msg.offset,
+                ack_token=msg.ack_token,
                 message_id=msg.message_id,
                 payload_bytes=msg.payload_bytes,
                 key=msg.key,
+                partition=msg.partition,
+                offset=msg.offset,
             )
         )
         current_bytes += msg_bytes
@@ -215,10 +258,7 @@ def outcome_to_batch_disposition(outcome: StreamBatchWorkflowOutcome) -> BatchDi
         return BatchDisposition.nack_all()
     if not outcome.rejected_coordinates:
         return BatchDisposition.ack_all()
-    overrides = {
-        (coord.partition, coord.offset): ConsumerVerdict.REJECT
-        for coord in outcome.rejected_coordinates
-    }
+    overrides = {coord.ack_token: ConsumerVerdict.REJECT for coord in outcome.rejected_coordinates}
     return BatchDisposition.with_overrides(
         default_verdict=ConsumerVerdict.ACK,
         overrides=overrides,
@@ -324,6 +364,7 @@ class TemporalStreamBridge:
         raw_event_repo: RawEventAuditRepositoryPort | None = None,
         object_storage: ObjectStoragePort | None = None,
         correlation_resolver: StreamCorrelationResolverPort | None = None,
+        source_transport: str = "KAFKA",
     ) -> None:
         if trigger.dispatch_mode is StreamDispatchMode.EXECUTE_SYNC and dispatch_workflow is None:
             raise ValueError("EXECUTE_SYNC stream bridge requires dispatch_workflow.")
@@ -347,6 +388,7 @@ class TemporalStreamBridge:
         self._raw_event_repo = raw_event_repo
         self._object_storage = object_storage
         self._correlation_resolver = correlation_resolver
+        self._source_transport = source_transport.strip().upper() or "KAFKA"
 
     @property
     def trigger(self) -> WorkflowStreamTriggerSpec:
@@ -382,7 +424,7 @@ class TemporalStreamBridge:
                         error=str(exc),
                     )
                     rejected_coords.extend(
-                        StreamMessageCoordinateDto(partition=m.partition, offset=m.offset)
+                        StreamMessageCoordinateDto(ack_token=m.ack_token)
                         for m in chunk_input.messages
                     )
                     continue
@@ -436,7 +478,12 @@ class TemporalStreamBridge:
         if raw_repo is None:
             raise RuntimeError("Stream bridge missing raw_event_repo.")
         source_system = str(payload.get("source_system") or msg.topic).strip().lower()
-        dedup_key = f"kafka:{msg.topic}:{msg.partition}:{msg.offset}"
+        raw_dedup_key = f"stream:{msg.topic}:{msg.message_id}"
+        if len(raw_dedup_key) <= 255:
+            dedup_key = raw_dedup_key
+        else:
+            full_hash = hashlib.sha256(f"{msg.topic}:{msg.message_id}".encode()).hexdigest()[:32]
+            dedup_key = f"stream:{msg.topic[:180]}:{full_hash}"
         try:
             existing = await raw_repo.get_by_dedup_key(
                 source_system=source_system,
@@ -448,6 +495,7 @@ class TemporalStreamBridge:
                 "stream_bridge_raw_event_db_error",
                 trigger_name=self._trigger.trigger_name,
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error=str(exc),
@@ -456,7 +504,7 @@ class TemporalStreamBridge:
                 TransientError(
                     code="STREAM_RAW_EVENT_DB_UNAVAILABLE",
                     message=f"Transient database error checking raw stream event: {exc}",
-                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
+                    remediation_hint="Retry processing the broker batch after DB connectivity recovers.",
                 )
             )
         if existing is not None:
@@ -474,7 +522,8 @@ class TemporalStreamBridge:
                         remediation_hint="Inject ObjectStoragePort into TemporalStreamBridge.",
                     )
                 )
-            key = f"bronze/stream/{self._trigger.trigger_name}/{digest[:16]}_{msg.partition}_{msg.offset}.json"
+            msg_id_suffix = hashlib.sha256(msg.message_id.encode("utf-8")).hexdigest()[:12]
+            key = f"bronze/stream/{self._trigger.trigger_name}/{digest[:16]}_{msg_id_suffix}.json"
             put_res = await self._object_storage.put_bytes(
                 key,
                 msg.payload_bytes,
@@ -505,6 +554,7 @@ class TemporalStreamBridge:
                 "stream_bridge_raw_event_db_error",
                 trigger_name=self._trigger.trigger_name,
                 topic=msg.topic,
+                ack_token=msg.ack_token,
                 partition=msg.partition,
                 offset=msg.offset,
                 error=str(exc),
@@ -513,7 +563,7 @@ class TemporalStreamBridge:
                 TransientError(
                     code="STREAM_RAW_EVENT_DB_UNAVAILABLE",
                     message=f"Transient database error saving raw stream event: {exc}",
-                    remediation_hint="Retry processing the Kafka batch after DB connectivity recovers.",
+                    remediation_hint="Retry processing the broker batch after DB connectivity recovers.",
                 )
             )
 
@@ -521,20 +571,21 @@ class TemporalStreamBridge:
         start_fn = self._start_workflow
         if start_fn is None:
             raise RuntimeError("START_ASYNC bridge missing start_workflow.")
-        verdicts: dict[tuple[int, int], ConsumerVerdict] = {}
+        verdicts: dict[str, ConsumerVerdict] = {}
 
         for msg in messages:
-            coord = (msg.partition, msg.offset)
+            ack_token = msg.ack_token
             payload = _parse_json_object_bytes(msg.payload_bytes)
             if payload is None:
                 logger.error(
                     "stream_bridge_malformed_json_rejected",
                     trigger_name=self._trigger.trigger_name,
                     topic=msg.topic,
+                    ack_token=ack_token,
                     partition=msg.partition,
                     offset=msg.offset,
                 )
-                verdicts[coord] = ConsumerVerdict.REJECT
+                verdicts[ack_token] = ConsumerVerdict.REJECT
                 continue
 
             correlation_id = (
@@ -561,13 +612,14 @@ class TemporalStreamBridge:
                     "stream_bridge_raw_event_persist_failed",
                     trigger_name=self._trigger.trigger_name,
                     topic=msg.topic,
+                    ack_token=ack_token,
                     partition=msg.partition,
                     offset=msg.offset,
                     error_code=raw_err.code,
                     error=raw_err.message,
                 )
                 if isinstance(raw_err, ValidationError):
-                    verdicts[coord] = ConsumerVerdict.REJECT
+                    verdicts[ack_token] = ConsumerVerdict.REJECT
                     continue
                 return _partial_nack_disposition(verdicts)
             raw_event = raw_res.unwrap()
@@ -584,7 +636,7 @@ class TemporalStreamBridge:
                 "endpoint_slug": msg.topic,
                 "event_name": event_name,
                 "bronze_uri": raw_event.bronze_uri,
-                "source_transport": "KAFKA",
+                "source_transport": self._source_transport,
             }
             raw_policy_key = payload.get("policy_key")
             if isinstance(raw_policy_key, str) and raw_policy_key.strip():
@@ -599,7 +651,7 @@ class TemporalStreamBridge:
                     error=str(exc),
                 )
                 return _partial_nack_disposition(verdicts)
-            verdicts[coord] = ConsumerVerdict.ACK
+            verdicts[ack_token] = ConsumerVerdict.ACK
 
         return _completed_batch_disposition(verdicts)
 
@@ -614,20 +666,21 @@ class TemporalStreamBridge:
         if signal_fn is None or resolver is None or signal_name is None or corr_path is None:
             raise RuntimeError("SIGNAL_WORKFLOW bridge missing required dependencies.")
 
-        verdicts: dict[tuple[int, int], ConsumerVerdict] = {}
+        verdicts: dict[str, ConsumerVerdict] = {}
 
         for msg in messages:
-            coord = (msg.partition, msg.offset)
+            ack_token = msg.ack_token
             payload = _parse_json_object_bytes(msg.payload_bytes)
             if payload is None:
                 logger.error(
                     "stream_bridge_malformed_signal_json_rejected",
                     trigger_name=self._trigger.trigger_name,
                     topic=msg.topic,
+                    ack_token=ack_token,
                     partition=msg.partition,
                     offset=msg.offset,
                 )
-                verdicts[coord] = ConsumerVerdict.REJECT
+                verdicts[ack_token] = ConsumerVerdict.REJECT
                 continue
 
             corr_key = _extract_json_path(payload, corr_path)
@@ -644,10 +697,11 @@ class TemporalStreamBridge:
                     trigger_name=self._trigger.trigger_name,
                     correlation_key_path=corr_path,
                     topic=msg.topic,
+                    ack_token=ack_token,
                     partition=msg.partition,
                     offset=msg.offset,
                 )
-                verdicts[coord] = ConsumerVerdict.REJECT
+                verdicts[ack_token] = ConsumerVerdict.REJECT
                 continue
 
             correlation_id = (
@@ -667,11 +721,12 @@ class TemporalStreamBridge:
                 logger.error(
                     "stream_bridge_signal_raw_event_persist_failed",
                     trigger_name=self._trigger.trigger_name,
+                    ack_token=ack_token,
                     error_code=raw_err.code,
                     error=raw_err.message,
                 )
                 if isinstance(raw_err, ValidationError):
-                    verdicts[coord] = ConsumerVerdict.REJECT
+                    verdicts[ack_token] = ConsumerVerdict.REJECT
                     continue
                 return _partial_nack_disposition(verdicts)
             raw_event = raw_res.unwrap()
@@ -698,10 +753,11 @@ class TemporalStreamBridge:
                     trigger_name=self._trigger.trigger_name,
                     correlation_key=corr_key,
                     topic=msg.topic,
+                    ack_token=ack_token,
                     partition=msg.partition,
                     offset=msg.offset,
                 )
-                verdicts[coord] = ConsumerVerdict.REJECT
+                verdicts[ack_token] = ConsumerVerdict.REJECT
                 continue
 
             late_payload = _build_claim_check_late_payload(
@@ -722,7 +778,7 @@ class TemporalStreamBridge:
                             error=late_res.unwrap_err().message,
                         )
                         return _partial_nack_disposition(verdicts)
-                verdicts[coord] = ConsumerVerdict.ACK
+                verdicts[ack_token] = ConsumerVerdict.ACK
                 continue
 
             signal_payload: JsonDict = {
@@ -762,13 +818,13 @@ class TemporalStreamBridge:
                         error=late_res.unwrap_err().message,
                     )
                     return _partial_nack_disposition(verdicts)
-            verdicts[coord] = ConsumerVerdict.ACK
+            verdicts[ack_token] = ConsumerVerdict.ACK
 
         return _completed_batch_disposition(verdicts)
 
 
 def _partial_nack_disposition(
-    verdicts: dict[tuple[int, int], ConsumerVerdict],
+    verdicts: dict[str, ConsumerVerdict],
 ) -> BatchDisposition:
     if not verdicts:
         return BatchDisposition.nack_all()
@@ -779,10 +835,10 @@ def _partial_nack_disposition(
 
 
 def _completed_batch_disposition(
-    verdicts: dict[tuple[int, int], ConsumerVerdict],
+    verdicts: dict[str, ConsumerVerdict],
 ) -> BatchDisposition:
     rejected = {
-        coord: verdict for coord, verdict in verdicts.items() if verdict is ConsumerVerdict.REJECT
+        token: verdict for token, verdict in verdicts.items() if verdict is ConsumerVerdict.REJECT
     }
     if not rejected:
         return BatchDisposition.ack_all()

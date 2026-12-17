@@ -17,6 +17,7 @@ from audit import (
 from authz import ActorType, AuthzDecision, UtilityCapability
 from connections import (
     ConnectionRepositoryPort,
+    EntityDiscoveryPort,
     PipelineGraphSpec,
     SyncRunRepositoryPort,
 )
@@ -51,7 +52,6 @@ from energy_canonical import (
     ServicePoint,
     WorkOrder,
 )
-from energy_connectors.discovery import EntityDiscoveryPort
 from entity_map import GlobalEntityMapEntry
 from http_client import OAuth2TokenManagerPort, OAuth2TokenStorePort
 from notification import (
@@ -72,6 +72,7 @@ from notification import (
 from policies import PolicyRepositoryPort, PolicyTypeRegistry
 from replay import ReplayCoordinatorPort
 from secret_store import SecretProviderPort
+from security import SsrfPolicy
 from seedwork import DomainError, JsonDict, Result
 from storage import ObjectStoragePort
 from strace import TraceLineageItemDTO
@@ -805,9 +806,10 @@ class ApiRuntime:
     secret_provider: SecretProviderPort | None = None
     oauth2_token_store: OAuth2TokenStorePort | None = None
     oauth2_token_manager: OAuth2TokenManagerPort | None = None
-    allowed_cert_root: Path | None = None
+    mtls_dir: Path | None = None
     mtls_configured: bool = False
     allow_http_endpoints: bool = False
+    ssrf_policy: SsrfPolicy | None = None
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None
     extra_metadata: JsonDict = field(default_factory=dict)

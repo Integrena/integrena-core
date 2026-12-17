@@ -240,11 +240,12 @@ async def test_hes_critical_outage_burst_recovers_against_degraded_oms_zero_dupl
         batch_messages = [
             StreamBatchMessageDto.from_raw(
                 topic=topic,
-                partition=0,
-                offset=idx,
+                ack_token=f"0:{idx}",
                 message_id=str(p["external_outage_id"]),
                 payload_bytes=json.dumps(p).encode("utf-8"),
                 key=str(p["meter_serial"]),
+                partition=0,
+                offset=idx,
             )
             for idx, p in enumerate(payloads)
         ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -14,36 +15,49 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from audit import RawEventAudit
 from config import CellSettings
+from connections import ConnectionAuthType, ConnectionProtocol, ConnectionSpec, ConnectionStatus
 from energy_canonical import (
     CommandResponseMode,
     CommandTransport,
+    ConnectionCategory,
     DeviceCommand,
     DeviceCommandBatch,
     DeviceCommandType,
 )
 from energy_store import DatabaseProviderDeviceCommandRepository
+from http_client import DistributedOAuth2Config, OAuth2TokenRecord
 from pubsub import (
+    BatchConsumerPort,
+    BatchMessageHandler,
+    BrokerConnectionProfile,
+    ConnectionBrokerPool,
     ConsumerVerdict,
     KafkaSaslMechanism,
     KafkaSecurityProtocol,
     MessagePublisherPort,
+    OAuthTokenProviderPort,
     PublishReceipt,
     PubSubEnvelope,
     ReceivedMessage,
+    SchemaValidatorPort,
 )
-from seedwork import DomainError, JsonDict, Result, TransientError
+from security import IpAddress, SsrfPolicy
+from seedwork import DomainError, InternalError, JsonDict, Result, TransientError
 from storage.adapters import ObstoreObjectStorage
 from temporal import StreamDispatchMode, WorkflowStreamTriggerSpec, WorkflowTaskQueue
 from worker.dependencies import (
+    ConnectionBackedCommandMessagePublisher,
     DeviceCommandStreamCorrelationResolver,
-    PubSubCommandMessagePublisher,
+    _DistributedOAuth2KafkaTokenProvider,
     build_kafka_security_config,
 )
 from worker.stream_bridge import (
     StreamSignalTarget,
     TemporalStreamBridge,
+    _deterministic_batch_id,
     build_temporal_async_start_dispatcher,
     build_temporal_signal_dispatcher,
+    plan_stream_batch_chunks,
 )
 
 
@@ -120,16 +134,25 @@ class _FakeCorrelationResolver:
         return Result.ok(None)
 
 
-def _make_msg(payload_bytes: bytes, *, offset: int = 1, key: str | None = None) -> ReceivedMessage:
+def _make_msg(
+    payload_bytes: bytes,
+    *,
+    offset: int = 1,
+    key: str | None = None,
+    ack_token: str | None = None,
+    partition: int | None = 0,
+) -> ReceivedMessage:
+    resolved_token = ack_token if ack_token is not None else f"{partition or 0}:{offset}"
     return ReceivedMessage(
         topic="energy.commands.inbound",
-        partition=0,
-        offset=offset,
-        message_id=f"msg-{offset}",
+        ack_token=resolved_token,
+        message_id=f"msg-{resolved_token}",
         payload_bytes=payload_bytes,
         key=key,
         headers={},
         timestamp_utc=datetime(2026, 6, 15, 10, 0, tzinfo=UTC),
+        partition=partition,
+        offset=offset if partition is not None else None,
     )
 
 
@@ -321,6 +344,7 @@ async def test_pubsub_command_message_publisher_publishes_with_filtered_headers(
                     destination_uri=destination_uri,
                     topic="energy.hes.commands",
                     message_id="kafka-msg-1",
+                    broker_ref="0:1",
                     partition=0,
                     offset=1,
                 )
@@ -339,7 +363,10 @@ async def test_pubsub_command_message_publisher_publishes_with_filtered_headers(
             self.closed = True
 
     stub = _StubPub()
-    adapter = PubSubCommandMessagePublisher(stub)
+    adapter = ConnectionBackedCommandMessagePublisher(
+        default_publisher=stub,
+        broker_pool=ConnectionBrokerPool(),
+    )
     assert stub.started is False
     res = await adapter.publish_json(
         topic="energy.hes.commands",
@@ -709,14 +736,18 @@ async def test_pubsub_command_message_publisher_preserves_event_type() -> None:
                 PublishReceipt(
                     destination_uri=destination_uri,
                     topic="mdm.callbacks",
+                    message_id="msg-001",
+                    broker_ref="0:1",
                     partition=0,
                     offset=1,
-                    message_id="msg-001",
                 )
             )
 
     stub = _StubPub()
-    pub = PubSubCommandMessagePublisher(cast("MessagePublisherPort", stub))
+    pub = ConnectionBackedCommandMessagePublisher(
+        default_publisher=cast("MessagePublisherPort", stub),
+        broker_pool=ConnectionBrokerPool(),
+    )
     res = await pub.publish_json(
         topic="mdm.callbacks",
         key="batch-1",
@@ -783,10 +814,13 @@ async def test_pubsub_command_message_publisher_returns_transient_error_on_start
             _ = (destination_uri, envelope)
             raise AssertionError("publish should not run when start fails")
 
-    pub = PubSubCommandMessagePublisher(cast("MessagePublisherPort", _FailingStartPub()))
+    pub = ConnectionBackedCommandMessagePublisher(
+        default_publisher=cast("MessagePublisherPort", _FailingStartPub()),
+        broker_pool=ConnectionBrokerPool(),
+    )
     res = await pub.publish_json(topic="mdm.callbacks", key="k1", payload_bytes=b'{"ok":true}')
     assert res.is_err
-    assert res.unwrap_err().code == "KAFKA_PUBLISHER_START_FAILED"
+    assert res.unwrap_err().code == "BROKER_PUBLISHER_START_FAILED"
 
 
 @pytest.mark.unit
@@ -903,3 +937,709 @@ async def test_stream_bridge_signal_partial_batch_nack_preserves_earlier_acks() 
     disp = await bridge.handle_batch((m1, m2))
     assert disp.verdict_for(m1) is ConsumerVerdict.ACK
     assert disp.verdict_for(m2) is ConsumerVerdict.NACK
+
+
+@pytest.mark.unit
+def test_deterministic_batch_id_is_partition_order_independent() -> None:
+    m_a = _make_msg(b'{"a":1}', ack_token="amqp:1,2", partition=None)
+    m_b = _make_msg(b'{"b":2}', ack_token="amqp:3", partition=None)
+    assert _deterministic_batch_id("trig", (m_a, m_b)) == _deterministic_batch_id(
+        "trig", (m_b, m_a)
+    )
+
+
+@pytest.mark.unit
+def test_deterministic_batch_id_prevents_comma_concatenation_collision() -> None:
+    m_a = _make_msg(b'{"a":1}', ack_token="amqp:1,2", partition=None)
+    m_b = _make_msg(b'{"b":2}', ack_token="amqp:3", partition=None)
+    m_c = _make_msg(b'{"a":1}', ack_token="amqp:1", partition=None)
+    m_d = _make_msg(b'{"b":2}', ack_token="2,amqp:3", partition=None)
+    assert _deterministic_batch_id("trig", (m_a, m_b)) != _deterministic_batch_id(
+        "trig", (m_c, m_d)
+    )
+
+
+@pytest.mark.unit
+async def test_stream_bridge_start_async_isolates_non_kafka_ack_tokens_with_hashed_s3_keys() -> (
+    None
+):
+    raw_repo = _InMemoryRawEventRepo()
+    storage = ObstoreObjectStorage.from_url("memory://amqp-bronze-test")
+    started: list[str] = []
+
+    async def _start(wf_id: str, payload: JsonDict) -> None:
+        _ = payload
+        started.append(wf_id)
+
+    bridge = TemporalStreamBridge(
+        trigger=_start_async_spec(),
+        start_workflow=_start,
+        raw_event_repo=raw_repo,
+        object_storage=storage,
+    )
+    m1 = _make_msg(
+        json.dumps({"batch_id": "B-1", "pad": "x" * 120_000}).encode(),
+        ack_token="amqp:ch1:../101",
+        partition=None,
+    )
+    m2 = _make_msg(
+        json.dumps({"batch_id": "B-2", "pad": "y" * 120_000}).encode(),
+        ack_token="amqp:ch1:../102",
+        partition=None,
+    )
+    disp = await bridge.handle_batch((m1, m2))
+    assert disp.verdict_for(m1) is ConsumerVerdict.ACK
+    assert disp.verdict_for(m2) is ConsumerVerdict.ACK
+    assert len(started) == 2
+    assert len(raw_repo.events) == 2
+    dedup_keys = {ev.external_dedup_key for ev in raw_repo.events.values()}
+    assert dedup_keys == {
+        "stream:energy.commands.inbound:msg-amqp:ch1:../101",
+        "stream:energy.commands.inbound:msg-amqp:ch1:../102",
+    }
+    for ev in raw_repo.events.values():
+        assert ev.bronze_uri is not None
+        assert ".." not in ev.bronze_uri
+
+
+@pytest.mark.unit
+def test_plan_stream_batch_chunks_bisects_when_wire_size_exceeds_limit() -> None:
+    spec = WorkflowStreamTriggerSpec(
+        trigger_name="outages",
+        topic="energy.outages.realtime",
+        consumer_group="g-out",
+        workflow_cls=_DummyWf,
+        workflow_type_name="energy.OutageBatchWorkflow",
+        task_queue=WorkflowTaskQueue.CRITICAL,
+        dispatch_mode=StreamDispatchMode.EXECUTE_SYNC,
+    )
+    # Tight limit where 2 small messages fit the rough estimate together, or trigger exact check
+    msgs = [
+        _make_msg(b'{"id":' + str(i).encode() + b',"d":"' + (b"a" * 90) + b'"}', offset=i)
+        for i in range(4)
+    ]
+    plan = plan_stream_batch_chunks(spec, msgs, max_chunk_wire_bytes=700)
+    assert plan.oversized_coordinates == ()
+    assert sum(len(c.messages) for c in plan.chunks) == 4
+    assert len(plan.chunks) >= 2
+
+
+@pytest.mark.unit
+async def test_connection_backed_publisher_routes_external_kafka_connection_via_pool() -> None:
+    class _Resolver:
+        async def resolve_ips(self, hostname: str) -> tuple[IpAddress, ...]:
+            assert hostname == "hes-ext.utility.example"
+            return (ipaddress.ip_address("93.184.216.34"),)
+
+    class _ExtPub(MessagePublisherPort):
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, PubSubEnvelope]] = []
+            self.fatal_once = False
+            self.closed = 0
+
+        async def start(self) -> None:
+            return None
+
+        async def publish(
+            self, destination_uri: str, envelope: PubSubEnvelope
+        ) -> Result[PublishReceipt, DomainError]:
+            if self.fatal_once:
+                return Result.fail(
+                    InternalError(code="KAFKA_PRODUCER_FATAL", message="fatal broker error")
+                )
+            self.sent.append((destination_uri, envelope))
+            return Result.ok(
+                PublishReceipt(
+                    destination_uri=destination_uri,
+                    topic="itron.hes.commands",
+                    message_id="ext-msg-1",
+                    broker_ref="0:1",
+                    partition=0,
+                    offset=1,
+                )
+            )
+
+        async def publish_batch(
+            self, destination_uri: str, envelopes: Sequence[PubSubEnvelope]
+        ) -> Result[tuple[PublishReceipt, ...], DomainError]:
+            _ = (destination_uri, envelopes)
+            return Result.ok(())
+
+        async def flush(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            self.closed += 1
+
+    class _Builder:
+        def __init__(self) -> None:
+            self.pubs: list[_ExtPub] = []
+
+        @property
+        def scheme(self) -> str:
+            return "kafka"
+
+        def build_publisher(
+            self,
+            profile: BrokerConnectionProfile,
+            *,
+            schema_validator: SchemaValidatorPort | None = None,
+            oauth_token_provider: OAuthTokenProviderPort | None = None,
+        ) -> Result[MessagePublisherPort, DomainError]:
+            _ = (profile, schema_validator, oauth_token_provider)
+            pub = _ExtPub()
+            self.pubs.append(pub)
+            return Result.ok(pub)
+
+        def build_consumer(
+            self,
+            profile: BrokerConnectionProfile,
+            *,
+            source_uri: str,
+            group_id: str,
+            handler: BatchMessageHandler,
+            dlq_publisher: MessagePublisherPort | None = None,
+            dlq_destination_uri: str | None = None,
+            max_batch_size: int = 1000,
+            max_batch_wait_ms: int = 200,
+            oauth_token_provider: OAuthTokenProviderPort | None = None,
+        ) -> Result[BatchConsumerPort, DomainError]:
+            _ = (
+                profile,
+                source_uri,
+                group_id,
+                handler,
+                dlq_publisher,
+                dlq_destination_uri,
+                max_batch_size,
+                max_batch_wait_ms,
+                oauth_token_provider,
+            )
+            raise AssertionError("not used")
+
+    class _SecretStore:
+        def get_secret(self, secret_ref: str) -> Result[str, DomainError]:
+            assert secret_ref == "itron_kafka_sasl"
+            return Result.ok('{"username":"svc","password":"pw","mechanism":"SCRAM-SHA-512"}')
+
+    builder = _Builder()
+    pool = ConnectionBrokerPool(
+        builders=(builder,),
+        ssrf_policy=SsrfPolicy(),
+        host_resolver=_Resolver(),
+    )
+    default_pub = _ExtPub()
+    publisher = ConnectionBackedCommandMessagePublisher(
+        default_publisher=default_pub,
+        broker_pool=pool,
+        secret_provider=_SecretStore(),
+        allow_plaintext_brokers=False,
+    )
+    ext_conn = ConnectionSpec.create(
+        slug="itron-hes-ext",
+        name="Itron HES Kafka",
+        category=ConnectionCategory.HES.value,
+        vendor="itron",
+        protocol=ConnectionProtocol.KAFKA,
+        endpoint_url="hes-ext.utility.example:9093",
+        auth_type=ConnectionAuthType.SASL_SSL,
+        secret_ref="itron_kafka_sasl",
+    ).unwrap()
+
+    ok = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-1",
+        payload_bytes=b'{"cmd":1}',
+        connection=ext_conn,
+    )
+    assert ok.is_ok
+    assert ok.unwrap() == "ext-msg-1"
+    assert len(default_pub.sent) == 0
+    assert len(builder.pubs) == 1
+    assert len(builder.pubs[0].sent) == 1
+
+    # Simulate KAFKA_PRODUCER_FATAL -> auto-invalidate & translate to retryable BROKER_PUBLISH_FAILED
+    builder.pubs[0].fatal_once = True
+    fatal_res = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-2",
+        payload_bytes=b'{"cmd":2}',
+        connection=ext_conn,
+    )
+    assert fatal_res.is_err
+    assert isinstance(fatal_res.unwrap_err(), TransientError)
+    assert fatal_res.unwrap_err().code == "BROKER_PUBLISH_FAILED"
+    assert builder.pubs[0].closed == 1
+
+    # Next publish recreates a fresh external producer cleanly
+    recovered = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-2",
+        payload_bytes=b'{"cmd":2}',
+        connection=ext_conn,
+    )
+    assert recovered.is_ok
+    assert len(builder.pubs) == 2
+    await publisher.aclose()
+    assert builder.pubs[1].closed == 1
+
+
+@pytest.mark.unit
+async def test_distributed_oauth2_kafka_token_provider_bridges_token_manager() -> None:
+    now = datetime(2026, 6, 15, 10, 0, tzinfo=UTC)
+
+    class _FakeTokenMgr:
+        def __init__(self, *, fail: bool = False) -> None:
+            self._fail = fail
+
+        async def get_valid_token(
+            self, config: DistributedOAuth2Config
+        ) -> Result[OAuth2TokenRecord, DomainError]:
+            if self._fail:
+                return Result.fail(TransientError(code="IDP_DOWN", message="idp unreachable"))
+            return Result.ok(
+                OAuth2TokenRecord(
+                    connection_id=config.connection_id,
+                    access_token="oauth-access-123",
+                    expires_at_utc=now + timedelta(minutes=10),
+                    updated_at_utc=now,
+                )
+            )
+
+        async def refresh_if_unchanged(
+            self, config: DistributedOAuth2Config, *, stale_access_token: str | None = None
+        ) -> Result[OAuth2TokenRecord, DomainError]:
+            _ = stale_access_token
+            return await self.get_valid_token(config)
+
+    cfg = DistributedOAuth2Config(
+        connection_id="ig_conn_oauth",
+        token_url="https://idp.example.com/oauth/token",
+        client_id="cli-1",
+        client_secret="sec-1",
+    )
+    ok_provider = _DistributedOAuth2KafkaTokenProvider(_FakeTokenMgr(), cfg)
+    bearer = await ok_provider.token()
+    assert bearer.access_token == "oauth-access-123"
+    assert bearer.expires_at_epoch == (now + timedelta(minutes=10)).timestamp()
+
+    fail_provider = _DistributedOAuth2KafkaTokenProvider(_FakeTokenMgr(fail=True), cfg)
+    with pytest.raises(RuntimeError, match="IDP_DOWN"):
+        await fail_provider.token()
+
+
+@pytest.mark.unit
+async def test_connection_backed_publisher_rejects_inactive_or_non_kafka_connection() -> None:
+    class _UnusedPub(MessagePublisherPort):
+        async def start(self) -> None:
+            return None
+
+        async def publish(
+            self, destination_uri: str, envelope: PubSubEnvelope
+        ) -> Result[PublishReceipt, DomainError]:
+            _ = (destination_uri, envelope)
+            raise AssertionError("should not publish")
+
+        async def publish_batch(
+            self, destination_uri: str, envelopes: Sequence[PubSubEnvelope]
+        ) -> Result[tuple[PublishReceipt, ...], DomainError]:
+            _ = (destination_uri, envelopes)
+            return Result.ok(())
+
+        async def flush(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    publisher = ConnectionBackedCommandMessagePublisher(
+        default_publisher=_UnusedPub(),
+        broker_pool=ConnectionBrokerPool(),
+    )
+    inactive_conn = ConnectionSpec(
+        id="ig_conn_disabled",
+        slug="disabled-hes",
+        name="Disabled HES",
+        category=ConnectionCategory.HES.value,
+        vendor="itron",
+        protocol=ConnectionProtocol.KAFKA,
+        endpoint_url="hes-ext.utility.example:9093",
+        auth_type=ConnectionAuthType.SASL_SSL,
+        status=ConnectionStatus.DISABLED,
+        secret_ref="itron_kafka_sasl",
+    )
+    res_inactive = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-1",
+        payload_bytes=b"{}",
+        connection=inactive_conn,
+    )
+    assert res_inactive.is_err
+    assert res_inactive.unwrap_err().code == "BROKER_CONNECTION_INACTIVE"
+
+    rest_conn = ConnectionSpec.create(
+        slug="rest-hes",
+        name="REST HES",
+        category=ConnectionCategory.HES.value,
+        vendor="itron",
+        protocol=ConnectionProtocol.REST,
+        endpoint_url="https://hes.utility.example",
+        auth_type=ConnectionAuthType.NONE,
+    ).unwrap()
+    res_wrong_proto = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-1",
+        payload_bytes=b"{}",
+        connection=rest_conn,
+    )
+    assert res_wrong_proto.is_err
+    assert res_wrong_proto.unwrap_err().code == "UNSUPPORTED_BROKER_SCHEME"
+
+
+@pytest.mark.unit
+async def test_connection_backed_publisher_requires_token_manager_for_oauthbearer() -> None:
+    class _UnusedPub(MessagePublisherPort):
+        async def start(self) -> None:
+            return None
+
+        async def publish(
+            self, destination_uri: str, envelope: PubSubEnvelope
+        ) -> Result[PublishReceipt, DomainError]:
+            _ = (destination_uri, envelope)
+            raise AssertionError("should not publish")
+
+        async def publish_batch(
+            self, destination_uri: str, envelopes: Sequence[PubSubEnvelope]
+        ) -> Result[tuple[PublishReceipt, ...], DomainError]:
+            _ = (destination_uri, envelopes)
+            return Result.ok(())
+
+        async def flush(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    class _OAuthSecretStore:
+        def get_secret(self, secret_ref: str) -> Result[str, DomainError]:
+            _ = secret_ref
+            return Result.ok(
+                json.dumps(
+                    {
+                        "mechanism": "OAUTHBEARER",
+                        "token_url": "https://idp.example.com/oauth/token",
+                        "client_id": "cli-1",
+                        "client_secret": "sec-1",
+                    }
+                )
+            )
+
+    publisher = ConnectionBackedCommandMessagePublisher(
+        default_publisher=_UnusedPub(),
+        broker_pool=ConnectionBrokerPool(),
+        secret_provider=_OAuthSecretStore(),
+        oauth2_token_manager=None,
+    )
+    oauth_conn = ConnectionSpec.create(
+        slug="oauth-hes",
+        name="OAuth HES",
+        category=ConnectionCategory.HES.value,
+        vendor="itron",
+        protocol=ConnectionProtocol.KAFKA,
+        endpoint_url="hes-ext.utility.example:9093",
+        auth_type=ConnectionAuthType.SASL_SSL,
+        secret_ref="oauth_secret",
+    ).unwrap()
+    res = await publisher.publish_json(
+        topic="itron.hes.commands",
+        key="MTR-1",
+        payload_bytes=b"{}",
+        connection=oauth_conn,
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "OAUTH2_TOKEN_MANAGER_UNAVAILABLE"
+
+
+@pytest.mark.unit
+def test_plan_stream_batch_chunks_recursively_bisects_tight_protobuf_ceiling() -> None:
+    spec = WorkflowStreamTriggerSpec(
+        trigger_name="outages",
+        topic="energy.outages.realtime",
+        consumer_group="g-out",
+        workflow_cls=_DummyWf,
+        workflow_type_name="energy.OutageBatchWorkflow",
+        task_queue=WorkflowTaskQueue.CRITICAL,
+        dispatch_mode=StreamDispatchMode.EXECUTE_SYNC,
+    )
+    # JSON-escaped quotes double key wire size vs rough estimate, exercising exact protobuf bisection
+    escaped_key = '"' * 180
+    msgs = [_make_msg(b"a", offset=i, key=escaped_key) for i in range(2)]
+    plan = plan_stream_batch_chunks(spec, msgs, max_chunk_wire_bytes=1030)
+    assert plan.oversized_coordinates == ()
+    assert sum(len(c.messages) for c in plan.chunks) == 2
+    assert len(plan.chunks) == 2
+
+    # Single message with heavily JSON-escaped key passes rough estimate but exceeds exact protobuf size
+    single_escaped = _make_msg(b"a", offset=9, key='"' * 400)
+    oversized_plan = plan_stream_batch_chunks(spec, [single_escaped], max_chunk_wire_bytes=890)
+    assert oversized_plan.chunks == ()
+    assert len(oversized_plan.oversized_coordinates) == 1
+    assert oversized_plan.oversized_coordinates[0].ack_token == single_escaped.ack_token
+
+
+@pytest.mark.unit
+async def test_stream_bridge_start_async_deduplicates_redelivery_by_stable_message_id() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    started: list[tuple[str, JsonDict]] = []
+
+    async def _start(wf_id: str, payload: JsonDict) -> None:
+        started.append((wf_id, payload))
+
+    bridge = TemporalStreamBridge(
+        trigger=_start_async_spec(),
+        start_workflow=_start,
+        raw_event_repo=raw_repo,
+        source_transport="AMQP",
+    )
+    payload = json.dumps({"batch_id": "MDM-REDELIV"}).encode()
+    first = ReceivedMessage(
+        topic="energy.commands.inbound",
+        ack_token="amqp:delivery-tag-1",
+        message_id="stable-msg-42",
+        payload_bytes=payload,
+        key=None,
+        headers={},
+        timestamp_utc=datetime(2026, 6, 15, 10, 0, tzinfo=UTC),
+    )
+    redelivered = ReceivedMessage(
+        topic="energy.commands.inbound",
+        ack_token="amqp:delivery-tag-99",
+        message_id="stable-msg-42",
+        payload_bytes=payload,
+        key=None,
+        headers={},
+        timestamp_utc=datetime(2026, 6, 15, 10, 1, tzinfo=UTC),
+    )
+    disp1 = await bridge.handle_batch((first,))
+    disp2 = await bridge.handle_batch((redelivered,))
+    assert disp1.verdict_for(first) is ConsumerVerdict.ACK
+    assert disp2.verdict_for(redelivered) is ConsumerVerdict.ACK
+    assert len(raw_repo.events) == 1
+    assert started[0][1]["source_transport"] == "AMQP"
+    assert started[0][1]["raw_event_id"] == started[1][1]["raw_event_id"]
+
+
+@pytest.mark.unit
+async def test_connection_backed_publisher_recovers_default_bus_after_fatal_error() -> None:
+    class _RecoverableDefaultPub(MessagePublisherPort):
+        def __init__(self, *, tag: str, fail_fatal: bool) -> None:
+            self.tag = tag
+            self.fail_fatal = fail_fatal
+            self.closed = 0
+
+        async def start(self) -> None:
+            return None
+
+        async def publish(
+            self, destination_uri: str, envelope: PubSubEnvelope
+        ) -> Result[PublishReceipt, DomainError]:
+            _ = envelope
+            if self.fail_fatal:
+                return Result.fail(
+                    InternalError(code="KAFKA_PRODUCER_FATAL", message="broker epoch fenced")
+                )
+            return Result.ok(
+                PublishReceipt(
+                    destination_uri=destination_uri,
+                    topic="energy.hes.commands",
+                    message_id=f"{self.tag}-ok",
+                    broker_ref="0:1",
+                )
+            )
+
+        async def publish_batch(
+            self, destination_uri: str, envelopes: Sequence[PubSubEnvelope]
+        ) -> Result[tuple[PublishReceipt, ...], DomainError]:
+            _ = (destination_uri, envelopes)
+            return Result.ok(())
+
+        async def flush(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            self.closed += 1
+
+    created: list[_RecoverableDefaultPub] = []
+
+    def _factory() -> MessagePublisherPort:
+        pub = _RecoverableDefaultPub(tag=f"default-{len(created) + 1}", fail_fatal=False)
+        created.append(pub)
+        return pub
+
+    first_default = _RecoverableDefaultPub(tag="default-0", fail_fatal=True)
+    publisher = ConnectionBackedCommandMessagePublisher(
+        default_publisher=first_default,
+        default_publisher_factory=_factory,
+        broker_pool=ConnectionBrokerPool(),
+    )
+    err_res = await publisher.publish_json(
+        topic="energy.hes.commands",
+        key="M-1",
+        payload_bytes=b"{}",
+    )
+    assert err_res.is_err
+    assert isinstance(err_res.unwrap_err(), TransientError)
+    assert err_res.unwrap_err().code == "BROKER_PUBLISH_FAILED"
+    assert first_default.closed == 1
+
+    ok_res = await publisher.publish_json(
+        topic="energy.hes.commands",
+        key="M-1",
+        payload_bytes=b"{}",
+    )
+    assert ok_res.is_ok
+    assert ok_res.unwrap() == "default-1-ok"
+    assert len(created) == 1
+    await publisher.aclose()
+    assert created[0].closed == 1
+
+
+@pytest.mark.unit
+async def test_distributed_oauth2_kafka_token_provider_rotates_revoked_token() -> None:
+    now = datetime.now(UTC)
+
+    class _RotatingTokenMgr:
+        def __init__(self) -> None:
+            self.refresh_calls: list[str | None] = []
+
+        async def get_valid_token(
+            self, config: DistributedOAuth2Config
+        ) -> Result[OAuth2TokenRecord, DomainError]:
+            return Result.ok(
+                OAuth2TokenRecord(
+                    connection_id=config.connection_id,
+                    access_token="tok-initial",
+                    expires_at_utc=now + timedelta(minutes=30),
+                    updated_at_utc=now,
+                )
+            )
+
+        async def refresh_if_unchanged(
+            self, config: DistributedOAuth2Config, *, stale_access_token: str | None = None
+        ) -> Result[OAuth2TokenRecord, DomainError]:
+            self.refresh_calls.append(stale_access_token)
+            return Result.ok(
+                OAuth2TokenRecord(
+                    connection_id=config.connection_id,
+                    access_token="tok-rotated",
+                    expires_at_utc=now + timedelta(minutes=15),
+                    updated_at_utc=now,
+                )
+            )
+
+    cfg = DistributedOAuth2Config(
+        connection_id="ig_conn_oauth_rot",
+        token_url="https://idp.example.com/oauth/token",
+        client_id="cli-1",
+        client_secret="sec-1",
+    )
+    mgr = _RotatingTokenMgr()
+    provider = _DistributedOAuth2KafkaTokenProvider(mgr, cfg)
+    first = await provider.token()
+    assert first.access_token == "tok-initial"
+    assert mgr.refresh_calls == []
+
+    # Second call sees same active token -> forces refresh_if_unchanged
+    second = await provider.token()
+    assert second.access_token == "tok-rotated"
+    assert mgr.refresh_calls == ["tok-initial"]
+
+
+@pytest.mark.unit
+async def test_stream_bridge_hashes_overlong_external_dedup_key() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    started: list[tuple[str, JsonDict]] = []
+
+    async def _start(wf_id: str, payload: JsonDict) -> None:
+        started.append((wf_id, payload))
+
+    bridge = TemporalStreamBridge(
+        trigger=_start_async_spec(),
+        start_workflow=_start,
+        raw_event_repo=raw_repo,
+    )
+    long_id = "m" * 300
+    msg = ReceivedMessage(
+        topic="energy.commands.inbound",
+        ack_token="amqp:1",
+        message_id=long_id,
+        payload_bytes=json.dumps({"batch_id": "B-LONG"}).encode(),
+        key=None,
+        headers={},
+        timestamp_utc=datetime(2026, 6, 15, 10, 0, tzinfo=UTC),
+    )
+    disp = await bridge.handle_batch((msg,))
+    assert disp.verdict_for(msg) is ConsumerVerdict.ACK
+    saved_ev = next(iter(raw_repo.events.values()))
+    assert saved_ev.external_dedup_key is not None
+    assert len(saved_ev.external_dedup_key) <= 220
+    assert saved_ev.external_dedup_key.startswith("stream:energy.commands.inbound:")
+
+
+@pytest.mark.unit
+async def test_connection_backed_publisher_fails_closed_after_aclose() -> None:
+    factory_calls = 0
+
+    class _SimplePub(MessagePublisherPort):
+        def __init__(self) -> None:
+            self.started = 0
+            self.closed = 0
+
+        async def start(self) -> None:
+            self.started += 1
+
+        async def publish(
+            self, destination_uri: str, envelope: PubSubEnvelope
+        ) -> Result[PublishReceipt, DomainError]:
+            _ = (destination_uri, envelope)
+            return Result.ok(
+                PublishReceipt(
+                    destination_uri="kafka://t",
+                    topic="t",
+                    message_id="m1",
+                    broker_ref="0:1",
+                )
+            )
+
+        async def publish_batch(
+            self, destination_uri: str, envelopes: Sequence[PubSubEnvelope]
+        ) -> Result[tuple[PublishReceipt, ...], DomainError]:
+            _ = (destination_uri, envelopes)
+            return Result.ok(())
+
+        async def flush(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            self.closed += 1
+
+    def _factory() -> MessagePublisherPort:
+        nonlocal factory_calls
+        factory_calls += 1
+        return _SimplePub()
+
+    initial_pub = _SimplePub()
+    publisher = ConnectionBackedCommandMessagePublisher(
+        default_publisher=initial_pub,
+        default_publisher_factory=_factory,
+        broker_pool=ConnectionBrokerPool(),
+    )
+    await publisher.aclose()
+    res = await publisher.publish_json(topic="t", key="k", payload_bytes=b"{}")
+    assert res.is_err
+    assert isinstance(res.unwrap_err(), TransientError)
+    assert res.unwrap_err().code == "BROKER_POOL_CLOSED"
+    assert initial_pub.started == 0
+
+    await publisher._reset_default_publisher(initial_pub)
+    assert factory_calls == 0

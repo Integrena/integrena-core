@@ -34,6 +34,7 @@ _RESERVED_CANONICAL_HEADERS: frozenset[str] = frozenset(
 _RESERVED_DLQ_HEADERS: frozenset[str] = frozenset(
     {
         "x-dlq-source-topic",
+        "x-dlq-source-ack-token",
         "x-dlq-source-partition",
         "x-dlq-source-offset",
         "x-dlq-original-event-id",
@@ -432,9 +433,28 @@ class PublishReceipt:
 
     destination_uri: str
     topic: str
-    partition: int
-    offset: int
     message_id: str
+    broker_ref: str
+    partition: int | None = None
+    offset: int | None = None
+
+    def __post_init__(self) -> None:
+        clean_dest = self.destination_uri.strip()
+        clean_topic = self.topic.strip()
+        clean_msg_id = self.message_id.strip()
+        clean_ref = self.broker_ref.strip()
+        if not clean_dest:
+            raise ValueError("PublishReceipt.destination_uri must be non-empty")
+        if not clean_topic:
+            raise ValueError("PublishReceipt.topic must be non-empty")
+        if not clean_msg_id:
+            raise ValueError("PublishReceipt.message_id must be non-empty")
+        if not clean_ref:
+            raise ValueError("PublishReceipt.broker_ref must be non-empty")
+        object.__setattr__(self, "destination_uri", clean_dest)
+        object.__setattr__(self, "topic", clean_topic)
+        object.__setattr__(self, "message_id", clean_msg_id)
+        object.__setattr__(self, "broker_ref", clean_ref)
 
 
 @dataclass(frozen=True)
@@ -442,33 +462,50 @@ class ReceivedMessage:
     """Broker-agnostic immutable message delivered to a BatchMessageHandler."""
 
     topic: str
-    partition: int
-    offset: int
+    ack_token: str
     key: str | None
     payload_bytes: bytes
     headers: Mapping[str, str]
     timestamp_utc: datetime
     message_id: str
+    partition: int | None = None
+    offset: int | None = None
 
     def __post_init__(self) -> None:
+        clean_topic = self.topic.strip()
+        clean_token = self.ack_token.strip()
+        clean_msg_id = self.message_id.strip()
+        if not clean_topic:
+            raise ValueError("ReceivedMessage.topic must be non-empty")
+        if not clean_token:
+            raise ValueError("ReceivedMessage.ack_token must be non-empty")
+        if not clean_msg_id:
+            raise ValueError("ReceivedMessage.message_id must be non-empty")
+        object.__setattr__(self, "topic", clean_topic)
+        object.__setattr__(self, "ack_token", clean_token)
+        object.__setattr__(self, "message_id", clean_msg_id)
         if not isinstance(self.headers, MappingProxyType):
             object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
 
 
 @dataclass(frozen=True)
 class BatchDisposition:
-    """Per-message or uniform batch disposition with O(1) coordinate lookup."""
+    """Per-message or uniform batch disposition with O(1) opaque ack_token lookup."""
 
     default_verdict: ConsumerVerdict = ConsumerVerdict.ACK
-    overrides: tuple[tuple[tuple[int, int], ConsumerVerdict], ...] = ()
-    _override_index: Mapping[tuple[int, int], ConsumerVerdict] = field(
-        init=False, repr=False, compare=False
-    )
+    overrides: tuple[tuple[str, ConsumerVerdict], ...] = ()
+    _override_index: Mapping[str, ConsumerVerdict] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        indexed: dict[tuple[int, int], ConsumerVerdict] = {}
-        for coord, verdict in self.overrides:
-            indexed[coord] = verdict
+        indexed: dict[str, ConsumerVerdict] = {}
+        for token, verdict in self.overrides:
+            clean = token.strip()
+            if not clean:
+                raise ValueError("BatchDisposition override ack_token must be non-empty")
+            if clean in indexed:
+                raise ValueError(f"Duplicate BatchDisposition override for ack_token '{clean}'")
+            indexed[clean] = verdict
+        object.__setattr__(self, "overrides", tuple(indexed.items()))
         object.__setattr__(self, "_override_index", MappingProxyType(indexed))
 
     @classmethod
@@ -488,7 +525,7 @@ class BatchDisposition:
         cls,
         *,
         default_verdict: ConsumerVerdict = ConsumerVerdict.ACK,
-        overrides: Mapping[tuple[int, int], ConsumerVerdict],
+        overrides: Mapping[str, ConsumerVerdict],
     ) -> BatchDisposition:
         return cls(
             default_verdict=default_verdict,
@@ -496,7 +533,7 @@ class BatchDisposition:
         )
 
     def verdict_for(self, msg: ReceivedMessage) -> ConsumerVerdict:
-        return self._override_index.get((msg.partition, msg.offset), self.default_verdict)
+        return self._override_index.get(msg.ack_token, self.default_verdict)
 
 
 def build_dlq_envelope(msg: ReceivedMessage) -> Result[PubSubEnvelope, DomainError]:
@@ -508,8 +545,11 @@ def build_dlq_envelope(msg: ReceivedMessage) -> Result[PubSubEnvelope, DomainErr
         if k.strip() and k.strip().lower() not in _RESERVED_DLQ_HEADERS
     }
     dlq_headers["x-dlq-source-topic"] = msg.topic
-    dlq_headers["x-dlq-source-partition"] = str(msg.partition)
-    dlq_headers["x-dlq-source-offset"] = str(msg.offset)
+    dlq_headers["x-dlq-source-ack-token"] = msg.ack_token
+    if msg.partition is not None:
+        dlq_headers["x-dlq-source-partition"] = str(msg.partition)
+    if msg.offset is not None:
+        dlq_headers["x-dlq-source-offset"] = str(msg.offset)
     if "x-event-id" in msg.headers:
         dlq_headers["x-dlq-original-event-id"] = msg.headers["x-event-id"]
     if "x-produced-at-utc" in msg.headers:
