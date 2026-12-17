@@ -18,18 +18,28 @@ from energy_canonical import (
     BatchStatus,
     MeterAsset,
     MeterAssetVeeSnapshot,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterTopologySnapshot,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
 )
 from entity_map import GlobalEntityMapEntry
-from seedwork import ConflictError, DomainError, JsonDict, NotFoundError, Result, ValidationError
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    NotFoundError,
+    ReadOnlyJsonValue,
+    Result,
+    ValidationError,
+    unfreeze_json_mapping,
+)
 
-_SEVERITY_RANK: dict[OutageSeverity, int] = {
-    OutageSeverity.SINGLE_METER: 1,
-    OutageSeverity.TRANSFORMER: 2,
-    OutageSeverity.FEEDER: 3,
+_SEVERITY_RANK: dict[MeterEventSeverity, int] = {
+    MeterEventSeverity.SINGLE_METER: 1,
+    MeterEventSeverity.TRANSFORMER: 2,
+    MeterEventSeverity.FEEDER: 3,
 }
 
 _ALLOWED_BATCH_TRANSITIONS: dict[BatchStatus, frozenset[BatchStatus]] = {
@@ -185,20 +195,42 @@ class InMemoryMeterAssetStore:
         return found
 
 
-class InMemoryOutageStore:
-    """PostgreSQL-parity ``OutageRepositoryPort`` with two-phase ESCALATING lease fencing."""
+def _merge_event_details(
+    existing: Mapping[str, ReadOnlyJsonValue] | None,
+    incoming: Mapping[str, ReadOnlyJsonValue] | None,
+) -> JsonDict | None:
+    if existing is None and incoming is None:
+        return None
+    if existing is None:
+        return unfreeze_json_mapping(incoming) if incoming is not None else None
+    if incoming is None:
+        return unfreeze_json_mapping(existing)
+    merged = unfreeze_json_mapping(existing)
+    merged.update(unfreeze_json_mapping(incoming))
+    return merged
+
+
+class InMemoryMeterEventStore:
+    """PostgreSQL-parity ``MeterEventRepositoryPort`` with two-phase ESCALATING lease fencing."""
 
     def __init__(self) -> None:
-        self._by_external_id: dict[str, OutageRecord] = {}
+        self._by_external_id: dict[str, MeterEvent] = {}
+        self._id_to_external_id: dict[str, str] = {}
 
     @property
     def total_records(self) -> int:
         return len(self._by_external_id)
 
-    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
-        return self._by_external_id.get(external_outage_id.strip())
+    async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
+        cleaned = external_event_id.strip()
+        return self._by_external_id.get(cleaned) if cleaned else None
 
-    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+    async def list_open_event_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+        *,
+        event_category: MeterEventCategory | None = None,
+    ) -> frozenset[str]:
         targets = {s.strip() for s in meter_serials if s.strip()}
         if not targets:
             return frozenset()
@@ -206,65 +238,143 @@ class InMemoryOutageStore:
             rec.meter_serial
             for rec in self._by_external_id.values()
             if rec.meter_serial in targets
-            and rec.status in (OutageStatus.OPEN, OutageStatus.ESCALATING, OutageStatus.ESCALATED)
+            and (event_category is None or rec.event_category is event_category)
+            and rec.status
+            in (
+                MeterEventStatus.OPEN,
+                MeterEventStatus.ESCALATING,
+                MeterEventStatus.ESCALATED,
+            )
         )
 
     async def bulk_upsert(
-        self, records: Sequence[OutageRecord]
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
-        # Validate timestamps and deduplicate intra-batch duplicates (matching PG ON CONFLICT guard).
-        deduped: dict[str, OutageRecord] = {}
+        self, records: Sequence[MeterEvent]
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
+        if not records:
+            return Result.ok(())
         for rec in records:
-            det_res = _require_aware_utc(rec.detected_at_utc, field_name="detected_at_utc")
-            if det_res.is_err:
-                return Result.fail(det_res.unwrap_err())
-            rec_norm = replace(
-                rec,
-                detected_at_utc=det_res.unwrap(),
+            err = rec.validate()
+            if err is not None:
+                return Result.fail(err)
+
+        deduped: dict[str, MeterEvent] = {}
+        for rec in records:
+            rec_norm = MeterEvent(
+                id=rec.id.strip(),
+                external_event_id=rec.external_event_id.strip(),
+                meter_serial=rec.meter_serial.strip(),
+                hes_vendor=rec.hes_vendor.strip().lower(),
+                event_category=rec.event_category,
+                severity=rec.severity,
+                status=rec.status,
+                detected_at_utc=rec.detected_at_utc.astimezone(UTC),
+                event_type_code=_strip_optional(rec.event_type_code),
                 service_point_id=_strip_optional(rec.service_point_id),
                 transformer_id=_strip_optional(rec.transformer_id),
                 feeder_id=_strip_optional(rec.feeder_id),
+                details_json=_merge_event_details(None, rec.details_json),
+                escalation_group_workflow_id=_strip_optional(rec.escalation_group_workflow_id),
+                escalation_lease_expires_at_utc=(
+                    rec.escalation_lease_expires_at_utc.astimezone(UTC)
+                    if rec.escalation_lease_expires_at_utc is not None
+                    else None
+                ),
+                escalated_at_utc=(
+                    rec.escalated_at_utc.astimezone(UTC)
+                    if rec.escalated_at_utc is not None
+                    else None
+                ),
+                resolved_at_utc=(
+                    rec.resolved_at_utc.astimezone(UTC) if rec.resolved_at_utc is not None else None
+                ),
             )
-            prior = deduped.get(rec_norm.external_outage_id)
+            prior = deduped.get(rec_norm.external_event_id)
             if prior is None:
-                deduped[rec_norm.external_outage_id] = rec_norm
-            elif prior.status is OutageStatus.RESTORED:
-                # IEEE 1366 immutability: RESTORED rows freeze severity & detected_at_utc.
-                deduped[rec_norm.external_outage_id] = replace(
-                    prior,
-                    service_point_id=rec_norm.service_point_id or prior.service_point_id,
-                    transformer_id=rec_norm.transformer_id or prior.transformer_id,
-                    feeder_id=rec_norm.feeder_id or prior.feeder_id,
+                deduped[rec_norm.external_event_id] = rec_norm
+                continue
+            if (
+                prior.event_category is not rec_norm.event_category
+                or prior.meter_serial != rec_norm.meter_serial
+                or prior.hes_vendor != rec_norm.hes_vendor
+            ):
+                return Result.fail(
+                    ConflictError(
+                        code="METER_EVENT_IDENTITY_CONFLICT",
+                        message=(
+                            f"Conflicting event identity for external_event_id "
+                            f"'{rec_norm.external_event_id}'."
+                        ),
+                        remediation_hint=(
+                            "Ensure external_event_id is unique per (event_category, meter_serial, hes_vendor)."
+                        ),
+                    )
                 )
-            else:
-                higher = (
-                    rec_norm.severity
-                    if _SEVERITY_RANK[rec_norm.severity] > _SEVERITY_RANK[prior.severity]
-                    else prior.severity
-                )
-                deduped[rec_norm.external_outage_id] = replace(
-                    prior,
-                    severity=higher,
-                    detected_at_utc=min(prior.detected_at_utc, rec_norm.detected_at_utc),
-                    service_point_id=rec_norm.service_point_id or prior.service_point_id,
-                    transformer_id=rec_norm.transformer_id or prior.transformer_id,
-                    feeder_id=rec_norm.feeder_id or prior.feeder_id,
-                )
+            if prior.status is MeterEventStatus.RESOLVED:
+                continue
+            if rec_norm.status is MeterEventStatus.RESOLVED:
+                deduped[rec_norm.external_event_id] = rec_norm
+                continue
+            higher = (
+                rec_norm.severity
+                if _SEVERITY_RANK[rec_norm.severity] > _SEVERITY_RANK[prior.severity]
+                else prior.severity
+            )
+            deduped[rec_norm.external_event_id] = replace(
+                prior,
+                severity=higher,
+                detected_at_utc=min(prior.detected_at_utc, rec_norm.detected_at_utc),
+                event_type_code=rec_norm.event_type_code or prior.event_type_code,
+                service_point_id=rec_norm.service_point_id or prior.service_point_id,
+                transformer_id=rec_norm.transformer_id or prior.transformer_id,
+                feeder_id=rec_norm.feeder_id or prior.feeder_id,
+                details_json=_merge_event_details(prior.details_json, rec_norm.details_json),
+            )
 
-        persisted: list[OutageRecord] = []
-        for ext_id, rec in deduped.items():
-            existing = self._by_external_id.get(ext_id)
+        ordered = sorted(deduped.values(), key=lambda r: r.external_event_id)
+        # Pre-check DB-level conflicts atomically before mutating store (matching savepoint rollback).
+        staged_ids: dict[str, str] = {}
+        for rec in ordered:
+            existing = self._by_external_id.get(rec.external_event_id)
+            if existing is not None:
+                if (
+                    existing.event_category is not rec.event_category
+                    or existing.meter_serial != rec.meter_serial
+                    or existing.hes_vendor != rec.hes_vendor
+                ):
+                    return Result.fail(
+                        ConflictError(
+                            code="METER_EVENT_IDENTITY_CONFLICT",
+                            message=(
+                                f"MeterEvent '{rec.external_event_id}' conflicted with an existing "
+                                "event owned by a different event_category, meter_serial, or hes_vendor."
+                            ),
+                            remediation_hint=(
+                                "Ensure external_event_id is unique per (event_category, meter_serial, hes_vendor)."
+                            ),
+                        )
+                    )
+            else:
+                owner_ext = self._id_to_external_id.get(rec.id) or staged_ids.get(rec.id)
+                if owner_ext is not None and owner_ext != rec.external_event_id:
+                    return Result.fail(
+                        ConflictError(
+                            code="DUPLICATE_METER_EVENT_ID",
+                            message=f"MeterEvent primary ID '{rec.id}' is already owned by '{owner_ext}'.",
+                            remediation_hint="Ensure distinct external_event_id records carry unique primary IDs.",
+                        )
+                    )
+                staged_ids[rec.id] = rec.external_event_id
+
+        persisted: list[MeterEvent] = []
+        for rec in ordered:
+            existing = self._by_external_id.get(rec.external_event_id)
             if existing is None:
-                self._by_external_id[ext_id] = rec
+                self._by_external_id[rec.external_event_id] = rec
+                self._id_to_external_id[rec.id] = rec.external_event_id
                 persisted.append(rec)
                 continue
-            if existing.status is OutageStatus.RESTORED:
-                merged = replace(
-                    existing,
-                    service_point_id=rec.service_point_id or existing.service_point_id,
-                    transformer_id=rec.transformer_id or existing.transformer_id,
-                    feeder_id=rec.feeder_id or existing.feeder_id,
-                )
+            if existing.status is MeterEventStatus.RESOLVED:
+                merged = existing
             else:
                 higher_sev = (
                     rec.severity
@@ -275,23 +385,26 @@ class InMemoryOutageStore:
                     existing,
                     severity=higher_sev,
                     detected_at_utc=min(existing.detected_at_utc, rec.detected_at_utc),
+                    event_type_code=rec.event_type_code or existing.event_type_code,
                     service_point_id=rec.service_point_id or existing.service_point_id,
                     transformer_id=rec.transformer_id or existing.transformer_id,
                     feeder_id=rec.feeder_id or existing.feeder_id,
+                    details_json=_merge_event_details(existing.details_json, rec.details_json),
                 )
-            self._by_external_id[ext_id] = merged
+            self._by_external_id[rec.external_event_id] = merged
             persisted.append(merged)
         return Result.ok(tuple(persisted))
 
-    async def claim_overdue_open_outages(
+    async def claim_overdue_open_events(
         self,
         *,
         older_than_utc: datetime,
         escalation_workflow_id: str,
         now_utc: datetime,
         lease_expires_at_utc: datetime,
+        event_category: MeterEventCategory | None = None,
         limit: int = 500,
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
         clean_wf_id = escalation_workflow_id.strip()
         if not clean_wf_id:
             return Result.fail(
@@ -335,10 +448,11 @@ class InMemoryOutageStore:
             rec
             for rec in self._by_external_id.values()
             if rec.detected_at_utc <= cutoff
+            and (event_category is None or rec.event_category is event_category)
             and (
-                rec.status is OutageStatus.OPEN
+                rec.status is MeterEventStatus.OPEN
                 or (
-                    rec.status is OutageStatus.ESCALATING
+                    rec.status is MeterEventStatus.ESCALATING
                     and (
                         rec.escalation_lease_expires_at_utc is None
                         or rec.escalation_lease_expires_at_utc <= now
@@ -348,22 +462,22 @@ class InMemoryOutageStore:
         ]
         candidates.sort(key=lambda r: (r.detected_at_utc, r.id))
 
-        claimed: list[OutageRecord] = []
+        claimed: list[MeterEvent] = []
         for rec in candidates[:limit]:
             leased = replace(
                 rec,
-                status=OutageStatus.ESCALATING,
+                status=MeterEventStatus.ESCALATING,
                 escalation_group_workflow_id=clean_wf_id,
                 escalation_lease_expires_at_utc=lease_exp,
             )
-            self._by_external_id[rec.external_outage_id] = leased
+            self._by_external_id[rec.external_event_id] = leased
             claimed.append(leased)
         return Result.ok(tuple(claimed))
 
     async def confirm_escalated(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]:
@@ -380,19 +494,19 @@ class InMemoryOutageStore:
         if esc_res.is_err:
             return Result.fail(esc_res.unwrap_err())
         esc_at = esc_res.unwrap()
-        id_set = set(outage_ids)
+        id_set = {eid.strip() for eid in event_ids if eid and eid.strip()}
         updated = 0
         for ext_id, rec in list(self._by_external_id.items()):
             if (
                 rec.id in id_set
-                and rec.status is OutageStatus.ESCALATING
+                and rec.status is MeterEventStatus.ESCALATING
                 and rec.escalation_group_workflow_id == clean_wf_id
             ):
                 self._by_external_id[ext_id] = replace(
                     rec,
-                    status=OutageStatus.ESCALATED,
+                    status=MeterEventStatus.ESCALATED,
                     escalation_lease_expires_at_utc=None,
-                    escalated_at_utc=esc_at,
+                    escalated_at_utc=max(rec.detected_at_utc, esc_at),
                 )
                 updated += 1
         return Result.ok(updated)
@@ -400,7 +514,7 @@ class InMemoryOutageStore:
     async def release_escalation_claim(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
     ) -> Result[int, DomainError]:
         clean_wf_id = escalation_workflow_id.strip()
@@ -412,73 +526,73 @@ class InMemoryOutageStore:
                     remediation_hint="Provide the Temporal workflow ID releasing the escalation claim.",
                 )
             )
-        id_set = set(outage_ids)
+        id_set = {eid.strip() for eid in event_ids if eid and eid.strip()}
         released = 0
         for ext_id, rec in list(self._by_external_id.items()):
             if (
                 rec.id in id_set
-                and rec.status is OutageStatus.ESCALATING
+                and rec.status is MeterEventStatus.ESCALATING
                 and rec.escalation_group_workflow_id == clean_wf_id
             ):
                 self._by_external_id[ext_id] = replace(
                     rec,
-                    status=OutageStatus.OPEN,
+                    status=MeterEventStatus.OPEN,
                     escalation_group_workflow_id=None,
                     escalation_lease_expires_at_utc=None,
                 )
                 released += 1
         return Result.ok(released)
 
-    async def mark_restored(
+    async def mark_resolved(
         self,
         *,
-        external_outage_id: str,
-        restored_at_utc: datetime,
-    ) -> Result[OutageRecord, DomainError]:
-        ext_id = external_outage_id.strip()
+        external_event_id: str,
+        resolved_at_utc: datetime,
+    ) -> Result[MeterEvent, DomainError]:
+        ext_id = external_event_id.strip()
         if not ext_id:
             return Result.fail(
                 ValidationError(
-                    code="INVALID_EXTERNAL_OUTAGE_ID",
-                    message="external_outage_id must be non-empty.",
-                    remediation_hint="Provide a non-blank external_outage_id to mark restored.",
+                    code="INVALID_EXTERNAL_EVENT_ID",
+                    message="external_event_id must be non-empty.",
+                    remediation_hint="Provide a non-blank external_event_id to mark resolved.",
                 )
             )
-        restored_res = _require_aware_utc(restored_at_utc, field_name="restored_at_utc")
-        if restored_res.is_err:
-            return Result.fail(restored_res.unwrap_err())
-        restored_ts = restored_res.unwrap()
+        resolved_res = _require_aware_utc(resolved_at_utc, field_name="resolved_at_utc")
+        if resolved_res.is_err:
+            return Result.fail(resolved_res.unwrap_err())
+        resolved_ts = resolved_res.unwrap()
 
         existing = self._by_external_id.get(ext_id)
         if existing is None:
             return Result.fail(
                 NotFoundError(
-                    code="OUTAGE_NOT_FOUND",
-                    message=f"Outage '{ext_id}' not found.",
-                    remediation_hint="Ensure the outage exists before marking it restored.",
+                    code="METER_EVENT_NOT_FOUND",
+                    message=f"Meter event '{ext_id}' not found.",
+                    remediation_hint="Ensure the meter event exists before marking it resolved.",
                 )
             )
-        if existing.status is OutageStatus.RESTORED:
+        if existing.status is MeterEventStatus.RESOLVED:
             return Result.ok(existing)
-        if restored_ts < existing.detected_at_utc:
+        if resolved_ts < existing.detected_at_utc:
             return Result.fail(
                 ValidationError(
-                    code="INVALID_RESTORE_TIMESTAMP",
-                    message="restored_at_utc cannot precede outage detected_at_utc.",
-                    remediation_hint="Verify HES restore clock synchronization.",
+                    code="INVALID_RESOLVE_TIMESTAMP",
+                    message="resolved_at_utc cannot precede meter event detected_at_utc.",
+                    remediation_hint="Verify HES clock synchronization.",
                 )
             )
-        restored = replace(
+        resolved = replace(
             existing,
-            status=OutageStatus.RESTORED,
+            status=MeterEventStatus.RESOLVED,
             escalation_lease_expires_at_utc=None,
             escalation_group_workflow_id=(
                 None if existing.escalated_at_utc is None else existing.escalation_group_workflow_id
             ),
-            restored_at_utc=restored_ts,
+            resolved_at_utc=resolved_ts,
         )
-        self._by_external_id[ext_id] = restored
-        return Result.ok(restored)
+        self._by_external_id[ext_id] = resolved
+        return Result.ok(resolved)
 
 
 class InMemoryBatchManifestStore:

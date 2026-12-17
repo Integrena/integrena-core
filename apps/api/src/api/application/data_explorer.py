@@ -33,9 +33,11 @@ from energy_canonical import (
     DeviceCommand,
     GridTopology,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
     MeterHesBinding,
     OrphanCheckSummary,
-    OutageRecord,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -50,6 +52,7 @@ from seedwork import (
     Result,
     TransientError,
     ValidationError,
+    unfreeze_json_mapping,
 )
 from strace import TraceLineageItemDTO
 
@@ -270,18 +273,25 @@ _ENTITY_SPECS: tuple[CanonicalEntitySpec, ...] = (
         ),
     ),
     CanonicalEntitySpec(
-        entity_key=DataExplorerEntityKey.OUTAGES,
-        label="Outages",
+        entity_key=DataExplorerEntityKey.METER_EVENTS,
+        label="Meter Events",
         canonical_entity_type=None,
-        type_code_override="OUTAGE",
-        primary_key="external_outage_id",
+        type_code_override="METER_EVENT",
+        primary_key="external_event_id",
         storage_tier=EntityStorageTier.POSTGRES,
         pii_protected=False,
         columns=(
             EntityColumnSpec(
-                "external_outage_id", "External Outage ID", ColumnDataType.STRING, primary=True
+                "external_event_id", "External Event ID", ColumnDataType.STRING, primary=True
             ),
             EntityColumnSpec("meter_serial", "Meter Serial", ColumnDataType.STRING),
+            EntityColumnSpec("event_category", "Category", ColumnDataType.BADGE),
+            EntityColumnSpec(
+                "event_type_code",
+                "Event Code",
+                ColumnDataType.STRING,
+                hidden_by_default=True,
+            ),
             EntityColumnSpec("hes_vendor", "HES Vendor", ColumnDataType.ENUM),
             EntityColumnSpec("severity", "Severity", ColumnDataType.BADGE),
             EntityColumnSpec("status", "Status", ColumnDataType.BADGE),
@@ -290,9 +300,29 @@ _ENTITY_SPECS: tuple[CanonicalEntitySpec, ...] = (
             EntityColumnSpec("service_point_id", "Service Point", ColumnDataType.STRING),
             EntityColumnSpec("detected_at_utc", "Detected At", ColumnDataType.TIMESTAMP),
             EntityColumnSpec(
-                "restored_at_utc",
-                "Restored At",
+                "escalated_at_utc",
+                "Escalated At",
                 ColumnDataType.TIMESTAMP,
+                hidden_by_default=True,
+            ),
+            EntityColumnSpec(
+                "resolved_at_utc",
+                "Resolved At",
+                ColumnDataType.TIMESTAMP,
+                hidden_by_default=True,
+            ),
+            EntityColumnSpec(
+                "escalation_group_workflow_id",
+                "Escalation Workflow",
+                ColumnDataType.STRING,
+                hidden_by_default=True,
+            ),
+            EntityColumnSpec(
+                "details_json",
+                "Event Details",
+                ColumnDataType.STRING,
+                filterable=False,
+                sortable=False,
                 hidden_by_default=True,
             ),
         ),
@@ -584,27 +614,33 @@ def _serialize_work_order(item: WorkOrder) -> DataRecordRowDto:
     )
 
 
-def _serialize_outage(item: OutageRecord) -> DataRecordRowDto:
+def _serialize_meter_event(item: MeterEvent) -> DataRecordRowDto:
     return _row(
         ("id", item.id),
-        ("external_outage_id", item.external_outage_id),
+        ("external_event_id", item.external_event_id),
         ("meter_serial", item.meter_serial),
+        ("event_category", item.event_category.value),
+        ("event_type_code", item.event_type_code),
         ("hes_vendor", item.hes_vendor),
         ("severity", item.severity.value),
         ("status", item.status.value),
         ("feeder_id", item.feeder_id),
         ("transformer_id", item.transformer_id),
         ("service_point_id", item.service_point_id),
+        (
+            "details_json",
+            unfreeze_json_mapping(item.details_json) if item.details_json is not None else None,
+        ),
         ("detected_at_utc", item.detected_at_utc.isoformat()),
         ("escalated_at_utc", item.escalated_at_utc.isoformat() if item.escalated_at_utc else None),
-        ("restored_at_utc", item.restored_at_utc.isoformat() if item.restored_at_utc else None),
+        ("resolved_at_utc", item.resolved_at_utc.isoformat() if item.resolved_at_utc else None),
         ("escalation_group_workflow_id", item.escalation_group_workflow_id),
     )
 
 
-_NON_PII_LINEAGE_PAYLOAD_ENTITIES: frozenset[DataExplorerEntityKey] = frozenset(
+NON_PII_LINEAGE_PAYLOAD_ENTITIES: frozenset[DataExplorerEntityKey] = frozenset(
     {
-        DataExplorerEntityKey.OUTAGES,
+        DataExplorerEntityKey.METER_EVENTS,
         DataExplorerEntityKey.METER_ASSETS,
         DataExplorerEntityKey.METER_HES_BINDINGS,
         DataExplorerEntityKey.GRID_TOPOLOGY,
@@ -682,6 +718,8 @@ class ListDataEntityRecordsQuery:
     entity_key: DataExplorerEntityKey | str
     query: str | None = None
     connection_id: str | None = None
+    event_category: MeterEventCategory | None = None
+    severity: MeterEventSeverity | None = None
     status: str | None = None
     hes_vendor: str | None = None
     batch_id: str | None = None
@@ -749,7 +787,7 @@ class DataEntityRecordLineageDto:
     meter_asset: MeterAsset | None = None
     hes_binding: MeterHesBinding | None = None
     grid_topology: GridTopology | None = None
-    outage: OutageRecord | None = None
+    meter_event: MeterEvent | None = None
     device_command: DeviceCommand | None = None
     raw_event: RawEventAudit | None = None
     batches: tuple[BatchManifest, ...] = ()
@@ -1041,9 +1079,11 @@ class ListDataEntityRecordsUseCase:
                     rows=tuple(_serialize_work_order(item) for item in page_wo.items),
                 )
             )
-        if spec.entity_key is DataExplorerEntityKey.OUTAGES:
-            page_out = await self._ops_store.list_outages(
+        if spec.entity_key is DataExplorerEntityKey.METER_EVENTS:
+            page_mev = await self._ops_store.list_meter_events(
                 query=query.query,
+                event_category=query.event_category,
+                severity=query.severity,
                 status=query.status,
                 hes_vendor=query.hes_vendor,
                 limit=safe_limit,
@@ -1052,11 +1092,11 @@ class ListDataEntityRecordsUseCase:
             return Result.ok(
                 ListDataEntityRecordsResultDto(
                     spec=spec,
-                    total_count=page_out.total_count,
+                    total_count=page_mev.total_count,
                     limit=safe_limit,
                     offset=safe_offset,
                     pii_masked=False,
-                    rows=tuple(_serialize_outage(item) for item in page_out.items),
+                    rows=tuple(_serialize_meter_event(item) for item in page_mev.items),
                 )
             )
         if spec.entity_key is DataExplorerEntityKey.DEVICE_COMMANDS:
@@ -1281,8 +1321,8 @@ def _serialize_detail_record(
         return _serialize_service_order(snapshot.service_order)
     if spec.entity_key is DataExplorerEntityKey.WORK_ORDERS and snapshot.work_order is not None:
         return _serialize_work_order(snapshot.work_order)
-    if spec.entity_key is DataExplorerEntityKey.OUTAGES and snapshot.outage is not None:
-        return _serialize_outage(snapshot.outage)
+    if spec.entity_key is DataExplorerEntityKey.METER_EVENTS and snapshot.meter_event is not None:
+        return _serialize_meter_event(snapshot.meter_event)
     if (
         spec.entity_key is DataExplorerEntityKey.DEVICE_COMMANDS
         and snapshot.device_command is not None
@@ -1429,7 +1469,7 @@ class GetDataEntityRecordDetailUseCase:
                     meter_asset=snapshot.meter_asset,
                     hes_binding=snapshot.hes_binding,
                     grid_topology=snapshot.grid_topology,
-                    outage=snapshot.outage,
+                    meter_event=snapshot.meter_event,
                     device_command=snapshot.device_command,
                     raw_event=snapshot.raw_event,
                     batches=snapshot.batches,
@@ -1603,6 +1643,7 @@ class GetOrphanQualityReportUseCase:
 
 
 __all__ = [
+    "NON_PII_LINEAGE_PAYLOAD_ENTITIES",
     "CanonicalEntitySpec",
     "ColumnDataType",
     "DataEntityRecordDetailDto",

@@ -76,7 +76,7 @@ class LineageSearchResponse(BaseModel):
     extraction_job_id: str | None = None
     extraction_job_status: str | None = None
     deliveries: list[LineageDeliverySummaryResponse]
-    outage_ids: list[str]
+    meter_event_ids: list[str]
     service_order_id: str | None = None
     work_order_id: str | None = None
     traces: list[LineageTraceItemResponse]
@@ -153,7 +153,7 @@ async def search_lineage(
             )
             for d in dto.deliveries
         ],
-        outage_ids=[o.id for o in dto.outages],
+        meter_event_ids=[ev.id for ev in dto.meter_events],
         service_order_id=dto.service_order.id if dto.service_order is not None else None,
         work_order_id=dto.work_order.id if dto.work_order is not None else None,
         traces=[

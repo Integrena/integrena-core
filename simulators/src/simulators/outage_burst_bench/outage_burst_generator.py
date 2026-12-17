@@ -9,9 +9,10 @@ from datetime import UTC, datetime
 from energy_canonical import (
     HesVendor,
     MeterAsset,
-    OutageSeverity,
+    MeterEventSeverity,
 )
 from pubsub import PubSubEnvelope
+from simulators.hes.base import IEC_61968_9_POWER_DOWN_EVENT_CODE
 
 
 def iter_outage_burst_envelopes(
@@ -55,16 +56,17 @@ def iter_outage_burst_envelopes(
             hes_vendor = HesVendor.LANDIS_GYR.value
 
         severity = (
-            OutageSeverity.FEEDER.value
+            MeterEventSeverity.FEEDER.value
             if idx % 20 == 0
-            else OutageSeverity.TRANSFORMER.value
+            else MeterEventSeverity.TRANSFORMER.value
             if idx % 5 == 0
-            else OutageSeverity.SINGLE_METER.value
+            else MeterEventSeverity.SINGLE_METER.value
         )
         payload = {
             "external_outage_id": f"{burst_id}-LG-{idx + 1:07d}",
             "meter_serial": meter_serial,
             "hes_vendor": hes_vendor,
+            "event_type_code": IEC_61968_9_POWER_DOWN_EVENT_CODE,
             "detected_at_utc": now_utc.isoformat(),
             "severity": severity,
             "service_point_id": sp_id,
@@ -94,8 +96,9 @@ def iter_outage_burst_envelopes(
             "external_outage_id": f"{burst_id}-LG-{dup_idx + 1:07d}",
             "meter_serial": meter_serial,
             "hes_vendor": dup_vendor,
+            "event_type_code": IEC_61968_9_POWER_DOWN_EVENT_CODE,
             "detected_at_utc": now_utc.isoformat(),
-            "severity": OutageSeverity.FEEDER.value,
+            "severity": MeterEventSeverity.FEEDER.value,
             "feeder_id": f"FDR-{feeder_idx + 1:03d}",
         }
         yield PubSubEnvelope(

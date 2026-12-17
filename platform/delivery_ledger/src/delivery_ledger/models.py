@@ -66,6 +66,13 @@ class DeliveryLedgerRecord(Base):
             text("created_at_utc DESC"),
             text("id DESC"),
         ),
+        Index(
+            "ix_delivery_ledger_request_payload_gin",
+            "request_payload_json",
+            postgresql_using="gin",
+            postgresql_ops={"request_payload_json": "jsonb_path_ops"},
+            postgresql_where=text("request_payload_json IS NOT NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

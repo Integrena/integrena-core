@@ -9,6 +9,7 @@ MAX_SWEEP_CHUNKS_PER_RUN = 200
 OUTAGE_TELEMETRY_TRIGGER_NAME = "outage_telemetry"
 DEFAULT_OUTAGE_CONSUMER_GROUP = "integrena-outage-telemetry-workers"
 ACTIVITY_PROCESS_OUTAGE_BATCH = "energy.process_outage_batch"
+ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES = "energy.sweep_overdue_open_outages"
 
 
 @dataclass(frozen=True)

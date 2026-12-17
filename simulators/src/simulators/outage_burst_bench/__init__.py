@@ -5,7 +5,7 @@ from simulators.outage_burst_bench.in_memory_stores import (
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
     InMemoryMeterAssetStore,
-    InMemoryOutageStore,
+    InMemoryMeterEventStore,
 )
 from simulators.outage_burst_bench.models import (
     OutageBurstConfig,
@@ -23,7 +23,7 @@ __all__ = [
     "InMemoryDeliveryLedgerStore",
     "InMemoryGlobalEntityMapStore",
     "InMemoryMeterAssetStore",
-    "InMemoryOutageStore",
+    "InMemoryMeterEventStore",
     "OutageBurstBenchmarkRunner",
     "OutageBurstConfig",
     "OutageBurstPreset",

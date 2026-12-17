@@ -22,7 +22,7 @@ In Integrena, integrations are **engineered in Git**, while the Web UI is a **pu
 | **2. Extraction Jobs & Slice Tracker (`/extractions`, `/extractions/$jobId`)** | AMI Operations Analyst | Live view combining PostgreSQL `extraction_jobs`/`extraction_slices` with Temporal `@workflow.query`: *"Job #8841 — 19/21 slices delivered, 1 waiting (Itron Jan 6), 1 failed (Landis Jan 3)"* with **1-Click Replay Slice** button. |
 | **3. Meter Lineage & Audit Search (`/lineage`)** | Billing Ops / NERC Auditor | Instant search by `meter_serial`, `service_point_id`, `obis_code`, `correlation_id`, or `batch_id`. Renders complete 4-stage waterfall: **Bronze S3 File (`sha256`) → Silver Iceberg (or ClickHouse) Canonical Batch (reconciliation proof) → Temporal Execution → MDM/SAP Delivery Receipt (`external_ack_id`)**. |
 | **4. Quarantine & Pre-VEE Workbench (`/quarantine`)** | Data Quality / VEE Analyst | Filter quarantined rows by `QuarantineReasonCode` (`UNKNOWN_METER_ASSET`, `AMBIGUOUS_DST_MISSING_OFFSET`, `NEGATIVE_CONSUMPTION_VALUE`, `UNSUPPORTED_UNIT_OR_OBIS`), stream preview directly from `quarantine.parquet` via DuckDB (or ClickHouse via `SilverReadingsQueryPort`), export CSV, and trigger **Reprocess Quarantine** once upstream asset/config is fixed. |
-| **5. Storm Outages & Escalations (`/outages`)** | OMS / Dispatch Supervisor | Live table of `OPEN`, `ESCALATED`, and `RESTORED` outages grouped by **Feeder / Transformer** or individual meter, showing storm burst throughput and escalation sweep status. |
+| **5. Canonical Data Explorer & Meter Events (`/explorer?entityKey=meter_events`)** | OMS / Dispatch Supervisor | Unified schema-driven table for `meter_events` (`OUTAGE`, `TAMPER`, `POWER_QUALITY`, `HARDWARE`, `COMMUNICATION`; `OPEN`, `ESCALATING`, `ESCALATED`, `RESOLVED`) grouped by **Feeder / Transformer** or individual meter, with inline 3-stage record pipeline inspection. |
 | **6. Connections & Certificate Health (`/connections`)** | Utility IT / Security Admin | Read-only operational dashboard of configured HES/MDM/ERP endpoints (`config/*.yaml`), mTLS X.509 expiry countdowns (30d warning / 7d critical), OAuth2 token status, SFTP endpoint status, and connectivity smoke-test trigger. |
 
 ---
@@ -47,7 +47,7 @@ All API routes are pure HTTP serving (zero background pollers or worker loops in
 | `POST /api/v1/replay/execute` | `ops:replay_admin` | Surgical 4-Stage Replay (Source / Bronze / Quarantine / Silver) scoped to a full batch OR single `meter_serial` / `event_id` (audited) |
 | `GET /api/v1/deliveries` | `ops:viewer` | Paginated `delivery_ledger` filterable by `target_system`, `status`, `correlation_id` |
 | `POST /api/v1/deliveries/{delivery_id}/replay` | `ops:replay_admin` | Stage 3 Replay: re-drives a failed Silver → MDM/SAP delivery with new audit trail entry |
-| `GET /api/v1/outages` | `ops:viewer` | Live & historical outage lifecycle table (`OPEN`, `ESCALATED`, `RESTORED`) |
+| `GET /api/v1/meter-events` | `ops:viewer` | Live & historical IEC 61968-9 meter event lifecycle table (`OUTAGE`, `TAMPER`, `POWER_QUALITY`, `HARDWARE`, `COMMUNICATION`; `OPEN`, `ESCALATING`, `ESCALATED`, `RESOLVED`) |
 | `GET /api/v1/connections/health` | `ops:viewer` | Endpoint reachability, circuit-breaker state, and X.509 mTLS cert expiry status |
 | `GET /api/v1/audit-log` | `security:auditor` | Immutable log of every operator action (replays, quarantine reprocesses, exports) |
 

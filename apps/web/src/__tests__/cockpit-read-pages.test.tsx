@@ -87,10 +87,10 @@ describe('Energy Operations Cockpit read screens', () => {
     expect(replayButtons[1]).toBeDisabled();
   });
 
-  it('renders Outages inside DataExplorerPage and opens RecordDetailPage on row click', async () => {
+  it('renders Meter Events inside DataExplorerPage and opens RecordDetailPage on row click', async () => {
     const onNavigate = vi.fn();
     renderWithCockpit(
-      <DataExplorerPage initialEntityKey={KnownDataEntityKey.OUTAGES} onNavigate={onNavigate} />,
+      <DataExplorerPage initialEntityKey={KnownDataEntityKey.METER_EVENTS} onNavigate={onNavigate} />,
     );
 
     expect(await screen.findByText('HES_LANDIS_GYR-T00001-00001')).toBeInTheDocument();
@@ -98,8 +98,8 @@ describe('Energy Operations Cockpit read screens', () => {
     await user.click(screen.getByText('HES_LANDIS_GYR-T00001-00001'));
     expect(onNavigate).toHaveBeenCalledWith({
       to: '/explorer/$entityKey/$recordId',
-      entityKey: KnownDataEntityKey.OUTAGES,
-      recordId: 'ig_out_01J9OUT0001',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+      recordId: 'ig_mev_01J9MEV0001',
     });
   });
 

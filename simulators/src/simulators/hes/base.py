@@ -13,7 +13,7 @@ from fastapi import FastAPI
 
 from energy_canonical import (
     HesVendor,
-    OutageSeverity,
+    MeterEventSeverity,
 )
 from energy_workflows.contracts import UtilityTopic
 from seedwork import DomainError, JsonDict, Result
@@ -61,6 +61,8 @@ from simulators.hes.zonos import (
     generate_zonos_profile_bytes,
 )
 from storage.ports import ObjectStoragePort
+
+IEC_61968_9_POWER_DOWN_EVENT_CODE = "3.26.0.85"
 
 logger = structlog.get_logger(__name__)
 
@@ -508,12 +510,12 @@ class HesComponentSimulator:
                 else (str(topo["feeder_id"]) if topo is not None else "FDR-NORTH-01")
             )
             severity = (
-                OutageSeverity.FEEDER.value
+                MeterEventSeverity.FEEDER.value
                 if is_critical
                 else (
-                    OutageSeverity.TRANSFORMER.value
+                    MeterEventSeverity.TRANSFORMER.value
                     if idx % 5 == 0
-                    else OutageSeverity.SINGLE_METER.value
+                    else MeterEventSeverity.SINGLE_METER.value
                 )
             )
             payloads.append(
@@ -523,6 +525,7 @@ class HesComponentSimulator:
                     ),
                     "meter_serial": serial,
                     "hes_vendor": self._hes_vendor.value,
+                    "event_type_code": IEC_61968_9_POWER_DOWN_EVENT_CODE,
                     "detected_at_utc": iso_ts,
                     "severity": severity,
                     "service_point_id": sp_id,

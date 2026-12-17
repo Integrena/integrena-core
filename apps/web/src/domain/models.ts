@@ -48,8 +48,8 @@ export interface HealthOverview {
   readonly quarantinedRows24h: number;
   readonly duplicateRows24h: number;
   readonly activeExtractionJobs: number;
-  readonly openOutages: number;
-  readonly escalatedOutages: number;
+  readonly openMeterEvents: number;
+  readonly escalatedMeterEvents: number;
   readonly failedDeliveries24h: number;
   readonly computedAtUtc: string;
 }
@@ -290,7 +290,7 @@ export interface LineageSearchResult {
   readonly extractionJobId: string | null;
   readonly extractionJobStatus: ExtractionJobStatusValue | null;
   readonly deliveries: readonly LineageDeliverySummary[];
-  readonly outageIds: readonly string[];
+  readonly meterEventIds: readonly string[];
   readonly serviceOrderId: string | null;
   readonly workOrderId: string | null;
   readonly traces: readonly LineageTraceItem[];

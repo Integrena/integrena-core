@@ -128,12 +128,16 @@ class DeclarativePipelineCatalogAdapter(PipelineCatalogPort):
             elif spec.pipeline_id == "outage_feeder_escalation":
                 stage_metrics = (
                     PipelineStageStatusDto(
+                        stage_id="last_gasp",
+                        processed_24h=metrics.outage_events_24h,
+                    ),
+                    PipelineStageStatusDto(
                         stage_id="feeder_group",
-                        lag_count=metrics.open_outages,
+                        lag_count=metrics.open_outage_events,
                     ),
                     PipelineStageStatusDto(
                         stage_id="oms_publish",
-                        processed_24h=metrics.escalated_outages,
+                        processed_24h=metrics.escalated_outage_events_24h,
                     ),
                 )
             else:

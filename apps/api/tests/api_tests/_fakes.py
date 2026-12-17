@@ -21,11 +21,12 @@ from api import (
     WorkflowPipelineContext,
 )
 from api.adapters.sqlalchemy_ops_store import (
-    _delivery_contains_outage,
+    _delivery_contains_meter_event,
     _extract_workflow_batch_records,
     _extract_workflow_correlation_id,
 )
 from api.auth import LocalPdpAuthzRuntime
+from api.ports import derive_delivery_workflow_id
 from audit import (
     OperatorAuditEntry,
     RawEventAudit,
@@ -60,11 +61,13 @@ from energy_canonical import (
     ExtractionSlice,
     GridTopology,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterHesBinding,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
-    OutageRecord,
-    OutageStatus,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -158,6 +161,12 @@ class OidcTestHarness:
                     RoleAssignmentDTO("opco_root", StandardUtilityRole.SECURITY_AUDITOR.value),
                 ),
             ),
+            PrincipalSnapshotDTO(
+                user_id="usr_no_roles",
+                email="noroles@utility.example",
+                memberships=(MembershipDTO("opco_root", scope=MembershipScope.SUBTREE),),
+                role_assignments=(),
+            ),
         )
         catalog = InMemoryGlobalAuthzCatalog(
             trusted_issuers=(
@@ -219,7 +228,7 @@ class InMemoryOpsStore:
         jobs: Sequence[ExtractionJob] = (),
         slices: Sequence[ExtractionSlice] = (),
         deliveries: Sequence[DeliveryLedgerEntry] = (),
-        outages: Sequence[OutageRecord] = (),
+        meter_events: Sequence[MeterEvent] = (),
         consumers: Sequence[Consumer] = (),
         premises: Sequence[Premise] = (),
         service_points: Sequence[ServicePoint] = (),
@@ -236,7 +245,7 @@ class InMemoryOpsStore:
         self.jobs = {j.id: j for j in jobs}
         self.slices = {s.id: s for s in slices}
         self.deliveries = {d.id: d for d in deliveries}
-        self.outages = {o.id: o for o in outages}
+        self.meter_events = {ev.id: ev for ev in meter_events}
         self.consumers = {c.account_number: c for c in consumers}
         self.premises = {p.premise_code: p for p in premises}
         self.service_points = {sp.service_point_code: sp for sp in service_points}
@@ -265,18 +274,37 @@ class InMemoryOpsStore:
             active_extraction_jobs=sum(
                 1 for j in self.jobs.values() if j.status is ExtractionJobStatus.RUNNING
             ),
-            open_outages=sum(
+            open_meter_events=sum(
                 1
-                for o in self.outages.values()
-                if o.status in (OutageStatus.OPEN, OutageStatus.ESCALATING)
+                for ev in self.meter_events.values()
+                if ev.status in (MeterEventStatus.OPEN, MeterEventStatus.ESCALATING)
             ),
-            escalated_outages=sum(
-                1 for o in self.outages.values() if o.status is OutageStatus.ESCALATED
+            escalated_meter_events=sum(
+                1 for ev in self.meter_events.values() if ev.status is MeterEventStatus.ESCALATED
             ),
             failed_deliveries_24h=sum(
                 1
                 for d in self.deliveries.values()
                 if d.status is DeliveryStatus.FAILED and d.created_at_utc >= since_utc
+            ),
+            open_outage_events=sum(
+                1
+                for ev in self.meter_events.values()
+                if ev.event_category is MeterEventCategory.OUTAGE
+                and ev.status in (MeterEventStatus.OPEN, MeterEventStatus.ESCALATING)
+            ),
+            escalated_outage_events_24h=sum(
+                1
+                for ev in self.meter_events.values()
+                if ev.event_category is MeterEventCategory.OUTAGE
+                and ev.escalated_at_utc is not None
+                and ev.escalated_at_utc >= since_utc
+            ),
+            outage_events_24h=sum(
+                1
+                for ev in self.meter_events.values()
+                if ev.event_category is MeterEventCategory.OUTAGE
+                and ev.detected_at_utc >= since_utc
             ),
         )
 
@@ -321,7 +349,7 @@ class InMemoryOpsStore:
             "grid_topology": len(self.grid_topology),
             "service_orders": len(self.service_orders),
             "work_orders": len(self.work_orders),
-            "outages": len(self.outages),
+            "meter_events": len(self.meter_events),
             "device_commands": len(self.device_commands),
             "interval_readings": await self.sum_silver_interval_rows(),
         }
@@ -424,11 +452,13 @@ class InMemoryOpsStore:
     async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
         return self.deliveries.get(delivery_id)
 
-    async def list_outages(
+    async def list_meter_events(
         self,
         *,
         query: str | None = None,
-        status: OutageStatus | str | None = None,
+        event_category: MeterEventCategory | str | None = None,
+        severity: MeterEventSeverity | str | None = None,
+        status: MeterEventStatus | str | None = None,
         hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
@@ -437,37 +467,59 @@ class InMemoryOpsStore:
         to_utc: datetime | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> OpsPage[OutageRecord]:
-        items = list(self.outages.values())
+    ) -> OpsPage[MeterEvent]:
+        items = list(self.meter_events.values())
         if query and query.strip():
             q = query.strip().lower()
             items = [
-                o
-                for o in items
-                if q in o.id.lower()
-                or q in o.external_outage_id.lower()
-                or q in o.meter_serial.lower()
-                or q in (o.feeder_id or "").lower()
-                or q in (o.transformer_id or "").lower()
-                or q in (o.service_point_id or "").lower()
-                or q in o.hes_vendor.lower()
+                ev
+                for ev in items
+                if q in ev.id.lower()
+                or q in ev.external_event_id.lower()
+                or q in ev.meter_serial.lower()
+                or q in ev.event_category.value.lower()
+                or q in (ev.event_type_code or "").lower()
+                or q in ev.severity.value.lower()
+                or q in ev.status.value.lower()
+                or q in (ev.feeder_id or "").lower()
+                or q in (ev.transformer_id or "").lower()
+                or q in (ev.service_point_id or "").lower()
+                or q in ev.hes_vendor.lower()
             ]
+        if event_category is not None:
+            cat = (
+                event_category.value
+                if isinstance(event_category, MeterEventCategory)
+                else event_category.strip().upper()
+            )
+            if cat:
+                items = [ev for ev in items if ev.event_category.value == cat]
+        if severity is not None:
+            sev = (
+                severity.value
+                if isinstance(severity, MeterEventSeverity)
+                else severity.strip().upper()
+            )
+            if sev:
+                items = [ev for ev in items if ev.severity.value == sev]
         if status is not None:
-            st = status.value if isinstance(status, OutageStatus) else status.strip().upper()
-            items = [o for o in items if o.status.value == st]
+            st = status.value if isinstance(status, MeterEventStatus) else status.strip().upper()
+            if st:
+                items = [ev for ev in items if ev.status.value == st]
         if hes_vendor and hes_vendor.strip():
             hv = hes_vendor.strip().lower()
-            items = [o for o in items if o.hes_vendor.lower() == hv]
-        if feeder_id:
-            items = [o for o in items if o.feeder_id == feeder_id.strip()]
-        if transformer_id:
-            items = [o for o in items if o.transformer_id == transformer_id.strip()]
-        if meter_serial:
-            items = [o for o in items if o.meter_serial == meter_serial.strip()]
+            items = [ev for ev in items if ev.hes_vendor.lower() == hv]
+        if feeder_id and feeder_id.strip():
+            items = [ev for ev in items if ev.feeder_id == feeder_id.strip()]
+        if transformer_id and transformer_id.strip():
+            items = [ev for ev in items if ev.transformer_id == transformer_id.strip()]
+        if meter_serial and meter_serial.strip():
+            items = [ev for ev in items if ev.meter_serial == meter_serial.strip()]
         if from_utc is not None:
-            items = [o for o in items if o.detected_at_utc >= from_utc]
+            items = [ev for ev in items if ev.detected_at_utc >= from_utc]
         if to_utc is not None:
-            items = [o for o in items if o.detected_at_utc <= to_utc]
+            items = [ev for ev in items if ev.detected_at_utc <= to_utc]
+        items.sort(key=lambda ev: (ev.detected_at_utc, ev.id), reverse=True)
         return OpsPage(items=tuple(items[offset : offset + limit]), total_count=len(items))
 
     async def search_lineage_snapshot(self, query: str) -> LineageDbSnapshot:
@@ -496,17 +548,56 @@ class InMemoryOpsStore:
         job = self.jobs.get(clean) or next(
             (j for j in self.jobs.values() if j.correlation_id == clean), None
         )
-        deliveries = tuple(
-            d
+        deliveries_map: dict[str, DeliveryLedgerEntry] = {
+            d.id: d
             for d in self.deliveries.values()
             if clean in {d.id, d.correlation_id, d.source_ref_id, d.external_ack_id}
+        }
+        meter_events = tuple(
+            ev
+            for ev in self.meter_events.values()
+            if clean
+            in {
+                ev.id,
+                ev.external_event_id,
+                ev.meter_serial,
+                ev.service_point_id,
+                ev.feeder_id,
+                ev.transformer_id,
+                ev.escalation_group_workflow_id,
+            }
+            or (meter is not None and ev.meter_serial == meter.meter_serial)
         )
-        outages = tuple(
-            o
-            for o in self.outages.values()
-            if clean in {o.id, o.external_outage_id, o.meter_serial, o.service_point_id}
-            or (meter is not None and o.meter_serial == meter.meter_serial)
-        )
+        if meter is None and meter_events:
+            direct_ev = next(
+                (ev for ev in meter_events if clean in (ev.id, ev.external_event_id)),
+                None,
+            )
+            distinct_serials = {ev.meter_serial for ev in meter_events}
+            primary_ev = (
+                direct_ev
+                if direct_ev is not None
+                else (meter_events[0] if len(distinct_serials) == 1 else None)
+            )
+            if primary_ev is not None:
+                meter = self.meters.get(primary_ev.meter_serial)
+                if hes_binding is None:
+                    hes_binding = self.hes_bindings.get(primary_ev.meter_serial)
+                ev_sp = (
+                    meter.service_point_code
+                    if meter is not None and meter.service_point_code
+                    else primary_ev.service_point_id
+                )
+                if ev_sp:
+                    service_point = service_point or self.service_points.get(ev_sp)
+                    grid_topology = grid_topology or self.grid_topology.get(ev_sp)
+        for ev in meter_events:
+            for d in self.deliveries.values():
+                if _delivery_contains_meter_event(
+                    d, event_id=ev.id, external_event_id=ev.external_event_id
+                ):
+                    deliveries_map[d.id] = d
+        deliveries = tuple(deliveries_map.values())
         so = self.service_orders.get(clean) or next(
             (
                 s
@@ -534,7 +625,7 @@ class InMemoryOpsStore:
             batches=tuple(batches_map.values()),
             extraction_job=job,
             deliveries=deliveries,
-            outages=outages,
+            meter_events=meter_events,
             service_order=so,
             work_order=wo,
             traces=traces,
@@ -910,8 +1001,8 @@ class InMemoryOpsStore:
             "service_orders": "service_orders",
             "work_order": "work_orders",
             "work_orders": "work_orders",
-            "outage": "outages",
-            "outages": "outages",
+            "meter_event": "meter_events",
+            "meter_events": "meter_events",
             "device_command": "device_commands",
             "device_commands": "device_commands",
         }
@@ -1118,36 +1209,35 @@ class InMemoryOpsStore:
                 deliveries=dlvs,
                 workflow_id=batch.temporal_workflow_id if batch is not None else None,
             )
-        if clean_type == "outages":
-            outage = next(
+        if clean_type == "meter_events":
+            meter_event = next(
                 (
-                    o
-                    for o in self.outages.values()
-                    if o.id == clean_id or o.external_outage_id == clean_id
+                    ev
+                    for ev in self.meter_events.values()
+                    if ev.id == clean_id or ev.external_event_id == clean_id
                 ),
                 None,
             )
-            if outage is None:
+            if meter_event is None:
                 return None
-            refs = {
-                ref
-                for ref in (
-                    outage.id,
-                    outage.external_outage_id,
-                    outage.feeder_id,
-                    outage.transformer_id,
-                )
-                if ref
-            }
             dlvs = tuple(
-                d
-                for d in self.deliveries.values()
-                if d.source_ref_id in refs
-                and _delivery_contains_outage(
-                    d, outage_id=outage.id, external_outage_id=outage.external_outage_id
+                sorted(
+                    (
+                        d
+                        for d in self.deliveries.values()
+                        if _delivery_contains_meter_event(
+                            d,
+                            event_id=meter_event.id,
+                            external_event_id=meter_event.external_event_id,
+                        )
+                    ),
+                    key=lambda d: (d.created_at_utc, d.id),
                 )
             )
-            first_dlv = dlvs[0] if dlvs else None
+            first_dlv = next(
+                (d for d in dlvs if d.correlation_id and d.correlation_id.strip()),
+                None,
+            )
             raw_event = (
                 next(
                     (
@@ -1163,19 +1253,19 @@ class InMemoryOpsStore:
                 else None
             )
             resolved_wf_id: str | None = None
-            if outage.escalation_group_workflow_id:
-                resolved_wf_id = outage.escalation_group_workflow_id
-            elif first_dlv is not None and first_dlv.correlation_id:
-                resolved_wf_id = f"stream-outage_telemetry-{first_dlv.correlation_id}"
-            meter = self.meters.get(outage.meter_serial)
-            sp_code = outage.service_point_id or (meter.service_point_code if meter else None)
+            if meter_event.escalation_group_workflow_id:
+                resolved_wf_id = meter_event.escalation_group_workflow_id
+            elif first_dlv is not None:
+                resolved_wf_id = derive_delivery_workflow_id(first_dlv)
+            meter = self.meters.get(meter_event.meter_serial)
+            sp_code = meter_event.service_point_id or (meter.service_point_code if meter else None)
             sp = self.service_points.get(sp_code) if sp_code else None
             return RecordDetailSnapshot(
                 entity_type=clean_type,
-                record_id=outage.id,
-                outage=outage,
+                record_id=meter_event.id,
+                meter_event=meter_event,
                 meter_asset=meter,
-                hes_binding=self.hes_bindings.get(outage.meter_serial),
+                hes_binding=self.hes_bindings.get(meter_event.meter_serial),
                 service_point=sp,
                 grid_topology=self.grid_topology.get(sp_code) if sp_code else None,
                 premise=self.premises.get(sp.premise_code) if sp and sp.premise_code else None,

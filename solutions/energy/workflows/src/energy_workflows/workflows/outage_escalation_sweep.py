@@ -7,6 +7,7 @@ from datetime import timedelta
 from temporalio import workflow
 
 from energy_workflows.contracts import (
+    ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES,
     OutageEscalationChunkResult,
     OutageEscalationSweepInput,
     OutageEscalationSweepSummary,
@@ -15,12 +16,10 @@ from temporal.contracts import WorkflowTaskQueue
 from temporal.errors import build_activity_retry_policy
 from temporal.registry import workflow_tier
 
-_ACTIVITY_SWEEP_OUTAGES = "energy.sweep_overdue_open_outages"
-
 
 @workflow_tier(
     WorkflowTaskQueue.CRITICAL,
-    required_activities=(_ACTIVITY_SWEEP_OUTAGES,),
+    required_activities=(ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES,),
 )
 @workflow.defn(name="energy.OutageEscalationSweepWorkflow")
 class OutageEscalationSweepWorkflow:
@@ -39,7 +38,7 @@ class OutageEscalationSweepWorkflow:
 
         for _ in range(cmd.max_chunks_per_run):
             chunk: OutageEscalationChunkResult = await workflow.execute_activity(
-                _ACTIVITY_SWEEP_OUTAGES,
+                ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES,
                 cmd,
                 task_queue=WorkflowTaskQueue.CRITICAL.value,
                 start_to_close_timeout=timedelta(seconds=activity_timeout_s),

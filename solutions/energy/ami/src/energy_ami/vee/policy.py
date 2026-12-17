@@ -9,7 +9,7 @@ from enum import StrEnum
 
 import pyarrow as pa
 
-from energy_canonical import OutageSeverity
+from energy_canonical import MeterEventSeverity
 
 
 class DstAmbiguousPolicy(StrEnum):
@@ -51,7 +51,7 @@ class FeederOutageCluster:
     batch_id: str
     feeder_id: str
     transformer_id: str | None
-    severity: OutageSeverity
+    severity: MeterEventSeverity
     outage_meter_count: int
     affected_meter_serials: tuple[str, ...]
     outage_start_utc: datetime

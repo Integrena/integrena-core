@@ -6,7 +6,11 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Protocol
 
-from energy_canonical.enums import DeviceCommandStatus, ExtractionSliceStatus
+from energy_canonical.enums import (
+    DeviceCommandStatus,
+    ExtractionSliceStatus,
+    MeterEventCategory,
+)
 from energy_canonical.models.batch_manifest import BatchManifest
 from energy_canonical.models.consumer import Consumer
 from energy_canonical.models.disconnect import (
@@ -22,8 +26,8 @@ from energy_canonical.models.meter_asset import (
     MeterAssetVeeSnapshot,
     MeterTopologySnapshot,
 )
+from energy_canonical.models.meter_event import MeterEvent
 from energy_canonical.models.meter_hes_binding import MeterHesBinding
-from energy_canonical.models.outage import OutageRecord
 from energy_canonical.models.premise import Premise
 from energy_canonical.models.service_point import ServicePoint
 from energy_canonical.models.transactional import ServiceOrder, WorkOrder
@@ -149,29 +153,30 @@ class WorkOrderRepositoryPort(Protocol):
     async def upsert(self, order: WorkOrder) -> Result[WorkOrder, DomainError]: ...
 
 
-class OutageRepositoryPort(Protocol):
-    """Port for high-throughput outage upserts and two-phase lease escalation sweeps."""
+class MeterEventRepositoryPort(Protocol):
+    """Port for high-throughput canonical MeterEvent upserts and two-phase lease escalation sweeps."""
 
-    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None: ...
+    async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None: ...
 
     async def bulk_upsert(
-        self, records: Sequence[OutageRecord]
-    ) -> Result[tuple[OutageRecord, ...], DomainError]: ...
+        self, records: Sequence[MeterEvent]
+    ) -> Result[tuple[MeterEvent, ...], DomainError]: ...
 
-    async def claim_overdue_open_outages(
+    async def claim_overdue_open_events(
         self,
         *,
         older_than_utc: datetime,
         escalation_workflow_id: str,
         now_utc: datetime,
         lease_expires_at_utc: datetime,
+        event_category: MeterEventCategory | None = None,
         limit: int = 500,
-    ) -> Result[tuple[OutageRecord, ...], DomainError]: ...
+    ) -> Result[tuple[MeterEvent, ...], DomainError]: ...
 
     async def confirm_escalated(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]: ...
@@ -179,20 +184,22 @@ class OutageRepositoryPort(Protocol):
     async def release_escalation_claim(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
     ) -> Result[int, DomainError]: ...
 
-    async def mark_restored(
+    async def mark_resolved(
         self,
         *,
-        external_outage_id: str,
-        restored_at_utc: datetime,
-    ) -> Result[OutageRecord, DomainError]: ...
+        external_event_id: str,
+        resolved_at_utc: datetime,
+    ) -> Result[MeterEvent, DomainError]: ...
 
-    async def list_open_outage_meter_serials(
+    async def list_open_event_meter_serials(
         self,
         meter_serials: Sequence[str],
+        *,
+        event_category: MeterEventCategory | None = None,
     ) -> frozenset[str]: ...
 
 

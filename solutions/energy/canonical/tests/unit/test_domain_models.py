@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import MappingProxyType
 from typing import ClassVar
 
 import pytest
@@ -25,16 +26,17 @@ from energy_canonical import (
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
-    FeederOutageGroup,
+    FeederEventGroup,
     GemEntityType,
     HesVendor,
+    InboundMeterEvent,
     MdmExtractCommand,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterLifecycleStatus,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
     ProfileType,
     QualityFlag,
     ReadingKind,
@@ -43,7 +45,7 @@ from energy_canonical import (
     WorkOrder,
 )
 from entity_map import GlobalEntityMapEntry
-from seedwork import UNSET, AggregateRoot, DomainEvent, resolve_unset
+from seedwork import UNSET, AggregateRoot, DomainEvent, ReadOnlyJsonValue, resolve_unset
 
 pytestmark = pytest.mark.unit
 
@@ -302,21 +304,169 @@ def test_workflow_domain_models_construct_cleanly() -> None:
     )
     assert slc.job_id == job.id
 
-    event = OutageEvent(
-        external_outage_id="ext-out-1",
+    event = InboundMeterEvent(
+        external_event_id="ext-mev-1",
         meter_serial="MTR-1",
         hes_vendor=HesVendor.ITRON.value,
         detected_at_utc=_utc(2026, 10, 2),
-        severity=OutageSeverity.SINGLE_METER,
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.SINGLE_METER,
+        event_type_code="3.26.0.216",
         service_point_id="SP-1",
         transformer_id="TX-1",
         feeder_id="FDR-1",
     )
-    record = OutageRecord.open_from_event(event)
-    assert record.id.startswith("ig_out_")
-    assert record.status is OutageStatus.OPEN
-    group = FeederOutageGroup(feeder_id="FDR-1", outage_ids=(record.id,))
+    record = MeterEvent.from_inbound(event).unwrap()
+    assert record.id.startswith("ig_mev_")
+    assert record.event_category is MeterEventCategory.OUTAGE
+    assert record.status is MeterEventStatus.OPEN
+    group = FeederEventGroup.create(
+        feeder_id="FDR-1", event_ids=(record.id, f" {record.id} ")
+    ).unwrap()
     assert group.affected_count == 1
+    assert group.event_ids == (record.id,)
+    assert FeederEventGroup.create(feeder_id=" ", event_ids=(record.id,)).is_err
+    assert FeederEventGroup.create(feeder_id="FDR-1", event_ids=()).is_err
+
+    # Deep immutability (including MappingProxyType wrapper & nested structures) and invariant enforcement
+    nested_inner: dict[str, ReadOnlyJsonValue] = {"phase": "A"}
+    mutable_details: dict[str, ReadOnlyJsonValue] = {"voltage_v": 0.0, "meta": nested_inner}
+    wrapped_proxy = MappingProxyType(mutable_details)
+    created = MeterEvent.create(
+        external_event_id="ext-mev-imm",
+        meter_serial="MTR-1",
+        hes_vendor="ITRON",
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.FEEDER,
+        detected_at_utc=_utc(2026, 10, 2),
+        details_json=wrapped_proxy,
+    ).unwrap()
+    mutable_details["voltage_v"] = 240.0
+    nested_inner["phase"] = "C"
+    assert created.hes_vendor == "itron"
+    assert created.details_json is not None
+    assert created.details_json["voltage_v"] == 0.0
+    assert created.details_json["meta"] == {"phase": "A"}
+    assert (
+        MeterEvent.create(
+            external_event_id=" ",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=_utc(2026, 10, 2),
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT"
+    )
+    t_det = _utc(2026, 10, 2)
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-bad-state",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.RESOLVED,
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT_STATE"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-bad-resolved-pair",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.RESOLVED,
+            resolved_at_utc=t_det + timedelta(minutes=5),
+            escalation_group_workflow_id="wf-orphan",
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT_STATE"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-bad-esc-ts",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.ESCALATED,
+            escalation_group_workflow_id="wf-1",
+            escalated_at_utc=t_det - timedelta(seconds=1),
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_ESCALATE_TIMESTAMP"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-bad-res-ts",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.RESOLVED,
+            resolved_at_utc=t_det - timedelta(seconds=1),
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_RESOLVE_TIMESTAMP"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-open-wf",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.OPEN,
+            escalation_group_workflow_id="wf-illegal",
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT_STATE"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-escalating-no-lease",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.ESCALATING,
+            escalation_group_workflow_id="wf-1",
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT_STATE"
+    )
+    assert (
+        MeterEvent.create(
+            external_event_id="ext-escalated-no-ts",
+            meter_serial="MTR-1",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
+            detected_at_utc=t_det,
+            status=MeterEventStatus.ESCALATED,
+            escalation_group_workflow_id="wf-1",
+        )
+        .unwrap_err()
+        .code
+        == "INVALID_METER_EVENT_STATE"
+    )
 
     link = GlobalEntityMapEntry.create(
         entity_type=GemEntityType.SERVICE_POINT,

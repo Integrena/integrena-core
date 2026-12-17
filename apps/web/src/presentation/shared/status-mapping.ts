@@ -11,8 +11,9 @@ import {
   DiagnosisSeverity,
   ExtractionJobStatus,
   ExtractionSliceStatus,
-  OutageSeverity,
-  OutageStatus,
+  MeterEventCategory,
+  MeterEventSeverity,
+  MeterEventStatus,
   ReplayStage,
   type ReplayStageValue,
   ReplayStatus,
@@ -39,15 +40,21 @@ const STATUS_TONE_MAP: Readonly<Record<string, StatusToneValue>> = {
   [DeliveryStatus.RETRYING]: StatusTone.WARNING,
   [ReplayStatus.INITIATED]: StatusTone.REPLAY,
 
-  // Outage statuses & severities
-  [OutageStatus.RESTORED]: StatusTone.HEALTHY,
-  [OutageStatus.OPEN]: StatusTone.WARNING,
-  [OutageStatus.ESCALATING]: StatusTone.WARNING,
-  [OutageStatus.ESCALATED]: StatusTone.CRITICAL,
+  // Meter event statuses, severities & categories
+  [MeterEventStatus.RESOLVED]: StatusTone.HEALTHY,
+  [MeterEventStatus.OPEN]: StatusTone.WARNING,
+  [MeterEventStatus.ESCALATING]: StatusTone.WARNING,
+  [MeterEventStatus.ESCALATED]: StatusTone.CRITICAL,
 
-  [OutageSeverity.SINGLE_METER]: StatusTone.NEUTRAL,
-  [OutageSeverity.TRANSFORMER]: StatusTone.WARNING,
-  [OutageSeverity.FEEDER]: StatusTone.CRITICAL,
+  [MeterEventSeverity.SINGLE_METER]: StatusTone.NEUTRAL,
+  [MeterEventSeverity.TRANSFORMER]: StatusTone.WARNING,
+  [MeterEventSeverity.FEEDER]: StatusTone.CRITICAL,
+
+  [MeterEventCategory.OUTAGE]: StatusTone.CRITICAL,
+  [MeterEventCategory.TAMPER]: StatusTone.WARNING,
+  [MeterEventCategory.POWER_QUALITY]: StatusTone.WARNING,
+  [MeterEventCategory.HARDWARE]: StatusTone.WARNING,
+  [MeterEventCategory.COMMUNICATION]: StatusTone.NEUTRAL,
 
   // Canonical lifecycle states
   ENERGIZED: StatusTone.HEALTHY,
@@ -108,7 +115,7 @@ const LAYER_LABELS: Readonly<Record<string, string>> = {
   QUARANTINE: 'Quarantine',
   DELIVERY: 'Outbound Delivery',
   TEMPORAL: 'Workflow Orchestration',
-  OUTAGE: 'Grid Outage',
+  METER_EVENT: 'Meter Event',
   L1_INGEST: 'Stage 1 Ingest',
   L3_NORMALIZE: 'Stage 2 Normalize',
   L4_STITCH: 'Stage 2 Workflow',

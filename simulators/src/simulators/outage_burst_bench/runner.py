@@ -68,7 +68,7 @@ from simulators.outage_burst_bench.in_memory_stores import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
     InMemoryMeterAssetStore,
-    InMemoryOutageStore,
+    InMemoryMeterEventStore,
 )
 from simulators.outage_burst_bench.models import OutageBurstConfig, OutageBurstReport
 from simulators.outage_burst_bench.outage_burst_generator import (
@@ -384,7 +384,7 @@ class OutageBurstBenchmarkRunner:
         ledger_store = InMemoryDeliveryLedgerStore(retain_request_payload_json=False)
         delivery_executor = TwoPhaseDeliveryExecutor(ledger_repo=ledger_store)
         meter_store = InMemoryMeterAssetStore(assets)
-        outage_store = InMemoryOutageStore()
+        meter_event_store = InMemoryMeterEventStore()
 
         topic_name = UtilityTopic.OUTAGES_REALTIME.value
         dest_uri = f"memory://{topic_name}"
@@ -398,7 +398,7 @@ class OutageBurstBenchmarkRunner:
             processor = _OutageBatchActivityAdapter(
                 OutageBatchActivities(
                     meter_asset_repo=meter_store,
-                    outage_repo=outage_store,
+                    meter_event_repo=meter_event_store,
                     oms_publisher=oms_publisher,
                 )
             )
@@ -480,7 +480,7 @@ class OutageBurstBenchmarkRunner:
         dlq_messages = bus.topic_messages(dlq_topic_for(topic_name))
         return (
             published_total,
-            outage_store.total_records,
+            meter_event_store.total_records,
             oms_state.total_oms_outages_received,
             len(dlq_messages),
             elapsed,
@@ -617,7 +617,7 @@ class OutageBurstBenchmarkRunner:
         oms_app, oms_state = create_oms_core_simulator_app()
         ledger_store = InMemoryDeliveryLedgerStore()
         delivery_executor = TwoPhaseDeliveryExecutor(ledger_repo=ledger_store)
-        outage_store = InMemoryOutageStore()
+        meter_event_store = InMemoryMeterEventStore()
         meter_store = InMemoryMeterAssetStore(assets[:5])
         dest_uri = f"memory://{UtilityTopic.OUTAGES_REALTIME.value}"
         envelopes = list(
@@ -639,7 +639,7 @@ class OutageBurstBenchmarkRunner:
             processor = _OutageBatchActivityAdapter(
                 OutageBatchActivities(
                     meter_asset_repo=meter_store,
-                    outage_repo=outage_store,
+                    meter_event_repo=meter_event_store,
                     oms_publisher=oms_publisher,
                 )
             )
@@ -683,7 +683,7 @@ class OutageBurstBenchmarkRunner:
             and pre_replay_outages == 20
             and pre_replay_batches > 0
             and recovered_total == 20
-            and outage_store.total_records == 20
+            and meter_event_store.total_records == 20
             and oms_state.total_oms_outages_received == 20
             and len(oms_state.oms_batches) == pre_replay_batches
             and oms_state.chaos.total_calls == pre_replay_http_calls

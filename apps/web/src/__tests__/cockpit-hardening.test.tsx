@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { CockpitAuthRoot } from '../app/OidcAuthBridge';
 import { OpsCockpitProvider, useOperatorSession } from '../application';
-import { expandUtilityClaimsToCapabilities, ReplayStage, ReplayTargetType } from '../domain';
+import {
+  expandUtilityClaimsToCapabilities,
+  KnownDataEntityKey,
+  ReplayStage,
+  ReplayTargetType,
+} from '../domain';
 import { CockpitShell } from '../presentation/layout/CockpitShell';
 import {
   RawSnippetSheet,
@@ -102,6 +107,65 @@ describe('Phase 4B Security, Race & Workbench Hardening', () => {
     const user = userEvent.setup({ delay: null });
     await user.click(screen.getByRole('button', { name: /^Quarantine Sink/ }));
     expect(onNavigate).toHaveBeenCalledWith({ to: '/quarantine' });
+  });
+
+  it('routes outage_feeder_escalation stages (last_gasp, feeder_group, oms_publish) to Meter Events and Deliveries', async () => {
+    const onNavigate = vi.fn();
+    renderWithCockpit(
+      <VisualPipelineCard
+        pipeline={{
+          pipelineId: 'outage_feeder_escalation',
+          name: 'Outage Feeder Escalation',
+          stages: [
+            {
+              stageId: 'last_gasp',
+              label: 'HES Last-Gasp Events',
+              kind: 'INGEST',
+              processed24h: 42,
+              failed24h: 0,
+              lagCount: 0,
+            },
+            {
+              stageId: 'feeder_group',
+              label: 'Feeder / Transformer Lease',
+              kind: 'WORKFLOW',
+              processed24h: 0,
+              failed24h: 0,
+              lagCount: 3,
+            },
+            {
+              stageId: 'oms_publish',
+              label: 'OMS Outage Publication',
+              kind: 'EGRESS',
+              processed24h: 12,
+              failed24h: 0,
+              lagCount: 0,
+            },
+          ],
+          edges: [
+            { sourceStageId: 'last_gasp', targetStageId: 'feeder_group' },
+            { sourceStageId: 'feeder_group', targetStageId: 'oms_publish' },
+          ],
+        }}
+        onNavigate={onNavigate}
+      />,
+    );
+
+    const user = userEvent.setup({ delay: null });
+    await user.click(screen.getByRole('button', { name: /^HES Last-Gasp Events/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith({
+      to: '/explorer',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Feeder \/ Transformer Lease/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith({
+      to: '/explorer',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+    });
+
+    await user.click(screen.getByRole('button', { name: /^OMS Outage Publication/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith({ to: '/deliveries' });
   });
 
   it('invalidates ReplaySheet preview when payload override is edited and rejects invalid JSON', async () => {

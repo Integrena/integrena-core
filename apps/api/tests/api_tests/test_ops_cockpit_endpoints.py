@@ -25,6 +25,7 @@ from api import (
     create_app,
 )
 from api.adapters import ParquetQuarantineQueryAdapter, RepositoryConnectionHealthAdapter
+from api.ports import derive_delivery_workflow_id
 from config import CellSettings
 from connections import (
     ConnectionAuthType,
@@ -53,11 +54,13 @@ from energy_canonical import (
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
+    InboundMeterEvent,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterLifecycleStatus,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
     QuarantineReasonCode,
 )
 from seedwork import DomainError, Result, generate_id
@@ -238,17 +241,19 @@ def _build_full_cockpit_app(
         updated_at_utc=now - timedelta(minutes=25),
         delivered_at_utc=now - timedelta(minutes=25),
     )
-    outage = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-out-1",
+    meter_event = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-out-1",
             meter_serial="M-100",
             hes_vendor="landis_gyr",
             detected_at_utc=now - timedelta(minutes=20),
-            severity=OutageSeverity.FEEDER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-7",
             transformer_id="TX-70",
+            details_json={"voltage_v": 0.0, "phases": ["A", "B"], "meta": {"code": "3.26.0.85"}},
         )
-    )
+    ).unwrap()
     meter = MeterAsset(
         id=generate_id(EnergyIdPrefix.METER_ASSET),
         meter_serial="M-100",
@@ -293,7 +298,7 @@ def _build_full_cockpit_app(
         jobs=(job,),
         slices=(slc, slc_delivered),
         deliveries=(delivery, delivered_entry),
-        outages=(outage,),
+        meter_events=(meter_event,),
         meters=(meter,),
         traces=(trace_item,),
     )
@@ -493,7 +498,7 @@ def test_health_overview_returns_24h_completeness_backlog(
     overview = client.get("/api/v1/health/overview", headers=headers)
     assert overview.status_code == 200
     assert overview.json()["interval_completeness_pct"] == 98.18
-    assert overview.json()["open_outages"] == 1
+    assert overview.json()["open_meter_events"] == 1
     assert overview.json()["failed_deliveries_24h"] == 1
 
 
@@ -602,21 +607,23 @@ def test_lineage_search_cross_links_correlation_service_point(
     sp_lineage = client.get("/api/v1/lineage/search?q=SP-100", headers=headers)
     assert sp_lineage.status_code == 200
     assert sp_lineage.json()["meter_asset"]["meter_serial"] == "M-100"
-    assert len(sp_lineage.json()["outage_ids"]) == 1
+    assert len(sp_lineage.json()["meter_event_ids"]) == 1
 
 
 @pytest.mark.unit
-def test_outages_deliveries_list_endpoints_apply_filters(
+def test_meter_events_deliveries_list_endpoints_apply_filters(
     cockpit_env: tuple[
         TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
     ],
 ) -> None:
     client, harness, _store, _temporal, _replay = cockpit_env
     headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
-    outages = client.get("/api/v1/outages?feeder_id=FDR-7", headers=headers)
-    assert outages.status_code == 200
-    assert outages.json()["total_count"] == 1
-    assert outages.json()["items"][0]["meter_serial"] == "M-100"
+    events = client.get(
+        "/api/v1/meter-events?event_category=OUTAGE&feeder_id=FDR-7", headers=headers
+    )
+    assert events.status_code == 200
+    assert events.json()["total_count"] == 1
+    assert events.json()["items"][0]["meter_serial"] == "M-100"
 
     deliveries = client.get("/api/v1/deliveries?target_system=oracle_mdm", headers=headers)
     assert deliveries.status_code == 200
@@ -786,3 +793,160 @@ def test_replay_admin_triggers_audited_slice_pipeline_delivery_replays(
         "DELIVERY_REPLAY",
     }
     assert len(store.audit_entries) == 5
+
+
+@pytest.mark.unit
+def test_meter_events_endpoint_filters_by_severity(
+    cockpit_env: tuple[
+        TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
+    ],
+) -> None:
+    client, harness, _store, _temporal, _replay = cockpit_env
+    viewer_headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+
+    matched = client.get("/api/v1/meter-events?severity=FEEDER", headers=viewer_headers)
+    assert matched.status_code == 200
+    matched_body = matched.json()
+    assert matched_body["total_count"] == 1
+    assert matched_body["items"][0]["details_json"] == {
+        "voltage_v": 0.0,
+        "phases": ["A", "B"],
+        "meta": {"code": "3.26.0.85"},
+    }
+
+    unmatched = client.get("/api/v1/meter-events?severity=SINGLE_METER", headers=viewer_headers)
+    assert unmatched.status_code == 200
+    assert unmatched.json()["total_count"] == 0
+
+
+@pytest.mark.unit
+def test_meter_events_endpoint_enforces_enum_validation(
+    cockpit_env: tuple[
+        TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
+    ],
+) -> None:
+    client, harness, _store, _temporal, _replay = cockpit_env
+    viewer_headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+    assert (
+        client.get("/api/v1/meter-events?event_category=BOGUS", headers=viewer_headers).status_code
+        == 422
+    )
+    assert (
+        client.get("/api/v1/meter-events?severity=BOGUS", headers=viewer_headers).status_code == 422
+    )
+
+
+@pytest.mark.unit
+def test_meter_events_endpoint_enforces_rbac_denial(
+    cockpit_env: tuple[
+        TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
+    ],
+) -> None:
+    client, harness, _store, _temporal, _replay = cockpit_env
+    no_roles_headers = {"Authorization": f"Bearer {harness.mint_token('usr_no_roles')}"}
+    assert client.get("/api/v1/meter-events", headers=no_roles_headers).status_code == 403
+    unknown_headers = {"Authorization": f"Bearer {harness.mint_token('usr_unprivileged')}"}
+    assert client.get("/api/v1/meter-events", headers=unknown_headers).status_code == 401
+
+
+@pytest.mark.unit
+def test_meter_events_endpoint_rejects_inverted_time_range(
+    cockpit_env: tuple[
+        TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
+    ],
+) -> None:
+    client, harness, _store, _temporal, _replay = cockpit_env
+    viewer_headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+
+    inverted = client.get(
+        "/api/v1/meter-events?from_utc=2026-12-09T00:00:00Z&to_utc=2026-12-08T00:00:00Z",
+        headers=viewer_headers,
+    )
+    assert inverted.status_code == 422
+
+
+@pytest.mark.unit
+def test_escalation_delivery_workflow_id_preserves_workflow_id_directly() -> None:
+    now = datetime.now(UTC)
+    esc_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_esc_1",
+        idempotency_key="oms:esc:wf-esc-1:feeder:FDR-1:abcd1234",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id="FDR-1",
+        correlation_id="outage-escalation-sweep:2026-12-08T12:00:00+00:00",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="a" * 64,
+        record_count=3,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+    )
+    assert (
+        derive_delivery_workflow_id(esc_dlv) == "outage-escalation-sweep:2026-12-08T12:00:00+00:00"
+    )
+
+    rt_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_rt_1",
+        idempotency_key="oms:rt:feeder:FDR-1:abcd1234",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id="FDR-1",
+        correlation_id="batchhash123",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="b" * 64,
+        record_count=3,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+    )
+    assert derive_delivery_workflow_id(rt_dlv) == "stream-outage_telemetry-batchhash123"
+
+    replay_dlv = DeliveryLedgerEntry(
+        id="ig_dlv_replay_1",
+        idempotency_key="oms:rt:feeder:FDR-1:replay123",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id="FDR-1",
+        correlation_id="wf-replay-01J9TEST",
+        status=DeliveryStatus.DELIVERED,
+        attempt_count=1,
+        payload_sha256="c" * 64,
+        record_count=1,
+        created_at_utc=now,
+        updated_at_utc=now,
+        delivered_at_utc=now,
+    )
+    assert derive_delivery_workflow_id(replay_dlv) == "wf-replay-01J9TEST"
+
+
+@pytest.mark.unit
+def test_lineage_diagnosis_reports_healthy_for_resolved_meter_events(
+    cockpit_env: tuple[
+        TestClient, OidcTestHarness, InMemoryOpsStore, FakeTemporalOps, FakeReplayCoordinator
+    ],
+) -> None:
+    now = datetime.now(UTC)
+    resolved_ev = MeterEvent.create(
+        external_event_id="ext-res-only-1",
+        meter_serial="M-RES-1",
+        hes_vendor="landis_gyr",
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.SINGLE_METER,
+        status=MeterEventStatus.RESOLVED,
+        detected_at_utc=now - timedelta(hours=2),
+        resolved_at_utc=now - timedelta(hours=1),
+    ).unwrap()
+    client, harness, store, _temporal, _replay = cockpit_env
+    store.meter_events[resolved_ev.id] = resolved_ev
+    viewer_headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+
+    resp = client.get("/api/v1/lineage/search?q=M-RES-1", headers=viewer_headers)
+    assert resp.status_code == 200
+    assert resp.json()["diagnosis"]["severity"] == "HEALTHY"
+    assert resp.json()["meter_event_ids"] == [resolved_ev.id]

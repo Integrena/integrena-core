@@ -55,7 +55,7 @@ from simulators.mdm.itron_ee import create_itron_ee_mdm_simulator_app
 from simulators.outage_burst_bench import (
     InMemoryDeliveryLedgerStore,
     InMemoryMeterAssetStore,
-    InMemoryOutageStore,
+    InMemoryMeterEventStore,
 )
 from storage.adapters.filesystem import FileSystemObjectStorage
 from storage.adapters.obstore_adapter import ObstoreObjectStorage
@@ -212,7 +212,7 @@ async def test_hes_critical_outage_burst_recovers_against_degraded_oms_zero_dupl
 
     # Feed emitted outage payloads through real OutageBatchActivities into oms_core
     oms_entry = suite.get("oms_core").unwrap()
-    outage_repo = InMemoryOutageStore()
+    meter_event_repo = InMemoryMeterEventStore()
     meter_assets = tuple(
         MeterAsset.create(
             meter_serial=str(item["meter_serial"]),
@@ -234,7 +234,7 @@ async def test_hes_critical_outage_burst_recovers_against_degraded_oms_zero_dupl
         )
         acts = OutageBatchActivities(
             meter_asset_repo=meter_repo,
-            outage_repo=outage_repo,
+            meter_event_repo=meter_event_repo,
             oms_publisher=oms_pub,
         )
         batch_messages = [

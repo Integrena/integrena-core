@@ -26,11 +26,12 @@ from energy_canonical import (
     MeterAsset,
     MeterAssetRepositoryPort,
     MeterAssetVeeSnapshot,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventRepositoryPort,
     MeterHesBinding,
     MeterHesBindingRepositoryPort,
     MeterTopologySnapshot,
-    OutageRecord,
-    OutageRepositoryPort,
     Premise,
     PremiseRepositoryPort,
     ServiceOrder,
@@ -49,8 +50,8 @@ from energy_store.repositories import (
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyGridTopologyRepository,
     SqlAlchemyMeterAssetRepository,
+    SqlAlchemyMeterEventRepository,
     SqlAlchemyMeterHesBindingRepository,
-    SqlAlchemyOutageRepository,
     SqlAlchemyPremiseRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyServicePointRepository,
@@ -111,41 +112,43 @@ class DatabaseProviderMeterAssetRepository(MeterAssetRepositoryPort):
         )
 
 
-class DatabaseProviderOutageRepository(OutageRepositoryPort):
-    """Session-per-operation OutageRepositoryPort backed by DatabaseProvider."""
+class DatabaseProviderMeterEventRepository(MeterEventRepositoryPort):
+    """Session-per-operation MeterEventRepositoryPort backed by DatabaseProvider."""
 
     def __init__(self, db_provider: DatabaseProvider) -> None:
         self._db = db_provider
 
-    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
+    async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
         return await run_db_read(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).get_by_external_id(external_outage_id),
+            lambda s: SqlAlchemyMeterEventRepository(s).get_by_external_id(external_event_id),
         )
 
     async def bulk_upsert(
-        self, records: Sequence[OutageRecord]
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        self, records: Sequence[MeterEvent]
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
         return await run_db_write_result(
-            self._db, lambda s: SqlAlchemyOutageRepository(s).bulk_upsert(records)
+            self._db, lambda s: SqlAlchemyMeterEventRepository(s).bulk_upsert(records)
         )
 
-    async def claim_overdue_open_outages(
+    async def claim_overdue_open_events(
         self,
         *,
         older_than_utc: datetime,
         escalation_workflow_id: str,
         now_utc: datetime,
         lease_expires_at_utc: datetime,
+        event_category: MeterEventCategory | None = None,
         limit: int = 500,
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
         return await run_db_write_result(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).claim_overdue_open_outages(
+            lambda s: SqlAlchemyMeterEventRepository(s).claim_overdue_open_events(
                 older_than_utc=older_than_utc,
                 escalation_workflow_id=escalation_workflow_id,
                 now_utc=now_utc,
                 lease_expires_at_utc=lease_expires_at_utc,
+                event_category=event_category,
                 limit=limit,
             ),
         )
@@ -153,14 +156,14 @@ class DatabaseProviderOutageRepository(OutageRepositoryPort):
     async def confirm_escalated(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]:
         return await run_db_write_result(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).confirm_escalated(
-                outage_ids=outage_ids,
+            lambda s: SqlAlchemyMeterEventRepository(s).confirm_escalated(
+                event_ids=event_ids,
                 escalation_workflow_id=escalation_workflow_id,
                 escalated_at_utc=escalated_at_utc,
             ),
@@ -169,38 +172,42 @@ class DatabaseProviderOutageRepository(OutageRepositoryPort):
     async def release_escalation_claim(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
     ) -> Result[int, DomainError]:
         return await run_db_write_result(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).release_escalation_claim(
-                outage_ids=outage_ids,
+            lambda s: SqlAlchemyMeterEventRepository(s).release_escalation_claim(
+                event_ids=event_ids,
                 escalation_workflow_id=escalation_workflow_id,
             ),
         )
 
-    async def mark_restored(
+    async def mark_resolved(
         self,
         *,
-        external_outage_id: str,
-        restored_at_utc: datetime,
-    ) -> Result[OutageRecord, DomainError]:
+        external_event_id: str,
+        resolved_at_utc: datetime,
+    ) -> Result[MeterEvent, DomainError]:
         return await run_db_write_result(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).mark_restored(
-                external_outage_id=external_outage_id,
-                restored_at_utc=restored_at_utc,
+            lambda s: SqlAlchemyMeterEventRepository(s).mark_resolved(
+                external_event_id=external_event_id,
+                resolved_at_utc=resolved_at_utc,
             ),
         )
 
-    async def list_open_outage_meter_serials(
+    async def list_open_event_meter_serials(
         self,
         meter_serials: Sequence[str],
+        *,
+        event_category: MeterEventCategory | None = None,
     ) -> frozenset[str]:
         return await run_db_read(
             self._db,
-            lambda s: SqlAlchemyOutageRepository(s).list_open_outage_meter_serials(meter_serials),
+            lambda s: SqlAlchemyMeterEventRepository(s).list_open_event_meter_serials(
+                meter_serials, event_category=event_category
+            ),
         )
 
 
@@ -706,8 +713,8 @@ __all__ = [
     "DatabaseProviderExtractionJobRepository",
     "DatabaseProviderGridTopologyRepository",
     "DatabaseProviderMeterAssetRepository",
+    "DatabaseProviderMeterEventRepository",
     "DatabaseProviderMeterHesBindingRepository",
-    "DatabaseProviderOutageRepository",
     "DatabaseProviderPremiseRepository",
     "DatabaseProviderServiceOrderRepository",
     "DatabaseProviderServicePointRepository",

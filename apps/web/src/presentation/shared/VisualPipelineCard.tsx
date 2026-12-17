@@ -85,10 +85,23 @@ function resolveStageTarget(stage: PipelineStageNode): CockpitNavTarget | null {
   if (id.includes('quarantine') || kind.includes('NORMALIZ') || kind.includes('VEE')) {
     return { to: '/quarantine' };
   }
-  if (id.includes('outage') || kind.includes('OUTAGE')) {
-    return { to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES };
+  if (
+    id.includes('outage') ||
+    id.includes('meter_event') ||
+    id.includes('last_gasp') ||
+    id.includes('feeder_group') ||
+    kind.includes('OUTAGE') ||
+    kind.includes('METER_EVENT')
+  ) {
+    return { to: '/explorer', entityKey: KnownDataEntityKey.METER_EVENTS };
   }
-  if (id.includes('egress') || id.includes('deliver') || kind.includes('DELIVER')) {
+  if (
+    id.includes('egress') ||
+    id.includes('deliver') ||
+    id.includes('oms_publish') ||
+    kind.includes('DELIVER') ||
+    kind.includes('EGRESS')
+  ) {
     return { to: '/deliveries' };
   }
   if (id.includes('extract') || id.includes('hes') || kind.includes('INGEST')) {

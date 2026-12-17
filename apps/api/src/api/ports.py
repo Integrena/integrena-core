@@ -29,6 +29,7 @@ from energy_canonical import (
     BatchManifest,
     BatchStatus,
     Consumer,
+    DeliverySourceRefType,
     DeviceCommand,
     DeviceCommandBatch,
     DeviceCommandRepositoryPort,
@@ -38,11 +39,13 @@ from energy_canonical import (
     ExtractionSlice,
     GridTopology,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterHesBinding,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
-    OutageRecord,
-    OutageStatus,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -111,7 +114,7 @@ class DataExplorerEntityKey(StrEnum):
     GRID_TOPOLOGY = "grid_topology"
     SERVICE_ORDERS = "service_orders"
     WORK_ORDERS = "work_orders"
-    OUTAGES = "outages"
+    METER_EVENTS = "meter_events"
     DEVICE_COMMANDS = "device_commands"
     INTERVAL_READINGS = "interval_readings"
 
@@ -142,7 +145,7 @@ class LineageDbSnapshot:
     batches: tuple[BatchManifest, ...] = ()
     extraction_job: ExtractionJob | None = None
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
-    outages: tuple[OutageRecord, ...] = ()
+    meter_events: tuple[MeterEvent, ...] = ()
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
     traces: tuple[TraceLineageItemDTO, ...] = ()
@@ -162,7 +165,7 @@ class RecordDetailSnapshot:
     grid_topology: GridTopology | None = None
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
-    outage: OutageRecord | None = None
+    meter_event: MeterEvent | None = None
     device_command: DeviceCommand | None = None
     device_command_batch: DeviceCommandBatch | None = None
     raw_event: RawEventAudit | None = None
@@ -626,11 +629,13 @@ class OpsStorePort(Protocol):
 
     async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None: ...
 
-    async def list_outages(
+    async def list_meter_events(
         self,
         *,
         query: str | None = None,
-        status: OutageStatus | str | None = None,
+        event_category: MeterEventCategory | str | None = None,
+        severity: MeterEventSeverity | str | None = None,
+        status: MeterEventStatus | str | None = None,
         hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
@@ -639,7 +644,7 @@ class OpsStorePort(Protocol):
         to_utc: datetime | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> OpsPage[OutageRecord]: ...
+    ) -> OpsPage[MeterEvent]: ...
 
     async def search_lineage_snapshot(self, query: str) -> LineageDbSnapshot: ...
 
@@ -806,3 +811,35 @@ class ApiRuntime:
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str | None = None
     extra_metadata: JsonDict = field(default_factory=dict)
+
+
+_DIRECT_WORKFLOW_ID_PREFIXES: tuple[str, ...] = (
+    "stream-",
+    "outage-esc:",
+    "outage-escalation-sweep:",
+    "sched:",
+    "cmd:",
+    "sync:",
+    "replay:",
+    "wf-replay-",
+    "wf-slice-replay-",
+    "wf-quarantine-reprocess-",
+    "mdm-extract:",
+)
+
+
+def derive_delivery_workflow_id(entry: DeliveryLedgerEntry) -> str | None:
+    """Resolve the originating Temporal workflow_id for a meter-event OMS delivery."""
+    corr = entry.correlation_id.strip() if entry.correlation_id else ""
+    if not corr:
+        return None
+    if entry.source_ref_type not in (
+        DeliverySourceRefType.METER_EVENT,
+        DeliverySourceRefType.METER_EVENT_CLUSTER,
+    ):
+        return None
+    if entry.idempotency_key.startswith("oms:esc:") or corr.startswith(
+        _DIRECT_WORKFLOW_ID_PREFIXES
+    ):
+        return corr
+    return f"stream-outage_telemetry-{corr}"

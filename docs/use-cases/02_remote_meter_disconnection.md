@@ -38,7 +38,7 @@ flowchart LR
         WF["Temporal Default Lane\nenergy.RemoteDisconnectBatchWorkflow"]
         POLDB[("PostgreSQL\npolicies (Generic Registry)\n& utility_calendar_events")]
         CMDDB[("PostgreSQL\nraw_event_audit,\ndevice_command_batches,\ndevice_commands & delivery_ledger")]
-        MASTER[("PostgreSQL\nMaster Data & Outages\nmeter_assets, meter_hes_bindings,\ngrid_topology, outages")]
+        MASTER[("PostgreSQL\nMaster Data & Meter Events\nmeter_assets, meter_hes_bindings,\ngrid_topology, meter_events")]
         UI["Operations Cockpit UI\nWorkflows (Policies) · Connections (Inbound Routes)\nData (Device Commands) · Deliveries"]
 
         INGRESS -->|"Start / Signal workflow"| WF

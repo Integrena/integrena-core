@@ -14,9 +14,11 @@ from energy_canonical import (
     HesVendor,
     MeterAsset,
     MeterAssetVeeSnapshot,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventStatus,
     MeterLifecycleStatus,
     MeterTopologySnapshot,
-    OutageRecord,
 )
 from energy_connectors.ports import OutageAlertReceipt
 from energy_workflows.activities import OutageBatchActivities
@@ -74,73 +76,90 @@ class _MinimalMeterAssetRepo:
         return found
 
 
-class _MinimalOutageRepo:
+class _MinimalMeterEventRepo:
     def __init__(self) -> None:
-        self.records: dict[str, OutageRecord] = {}
+        self.records: dict[str, MeterEvent] = {}
 
-    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
-        return self.records.get(external_outage_id)
+    async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
+        return self.records.get(external_event_id)
 
-    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+    async def list_open_event_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+        *,
+        event_category: MeterEventCategory | None = None,
+    ) -> frozenset[str]:
         targets = {s.strip() for s in meter_serials if s.strip()}
         return frozenset(
-            rec.meter_serial for rec in self.records.values() if rec.meter_serial in targets
+            rec.meter_serial
+            for rec in self.records.values()
+            if rec.meter_serial in targets
+            and rec.status is not MeterEventStatus.RESOLVED
+            and (event_category is None or rec.event_category is event_category)
         )
 
     async def bulk_upsert(
-        self, records: Sequence[OutageRecord]
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        self, records: Sequence[MeterEvent]
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
         for rec in records:
-            self.records[rec.external_outage_id] = rec
+            self.records[rec.external_event_id] = rec
         return Result.ok(tuple(records))
 
-    async def claim_overdue_open_outages(
+    async def claim_overdue_open_events(
         self,
         *,
         older_than_utc: datetime,
         escalation_workflow_id: str,
         now_utc: datetime,
         lease_expires_at_utc: datetime,
+        event_category: MeterEventCategory | None = None,
         limit: int = 500,
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
-        _ = (older_than_utc, escalation_workflow_id, now_utc, lease_expires_at_utc, limit)
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
+        _ = (
+            older_than_utc,
+            escalation_workflow_id,
+            now_utc,
+            lease_expires_at_utc,
+            event_category,
+            limit,
+        )
         return Result.ok(())
 
     async def confirm_escalated(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]:
-        _ = (outage_ids, escalation_workflow_id, escalated_at_utc)
+        _ = (event_ids, escalation_workflow_id, escalated_at_utc)
         return Result.ok(0)
 
     async def release_escalation_claim(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
     ) -> Result[int, DomainError]:
-        _ = (outage_ids, escalation_workflow_id)
+        _ = (event_ids, escalation_workflow_id)
         return Result.ok(0)
 
-    async def mark_restored(
+    async def mark_resolved(
         self,
         *,
-        external_outage_id: str,
-        restored_at_utc: datetime,
-    ) -> Result[OutageRecord, DomainError]:
-        _ = restored_at_utc
-        rec = self.records.get(external_outage_id)
+        external_event_id: str,
+        resolved_at_utc: datetime,
+    ) -> Result[MeterEvent, DomainError]:
+        _ = resolved_at_utc
+        rec = self.records.get(external_event_id)
         if rec is None:
-            return Result.fail(NotFoundError(code="OUTAGE_NOT_FOUND", message="missing"))
+            return Result.fail(NotFoundError(code="METER_EVENT_NOT_FOUND", message="missing"))
         return Result.ok(rec)
 
 
 class _StubOmsPublisher:
     def __init__(self) -> None:
-        self.published: list[tuple[str, str | None, tuple[OutageRecord, ...]]] = []
+        self.published: list[tuple[str, str | None, tuple[MeterEvent, ...]]] = []
 
     @property
     def target_system(self) -> str:
@@ -148,7 +167,7 @@ class _StubOmsPublisher:
 
     async def publish_outages(
         self,
-        outages: tuple[OutageRecord, ...],
+        outages: tuple[MeterEvent, ...],
         *,
         idempotency_key: str,
         correlation_id: str | None = None,
@@ -181,11 +200,11 @@ async def test_stream_bridge_routes_valid_outages_and_dlqs_corrupt_messages() ->
         feeder_id="FDR-ALPHA",
         transformer_id="TX-10",
     ).unwrap()
-    outage_repo = _MinimalOutageRepo()
+    meter_event_repo = _MinimalMeterEventRepo()
     oms = _StubOmsPublisher()
     activities = OutageBatchActivities(
         meter_asset_repo=_MinimalMeterAssetRepo(asset, topology),
-        outage_repo=outage_repo,
+        meter_event_repo=meter_event_repo,
         oms_publisher=oms,
     )
     catalog = WorkflowCatalog.from_workflows((OutageBatchWorkflow,))
@@ -238,6 +257,6 @@ async def test_stream_bridge_routes_valid_outages_and_dlqs_corrupt_messages() ->
             consumed = (await consumer.consume_once()).unwrap()
 
     assert consumed == 2
-    assert "out-bridge-100" in outage_repo.records
+    assert "out-bridge-100" in meter_event_repo.records
     assert oms.published[0][1] == "FDR-ALPHA"
     assert len(bus.topic_messages(f"{UtilityTopic.OUTAGES_REALTIME.value}.dlq")) == 1

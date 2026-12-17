@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 import structlog
@@ -20,18 +20,28 @@ from audit import (
     RawEventStatus,
 )
 from energy_canonical import (
+    InboundMeterEvent,
     MeterAssetRepositoryPort,
-    OutageEvent,
-    OutageRecord,
-    OutageRepositoryPort,
-    OutageSeverity,
-    OutageStatus,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventRepositoryPort,
+    MeterEventSeverity,
+    MeterEventStatus,
 )
 from energy_connectors.ports import OmsPublisherPort
 from energy_workflows.activities._errors import raise_for_domain_error
 from energy_workflows.contracts import ACTIVITY_PROCESS_OUTAGE_BATCH
 from security import scrub_json_dict
-from seedwork import ConflictError, DomainError, JsonDict, JsonValue, Result, ValidationError
+from seedwork import (
+    ConflictError,
+    DomainError,
+    JsonDict,
+    JsonValue,
+    ReadOnlyJsonValue,
+    Result,
+    ValidationError,
+    unfreeze_json_mapping,
+)
 from storage import (
     ObjectStoragePort,
     StorageLayer,
@@ -64,10 +74,10 @@ _OMS_PUBLISH_CONCURRENCY = 16
 _RAW_AUDIT_INLINE_BUDGET_BYTES = INLINE_TRANSACTIONAL_PAYLOAD_MAX_BYTES - 8_192
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
-_SEVERITY_RANK: dict[OutageSeverity, int] = {
-    OutageSeverity.SINGLE_METER: 1,
-    OutageSeverity.TRANSFORMER: 2,
-    OutageSeverity.FEEDER: 3,
+_SEVERITY_RANK: dict[MeterEventSeverity, int] = {
+    MeterEventSeverity.SINGLE_METER: 1,
+    MeterEventSeverity.TRANSFORMER: 2,
+    MeterEventSeverity.FEEDER: 3,
 }
 
 
@@ -128,11 +138,28 @@ def _required_bounded_str(
     return Result.ok(cleaned)
 
 
-def parse_outage_event_bytes(payload_bytes: bytes) -> Result[OutageEvent, ValidationError]:
-    """Parse and strictly validate a JSON-encoded OutageEvent message within DB schema limits."""
+def _reject_non_standard_json_constant(token: str) -> object:
+    raise ValueError(f"Non-standard JSON numeric constant '{token}' is forbidden")
+
+
+def _contains_nul_byte(value: object) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul_byte(k) or _contains_nul_byte(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_nul_byte(item) for item in value)
+    return False
+
+
+def parse_outage_event_bytes(payload_bytes: bytes) -> Result[InboundMeterEvent, ValidationError]:
+    """Parse and strictly validate a JSON-encoded Last-Gasp outage payload into InboundMeterEvent."""
     try:
-        decoded = json.loads(payload_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        decoded = json.loads(
+            payload_bytes.decode("utf-8"),
+            parse_constant=_reject_non_standard_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         return Result.fail(
             ValidationError(
                 code="INVALID_OUTAGE_PAYLOAD",
@@ -143,7 +170,7 @@ def parse_outage_event_bytes(payload_bytes: bytes) -> Result[OutageEvent, Valida
         return Result.fail(
             ValidationError(
                 code="INVALID_OUTAGE_PAYLOAD",
-                message="OutageEvent payload must be a JSON object",
+                message="InboundMeterEvent payload must be a JSON object",
             )
         )
 
@@ -176,11 +203,23 @@ def parse_outage_event_bytes(payload_bytes: bytes) -> Result[OutageEvent, Valida
             )
         )
 
+    cat_res = _optional_bounded_str(decoded, "event_category", max_len=32)
+    if cat_res.is_err:
+        return Result.fail(cat_res.unwrap_err())
+    raw_cat = cat_res.unwrap()
+    if raw_cat is not None and raw_cat.upper() != MeterEventCategory.OUTAGE.value:
+        return Result.fail(
+            ValidationError(
+                code="NON_OUTAGE_METER_EVENT",
+                message=(f"Outage telemetry stream refuses non-OUTAGE event_category '{raw_cat}'."),
+            )
+        )
+
     sev_res = _required_bounded_str(decoded, "severity", max_len=32)
     if sev_res.is_err:
         return Result.fail(sev_res.unwrap_err())
     try:
-        severity = OutageSeverity(sev_res.unwrap().upper())
+        severity = MeterEventSeverity(sev_res.unwrap().upper())
     except ValueError:
         return Result.fail(
             ValidationError(
@@ -189,6 +228,9 @@ def parse_outage_event_bytes(payload_bytes: bytes) -> Result[OutageEvent, Valida
             )
         )
 
+    type_code_res = _optional_bounded_str(decoded, "event_type_code", max_len=64)
+    if type_code_res.is_err:
+        return Result.fail(type_code_res.unwrap_err())
     sp_res = _optional_bounded_str(decoded, "service_point_id", max_len=_MAX_ID_LENGTH)
     if sp_res.is_err:
         return Result.fail(sp_res.unwrap_err())
@@ -199,60 +241,146 @@ def parse_outage_event_bytes(payload_bytes: bytes) -> Result[OutageEvent, Valida
     if fdr_res.is_err:
         return Result.fail(fdr_res.unwrap_err())
 
+    raw_details = decoded.get("details_json")
+    details_json: JsonDict | None = None
+    if raw_details is not None:
+        if not isinstance(raw_details, dict):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_OUTAGE_PAYLOAD",
+                    message="details_json must be a JSON object when provided",
+                )
+            )
+        if _contains_nul_byte(raw_details):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_OUTAGE_PAYLOAD",
+                    message="details_json contains forbidden NUL characters",
+                )
+            )
+        details_json = raw_details
+
     return Result.ok(
-        OutageEvent(
-            external_outage_id=ext_res.unwrap(),
+        InboundMeterEvent(
+            external_event_id=ext_res.unwrap(),
             meter_serial=serial_res.unwrap(),
             hes_vendor=vendor_res.unwrap().lower(),
             detected_at_utc=detected_at.astimezone(UTC),
+            event_category=MeterEventCategory.OUTAGE,
+            event_type_code=type_code_res.unwrap(),
             severity=severity,
             service_point_id=sp_res.unwrap(),
             transformer_id=tx_res.unwrap(),
             feeder_id=fdr_res.unwrap(),
+            details_json=details_json,
         )
     )
 
 
-def _deduplicate_events(events: Sequence[OutageEvent]) -> list[OutageEvent]:
-    """Merge duplicate external_outage_id messages inside one micro-batch before DB upsert."""
-    merged: dict[str, OutageEvent] = {}
-    for ev in events:
-        existing = merged.get(ev.external_outage_id)
+def _merge_inbound_details(
+    existing: Mapping[str, ReadOnlyJsonValue] | None,
+    incoming: Mapping[str, ReadOnlyJsonValue] | None,
+) -> JsonDict | None:
+    if existing is None and incoming is None:
+        return None
+    if existing is None:
+        return unfreeze_json_mapping(incoming) if incoming is not None else None
+    if incoming is None:
+        return unfreeze_json_mapping(existing)
+    merged = unfreeze_json_mapping(existing)
+    merged.update(unfreeze_json_mapping(incoming))
+    return merged
+
+
+def _deduplicate_events(
+    entries: Sequence[tuple[StreamBatchMessageDto, InboundMeterEvent]],
+    *,
+    correlation_id: str | None = None,
+) -> tuple[list[InboundMeterEvent], list[StreamMessageCoordinateDto]]:
+    """Merge duplicate external_event_id messages; quarantine intra-batch identity conflicts."""
+    merged: dict[str, InboundMeterEvent] = {}
+    conflicting: list[StreamMessageCoordinateDto] = []
+    for msg, ev in entries:
+        existing = merged.get(ev.external_event_id)
         if existing is None:
-            merged[ev.external_outage_id] = ev
+            merged[ev.external_event_id] = ev
+            continue
+        if (
+            existing.event_category is not ev.event_category
+            or existing.meter_serial != ev.meter_serial
+            or existing.hes_vendor != ev.hes_vendor
+        ):
+            logger.error(
+                "outage_telemetry_identity_conflict",
+                correlation_id=correlation_id,
+                message_id=msg.message_id,
+                topic=msg.topic,
+                external_event_id=ev.external_event_id,
+                existing_meter_serial=existing.meter_serial,
+                incoming_meter_serial=ev.meter_serial,
+                existing_hes_vendor=existing.hes_vendor,
+                incoming_hes_vendor=ev.hes_vendor,
+            )
+            conflicting.append(
+                StreamMessageCoordinateDto(partition=msg.partition, offset=msg.offset)
+            )
             continue
         higher_sev = (
             ev.severity
             if _SEVERITY_RANK[ev.severity] > _SEVERITY_RANK[existing.severity]
             else existing.severity
         )
-        merged[ev.external_outage_id] = OutageEvent(
-            external_outage_id=existing.external_outage_id,
+        merged[ev.external_event_id] = InboundMeterEvent(
+            external_event_id=existing.external_event_id,
             meter_serial=existing.meter_serial,
             hes_vendor=existing.hes_vendor,
             detected_at_utc=min(existing.detected_at_utc, ev.detected_at_utc),
+            event_category=existing.event_category,
+            event_type_code=ev.event_type_code or existing.event_type_code,
             severity=higher_sev,
             service_point_id=ev.service_point_id or existing.service_point_id,
             transformer_id=ev.transformer_id or existing.transformer_id,
             feeder_id=ev.feeder_id or existing.feeder_id,
+            details_json=_merge_inbound_details(existing.details_json, ev.details_json),
         )
-    return list(merged.values())
+    return list(merged.values()), conflicting
 
 
-def _group_outage_key(record: OutageRecord) -> tuple[str, str | None]:
+def _group_outage_key(record: MeterEvent) -> tuple[str, str | None]:
     if record.feeder_id and record.feeder_id.strip():
         feeder = record.feeder_id.strip()
         return (f"feeder:{feeder}", feeder)
     if record.transformer_id and record.transformer_id.strip():
         xfmr = record.transformer_id.strip()
         return (f"xfmr:{xfmr}", xfmr)
-    return (f"single:{record.external_outage_id}", None)
+    return (f"single:{record.external_event_id}", None)
 
 
-def _deterministic_group_idempotency_key(group_key: str, records: Sequence[OutageRecord]) -> str:
-    joined_ids = ",".join(sorted(r.external_outage_id for r in records))
-    digest = hashlib.sha256(f"{group_key}:{joined_ids}".encode()).hexdigest()[:24]
-    return f"oms:rt:{group_key}:{digest}"
+def _deterministic_group_idempotency_key(group_key: str, records: Sequence[MeterEvent]) -> str:
+    # Include canonical state so identical cross-batch redeliveries hit ALREADY_DELIVERED
+    # while genuine severity or topology upgrades deliver cleanly under a distinct key.
+    canonical_members = sorted(
+        json.dumps(
+            (
+                r.external_event_id,
+                r.severity.value,
+                r.status.value,
+                r.event_type_code or "",
+                r.service_point_id or "",
+                r.transformer_id or "",
+                r.feeder_id or "",
+                r.detected_at_utc.astimezone(UTC).isoformat(),
+            ),
+            separators=(",", ":"),
+        )
+        for r in records
+    )
+    digest = hashlib.sha256(f"{group_key}:{','.join(canonical_members)}".encode()).hexdigest()[:24]
+    candidate = f"oms:rt:{group_key}:{digest}"
+    if len(candidate) <= 256:
+        return candidate
+    group_hash = hashlib.sha256(group_key.encode("utf-8")).hexdigest()[:16]
+    return f"oms:rt:{group_key[:180]}:{group_hash}:{digest}"
 
 
 class OutageBatchActivities:
@@ -262,13 +390,13 @@ class OutageBatchActivities:
         self,
         *,
         meter_asset_repo: MeterAssetRepositoryPort,
-        outage_repo: OutageRepositoryPort,
+        meter_event_repo: MeterEventRepositoryPort,
         oms_publisher: OmsPublisherPort,
         raw_event_repo: RawEventAuditRepositoryPort | None = None,
         object_storage: ObjectStoragePort | None = None,
     ) -> None:
         self._meter_asset_repo = meter_asset_repo
-        self._outage_repo = outage_repo
+        self._meter_event_repo = meter_event_repo
         self._oms_publisher = oms_publisher
         self._raw_event_repo = raw_event_repo
         self._object_storage = object_storage
@@ -532,7 +660,7 @@ class OutageBatchActivities:
         received_at_utc = datetime.now(UTC)
         resolved_topic = source_topic or messages[0].topic
         rejected: list[StreamMessageCoordinateDto] = []
-        parsed_events: list[OutageEvent] = []
+        parsed_entries: list[tuple[StreamBatchMessageDto, InboundMeterEvent]] = []
         inbound_event_snapshots: list[JsonDict] = []
 
         for msg in messages:
@@ -567,13 +695,15 @@ class OutageBatchActivities:
                 )
                 continue
             ev = parsed_res.unwrap()
-            parsed_events.append(ev)
+            parsed_entries.append((msg, ev))
             inbound_event_snapshots.append(
                 {
                     "messageId": msg.message_id,
                     "partition": msg.partition,
                     "offset": msg.offset,
-                    "externalOutageId": ev.external_outage_id,
+                    "externalEventId": ev.external_event_id,
+                    "eventCategory": ev.event_category.value,
+                    "eventTypeCode": ev.event_type_code,
                     "meterSerial": ev.meter_serial,
                     "hesVendor": ev.hes_vendor,
                     "severity": ev.severity.value,
@@ -581,11 +711,16 @@ class OutageBatchActivities:
                     "servicePointId": ev.service_point_id,
                     "transformerId": ev.transformer_id,
                     "feederId": ev.feeder_id,
+                    "detailsJson": (
+                        unfreeze_json_mapping(ev.details_json)
+                        if ev.details_json is not None
+                        else None
+                    ),
                 }
             )
 
-        rejected_tuple = tuple(rejected)
-        if not parsed_events:
+        if not parsed_entries:
+            rejected_tuple = tuple(rejected)
             quarantined_audit = await self._persist_initial_batch_audit(
                 correlation_id=correlation_id,
                 source_topic=resolved_topic,
@@ -613,7 +748,13 @@ class OutageBatchActivities:
                 None,
             )
 
-        distinct_vendors = sorted({ev.hes_vendor for ev in parsed_events})
+        deduped_events, conflict_coords = _deduplicate_events(
+            parsed_entries, correlation_id=correlation_id
+        )
+        rejected.extend(conflict_coords)
+        rejected_tuple = tuple(rejected)
+
+        distinct_vendors = sorted({ev.hes_vendor for _, ev in parsed_entries})
         batch_source_system = (
             distinct_vendors[0] if len(distinct_vendors) == 1 else "hes_multi_vendor"
         )
@@ -628,7 +769,6 @@ class OutageBatchActivities:
             received_at_utc=received_at_utc,
         )
 
-        deduped_events = _deduplicate_events(parsed_events)
         serials_needing_topology = sorted(
             {
                 ev.meter_serial
@@ -642,31 +782,63 @@ class OutageBatchActivities:
             else {}
         )
 
-        records: list[OutageRecord] = []
+        records: list[MeterEvent] = []
         for event in deduped_events:
             topo = topology_map.get(event.meter_serial)
             enriched = (
-                OutageEvent(
-                    external_outage_id=event.external_outage_id,
+                InboundMeterEvent(
+                    external_event_id=event.external_event_id,
                     meter_serial=event.meter_serial,
                     hes_vendor=event.hes_vendor,
                     detected_at_utc=event.detected_at_utc,
+                    event_category=event.event_category,
+                    event_type_code=event.event_type_code,
                     severity=event.severity,
                     service_point_id=event.service_point_id or topo.service_point_code,
                     transformer_id=event.transformer_id or topo.transformer_id,
                     feeder_id=event.feeder_id or topo.feeder_id,
+                    details_json=event.details_json,
                 )
                 if topo is not None
                 else event
             )
-            records.append(OutageRecord.open_from_event(enriched))
+            event_res = MeterEvent.from_inbound(enriched)
+            if event_res.is_err:
+                ev_err = event_res.unwrap_err()
+                logger.error(
+                    "outage_telemetry_meter_event_build_failed",
+                    correlation_id=correlation_id,
+                    external_event_id=enriched.external_event_id,
+                    error_code=ev_err.code,
+                    error=ev_err.message,
+                )
+                await self._finalize_batch_audit(
+                    initial_audit,
+                    correlation_id=correlation_id,
+                    received_count=len(messages),
+                    processed_count=0,
+                    rejected_count=len(rejected_tuple),
+                    published_count=0,
+                    received_at_utc=received_at_utc,
+                    failure_error=ev_err,
+                )
+                return (
+                    StreamBatchWorkflowOutcome(
+                        received_count=len(messages),
+                        processed_count=0,
+                        nack_batch=True,
+                        failure_reason=ev_err.message,
+                    ),
+                    ev_err,
+                )
+            records.append(event_res.unwrap())
 
-        persisted_list: list[OutageRecord] = []
+        persisted_list: list[MeterEvent] = []
         for idx in range(0, len(records), _UPSERT_CHUNK_SIZE):
             if activity.in_activity():
                 activity.heartbeat(f"upsert:{idx}/{len(records)}")
             chunk = records[idx : idx + _UPSERT_CHUNK_SIZE]
-            upsert_res = await self._outage_repo.bulk_upsert(chunk)
+            upsert_res = await self._meter_event_repo.bulk_upsert(chunk)
             if upsert_res.is_err:
                 upsert_err = upsert_res.unwrap_err()
                 logger.error(
@@ -698,11 +870,11 @@ class OutageBatchActivities:
             persisted_list.extend(upsert_res.unwrap())
 
         persisted = tuple(persisted_list)
-        open_outages = [rec for rec in persisted if rec.status is OutageStatus.OPEN]
+        open_outages = [rec for rec in persisted if rec.status is MeterEventStatus.OPEN]
 
-        grouped: dict[str, list[OutageRecord]] = defaultdict(list)
+        grouped: dict[str, list[MeterEvent]] = defaultdict(list)
         cluster_refs: dict[str, str | None] = {}
-        unmapped_singles: list[OutageRecord] = []
+        unmapped_singles: list[MeterEvent] = []
         for rec in open_outages:
             group_key, cluster_ref = _group_outage_key(rec)
             if cluster_ref is None:
@@ -711,15 +883,15 @@ class OutageBatchActivities:
                 grouped[group_key].append(rec)
                 cluster_refs[group_key] = cluster_ref
 
-        publish_work: list[tuple[str, str | None, tuple[OutageRecord, ...]]] = [
+        publish_work: list[tuple[str, str | None, tuple[MeterEvent, ...]]] = [
             (
                 group_key,
                 cluster_refs[group_key],
-                tuple(sorted(group_records, key=lambda r: r.external_outage_id)),
+                tuple(sorted(group_records, key=lambda r: r.external_event_id)),
             )
             for group_key, group_records in sorted(grouped.items())
         ]
-        unmapped_singles.sort(key=lambda r: r.external_outage_id)
+        unmapped_singles.sort(key=lambda r: r.external_event_id)
         for start in range(0, len(unmapped_singles), _UNMAPPED_OMS_CHUNK_SIZE):
             single_chunk = tuple(unmapped_singles[start : start + _UNMAPPED_OMS_CHUNK_SIZE])
             publish_work.append(("singles", None, single_chunk))
@@ -733,7 +905,7 @@ class OutageBatchActivities:
         total_groups = len(publish_work)
 
         async def _publish_one(
-            group_key: str, cluster_ref: str | None, batch_records: tuple[OutageRecord, ...]
+            group_key: str, cluster_ref: str | None, batch_records: tuple[MeterEvent, ...]
         ) -> tuple[DomainError | None, int]:
             nonlocal completed_groups
             async with sem:

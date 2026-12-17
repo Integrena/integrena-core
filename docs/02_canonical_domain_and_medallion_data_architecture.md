@@ -13,7 +13,7 @@ Integrena applies the **Medallion Architecture (Bronze → Silver → Gold)** ta
 | Workload | Bronze (Immutable Raw) | Silver (Canonical Single Source of Truth) | Egress / Gold (Pluggable) |
 | :--- | :--- | :--- | :--- |
 | **Bulk AMI Telemetry & Billing Profiles** (100M–1B rows/day) | **Object Storage WORM (S3 / MinIO / ADLS):** untouched vendor files (`CMEP`, `MultiSpeak XML`, `ZONOS JSON`, `CSV`) + `sha256` | **Apache Iceberg REST Catalog (Polaris / Lakekeeper) on S3/MinIO:** ACID IEC 62056 OBIS + 61968-9 canonical tables (`silver.meter_readings`) with revision resolution + **Silver Quarantine Parquet** (`raw == valid + quarantined + duplicates`) | **On-the-fly transform** Silver → MDM Kafka / Object Claim-Check (log receipt in `delivery_ledger`). Optional **Gold** Iceberg rollups **OR** **ClickHouse** hot serving sink via native `ArrowStream` ingest. |
-| **Operational Master Data & Grid Events** (Meters, Service Points, Outages) | **S3 Archive / Short-TTL Audit Table:** raw inbound JSON/XML payload for replay & regulatory audit | **PostgreSQL 16 Authoritative Tables:** SCD Type-2 `meter_assets` (Meter-to-HES Asset Directory + Transformer/Feeder Topology + Cross-System IDs), `outages`, `extraction_jobs`, `extraction_slices` | **On-the-fly transform** Silver → SAP IS-U / OMS / MDM wire format + durable `delivery_ledger` receipt. |
+| **Operational Master Data & Grid Events** (Meters, Service Points, Meter Events) | **S3 Archive / Short-TTL Audit Table:** raw inbound JSON/XML payload for replay & regulatory audit | **PostgreSQL 16 Authoritative Tables:** SCD Type-2 `meter_assets` (Meter-to-HES Asset Directory + Transformer/Feeder Topology + Cross-System IDs), `meter_events`, `extraction_jobs`, `extraction_slices` | **On-the-fly transform** Silver → SAP IS-U / OMS / MDM wire format + durable `delivery_ledger` receipt. |
 
 ### Why Apache Iceberg (Not Plain S3 Parquet) Is Mandatory for Silver
 1. **Revisions & Overlapping Drops:** HES systems (e.g., ZONOS `revision: 0 → 1`, estimated → validated billing profiles) routinely resend updated values for prior timestamps. Iceberg provides ACID commits, deterministic cross-batch deduplication (`ORDER BY revision DESC, quality_precedence DESC`), and snapshot time-travel for regulatory billing audits.
@@ -49,7 +49,7 @@ s3://<utility>-integrena-data-<env>/
 
 ## 3. Pure Canonical Domain Models (`energy_canonical`)
 
-Zero framework, ORM, Pydantic, or AWS SDK imports. All domain objects are immutable `@dataclass(frozen=True)` with explicit `StrEnum` constants, prefix-based IDs (`ig_mtr_`, `ig_bat_`, `ig_job_`, `ig_slc_`, `ig_out_`, `ig_dlv_`), and `Result[T, E]` error handling.
+Zero framework, ORM, Pydantic, or AWS SDK imports. All domain objects are immutable `@dataclass(frozen=True)` with explicit `StrEnum` constants, prefix-based IDs (`ig_mtr_`, `ig_bat_`, `ig_job_`, `ig_slc_`, `ig_mev_`, `ig_dlv_`), and `Result[T, E]` error handling.
 
 ### Extensibility Rule (Open-Closed Vendors & OBIS Profiles)
 * Built-in `HesVendor` constants cover common vendors (`landis_gyr`, `itron`, `siemens`, `zonos`, `sensus`), while all runtime registries (`VendorParserRegistry`, `HesConnectorRegistry`, `ObisMappingRegistry`) accept **custom string keys registered via Python `entry_points` or customer startup hooks** inside `utility-<customer>`. Adding a regional meter vendor (e.g., `genus`, `secure`, `kamstrup`) or utility-specific OBIS code requires **zero modifications to `integrena-core`**.
@@ -244,8 +244,8 @@ erDiagram
         varchar idempotency_key UK
         varchar target_system "oracle_mdm | sap_isu | oms"
         varchar transport "KAFKA | S3_CLAIM_CHECK | SOAP | REST | SFTP"
-        varchar source_ref_type "BATCH | METER_EVENT | OUTAGE"
-        varchar source_ref_id "batch_id / event_id / outage_id"
+        varchar source_ref_type "BATCH | METER_EVENT | METER_EVENT_CLUSTER | DEVICE_COMMAND"
+        varchar source_ref_id "batch_id / event_id / cluster_ref_id"
         varchar correlation_id "Indexed"
         varchar status "IN_FLIGHT | DELIVERED | RETRYING | FAILED"
         int http_status_code "nullable"
@@ -256,20 +256,23 @@ erDiagram
         timestamptz delivered_at
     }
 
-    outages {
-        varchar id PK "ig_out_*"
-        varchar external_outage_id UK
+    meter_events {
+        varchar id PK "ig_mev_*"
+        varchar external_event_id UK
         varchar meter_serial
+        varchar event_category "OUTAGE | TAMPER | POWER_QUALITY | HARDWARE | COMMUNICATION"
+        varchar event_type_code "nullable — vendor/IEC 61968-9 code"
         varchar service_point_id
-        varchar transformer_id "Indexed — Storm grouping"
-        varchar feeder_id "Indexed — Storm grouping"
+        varchar transformer_id "Indexed — Feeder/Transformer grouping"
+        varchar feeder_id "Indexed — Feeder/Transformer grouping"
         varchar hes_vendor
         varchar severity "SINGLE_METER | TRANSFORMER | FEEDER"
-        varchar status "OPEN | ESCALATED | RESTORED"
+        varchar status "OPEN | ESCALATING | ESCALATED | RESOLVED"
         varchar escalation_group_workflow_id "nullable — 1 workflow per Feeder/Transformer"
+        jsonb details_json "Event-category attributes"
         timestamptz detected_at_utc "Indexed for sweep"
         timestamptz escalated_at_utc "nullable"
-        timestamptz restored_at_utc "nullable"
+        timestamptz resolved_at_utc "nullable"
     }
 
     trace_events {
@@ -313,7 +316,7 @@ erDiagram
 
     extraction_jobs ||--o{ extraction_slices : "fans out"
     batch_manifests |o--o{ extraction_slices : "fulfills"
-    meter_assets ||--o{ outages : "reports"
+    meter_assets ||--o{ meter_events : "reports"
     batch_manifests ||..o{ delivery_ledger : "delivered via"
 ```
 
@@ -333,8 +336,9 @@ erDiagram
        ON meter_assets (meter_serial) WHERE is_current = TRUE;
    CREATE INDEX ix_meter_assets_scd2_window
        ON meter_assets (meter_serial, effective_from_utc, effective_to_utc);
-   CREATE INDEX ix_outages_open_escalation_sweep
-       ON outages (detected_at_utc) WHERE status = 'OPEN';
+   CREATE INDEX ix_meter_events_open_escalation_sweep
+       ON meter_events (event_category, detected_at_utc, id)
+       WHERE status IN ('OPEN', 'ESCALATING');
    ```
    * **Zero Hot-Path Postgres Queries for AMI Batches:** Whenever `meter_assets` syncs (or every 15 minutes), an async job exports `silver/iceberg/meter_assets_snapshot/` to S3/MinIO so Polars performs a local Arrow SCD-2 range join (`measured_at_utc BETWEEN effective_from_utc AND COALESCE(effective_to_utc, 'infinity')`) in <100 ms with zero PostgreSQL IOPS load.
 4. **Chunked Retention Cleanup:** Any operational audit/raw event retention cleanup MUST mutate in bounded `LIMIT 1000` batches with per-batch commits and `await asyncio.sleep(0.1)` yields to prevent PostgreSQL autovacuum/WAL spikes.

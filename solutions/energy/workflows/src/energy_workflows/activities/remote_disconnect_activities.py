@@ -33,9 +33,10 @@ from energy_canonical import (
     MeterAssetRepositoryPort,
     MeterBillingStatusSnapshot,
     MeterEligibilityContext,
+    MeterEventCategory,
+    MeterEventRepositoryPort,
     MeterHesBinding,
     MeterHesBindingRepositoryPort,
-    OutageRepositoryPort,
     ServicePointRepositoryPort,
     WindowDecisionKind,
     evaluate_meter_eligibility,
@@ -279,7 +280,7 @@ class RemoteDisconnectActivities:
         meter_hes_binding_repo: MeterHesBindingRepositoryPort,
         service_point_repo: ServicePointRepositoryPort,
         consumer_repo: ConsumerRepositoryPort,
-        outage_repo: OutageRepositoryPort,
+        meter_event_repo: MeterEventRepositoryPort,
         hes_command_port: HesDeviceCommandPort,
         cis_billing_port: CisBillingPort,
         mdm_callback_port: MdmCommandCallbackPort,
@@ -292,7 +293,7 @@ class RemoteDisconnectActivities:
         self._meter_hes_binding_repo = meter_hes_binding_repo
         self._service_point_repo = service_point_repo
         self._consumer_repo = consumer_repo
-        self._outage_repo = outage_repo
+        self._meter_event_repo = meter_event_repo
         self._hes_command_port = hes_command_port
         self._cis_billing_port = cis_billing_port
         self._mdm_callback_port = mdm_callback_port
@@ -819,7 +820,9 @@ class RemoteDisconnectActivities:
             meter_serials
         )
         bindings_by_serial = await self._meter_hes_binding_repo.get_by_serials(meter_serials)
-        open_outage_serials = await self._outage_repo.list_open_outage_meter_serials(meter_serials)
+        open_outage_serials = await self._meter_event_repo.list_open_event_meter_serials(
+            meter_serials, event_category=MeterEventCategory.OUTAGE
+        )
 
         # Resolve service_point -> account_number in bulk (zero N+1 queries).
         sp_codes_to_lookup: set[str] = set()

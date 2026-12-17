@@ -53,10 +53,10 @@ Integrena is engineered around **3 Support & Customer Guarantees**:
 3. **Replay data surgically from any stage (batch OR single meter / single record)**
 
 ### 2.1 One Global Search Bar → Instant Plain-English Diagnosis (<2s)
-A single search input in `web` resolves **any identifier**: `meter_serial`, `service_point_id`, `correlation_id`, `batch_id`, `work_order_id`, `external_ack_id`, or `outage_id`.
+A single search input in `web` resolves **any identifier**: `meter_serial`, `service_point_id`, `correlation_id`, `batch_id`, `work_order_id`, `external_ack_id`, or `meter_event_id`.
 
 * **Latency Architecture:**
-  * Transactional & operational lookups (`meter_assets`, `extraction_jobs`, `extraction_slices`, `batch_manifests`, `delivery_ledger`, `outages`, `raw_event_audit`) hit indexed **PostgreSQL 16** in **<15 ms**.
+  * Transactional & operational lookups (`meter_assets`, `extraction_jobs`, `extraction_slices`, `batch_manifests`, `delivery_ledger`, `meter_events`, `raw_event_audit`) hit indexed **PostgreSQL 16** in **<15 ms**.
   * Bulk AMI meter/OBIS lookups across 1B+ rows hit **ClickHouse** (`ORDER BY (meter_serial, measured_at_utc, obis_code)`) in **<50 ms** (or DuckDB over compacted Iceberg when ClickHouse is not deployed).
 * **Diagnosis Banner:** Immediately summarizes root cause + next action:
   * *"❌ Quarantined in Batch `ig_bat_92` (02:14 UTC): `AMBIGUOUS_DST_MISSING_OFFSET` — [View Raw Snippet] [Fix & Replay]"*

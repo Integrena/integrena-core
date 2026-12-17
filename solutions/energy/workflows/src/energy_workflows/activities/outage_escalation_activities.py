@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -12,12 +13,14 @@ import structlog
 from temporalio import activity
 
 from energy_canonical import (
-    OutageRecord,
-    OutageRepositoryPort,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventRepositoryPort,
 )
 from energy_connectors.ports import OmsPublisherPort
 from energy_workflows.activities._errors import raise_for_domain_error
 from energy_workflows.contracts import (
+    ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES,
     OutageEscalationChunkResult,
     OutageEscalationSweepInput,
 )
@@ -32,8 +35,8 @@ from temporal import ActivityQueueTarget, activity_tier
 logger = structlog.get_logger(__name__)
 
 
-def _escalation_group_key(record: OutageRecord) -> tuple[str, str | None, bool]:
-    """Group outages by feeder_id, else transformer_id, else single-meter key."""
+def _escalation_group_key(record: MeterEvent) -> tuple[str, str | None, bool]:
+    """Group outage meter events by feeder_id, else transformer_id, else single-meter key."""
     if record.feeder_id and record.feeder_id.strip():
         feeder = record.feeder_id.strip()
         return (f"feeder:{feeder}", feeder, True)
@@ -44,12 +47,26 @@ def _escalation_group_key(record: OutageRecord) -> tuple[str, str | None, bool]:
 
 
 def _escalation_idempotency_key(
-    workflow_id: str, group_key: str, records: Sequence[OutageRecord]
+    workflow_id: str, group_key: str, records: Sequence[MeterEvent]
 ) -> str:
-    """Include deterministic member-ID digest bounded strictly <= 256 chars."""
-    member_digest = hashlib.sha256(",".join(sorted(r.id for r in records)).encode()).hexdigest()[
-        :16
-    ]
+    """Include deterministic canonical member-state digest bounded strictly <= 256 chars."""
+    canonical_members = sorted(
+        json.dumps(
+            (
+                r.id,
+                r.severity.value,
+                r.status.value,
+                r.event_type_code or "",
+                r.service_point_id or "",
+                r.transformer_id or "",
+                r.feeder_id or "",
+                r.detected_at_utc.astimezone(UTC).isoformat(),
+            ),
+            separators=(",", ":"),
+        )
+        for r in records
+    )
+    member_digest = hashlib.sha256(",".join(canonical_members).encode("utf-8")).hexdigest()[:16]
     raw = f"oms:esc:{workflow_id}:{group_key}:{member_digest}"
     if len(raw) <= 256:
         return raw
@@ -63,18 +80,18 @@ class OutageEscalationActivities:
     def __init__(
         self,
         *,
-        outage_repo: OutageRepositoryPort,
+        meter_event_repo: MeterEventRepositoryPort,
         oms_publisher: OmsPublisherPort,
         notification_trigger: NotificationDispatchTriggerPort | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._outage_repo = outage_repo
+        self._meter_event_repo = meter_event_repo
         self._oms_publisher = oms_publisher
         self._notification_trigger = notification_trigger
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
     @activity_tier(ActivityQueueTarget.CRITICAL)
-    @activity.defn(name="energy.sweep_overdue_open_outages")
+    @activity.defn(name=ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES)
     async def sweep_overdue_open_outages(
         self, cmd: OutageEscalationSweepInput
     ) -> OutageEscalationChunkResult:
@@ -89,11 +106,12 @@ class OutageEscalationActivities:
             else default_wf_id
         )
 
-        claim_res = await self._outage_repo.claim_overdue_open_outages(
+        claim_res = await self._meter_event_repo.claim_overdue_open_events(
             older_than_utc=older_than_utc,
             escalation_workflow_id=workflow_id,
             now_utc=now_utc,
             lease_expires_at_utc=lease_expires_at_utc,
+            event_category=MeterEventCategory.OUTAGE,
             limit=cmd.batch_limit,
         )
         if claim_res.is_err:
@@ -107,7 +125,7 @@ class OutageEscalationActivities:
                 single_outages_escalated=0,
             )
 
-        grouped: dict[str, list[OutageRecord]] = defaultdict(list)
+        grouped: dict[str, list[MeterEvent]] = defaultdict(list)
         cluster_refs: dict[str, str | None] = {}
         is_topology_group: dict[str, bool] = {}
 
@@ -122,7 +140,7 @@ class OutageEscalationActivities:
         single_outages = 0
 
         for idx, (group_key, raw_records) in enumerate(ordered_groups):
-            records = sorted(raw_records, key=lambda r: (r.external_outage_id, r.id))
+            records = sorted(raw_records, key=lambda r: (r.external_event_id, r.id))
             if activity.in_activity():
                 activity.heartbeat(f"group:{idx}/{len(ordered_groups)}")
             pub_res = await self._oms_publisher.publish_outages(
@@ -144,8 +162,8 @@ class OutageEscalationActivities:
                 unconfirmed_ids = [
                     rec.id for _, rem_records in ordered_groups[idx:] for rec in rem_records
                 ]
-                rel_res = await self._outage_repo.release_escalation_claim(
-                    outage_ids=unconfirmed_ids,
+                rel_res = await self._meter_event_repo.release_escalation_claim(
+                    event_ids=unconfirmed_ids,
                     escalation_workflow_id=workflow_id,
                 )
                 if rel_res.is_err:
@@ -158,8 +176,8 @@ class OutageEscalationActivities:
                     )
                 raise_for_domain_error(pub_err)
 
-            confirm_res = await self._outage_repo.confirm_escalated(
-                outage_ids=[r.id for r in records],
+            confirm_res = await self._meter_event_repo.confirm_escalated(
+                event_ids=[r.id for r in records],
                 escalation_workflow_id=workflow_id,
                 escalated_at_utc=self._clock(),
             )
@@ -168,8 +186,8 @@ class OutageEscalationActivities:
                     rec.id for _, rem_records in ordered_groups[idx + 1 :] for rec in rem_records
                 ]
                 if remaining_ids:
-                    rel_res = await self._outage_repo.release_escalation_claim(
-                        outage_ids=remaining_ids,
+                    rel_res = await self._meter_event_repo.release_escalation_claim(
+                        event_ids=remaining_ids,
                         escalation_workflow_id=workflow_id,
                     )
                     if rel_res.is_err:
@@ -194,9 +212,13 @@ class OutageEscalationActivities:
                     is_transformer = group_key.startswith("xfmr:")
                     asset_label = "Transformer" if is_transformer else "Feeder"
                     deep_link = (
-                        f"/explorer?entityKey=outages&q={quote(cluster_ref, safe='')}"
+                        f"/explorer?entityKey=meter_events&q={quote(cluster_ref, safe='')}"
                         if cluster_ref and is_topology_group[group_key]
-                        else "/explorer?entityKey=outages"
+                        else (
+                            f"/explorer/meter_events/{quote(records[0].id, safe='')}"
+                            if len(records) == 1
+                            else "/explorer?entityKey=meter_events"
+                        )
                     )
                     dispatch_res = await self._notification_trigger.dispatch(
                         event_type="energy.outage.escalated",

@@ -20,7 +20,7 @@ def test_utility_cell_base_metadata_composes_all_24_tables() -> None:
         "extraction_jobs",
         "extraction_slices",
         "delivery_ledger",
-        "outages",
+        "meter_events",
         "audit_log",
         "raw_event_audit",
         "global_entity_map",

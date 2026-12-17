@@ -279,19 +279,19 @@ export function HealthOverviewPage({ onNavigate }: HealthOverviewPageProps): Rea
                 onClick={() => onNavigate({ to: '/quarantine' })}
               />
               <StatCard
-                title="Open / Escalated Outages"
-                value={`${formatInteger(overview.openOutages)} / ${formatInteger(overview.escalatedOutages)}`}
-                subtitle="Feeder & transformer alerts"
+                title="Open / Escalated Meter Events"
+                value={`${formatInteger(overview.openMeterEvents)} / ${formatInteger(overview.escalatedMeterEvents)}`}
+                subtitle="Active device & grid alerts"
                 tone={
-                  overview.escalatedOutages > 0
+                  overview.escalatedMeterEvents > 0
                     ? 'critical'
-                    : overview.openOutages > 0
+                    : overview.openMeterEvents > 0
                       ? 'warning'
                       : 'healthy'
                 }
                 icon={<Zap aria-hidden="true" />}
                 onClick={() =>
-                  onNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES })
+                  onNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.METER_EVENTS })
                 }
               />
             </div>

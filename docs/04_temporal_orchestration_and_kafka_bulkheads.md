@@ -134,11 +134,11 @@ sequenceDiagram
     participant HES as Smart Meters / HES
     participant Kafka as Kafka (energy.outages.realtime)
     participant Storm as storm-outage-worker<br/>(Micro-Batch: 1,000 events / 200ms)
-    participant PG as PostgreSQL 16 (outages)
+    participant PG as PostgreSQL 16 (meter_events)
     participant OMS as Utility OMS / Grid Ops
     participant Sweep as Temporal Escalation Sweep<br/>(Every 2 min + Feeder Grouping)
 
-    HES->>Kafka: 500K "Last Gasp" OutageEvents in 2 min (key=meter_serial)
+    HES->>Kafka: 500K "Last Gasp" meter events in 2 min (key=meter_serial)
     Kafka->>Storm: Poll micro-batch of 1,000 events
     Storm->>PG: Bulk INSERT ... ON CONFLICT DO UPDATE (single round-trip, ~15ms)
     Storm->>OMS: Publish outage alerts immediately (<1s end-to-end SLA!)
@@ -151,26 +151,49 @@ sequenceDiagram
 ```
 
 ```python
-# Hot Storm Worker (runs outside per-meter Temporal workflows for <1s storm SLA)
-async def process_storm_outage_microbatch(
-    events: Sequence[OutageEvent],
-    repo: OutageRepositoryPort,
+# Hot Burst Worker (runs outside per-meter Temporal workflows for <1s SLA)
+async def process_outage_microbatch(
+    events: Sequence[InboundMeterEvent],
+    meter_asset_repo: MeterAssetRepositoryPort,
+    meter_event_repo: MeterEventRepositoryPort,
     oms: OmsPublisherPort,
 ) -> None:
-    """Absorbs 500K Last-Gasp events/2min via single bulk DB upsert + batched OMS alert."""
-    enriched = await repo.bulk_enrich_topology(events)   # Attaches transformer_id & feeder_id
-    changed = await repo.bulk_upsert_outages(enriched)   # Single Postgres COPY / UNNEST upsert
-    await oms.publish_batch(changed)                     # Immediate <1s OMS notification
+    """Absorbs 500K Last-Gasp events/2min via topology lookup + single bulk DB upsert + batched OMS alert."""
+    topo_by_serial = await meter_asset_repo.get_current_topology_by_serials(
+        [e.meter_serial for e in events]
+    )
+    records = [MeterEvent.from_inbound(attach_topology(e, topo_by_serial)).unwrap() for e in events]
+    persisted = (await meter_event_repo.bulk_upsert(records)).unwrap()  # Single PG upsert into meter_events
+    await oms.publish_outages(persisted, idempotency_key=...)            # Immediate <1s OMS notification
 
 
 # Scheduled Escalation Sweep (Temporal Schedule every 2 min — zero 500K sleeping timers!)
-@activity.defn
-async def sweep_overdue_open_outages(batch_limit: int = 500) -> int:
-    """Escalates unresolved OPEN outages past SLA, grouped by Feeder/Transformer to avoid alert storms."""
-    overdue_groups = await outage_repo.claim_overdue_grouped_by_feeder(limit=batch_limit)
-    for group in overdue_groups:
-        await oms_publisher.publish_escalation(group)
-    return len(overdue_groups)
+@activity.defn(name=ACTIVITY_SWEEP_OVERDUE_OPEN_OUTAGES)
+async def sweep_overdue_open_outages(cmd: OutageEscalationSweepInput) -> OutageEscalationChunkResult:
+    """Two-phase lease sweep: OPEN -> ESCALATING -> OMS publish -> ESCALATED (or release -> OPEN)."""
+    claimed = (
+        await meter_event_repo.claim_overdue_open_events(
+            older_than_utc=now_utc - timedelta(seconds=cmd.escalation_threshold_seconds),
+            escalation_workflow_id=workflow_id,
+            now_utc=now_utc,
+            lease_expires_at_utc=now_utc + timedelta(seconds=cmd.lease_seconds),
+            event_category=MeterEventCategory.OUTAGE,
+            limit=cmd.batch_limit,
+        )
+    ).unwrap()
+    for group in group_by_feeder_or_transformer(claimed):
+        pub_res = await oms_publisher.publish_outages(group, idempotency_key=...)
+        if pub_res.is_ok:
+            await meter_event_repo.confirm_escalated(
+                event_ids=[e.id for e in group],
+                escalation_workflow_id=workflow_id,
+                escalated_at_utc=now_utc,
+            )
+        else:
+            await meter_event_repo.release_escalation_claim(
+                event_ids=[e.id for e in group],
+                escalation_workflow_id=workflow_id,
+            )
 ```
 
 ---
