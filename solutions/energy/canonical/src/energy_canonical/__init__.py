@@ -99,11 +99,13 @@ from energy_canonical.ports import (
     WorkOrderRepositoryPort,
 )
 from energy_canonical.rules import (
+    HES_SUCCESS_STATUS_TOKENS,
     MeterBillingStatusSnapshot,
     MeterEligibilityContext,
     MeterEligibilityResult,
     WindowDecisionKind,
     WindowEvaluationResult,
+    classify_hes_terminal_outcome,
     evaluate_meter_eligibility,
     evaluate_window_policy,
 )
@@ -112,6 +114,7 @@ __all__ = [
     "ALLOWED_EXTRACTION_SLICE_TRANSITIONS",
     "ALLOWED_SERVICE_ORDER_TRANSITIONS",
     "ALLOWED_WORK_ORDER_TRANSITIONS",
+    "HES_SUCCESS_STATUS_TOKENS",
     "MAX_COMMANDS_PER_HES_PER_MIN",
     "MAX_COMMAND_TTL_MINUTES",
     "TERMINAL_DEVICE_COMMAND_BATCH_STATUSES",
@@ -206,6 +209,7 @@ __all__ = [
     "WorkOrderPriority",
     "WorkOrderRepositoryPort",
     "WorkOrderStatus",
+    "classify_hes_terminal_outcome",
     "evaluate_meter_eligibility",
     "evaluate_window_policy",
 ]

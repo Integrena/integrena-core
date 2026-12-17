@@ -46,7 +46,7 @@ from energy_store.repositories.meter_event_repository import (
     meter_event_to_domain,
     meter_event_to_record,
 )
-from energy_store.repositories.ops_read_repository import SqlAlchemyOpsReadRepository
+from energy_store.repositories.ops_read import SqlAlchemyOpsReadRepository
 from energy_store.repositories.transactional_repositories import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,
