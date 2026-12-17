@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 
 import pytest_asyncio
 
 from database import DatabaseProvider
 
-from ._pg_ops_fixtures import create_pg_db_provider
+DEFAULT_PG_URL = "postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena"
+
+
+def create_pg_db_provider() -> DatabaseProvider:
+    """Create a DatabaseProvider configured from INTEGRENA_DATABASE_URL."""
+    url = os.environ.get("INTEGRENA_DATABASE_URL", DEFAULT_PG_URL)
+    return DatabaseProvider.from_url(url)
 
 
 @pytest_asyncio.fixture

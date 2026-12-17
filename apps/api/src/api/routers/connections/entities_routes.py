@@ -116,7 +116,7 @@ async def save_connection_entities(
     res = await SaveConnectionEntitiesUseCase(
         connection_repo=runtime.connection_repo,
         sync_orchestrator=runtime.sync_orchestrator,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
         supported_entity_types=bundle.supported_canonical_entity_types,
     ).execute(
         SaveConnectionEntitiesCommand(
@@ -169,7 +169,7 @@ async def trigger_entity_sync(
         connection_repo=runtime.connection_repo,
         sync_run_repo=runtime.sync_run_repo,
         sync_orchestrator=runtime.sync_orchestrator,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         TriggerEntitySyncCommand(
             connection_id=connection_id,
@@ -208,7 +208,7 @@ async def stop_entity_sync(
         connection_repo=runtime.connection_repo,
         sync_run_repo=runtime.sync_run_repo,
         sync_orchestrator=runtime.sync_orchestrator,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         StopEntitySyncCommand(
             connection_id=connection_id,
@@ -254,7 +254,7 @@ async def remove_connection_entity(
     res = await RemoveConnectionEntityUseCase(
         connection_repo=runtime.connection_repo,
         sync_orchestrator=runtime.sync_orchestrator,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         RemoveConnectionEntityCommand(
             connection_id=connection_id,
@@ -328,7 +328,7 @@ async def reset_entity_checkpoint(
     runtime = get_api_runtime(request)
     res = await ResetEntityCheckpointUseCase(
         connection_repo=runtime.connection_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         ResetEntityCheckpointCommand(
             connection_id=connection_id,

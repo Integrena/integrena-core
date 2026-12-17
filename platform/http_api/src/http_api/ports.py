@@ -138,6 +138,10 @@ class PlatformOpsStorePort(Protocol):
         offset: int = 0,
     ) -> OpsPage[OperatorAuditEntry]: ...
 
+    async def get_platform_workflow_context(
+        self, *, workflow_id: str, workflow_type: str
+    ) -> WorkflowPipelineContext: ...
+
 
 class TemporalWorkflowQueryPort(Protocol):
     """Generic Layer-1 Temporal workflow query port returning JSON-serializable snapshots."""

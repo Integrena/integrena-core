@@ -11,12 +11,7 @@ from enum import StrEnum
 
 import structlog
 
-from api.application._validation import (
-    validate_audit_resource_id,
-    validate_operator_reason,
-    validate_optional_run_id,
-)
-from api.ports import AuthenticatedOperator, OpsStorePort, WorkflowOperationsPort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort, WorkflowOperationsPort
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
@@ -26,7 +21,12 @@ from connections import (
     ConnectionsIdPrefix,
     ConnectionSpec,
 )
-from http_api import WorkflowRunPresentationResolverPort
+from http_api import (
+    WorkflowRunPresentationResolverPort,
+    validate_audit_resource_id,
+    validate_operator_reason,
+    validate_optional_run_id,
+)
 from seedwork import DomainError, Result
 from temporal import (
     WorkflowCatalogEntryDto,
@@ -436,7 +436,7 @@ class CancelWorkflowUseCase:
         self,
         *,
         workflow_ops: WorkflowOperationsPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._workflow_ops = workflow_ops
         self._ops_store = ops_store
@@ -513,7 +513,7 @@ class TerminateWorkflowUseCase:
         self,
         *,
         workflow_ops: WorkflowOperationsPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._workflow_ops = workflow_ops
         self._ops_store = ops_store
@@ -599,7 +599,7 @@ class PauseScheduleUseCase:
         self,
         *,
         workflow_ops: WorkflowOperationsPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._workflow_ops = workflow_ops
         self._ops_store = ops_store
@@ -663,7 +663,7 @@ class UnpauseScheduleUseCase:
         self,
         *,
         workflow_ops: WorkflowOperationsPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._workflow_ops = workflow_ops
         self._ops_store = ops_store
@@ -727,7 +727,7 @@ class TriggerScheduleUseCase:
         self,
         *,
         workflow_ops: WorkflowOperationsPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._workflow_ops = workflow_ops
         self._ops_store = ops_store

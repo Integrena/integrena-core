@@ -927,14 +927,17 @@ depends_on = [
     "connections",
     "database",
     "delivery_ledger",
+    "entity_map",
     "policies",
     "replay",
     "storage",
+    "storage.codecs",
     "strace",
     "temporal",
     "temporal.contracts",
     "energy_canonical",
     "energy_store",
+    "energy_ami",
 ]
 
 [[modules]]
@@ -977,23 +980,17 @@ depends_on = [
     "authz",
     "database",
     "temporal",
-    "strace",
     "replay",
     "notification",
     "audit",
     "connections",
     "delivery_ledger",
-    "entity_map",
     "webhooks",
     "policies",
     "plugins.api",
     "storage",
-    "storage.codecs",
     "storage.adapters",
     "http_client",
-    "energy_canonical",
-    "energy_store",
-    "energy_ami",
 ]
 
 [[modules]]

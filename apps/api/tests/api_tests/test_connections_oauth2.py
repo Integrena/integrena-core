@@ -25,7 +25,6 @@ from connections import (
     DiscoveredEntitySchema,
     EntityBatchPage,
 )
-from energy_canonical import ConnectionCategory
 from http_client import DistributedOAuth2TokenManager, HttpAuthExpiredError, OAuth2TokenRecord
 from security import SsrfPolicy
 from seedwork import AuthorizationError, DomainError, ErrorCategory, InternalError, Result
@@ -33,9 +32,9 @@ from seedwork import AuthorizationError, DomainError, ErrorCategory, InternalErr
 from ._connection_test_fakes import (
     FakeSecretProvider,
     InMemoryConnectionRepo,
-    InMemoryOAuth2TokenStore,
 )
-from ._fakes import InMemoryOpsStore
+from ._fakes import InMemoryPlatformOpsStore
+from ._oauth2_test_fakes import InMemoryOAuth2TokenStore
 
 _NOW = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
 _OAUTH_SECRET_JSON = json.dumps(
@@ -54,7 +53,7 @@ async def test_update_connection_evicts_cached_oauth2_token_on_secret_change() -
     spec = ConnectionSpec.create(
         slug="sap-oauth-evict",
         name="SAP OAuth",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://sap.utility.internal/api",
@@ -83,7 +82,7 @@ async def test_update_connection_evicts_cached_oauth2_token_on_secret_change() -
     )
     uc = UpdateConnectionUseCase(
         connection_repo=repo,
-        ops_store=InMemoryOpsStore(),
+        ops_store=InMemoryPlatformOpsStore(),
         oauth2_token_store=token_store,
         clock=lambda: _NOW,
     )
@@ -150,7 +149,7 @@ async def test_discover_entities_does_not_rotate_oauth2_token_on_http_403() -> N
     spec = ConnectionSpec.create(
         slug="sap-oauth-403",
         name="SAP 403",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="http://127.0.0.1:9100/enterprise",
@@ -221,7 +220,7 @@ async def test_test_connection_replays_once_after_oauth2_401_rotation() -> None:
     spec = ConnectionSpec.create(
         slug="sap-oauth-401-probe",
         name="SAP 401 Probe",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="http://127.0.0.1:9100/enterprise",
@@ -284,7 +283,7 @@ async def test_discover_connection_isolates_upstream_401_as_upstream_failure() -
     spec = ConnectionSpec.create(
         slug="sap-static-401",
         name="SAP Static 401",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="http://127.0.0.1:9100/enterprise",
@@ -323,7 +322,7 @@ async def test_discover_connection_preserves_internal_error_without_downgrading(
     spec = ConnectionSpec.create(
         slug="sap-internal-err",
         name="SAP Internal Error",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="http://127.0.0.1:9100/enterprise",

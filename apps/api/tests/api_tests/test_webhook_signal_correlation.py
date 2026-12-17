@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,17 +14,8 @@ from api.application.webhooks import (
 )
 from api.main import create_app
 from api.ports import ApiRuntime
-from connections import ConnectionProtocol, ConnectionSpec
-from energy_api_plugin import EnergyCommandCorrelationResolver
-from energy_canonical import (
-    CommandResponseMode,
-    CommandTransport,
-    ConnectionCategory,
-    DeviceCommand,
-    DeviceCommandBatch,
-    DeviceCommandType,
-)
-from http_api import ApiPluginRuntimeExtensions
+from connections import ConnectionProtocol, ConnectionSpec, PlatformConnectionCategory
+from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -39,8 +30,12 @@ from ._connection_test_fakes import (
     InMemoryRawEventRepo,
     InMemoryWebhookEndpointRepo,
 )
-from ._fakes import InMemoryOpsStore, OidcTestHarness
-from ._ingress_test_fakes import FakeIngressDispatcher, InMemoryDeviceCommandRepo, sign_hmac
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
+from ._ingress_test_fakes import (
+    FakeIngressDispatcher,
+    InMemoryCommandCorrelationResolver,
+    sign_hmac,
+)
 
 
 @pytest.mark.unit
@@ -49,41 +44,40 @@ async def test_signal_workflow_blocks_cross_connection_idor_enforces_claim_check
     wh_repo = InMemoryWebhookEndpointRepo()
     raw_repo = InMemoryRawEventRepo()
     conn_repo = InMemoryConnectionRepo()
-    cmd_repo = InMemoryDeviceCommandRepo()
     dispatcher = FakeIngressDispatcher(signal_delivered=True)
-    secrets = FakeSecretProvider({"hes_a_sec": "secret-a", "hes_b_sec": "secret-b"})
+    secrets = FakeSecretProvider({"conn_a_sec": "secret-a", "conn_b_sec": "secret-b"})
 
     conn_a = ConnectionSpec.create(
-        slug="hes-vendor-a",
-        name="HES A",
-        category=ConnectionCategory.HES,
-        vendor="landis_gyr",
+        slug="partner-a",
+        name="Partner A",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
-        endpoint_url="https://hes-a.utility.internal",
+        endpoint_url="https://partner-a.internal",
     ).unwrap()
     conn_b = ConnectionSpec.create(
-        slug="hes-vendor-b",
-        name="HES B",
-        category=ConnectionCategory.HES,
-        vendor="itron",
+        slug="partner-b",
+        name="Partner B",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
-        endpoint_url="https://hes-b.utility.internal",
+        endpoint_url="https://partner-b.internal",
     ).unwrap()
     await conn_repo.save_connection(conn_a)
     await conn_repo.save_connection(conn_b)
 
     ep_a = WebhookEndpoint.create(
-        endpoint_slug="hes-a-ep",
-        name="HES A Endpoint",
+        endpoint_slug="partner-a-ep",
+        name="Partner A Endpoint",
         verification_strategy=VerificationStrategy.HMAC_SHA256,
-        primary_secret_ref="hes_a_sec",
+        primary_secret_ref="conn_a_sec",
         bound_connection_id=conn_a.id,
     ).unwrap()
     ep_b = WebhookEndpoint.create(
-        endpoint_slug="hes-b-ep",
-        name="HES B Endpoint",
+        endpoint_slug="partner-b-ep",
+        name="Partner B Endpoint",
         verification_strategy=VerificationStrategy.HMAC_SHA256,
-        primary_secret_ref="hes_b_sec",
+        primary_secret_ref="conn_b_sec",
         bound_connection_id=conn_b.id,
     ).unwrap()
     await wh_repo.save_endpoint(ep_a)
@@ -92,77 +86,52 @@ async def test_signal_workflow_blocks_cross_connection_idor_enforces_claim_check
         await wh_repo.save_route(
             WebhookEventRoute.create(
                 endpoint_id=ep.id,
-                event_pattern="hes.command.result",
+                event_pattern="partner.command.result",
                 payload_semantic=PayloadSemantic.COMMAND,
                 dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
-                target_ref="hes_command_result",
+                target_ref="command_result",
                 correlation_key_path="command_id",
                 priority=10,
             ).unwrap()
         )
 
-    now = datetime.now(UTC)
-    batch = DeviceCommandBatch.create(
-        external_batch_id="BATCH-IDOR",
-        source_system="oracle_mdm",
-        source_transport=CommandTransport.WEBHOOK,
-        command_type=DeviceCommandType.REMOTE_DISCONNECT,
-        response_mode=CommandResponseMode.AGGREGATED_FINAL,
-        callback_transport=CommandTransport.WEBHOOK,
-        expires_at_utc=now + timedelta(hours=2),
-        total_count=1,
-        temporal_workflow_id="cmd:mdm:BATCH-IDOR",
-    ).unwrap()
-    await cmd_repo.save_batch(batch)
-    cmd_owned_by_a = (
-        DeviceCommand.create(
-            batch_id=batch.id,
-            external_command_id="EXT-A-1",
-            meter_serial="MTR-A-1",
-            expires_at_utc=now + timedelta(hours=2),
-        )
-        .unwrap()
-        .mark_dispatched_async(
-            hes_vendor="landis_gyr",
-            hes_connection_id=conn_a.id,
-            hes_transport=CommandTransport.REST,
-            hes_device_id="DEV-A",
-            hes_command_id="HES-A-CMD-1",
-            hes_delivery_ledger_id=None,
-            dispatched_at_utc=now,
-        )
-        .unwrap()
+    resolver = InMemoryCommandCorrelationResolver(
+        targets={
+            (conn_a.id, "cmd_owned_by_a"): CommandSignalTarget(
+                workflow_ids=("cmd:partner:BATCH-IDOR",),
+                matched_command_id="cmd_owned_by_a",
+            ),
+        }
     )
-    await cmd_repo.save_commands((cmd_owned_by_a,))
 
     oidc = OidcTestHarness()
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=InMemoryOpsStore(),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=wh_repo,
             raw_event_repo=raw_repo,
             connection_repo=conn_repo,
             ingress_dispatcher=dispatcher,
-            device_command_repo=cmd_repo,
             secret_provider=secrets,
         ),
+        plugins=(),
         plugin_extensions=ApiPluginRuntimeExtensions(
-            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+            command_correlation_resolver=resolver,
         ),
     )
     client = TestClient(app)
-    ts = int(now.timestamp())
+    ts = int(datetime.now(UTC).timestamp())
     body = json.dumps(
-        {"command_id": cmd_owned_by_a.id, "status": "SUCCEEDED", "pii_note": "sensitive"}
+        {"command_id": "cmd_owned_by_a", "status": "SUCCEEDED", "pii_note": "sensitive"}
     ).encode()
 
     idor_resp = client.post(
-        "/api/v1/ingress/hes-b-ep",
+        "/api/v1/ingress/partner-b-ep",
         content=body,
         headers={
             "Content-Type": "application/json",
-            "X-Event-Type": "hes.command.result",
+            "X-Event-Type": "partner.command.result",
             "X-Integrena-Timestamp": str(ts),
             "X-Integrena-Signature": sign_hmac("secret-b", body, ts),
         },
@@ -171,11 +140,11 @@ async def test_signal_workflow_blocks_cross_connection_idor_enforces_claim_check
     assert len(dispatcher.signaled) == 0
 
     legit_resp = client.post(
-        "/api/v1/ingress/hes-a-ep",
+        "/api/v1/ingress/partner-a-ep",
         content=body,
         headers={
             "Content-Type": "application/json",
-            "X-Event-Type": "hes.command.result",
+            "X-Event-Type": "partner.command.result",
             "X-Integrena-Timestamp": str(ts),
             "X-Integrena-Signature": sign_hmac("secret-a", body, ts),
         },
@@ -193,44 +162,28 @@ async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None
     wh_repo = InMemoryWebhookEndpointRepo()
     raw_repo = InMemoryRawEventRepo()
     conn_repo = InMemoryConnectionRepo()
-    cmd_repo = InMemoryDeviceCommandRepo()
     dispatcher = FakeIngressDispatcher(signal_delivered=True)
-    secrets = FakeSecretProvider({"cis-wh-secret": "top-secret-cis"})
+    secrets = FakeSecretProvider({"billing-wh-secret": "top-secret-billing"})
 
-    now = datetime.now(UTC)
-    batch = DeviceCommandBatch.create(
-        external_batch_id="MDM-PAY-1",
-        source_system="oracle_mdm",
-        source_transport=CommandTransport.WEBHOOK,
-        command_type=DeviceCommandType.REMOTE_DISCONNECT,
-        response_mode=CommandResponseMode.AGGREGATED_FINAL,
-        callback_transport=CommandTransport.WEBHOOK,
-        expires_at_utc=now + timedelta(hours=2),
-        total_count=1,
-        temporal_workflow_id="cmd-remote_disconnect_commands-MDM-PAY-1",
-        now_utc=now,
-    ).unwrap()
-    cmd = DeviceCommand.create(
-        batch_id=batch.id,
-        external_command_id="EXT-PAY-1",
-        meter_serial="MTR-PAY-1",
-        account_number="ACC-PAY-1",
-        expires_at_utc=now + timedelta(hours=2),
-    ).unwrap()
-    cmd_repo.batches[batch.id] = batch
-    cmd_repo.commands[cmd.id] = cmd
+    resolver = InMemoryCommandCorrelationResolver(
+        targets={
+            (None, "ACC-PAY-1"): CommandSignalTarget(
+                workflow_ids=("cmd-batch-PAY-1",),
+            ),
+        }
+    )
 
     ep = WebhookEndpoint.create(
-        endpoint_slug="cis-payments",
-        name="CIS Payments",
+        endpoint_slug="billing-payments",
+        name="Billing Payments",
         verification_strategy=VerificationStrategy.BEARER_TOKEN,
-        primary_secret_ref="cis-wh-secret",
+        primary_secret_ref="billing-wh-secret",
     ).unwrap()
     await wh_repo.save_endpoint(ep)
     await wh_repo.save_route(
         WebhookEventRoute.create(
             endpoint_id=ep.id,
-            event_pattern="cis.payment.posted",
+            event_pattern="billing.payment.posted",
             payload_semantic=PayloadSemantic.COMMAND,
             dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
             target_ref="payment_cleared",
@@ -243,17 +196,17 @@ async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None
         webhook_endpoint_repo=wh_repo,
         raw_event_repo=raw_repo,
         connection_repo=conn_repo,
-        command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+        command_correlation_resolver=resolver,
         ingress_dispatcher=dispatcher,
         secret_provider=secrets,
     )
     res = await uc.execute(
         ReceiveIngressWebhookCommand(
-            endpoint_slug="cis-payments",
+            endpoint_slug="billing-payments",
             raw_body=json.dumps({"account_number": "ACC-PAY-1", "payment_id": "PAY-99"}).encode(),
             headers={
-                "Authorization": "Bearer top-secret-cis",
-                "X-Event-Type": "cis.payment.posted",
+                "Authorization": "Bearer top-secret-billing",
+                "X-Event-Type": "billing.payment.posted",
             },
             query_params={},
         )
@@ -261,7 +214,7 @@ async def test_webhook_payment_cleared_signal_routes_by_account_number() -> None
     assert res.is_ok
     assert len(dispatcher.signaled) == 1
     wf_id, sig_name, sig_payload = dispatcher.signaled[0]
-    assert wf_id == "cmd-remote_disconnect_commands-MDM-PAY-1"
+    assert wf_id == "cmd-batch-PAY-1"
     assert sig_name == "payment_cleared"
     assert sig_payload["correlation_key"] == "ACC-PAY-1"
     assert isinstance(sig_payload["raw_event_id"], str)
@@ -272,19 +225,19 @@ async def test_signal_workflow_fails_closed_503_when_correlation_resolver_unwire
     wh_repo = InMemoryWebhookEndpointRepo()
     raw_repo = InMemoryRawEventRepo()
     dispatcher = FakeIngressDispatcher(signal_delivered=True)
-    secrets = FakeSecretProvider({"cis-wh-secret": "top-secret-cis"})
+    secrets = FakeSecretProvider({"billing-wh-secret": "top-secret-billing"})
 
     ep = WebhookEndpoint.create(
-        endpoint_slug="cis-payments-unwired",
-        name="CIS Payments",
+        endpoint_slug="billing-payments-unwired",
+        name="Billing Payments",
         verification_strategy=VerificationStrategy.BEARER_TOKEN,
-        primary_secret_ref="cis-wh-secret",
+        primary_secret_ref="billing-wh-secret",
     ).unwrap()
     await wh_repo.save_endpoint(ep)
     await wh_repo.save_route(
         WebhookEventRoute.create(
             endpoint_id=ep.id,
-            event_pattern="cis.payment.posted",
+            event_pattern="billing.payment.posted",
             payload_semantic=PayloadSemantic.COMMAND,
             dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
             target_ref="payment_cleared",
@@ -302,11 +255,11 @@ async def test_signal_workflow_fails_closed_503_when_correlation_resolver_unwire
     )
     res = await uc.execute(
         ReceiveIngressWebhookCommand(
-            endpoint_slug="cis-payments-unwired",
+            endpoint_slug="billing-payments-unwired",
             raw_body=json.dumps({"account_number": "ACC-PAY-1"}).encode(),
             headers={
-                "Authorization": "Bearer top-secret-cis",
-                "X-Event-Type": "cis.payment.posted",
+                "Authorization": "Bearer top-secret-billing",
+                "X-Event-Type": "billing.payment.posted",
             },
             query_params={},
         )

@@ -12,7 +12,7 @@ from api.application.webhooks._shared import (
     store_unavailable,
     utc_now,
 )
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from seedwork import (
     UNSET,
@@ -54,7 +54,7 @@ class CreateWebhookEndpointUseCase:
         self,
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo
@@ -127,7 +127,7 @@ class UpdateWebhookEndpointUseCase:
         self,
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo
@@ -194,7 +194,7 @@ class RotateWebhookSecretUseCase:
         self,
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo
@@ -254,7 +254,7 @@ class DeleteWebhookEndpointUseCase:
         self,
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo

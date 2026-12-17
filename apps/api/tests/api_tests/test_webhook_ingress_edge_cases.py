@@ -23,7 +23,6 @@ from connections import (
     SyncRun,
     SyncRunRepositoryPort,
 )
-from energy_canonical import CanonicalSyncEntityType, ConnectionCategory
 from secret_store import SecretProviderPort
 from security import HmacSha256Signer
 from seedwork import DomainError, NotFoundError, Result, TransientError, ValidationError
@@ -45,7 +44,7 @@ def _make_hes_conn() -> ConnectionSpec:
     return ConnectionSpec.create(
         slug="lg-hes-east",
         name="Landis+Gyr HES East",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="landis_gyr",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://hes.utility.local",
@@ -57,7 +56,7 @@ def _make_webhook_entity(conn_id: str) -> ConnectionEntityConfig:
     return ConnectionEntityConfig.create(
         connection_id=conn_id,
         source_entity_name="premises",
-        canonical_entity_type=CanonicalSyncEntityType.PREMISE,
+        canonical_entity_type="premise",
         sync_mode=SyncMode.WEBHOOK,
         now_utc=_NOW,
     ).unwrap()

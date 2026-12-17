@@ -6,14 +6,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from api.application._shared import connections_store_unavailable
+from api.application.connections._shared import (
+    store_unavailable as connections_store_unavailable,
+)
 from api.application.webhooks._shared import (
     append_webhook_audit,
     require_aware_now,
     store_unavailable,
     utc_now,
 )
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from connections import ConnectionRepositoryPort
 from seedwork import DomainError, NotFoundError, Result, ValidationError
@@ -43,7 +45,7 @@ class CreateWebhookEventRouteUseCase:
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
         connection_repo: ConnectionRepositoryPort | None = None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         allowed_command_workflows: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
@@ -148,7 +150,7 @@ class DeleteWebhookEventRouteUseCase:
         self,
         *,
         webhook_endpoint_repo: WebhookEndpointRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = webhook_endpoint_repo

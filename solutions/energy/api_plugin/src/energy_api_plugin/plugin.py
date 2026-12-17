@@ -5,16 +5,28 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from authz import CapabilityDescriptor, RoleDefinitionDTO
-from connections import (
-    ConnectorCatalogItemDto,
-    PipelineEdge,
-    PipelineGraphSpec,
-    PipelineStageNode,
+from connections import ConnectorCatalogItemDto, PipelineGraphSpec
+from energy_api_plugin.adapters import (
+    EnergyTemporalOpsAdapter,
+    ParquetQuarantineQueryAdapter,
+    ParquetSilverQueryAdapter,
+    SqlAlchemyEnergyOpsStore,
+    build_energy_stage_processors,
+)
+from energy_api_plugin.catalog import (
+    ENERGY_CONNECTION_SYNC_WORKFLOW_NAME,
+    ENERGY_REPLAY_WORKFLOW_NAME,
+    ENERGY_WEBHOOK_COMMAND_WORKFLOWS,
+    ENERGY_WORKFLOW_CATALOG,
+    default_energy_pipeline_specs,
 )
 from energy_api_plugin.command_correlation import EnergyCommandCorrelationResolver
 from energy_api_plugin.delivery_resolver import EnergyDeliveryWorkflowIdResolver
 from energy_api_plugin.manifests import ENERGY_CONNECTOR_CATALOG
 from energy_api_plugin.pipeline_metrics import EnergyPipelineMetricsProvider
+from energy_api_plugin.routers import ENERGY_ROUTERS
+from energy_api_plugin.state import ENERGY_STATE_KEY, EnergyApiState
+from energy_api_plugin.workflow_enricher import EnergyWorkflowPipelineEnricher
 from energy_api_plugin.workflow_presentation import EnergyWorkflowRunPresentationResolver
 from energy_canonical import (
     CanonicalSyncEntityType,
@@ -23,6 +35,7 @@ from energy_canonical import (
 )
 from energy_store import (
     DatabaseProviderDeviceCommandRepository,
+    DatabaseProviderDisconnectPolicyRepository,
     build_remote_disconnect_policy_descriptor,
 )
 from http_api import (
@@ -32,17 +45,10 @@ from http_api import (
 )
 from plugins.api import ApiSolutionPlugin
 from policies import PolicyTypeDescriptor
-from temporal.contracts import (
-    WorkflowCatalogEntryDto,
-    WorkflowCategory,
-    WorkflowTaskQueue,
-    WorkflowTriggerKind,
-)
+from temporal.contracts import WorkflowCatalogEntryDto
 
 ENERGY_PLUGIN_NAME = "energy"
 ENERGY_API_TITLE = "Integrena Energy Operations Cockpit API"
-ENERGY_REPLAY_WORKFLOW_NAME = "energy.ReplayWorkflow"
-ENERGY_CONNECTION_SYNC_WORKFLOW_NAME = "energy.ConnectionEntitySyncWorkflow"
 ENERGY_ALLOWED_CONNECTION_CATEGORIES: frozenset[str] = frozenset(
     category.value for category in ConnectionCategory
 )
@@ -57,190 +63,6 @@ ENERGY_NON_PII_DELIVERY_SOURCE_REF_TYPES: frozenset[str] = frozenset(
         DeliverySourceRefType.METER_EVENT_CLUSTER.value,
     }
 )
-
-ENERGY_WORKFLOW_CATALOG: tuple[WorkflowCatalogEntryDto, ...] = (
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.OutageBatchWorkflow",
-        display_name="Real-Time Outage Processing",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.STREAM,
-        task_queue=WorkflowTaskQueue.CRITICAL.value,
-        description=(
-            "Ingests HES outage telemetry micro-batches, enriches feeder/transformer topology, "
-            "and delivers clustered alerts to OMS."
-        ),
-        contains_pii=False,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.OutageEscalationSweepWorkflow",
-        display_name="Outage Escalation Sweep",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.SCHEDULED,
-        task_queue=WorkflowTaskQueue.CRITICAL.value,
-        description=(
-            "Sweeps overdue open outages and escalates unresolved feeder or transformer incidents."
-        ),
-        contains_pii=False,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.MdmHesExtractWorkflow",
-        display_name="MDM ↔ HES Interval Extraction",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.MANUAL,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Orchestrates multi-HES scatter-gather interval extraction jobs and delivers "
-            "validated slices to MDM."
-        ),
-        contains_pii=False,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.HesVendorExtractChildWorkflow",
-        display_name="HES Vendor Slice Extraction",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Child workflow extracting and validating a single HES vendor interval reading slice."
-        ),
-        contains_pii=False,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.RemoteDisconnectBatchWorkflow",
-        display_name="Credit-Driven Remote Disconnection",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.WEBHOOK,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Evaluates regulatory windows, Happy Hours, holidays, moratoriums, life-support safety, "
-            "and live CIS billing before dispatching remote disconnects to HES."
-        ),
-        contains_pii=True,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.MeterAssetSyncWorkflow",
-        display_name="Meter Asset Synchronization",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Synchronizes meter lifecycle records across ERP, HES, and the canonical registry."
-        ),
-        contains_pii=True,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.ServiceOrderSyncWorkflow",
-        display_name="Service Order Orchestration",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Orchestrates connect/disconnect service orders from CIS/ERP to HES endpoints."
-        ),
-        contains_pii=True,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type="energy.WorkOrderSyncWorkflow",
-        display_name="Work Order Orchestration",
-        category=WorkflowCategory.BUSINESS,
-        trigger_kind=WorkflowTriggerKind.EVENT,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description="Synchronizes field maintenance work orders across EAM and OMS.",
-        contains_pii=True,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type=ENERGY_CONNECTION_SYNC_WORKFLOW_NAME,
-        display_name="Connection Entity Sync",
-        category=WorkflowCategory.CONNECTION_SYNC,
-        trigger_kind=WorkflowTriggerKind.SCHEDULED,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Syncs canonical entities (Consumers, Premises, Meters, Topology, Orders) from "
-            "configured utility connections."
-        ),
-        contains_pii=True,
-    ),
-    WorkflowCatalogEntryDto(
-        workflow_type=ENERGY_REPLAY_WORKFLOW_NAME,
-        display_name="Pipeline Stage Replay",
-        category=WorkflowCategory.SYSTEM,
-        trigger_kind=WorkflowTriggerKind.MANUAL,
-        task_queue=WorkflowTaskQueue.DEFAULT.value,
-        description=(
-            "Executes audited replay of failed deliveries, quarantined rows, or extraction slices."
-        ),
-        contains_pii=True,
-    ),
-)
-
-ENERGY_WEBHOOK_COMMAND_WORKFLOWS: frozenset[str] = frozenset(
-    {
-        "energy.RemoteDisconnectBatchWorkflow",
-    }
-)
-
-
-def default_energy_pipeline_specs() -> tuple[PipelineGraphSpec, ...]:
-    """Return the canonical read-only Energy integration pipeline topologies."""
-    return (
-        PipelineGraphSpec(
-            pipeline_id="ami_interval_ingest",
-            name="AMI Interval Ingest & Pre-VEE",
-            stages=(
-                PipelineStageNode(stage_id="bronze", label="Bronze Raw Landing", kind="INGEST"),
-                PipelineStageNode(
-                    stage_id="pre_vee", label="Pre-VEE & OBIS Normalize", kind="TRANSFORM"
-                ),
-                PipelineStageNode(stage_id="silver", label="Silver Iceberg & Parquet", kind="SINK"),
-                PipelineStageNode(
-                    stage_id="egress", label="MDM / SAP Delivery Ledger", kind="EGRESS"
-                ),
-            ),
-            edges=(
-                PipelineEdge(source_stage_id="bronze", target_stage_id="pre_vee"),
-                PipelineEdge(source_stage_id="pre_vee", target_stage_id="silver"),
-                PipelineEdge(source_stage_id="silver", target_stage_id="egress"),
-            ),
-        ),
-        PipelineGraphSpec(
-            pipeline_id="mdm_scheduled_extraction",
-            name="MDM Scheduled Multi-HES Extraction",
-            stages=(
-                PipelineStageNode(
-                    stage_id="extract_cmd", label="MDM Extract Command", kind="TRIGGER"
-                ),
-                PipelineStageNode(
-                    stage_id="hes_slices", label="Parallel HES Slices", kind="WORKFLOW"
-                ),
-                PipelineStageNode(
-                    stage_id="mdm_deliver", label="MDM Two-Phase Delivery", kind="EGRESS"
-                ),
-            ),
-            edges=(
-                PipelineEdge(source_stage_id="extract_cmd", target_stage_id="hes_slices"),
-                PipelineEdge(source_stage_id="hes_slices", target_stage_id="mdm_deliver"),
-            ),
-        ),
-        PipelineGraphSpec(
-            pipeline_id="outage_feeder_escalation",
-            name="Outage Feeder Escalation",
-            stages=(
-                PipelineStageNode(
-                    stage_id="last_gasp", label="HES Last-Gasp Events", kind="INGEST"
-                ),
-                PipelineStageNode(
-                    stage_id="feeder_group", label="Feeder / Transformer Lease", kind="WORKFLOW"
-                ),
-                PipelineStageNode(
-                    stage_id="oms_publish", label="OMS Outage Publication", kind="EGRESS"
-                ),
-            ),
-            edges=(
-                PipelineEdge(source_stage_id="last_gasp", target_stage_id="feeder_group"),
-                PipelineEdge(source_stage_id="feeder_group", target_stage_id="oms_publish"),
-            ),
-        ),
-    )
 
 
 class EnergyApiPlugin(ApiSolutionPlugin, ApiHttpPlugin):
@@ -290,14 +112,27 @@ class EnergyApiPlugin(ApiSolutionPlugin, ApiHttpPlugin):
         return ENERGY_CONNECTION_SYNC_WORKFLOW_NAME
 
     def build_http_routers(self) -> tuple[APIRouter, ...]:
-        return ()
+        return ENERGY_ROUTERS
 
     def build_runtime_extensions(self, ctx: ApiPluginRuntimeContext) -> ApiPluginRuntimeExtensions:
-        cmd_resolver = (
-            EnergyCommandCorrelationResolver(
-                command_repo=DatabaseProviderDeviceCommandRepository(db_provider=ctx.db_provider)
-            )
+        energy_ops_store = (
+            SqlAlchemyEnergyOpsStore(db_provider=ctx.db_provider)
             if ctx.db_provider is not None
+            else None
+        )
+        device_command_repo = (
+            DatabaseProviderDeviceCommandRepository(db_provider=ctx.db_provider)
+            if ctx.db_provider is not None
+            else None
+        )
+        disconnect_policy_repo = (
+            DatabaseProviderDisconnectPolicyRepository(db_provider=ctx.db_provider)
+            if ctx.db_provider is not None
+            else None
+        )
+        cmd_resolver = (
+            EnergyCommandCorrelationResolver(command_repo=device_command_repo)
+            if device_command_repo is not None
             else None
         )
         metrics_provider = (
@@ -305,11 +140,58 @@ class EnergyApiPlugin(ApiSolutionPlugin, ApiHttpPlugin):
             if ctx.db_provider is not None
             else None
         )
+        quarantine_query = (
+            ParquetQuarantineQueryAdapter(object_storage=ctx.object_storage)
+            if ctx.object_storage is not None
+            else None
+        )
+        silver_query = (
+            ParquetSilverQueryAdapter(object_storage=ctx.object_storage)
+            if ctx.object_storage is not None
+            else None
+        )
+        temporal_ops = (
+            EnergyTemporalOpsAdapter(
+                workflow_query=ctx.workflow_query,
+                replay_dispatcher=ctx.replay_dispatcher,
+            )
+            if ctx.workflow_query is not None or ctx.replay_dispatcher is not None
+            else None
+        )
+        replay_processors = (
+            build_energy_stage_processors(
+                energy_ops_store=energy_ops_store,
+                platform_ops_store=ctx.platform_ops_store,
+                object_storage=ctx.object_storage,
+                temporal_ops=temporal_ops,
+                workflow_dispatcher=ctx.replay_dispatcher,
+            )
+            if (
+                energy_ops_store is not None
+                and ctx.platform_ops_store is not None
+                and ctx.object_storage is not None
+            )
+            else ()
+        )
+        state = EnergyApiState(
+            ops_store=energy_ops_store,
+            object_storage=ctx.object_storage,
+            quarantine_query=quarantine_query,
+            silver_query=silver_query,
+            temporal_ops=temporal_ops,
+            ingress_dispatcher=ctx.ingress_dispatcher,
+            connection_repo=ctx.connection_repo,
+            disconnect_policy_repo=disconnect_policy_repo,
+            device_command_repo=device_command_repo,
+        )
         return ApiPluginRuntimeExtensions(
             command_correlation_resolver=cmd_resolver,
             pipeline_metrics_provider=metrics_provider,
             delivery_workflow_id_resolver=EnergyDeliveryWorkflowIdResolver(),
+            workflow_pipeline_enricher=EnergyWorkflowPipelineEnricher(db_provider=ctx.db_provider),
             workflow_presentation_resolver=EnergyWorkflowRunPresentationResolver(),
+            replay_processors=replay_processors,
+            plugin_state={ENERGY_STATE_KEY: state},
         )
 
 

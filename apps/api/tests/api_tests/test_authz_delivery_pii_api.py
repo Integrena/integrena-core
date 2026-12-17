@@ -31,23 +31,23 @@ from authz import (
 )
 from config import CellSettings
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
-from energy_canonical import DeliverySourceRefType
 
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
+from ._ingress_test_fakes import StubLayer1SolutionPlugin
 
 
 def _build_delivery_pii_client() -> tuple[
-    TestClient, OidcTestHarness, InMemoryOpsStore, DeliveryLedgerEntry, DeliveryLedgerEntry
+    TestClient, OidcTestHarness, InMemoryPlatformOpsStore, DeliveryLedgerEntry, DeliveryLedgerEntry
 ]:
     now = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     service_order_dlv = DeliveryLedgerEntry(
         id="ig_dlv_so_pii_1",
         idempotency_key="sap:so:pii-1",
         target_system="sap_isu",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.SERVICE_ORDER,
+        source_ref_type="SERVICE_ORDER",
         source_ref_id="SO-1",
         status=DeliveryStatus.DELIVERED,
         attempt_count=1,
@@ -67,7 +67,7 @@ def _build_delivery_pii_client() -> tuple[
         idempotency_key="oms:out:tel-1",
         target_system="oms",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.METER_EVENT,
+        source_ref_type="TELEMETRY_EVENT",
         source_ref_id="ig_mev_1",
         status=DeliveryStatus.DELIVERED,
         attempt_count=1,
@@ -86,7 +86,10 @@ def _build_delivery_pii_client() -> tuple[
     ops_store.deliveries[outage_dlv.id] = outage_dlv
     app = create_app(
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
-        runtime=ApiRuntime(authz_runtime=oidc.authz_runtime, ops_store=ops_store),
+        runtime=ApiRuntime(authz_runtime=oidc.authz_runtime, platform_ops_store=ops_store),
+        plugins=(
+            StubLayer1SolutionPlugin(non_pii_delivery_ref_types=frozenset({"TELEMETRY_EVENT"})),
+        ),
     )
     return TestClient(app), oidc, ops_store, service_order_dlv, outage_dlv
 

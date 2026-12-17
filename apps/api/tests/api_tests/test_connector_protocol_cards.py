@@ -13,18 +13,18 @@ from ._connection_test_fakes import (
     InMemoryConnectionRepo,
     InMemorySyncRunRepo,
 )
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
 def test_connector_catalog_exposes_kafka_sftp_webhook_protocol_cards() -> None:
     oidc = OidcTestHarness()
     conn_repo = InMemoryConnectionRepo()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             allow_http_endpoints=True,
         )
@@ -61,7 +61,7 @@ def test_connector_catalog_exposes_kafka_sftp_webhook_protocol_cards() -> None:
 @pytest.mark.asyncio
 async def test_connections_delete_remove_entity_ssrf_protocol_probes() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
     orch = FakeSyncOrchestrator()
@@ -69,7 +69,7 @@ async def test_connections_delete_remove_entity_ssrf_protocol_probes() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             sync_orchestrator=orch,
@@ -201,7 +201,7 @@ def test_kafka_probe_reports_unreachable_when_all_bootstrap_brokers_down() -> No
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=InMemoryOpsStore(),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             connection_repo=conn_repo,
             allow_http_endpoints=True,
         )

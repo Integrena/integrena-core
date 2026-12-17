@@ -1,10 +1,9 @@
-"""Production Temporal Client adapter implementing TemporalOpsPort & ReplayWorkflowDispatcherPort."""
+"""Production Layer-1 Temporal Client adapter implementing generic query, replay, sync, and ops ports."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from enum import StrEnum
+from collections.abc import Awaitable, Callable, Sequence
 
 import structlog
 from temporalio.client import Client
@@ -12,18 +11,16 @@ from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from api.ports import (
-    ConnectionSyncOrchestratorPort,
-    IngressTemporalDispatcherPort,
-    LiveExtractionProgressDto,
-    ReplayWorkflowDispatcherPort,
-    TemporalOpsPort,
-    TemporalWorkflowQueryPort,
-    WorkflowOperationsPort,
-)
 from connections import (
     ConnectionsIdPrefix,
     SyncTriggerType,
+)
+from http_api import (
+    ConnectionSyncOrchestratorPort,
+    IngressTemporalDispatcherPort,
+    ReplayWorkflowDispatcherPort,
+    TemporalWorkflowQueryPort,
+    WorkflowOperationsPort,
 )
 from replay import REPLAY_ID_PREFIX
 from security import scrub_string_value
@@ -52,60 +49,18 @@ from temporal import (
 logger = structlog.get_logger(__name__)
 
 DEFAULT_WORKFLOW_TASK_QUEUE = WorkflowTaskQueue.DEFAULT.value
-DEFAULT_PROGRESS_QUERY_NAME = "progress"
-
-
-class ReplayKind(StrEnum):
-    """Canonical pipeline replay workflow modes executed on Temporal command workers."""
-
-    SLICE_REPLAY = "SLICE_REPLAY"
-    BRONZE_REPLAY = "BRONZE_REPLAY"
-    QUARANTINE_REPROCESS = "QUARANTINE_REPROCESS"
-    DELIVERY_REPLAY = "DELIVERY_REPLAY"
-
-
-def _as_int(raw: object, *, default: int = 0) -> int:
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        return default
-    return max(0, raw)
-
-
-def _as_str(raw: object, *, default: str) -> str:
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    return default
-
-
-def _parse_progress_payload(
-    raw: object,
-    *,
-    workflow_id: str,
-) -> LiveExtractionProgressDto | None:
-    if not isinstance(raw, Mapping):
-        return None
-    raw_map: dict[str, object] = {str(k): v for k, v in raw.items()}
-    return LiveExtractionProgressDto(
-        correlation_id=_as_str(raw_map.get("correlation_id"), default=workflow_id),
-        total_slices=_as_int(raw_map.get("total_slices")),
-        dispatched_slices=_as_int(raw_map.get("dispatched_slices")),
-        completed_slices=_as_int(raw_map.get("completed_slices")),
-        failed_slices=_as_int(raw_map.get("failed_slices")),
-        timed_out_slices=_as_int(raw_map.get("timed_out_slices")),
-    )
-
 
 type TemporalClientConnector = Callable[[TemporalConnectionConfig], Awaitable[Client]]
 
 
 class TemporalOpsAdapter(
-    TemporalOpsPort,
     TemporalWorkflowQueryPort,
     ReplayWorkflowDispatcherPort,
     ConnectionSyncOrchestratorPort,
     WorkflowOperationsPort,
     IngressTemporalDispatcherPort,
 ):
-    """Lazy-connecting, fail-closed Temporal client adapter for live progress, replays, syncs, and workflows."""
+    """Lazy-connecting, fail-closed Layer-1 Temporal client adapter for queries, replays, syncs, and ops."""
 
     def __init__(
         self,
@@ -114,7 +69,6 @@ class TemporalOpsAdapter(
         task_queue: str = DEFAULT_WORKFLOW_TASK_QUEUE,
         replay_workflow_name: str | None = None,
         connection_entity_sync_workflow_name: str | None = None,
-        progress_query_name: str = DEFAULT_PROGRESS_QUERY_NAME,
         client_connector: TemporalClientConnector | None = None,
         schedule_manager: TemporalScheduleManager | None = None,
         workflow_inspector: TemporalWorkflowInspector | None = None,
@@ -129,7 +83,6 @@ class TemporalOpsAdapter(
             if connection_entity_sync_workflow_name is not None
             else None
         )
-        self._progress_query_name = progress_query_name
         self._connect: TemporalClientConnector = client_connector or connect_temporal_client
         self._schedules = schedule_manager or TemporalScheduleManager()
         self._inspector = workflow_inspector or TemporalWorkflowInspector()
@@ -249,21 +202,6 @@ class TemporalOpsAdapter(
 
         return Result.ok(raw_result)
 
-    async def query_extraction_progress(
-        self, workflow_id: str
-    ) -> Result[LiveExtractionProgressDto | None, DomainError]:
-        """Query live slice counters from a running extraction workflow execution."""
-        cleaned_wf_id = workflow_id.strip()
-        if not cleaned_wf_id:
-            return Result.ok(None)
-        raw_res = await self.query_workflow(
-            workflow_id=cleaned_wf_id,
-            query_name=self._progress_query_name,
-        )
-        if raw_res.is_err:
-            return Result.fail(raw_res.unwrap_err())
-        return Result.ok(_parse_progress_payload(raw_res.unwrap(), workflow_id=cleaned_wf_id))
-
     async def _start_replay_workflow(
         self,
         *,
@@ -335,44 +273,6 @@ class TemporalOpsAdapter(
             actor_subject=actor_subject,
         )
         return Result.ok(wf_id)
-
-    async def trigger_slice_replay(
-        self,
-        *,
-        job_id: str,
-        slice_id: str,
-        correlation_id: str,
-        actor_subject: str,
-        reason: str,
-        payload_override: JsonDict | None = None,
-    ) -> Result[str, DomainError]:
-        return await self._start_replay_workflow(
-            replay_kind=ReplayKind.SLICE_REPLAY.value,
-            target_id=slice_id,
-            correlation_id=correlation_id or job_id,
-            actor_subject=actor_subject,
-            reason=reason,
-            payload_override=payload_override,
-        )
-
-    async def trigger_quarantine_reprocess(
-        self,
-        *,
-        batch_id: str,
-        quarantine_uri: str,
-        actor_subject: str,
-        reason: str,
-        payload_override: JsonDict | None = None,
-    ) -> Result[str, DomainError]:
-        return await self._start_replay_workflow(
-            replay_kind=ReplayKind.QUARANTINE_REPROCESS.value,
-            target_id=batch_id,
-            correlation_id=batch_id,
-            actor_subject=actor_subject,
-            reason=reason,
-            artifact_uri=quarantine_uri,
-            payload_override=payload_override,
-        )
 
     async def trigger_stage_replay(
         self,

@@ -10,7 +10,7 @@ from api.ports import ApiRuntime
 from config import CellSettings
 from plugins.api import compose_api_plugin_bundle
 
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
@@ -23,7 +23,7 @@ def test_create_app_with_empty_plugin_bundle_ignores_env_enabled_solutions() -> 
         ),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
-            ops_store=InMemoryOpsStore(),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             plugin_bundle=compose_api_plugin_bundle(()),
         ),
     )

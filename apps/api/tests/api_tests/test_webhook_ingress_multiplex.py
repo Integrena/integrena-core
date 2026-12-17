@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,18 +12,14 @@ from fastapi.testclient import TestClient
 from api.main import create_app
 from api.ports import ApiRuntime
 from audit import RawEventStatus
-from connections import ConnectionEntityConfig, ConnectionProtocol, ConnectionSpec, SyncMode
-from energy_api_plugin import EnergyCommandCorrelationResolver
-from energy_canonical import (
-    CanonicalSyncEntityType,
-    CommandResponseMode,
-    CommandTransport,
-    ConnectionCategory,
-    DeviceCommand,
-    DeviceCommandBatch,
-    DeviceCommandType,
+from connections import (
+    ConnectionEntityConfig,
+    ConnectionProtocol,
+    ConnectionSpec,
+    PlatformConnectionCategory,
+    SyncMode,
 )
-from http_api import ApiPluginRuntimeExtensions
+from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -40,8 +36,15 @@ from ._connection_test_fakes import (
     InMemorySyncRunRepo,
     InMemoryWebhookEndpointRepo,
 )
-from ._fakes import InMemoryOpsStore, OidcTestHarness
-from ._ingress_test_fakes import FakeIngressDispatcher, InMemoryDeviceCommandRepo, sign_hmac
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
+from ._ingress_test_fakes import (
+    FakeIngressDispatcher,
+    InMemoryCommandCorrelationResolver,
+    StubLayer1SolutionPlugin,
+    sign_hmac,
+)
+
+_ALLOWLISTED_WORKFLOW = "sample.CommandBatchWorkflow"
 
 
 @pytest.mark.unit
@@ -53,39 +56,38 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     run_repo = InMemorySyncRunRepo()
     sync_orch = FakeSyncOrchestrator()
     dispatcher = FakeIngressDispatcher(signal_delivered=True)
-    cmd_repo = InMemoryDeviceCommandRepo()
-    secrets = FakeSecretProvider({"mdm_v1": "secret-old", "mdm_v2": "secret-new"})
+    secrets = FakeSecretProvider({"gw_v1": "secret-old", "gw_v2": "secret-new"})
 
     conn = ConnectionSpec.create(
-        slug="oracle-mdm",
-        name="Oracle MDM",
-        category=ConnectionCategory.MDM,
-        vendor="oracle_mdm",
+        slug="partner-gw",
+        name="Partner Gateway",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
-        endpoint_url="https://mdm.utility.internal",
+        endpoint_url="https://gw.internal",
     ).unwrap()
     await conn_repo.save_connection(conn)
     entity = ConnectionEntityConfig.create(
         connection_id=conn.id,
-        source_entity_name="Meters",
-        canonical_entity_type=CanonicalSyncEntityType.METER_ASSET,
+        source_entity_name="Assets",
+        canonical_entity_type="SAMPLE_ASSET",
         sync_mode=SyncMode.WEBHOOK,
     ).unwrap()
     await conn_repo.save_entity(entity)
 
     ep = WebhookEndpoint.create(
-        endpoint_slug="oracle-mdm",
-        name="Oracle MDM Gateway",
+        endpoint_slug="partner-gw",
+        name="Partner Gateway",
         verification_strategy=VerificationStrategy.HMAC_SHA256,
-        primary_secret_ref="mdm_v1",
+        primary_secret_ref="gw_v1",
         bound_connection_id=conn.id,
     ).unwrap()
-    ep = ep.rotate_secret("mdm_v2").unwrap()
+    ep = ep.rotate_secret("gw_v2").unwrap()
     await wh_repo.save_endpoint(ep)
 
     data_route = WebhookEventRoute.create(
         endpoint_id=ep.id,
-        event_pattern="meter.updated",
+        event_pattern="asset.updated",
         payload_semantic=PayloadSemantic.DATA,
         dispatch_mode=WebhookDispatchMode.SYNC_ENTITY,
         target_ref=entity.id,
@@ -93,18 +95,18 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     ).unwrap()
     cmd_route = WebhookEventRoute.create(
         endpoint_id=ep.id,
-        event_pattern="meter.remote_disconnect",
+        event_pattern="asset.command_batch",
         payload_semantic=PayloadSemantic.COMMAND,
         dispatch_mode=WebhookDispatchMode.START_WORKFLOW,
-        target_ref="energy.RemoteDisconnectBatchWorkflow",
+        target_ref=_ALLOWLISTED_WORKFLOW,
         priority=10,
     ).unwrap()
     sig_route = WebhookEventRoute.create(
         endpoint_id=ep.id,
-        event_pattern="hes.command.result",
+        event_pattern="partner.command.result",
         payload_semantic=PayloadSemantic.COMMAND,
         dispatch_mode=WebhookDispatchMode.SIGNAL_WORKFLOW,
-        target_ref="hes_command_result",
+        target_ref="command_result",
         correlation_key_path="command_id",
         priority=10,
     ).unwrap()
@@ -112,39 +114,14 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     await wh_repo.save_route(cmd_route)
     await wh_repo.save_route(sig_route)
 
-    now = datetime.now(UTC)
-    batch = DeviceCommandBatch.create(
-        external_batch_id="BATCH-99",
-        source_system="oracle_mdm",
-        source_transport=CommandTransport.WEBHOOK,
-        command_type=DeviceCommandType.REMOTE_DISCONNECT,
-        response_mode=CommandResponseMode.AGGREGATED_FINAL,
-        callback_transport=CommandTransport.WEBHOOK,
-        expires_at_utc=now + timedelta(hours=2),
-        total_count=1,
-        temporal_workflow_id="cmd:oracle-mdm:BATCH-99",
-    ).unwrap()
-    await cmd_repo.save_batch(batch)
-    dev_cmd = (
-        DeviceCommand.create(
-            batch_id=batch.id,
-            external_command_id="EXT-1",
-            meter_serial="MTR-1",
-            expires_at_utc=now + timedelta(hours=2),
-        )
-        .unwrap()
-        .mark_dispatched_async(
-            hes_vendor="oracle_mdm",
-            hes_connection_id=conn.id,
-            hes_transport=CommandTransport.WEBHOOK,
-            hes_device_id="DEV-1",
-            hes_command_id="HES-EXT-1",
-            hes_delivery_ledger_id=None,
-            dispatched_at_utc=now,
-        )
-        .unwrap()
+    resolver = InMemoryCommandCorrelationResolver(
+        targets={
+            (conn.id, "cmd_101"): CommandSignalTarget(
+                workflow_ids=("cmd:partner-gw:BATCH-99",),
+                matched_command_id="cmd_101",
+            ),
+        }
     )
-    await cmd_repo.save_commands((dev_cmd,))
 
     oidc = OidcTestHarness()
     app = create_app(
@@ -156,23 +133,29 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
             sync_run_repo=run_repo,
             sync_orchestrator=sync_orch,
             ingress_dispatcher=dispatcher,
-            device_command_repo=cmd_repo,
             secret_provider=secrets,
         ),
+        plugins=(
+            StubLayer1SolutionPlugin(
+                canonical_entities=frozenset({"SAMPLE_ASSET"}),
+                webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW}),
+            ),
+        ),
         plugin_extensions=ApiPluginRuntimeExtensions(
-            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+            command_correlation_resolver=resolver,
         ),
     )
     client = TestClient(app)
+    now = datetime.now(UTC)
     ts = int(now.timestamp())
 
-    cmd_body = json.dumps({"external_batch_id": "BATCH-100", "meters": ["MTR-1", "MTR-2"]}).encode()
+    cmd_body = json.dumps({"external_batch_id": "BATCH-100", "items": ["A-1", "A-2"]}).encode()
     res_cmd = client.post(
-        "/api/v1/ingress/oracle-mdm",
+        "/api/v1/ingress/partner-gw",
         content=cmd_body,
         headers={
             "Content-Type": "application/json",
-            "X-Event-Type": "meter.remote_disconnect",
+            "X-Event-Type": "asset.command_batch",
             "X-Integrena-Timestamp": str(ts),
             "X-Integrena-Signature": sign_hmac("secret-old", cmd_body, ts),
         },
@@ -180,15 +163,13 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     assert res_cmd.status_code == 202
     assert res_cmd.json()["payload_semantic"] == "COMMAND"
     expected_hash = hashlib.sha256(f"{cmd_route.id}:BATCH-100".encode()).hexdigest()[:32]
-    assert res_cmd.json()["workflow_id"] == f"cmd:oracle-mdm:{expected_hash}"
+    assert res_cmd.json()["workflow_id"] == f"cmd:partner-gw:{expected_hash}"
     assert len(dispatcher.started) == 1
-    assert dispatcher.started[0][0] == "energy.RemoteDisconnectBatchWorkflow"
+    assert dispatcher.started[0][0] == _ALLOWLISTED_WORKFLOW
 
-    data_body = json.dumps(
-        {"event_type": "meter.updated", "records": [{"meter_serial": "MTR-1"}]}
-    ).encode()
+    data_body = json.dumps({"event_type": "asset.updated", "records": [{"serial": "A-1"}]}).encode()
     res_data = client.post(
-        "/api/v1/ingress/oracle-mdm",
+        "/api/v1/ingress/partner-gw",
         content=data_body,
         headers={
             "Content-Type": "application/json",
@@ -202,9 +183,9 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     assert len(sync_orch.triggered) == 1
 
     dispatcher.signal_delivered = False
-    sig_body = json.dumps({"command_id": dev_cmd.id, "status": "SUCCEEDED"}).encode()
+    sig_body = json.dumps({"command_id": "cmd_101", "status": "SUCCEEDED"}).encode()
     res_sig = client.post(
-        "/api/v1/ingress/oracle-mdm?event=hes.command.result",
+        "/api/v1/ingress/partner-gw?event=partner.command.result",
         content=sig_body,
         headers={
             "Content-Type": "application/json",
@@ -214,12 +195,12 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
     )
     assert res_sig.status_code == 202
     assert res_sig.json()["late_callback_recorded"] is True
-    updated_cmd = await cmd_repo.get_command_by_id(dev_cmd.id)
-    assert updated_cmd is not None and updated_cmd.late_callback_json is not None
+    assert len(resolver.late_callbacks) == 1
+    assert resolver.late_callbacks[0][0] == "cmd_101"
 
     unmapped_body = json.dumps({"event_type": "unknown.event.xyz"}).encode()
     res_unmapped = client.post(
-        "/api/v1/ingress/oracle-mdm",
+        "/api/v1/ingress/partner-gw",
         content=unmapped_body,
         headers={
             "Content-Type": "application/json",
@@ -247,9 +228,10 @@ async def test_webhook_route_rejects_non_allowlisted_start_workflow() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=InMemoryOpsStore(),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=wh_repo,
-        )
+        ),
+        plugins=(StubLayer1SolutionPlugin(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}
@@ -261,7 +243,7 @@ async def test_webhook_route_rejects_non_allowlisted_start_workflow() -> None:
             "event_pattern": "evil.replay",
             "payload_semantic": "COMMAND",
             "dispatch_mode": "START_WORKFLOW",
-            "target_ref": "energy.ReplayWorkflow",
+            "target_ref": "sample.DisallowedReplayWorkflow",
             "priority": 10,
         },
     )
@@ -279,8 +261,8 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
     secrets = FakeSecretProvider({"sec_1": "hmac-secret-key"})
 
     ep = WebhookEndpoint.create(
-        endpoint_slug="mdm-replay-test",
-        name="MDM Replay Test",
+        endpoint_slug="gw-replay-test",
+        name="Gateway Replay Test",
         verification_strategy=VerificationStrategy.HMAC_SHA256,
         primary_secret_ref="sec_1",
     ).unwrap()
@@ -290,7 +272,7 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
         event_pattern="*",
         payload_semantic=PayloadSemantic.COMMAND,
         dispatch_mode=WebhookDispatchMode.START_WORKFLOW,
-        target_ref="energy.RemoteDisconnectBatchWorkflow",
+        target_ref=_ALLOWLISTED_WORKFLOW,
         priority=10,
     ).unwrap()
     await wh_repo.save_route(route)
@@ -299,13 +281,14 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=InMemoryOpsStore(),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=wh_repo,
             raw_event_repo=raw_repo,
             connection_repo=conn_repo,
             ingress_dispatcher=dispatcher,
             secret_provider=secrets,
-        )
+        ),
+        plugins=(StubLayer1SolutionPlugin(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),),
     )
     client = TestClient(app)
     ts = int(datetime.now(UTC).timestamp())
@@ -313,11 +296,11 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
     sig = sign_hmac("hmac-secret-key", body, ts)
 
     first = client.post(
-        "/api/v1/ingress/mdm-replay-test",
+        "/api/v1/ingress/gw-replay-test",
         content=body,
         headers={
             "Content-Type": "application/json",
-            "X-Event-Type": "meter.remote_disconnect",
+            "X-Event-Type": "asset.command_batch",
             "X-Idempotency-Key": "idem-1",
             "X-Integrena-Timestamp": str(ts),
             "X-Integrena-Signature": sig,
@@ -326,7 +309,7 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
     assert first.status_code == 202
 
     replay_varied = client.post(
-        "/api/v1/ingress/mdm-replay-test",
+        "/api/v1/ingress/gw-replay-test",
         content=body,
         headers={
             "Content-Type": "application/json",

@@ -21,13 +21,13 @@ from ._connection_test_fakes import (
     InMemorySyncRunRepo,
     InMemoryWebhookEndpointRepo,
 )
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
 def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
     raw_repo = InMemoryRawEventRepo()
@@ -44,7 +44,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             raw_event_repo=raw_repo,

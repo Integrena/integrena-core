@@ -17,7 +17,6 @@ from connections import (
     ConnectionSpec,
     ConnectionTestStatus,
 )
-from energy_canonical import ConnectionCategory
 from temporal import TemporalConnectionConfig
 
 from ._connection_test_fakes import (
@@ -34,7 +33,7 @@ async def test_connection_probe_kafka_forbids_plaintext_when_allow_http_false() 
     kafka_conn = ConnectionSpec.create(
         slug="itron-kafka-plain",
         name="Itron Kafka Plain",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9092",
@@ -58,7 +57,7 @@ async def test_connection_probe_kafka_validates_sasl_secret_before_tcp_probe() -
     kafka_conn = ConnectionSpec.create(
         slug="itron-kafka-sasl",
         name="Itron Kafka SASL",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9093",
@@ -87,7 +86,7 @@ async def test_cert_health_adapter_accepts_directory_mtls_cert_path(tmp_path: Pa
     conn = ConnectionSpec.create(
         slug="hes-dir-mtls",
         name="HES Dir mTLS",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9093",
@@ -120,7 +119,7 @@ async def test_cert_health_adapter_blocks_symlink_escaped_directory(tmp_path: Pa
     conn = ConnectionSpec.create(
         slug="hes-escape-dir",
         name="HES Escape Dir",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9093",
@@ -146,7 +145,7 @@ async def test_connection_probe_rest_mtls_preflight_persists_cert_error() -> Non
     rest_conn = ConnectionSpec.create(
         slug="rest-mtls-missing",
         name="REST mTLS Missing",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="landis_gyr",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://hes.utility.example/api",
@@ -174,7 +173,7 @@ async def test_connection_probe_rejects_out_of_range_kafka_port() -> None:
         id="ig_conn_bad_kport",
         slug="bad-kport",
         name="Bad KPort",
-        category=ConnectionCategory.HES.value,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:99999",
@@ -201,7 +200,7 @@ async def test_connection_probe_rejects_out_of_range_sftp_port() -> None:
         id="ig_conn_bad_sport",
         slug="bad-sport",
         name="Bad SPort",
-        category=ConnectionCategory.GATEWAY.value,
+        category="GATEWAY",
         vendor="sftp",
         protocol=ConnectionProtocol.SFTP,
         endpoint_url="SFTP://files.utility.example:0/drops",

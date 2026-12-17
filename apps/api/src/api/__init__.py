@@ -1,4 +1,4 @@
-"""Pure HTTP FastAPI Energy Operations Cockpit API (OIDC + 4-Layer Local PDP)."""
+"""Pure HTTP FastAPI Operations Cockpit API (OIDC + 4-Layer Local PDP)."""
 
 from api.main import create_app, create_production_app
 from api.ports import (
@@ -9,18 +9,11 @@ from api.ports import (
     CircuitBreakerState,
     ConnectionHealthDto,
     ConnectionHealthPort,
-    LineageDbSnapshot,
-    LiveExtractionProgressDto,
     OpsPage,
-    OpsStorePort,
     PipelineCatalogPort,
     PipelineStageStatusDto,
     PipelineWithLiveMetricsDto,
-    QuarantinePageResultDto,
-    QuarantineQueryPort,
-    QuarantineRowDto,
-    RecordDetailSnapshot,
-    TemporalOpsPort,
+    PlatformOpsStorePort,
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
 )
@@ -33,18 +26,11 @@ __all__ = [
     "CircuitBreakerState",
     "ConnectionHealthDto",
     "ConnectionHealthPort",
-    "LineageDbSnapshot",
-    "LiveExtractionProgressDto",
     "OpsPage",
-    "OpsStorePort",
     "PipelineCatalogPort",
     "PipelineStageStatusDto",
     "PipelineWithLiveMetricsDto",
-    "QuarantinePageResultDto",
-    "QuarantineQueryPort",
-    "QuarantineRowDto",
-    "RecordDetailSnapshot",
-    "TemporalOpsPort",
+    "PlatformOpsStorePort",
     "WorkflowPipelineBatchRecord",
     "WorkflowPipelineContext",
     "create_app",

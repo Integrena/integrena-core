@@ -20,7 +20,7 @@ from api.application.connections._validation import (
     validate_connection_url,
     validate_kafka_create_or_update_policy,
 )
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from connections import (
     ConnectionAuthType,
@@ -53,7 +53,7 @@ class CreateConnectionUseCase:
         self,
         *,
         connection_repo: ConnectionRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         allow_http_endpoints: bool = False,
         allowed_cert_root: Path | None = None,
         ssrf_policy: SsrfPolicy | None = None,

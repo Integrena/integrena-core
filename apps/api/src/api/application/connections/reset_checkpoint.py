@@ -6,16 +6,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from api.application._validation import validate_operator_reason
 from api.application.connections._shared import (
     append_connection_audit,
     require_aware_now,
     store_unavailable,
     utc_now,
 )
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from connections import ConnectionEntityConfig, ConnectionRepositoryPort
+from http_api import validate_operator_reason
 from seedwork import DomainError, NotFoundError, Result
 
 
@@ -33,7 +33,7 @@ class ResetEntityCheckpointUseCase:
         self,
         *,
         connection_repo: ConnectionRepositoryPort | None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = connection_repo

@@ -1,26 +1,20 @@
-"""Focused SRP HTTP tests for Webhook Endpoint CRUD, auth strategies, rotation, and account fan-out."""
+"""Focused SRP HTTP tests for Webhook Endpoint CRUD, auth strategies, rotation, and fan-out."""
 
 from __future__ import annotations
-
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
 from api.ports import ApiRuntime
-from connections import ConnectionEntityConfig, ConnectionProtocol, ConnectionSpec, SyncMode
-from energy_api_plugin import EnergyCommandCorrelationResolver
-from energy_canonical import (
-    CanonicalSyncEntityType,
-    CommandResponseMode,
-    CommandTransport,
-    ConnectionCategory,
-    DeviceCommand,
-    DeviceCommandBatch,
-    DeviceCommandType,
+from connections import (
+    ConnectionEntityConfig,
+    ConnectionProtocol,
+    ConnectionSpec,
+    PlatformConnectionCategory,
+    SyncMode,
 )
-from http_api import ApiPluginRuntimeExtensions
+from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
 
 from ._connection_test_fakes import (
     FakeSecretProvider,
@@ -29,8 +23,12 @@ from ._connection_test_fakes import (
     InMemorySyncRunRepo,
     InMemoryWebhookEndpointRepo,
 )
-from ._fakes import InMemoryOpsStore, OidcTestHarness
-from ._ingress_test_fakes import FakeIngressDispatcher, InMemoryDeviceCommandRepo
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
+from ._ingress_test_fakes import (
+    FakeIngressDispatcher,
+    InMemoryCommandCorrelationResolver,
+    StubLayer1SolutionPlugin,
+)
 
 
 @pytest.mark.unit
@@ -40,8 +38,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     raw_repo = InMemoryRawEventRepo()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
-    cmd_repo = InMemoryDeviceCommandRepo()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     dispatcher = FakeIngressDispatcher(signal_delivered=True)
     secrets = FakeSecretProvider(
         {
@@ -53,48 +50,56 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     )
 
     conn = ConnectionSpec.create(
-        slug="cis-billing",
-        name="CIS Billing",
-        category=ConnectionCategory.ERP,
-        vendor="sap_isu",
+        slug="billing-system",
+        name="Billing System",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
-        endpoint_url="https://cis.utility.internal",
+        endpoint_url="https://billing.internal",
     ).unwrap()
     other_conn = ConnectionSpec.create(
-        slug="other-erp",
-        name="Other ERP",
-        category=ConnectionCategory.ERP,
-        vendor="sap_isu",
+        slug="other-system",
+        name="Other System",
+        category=PlatformConnectionCategory.GENERIC,
+        vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
-        endpoint_url="https://other.utility.internal",
+        endpoint_url="https://other.internal",
     ).unwrap()
     await conn_repo.save_connection(conn)
     await conn_repo.save_connection(other_conn)
     other_entity = ConnectionEntityConfig.create(
         connection_id=other_conn.id,
         source_entity_name="OtherOrders",
-        canonical_entity_type=CanonicalSyncEntityType.SERVICE_ORDER,
+        canonical_entity_type="SAMPLE_ORDER",
         sync_mode=SyncMode.WEBHOOK,
     ).unwrap()
     await conn_repo.save_entity(other_entity)
+
+    resolver = InMemoryCommandCorrelationResolver(
+        targets={
+            (conn.id, "ACC-PAY-777"): CommandSignalTarget(
+                workflow_ids=("cmd:billing:pay-1",),
+            ),
+        }
+    )
 
     oidc = OidcTestHarness()
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             webhook_endpoint_repo=wh_repo,
             raw_event_repo=raw_repo,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             ingress_dispatcher=dispatcher,
-            device_command_repo=cmd_repo,
             secret_provider=secrets,
             trusted_proxy_cidrs=("10.0.0.0/8", "127.0.0.1/32"),
             allow_http_endpoints=True,
         ),
+        plugins=(StubLayer1SolutionPlugin(canonical_entities=frozenset({"SAMPLE_ORDER"})),),
         plugin_extensions=ApiPluginRuntimeExtensions(
-            command_correlation_resolver=EnergyCommandCorrelationResolver(command_repo=cmd_repo),
+            command_correlation_resolver=resolver,
         ),
     )
     client = TestClient(app)
@@ -105,8 +110,8 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
         "/api/v1/webhook-endpoints",
         headers=op_headers,
         json={
-            "endpoint_slug": "cis-events",
-            "name": "CIS Payment Gateway",
+            "endpoint_slug": "billing-events",
+            "name": "Billing Payment Gateway",
             "verification_strategy": "SHARED_HEADER_SECRET",
             "primary_secret_ref": "api_key_sec",
             "bound_connection_id": conn.id,
@@ -119,7 +124,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
         "/api/v1/webhook-endpoints",
         headers=op_headers,
         json={
-            "endpoint_slug": "cis-events",
+            "endpoint_slug": "billing-events",
             "name": "Duplicate",
             "verification_strategy": "SHARED_HEADER_SECRET",
             "primary_secret_ref": "api_key_sec",
@@ -161,31 +166,9 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     assert pay_route_resp.status_code == 201
     pay_route_id = pay_route_resp.json()["id"]
 
-    now = datetime.now(UTC)
-    batch = DeviceCommandBatch.create(
-        external_batch_id="BATCH-PAY-1",
-        source_system="oracle_mdm",
-        source_transport=CommandTransport.WEBHOOK,
-        command_type=DeviceCommandType.REMOTE_DISCONNECT,
-        response_mode=CommandResponseMode.AGGREGATED_FINAL,
-        callback_transport=CommandTransport.WEBHOOK,
-        expires_at_utc=now + timedelta(hours=2),
-        total_count=1,
-        temporal_workflow_id="cmd:mdm:pay-1",
-    ).unwrap()
-    await cmd_repo.save_batch(batch)
-    pay_cmd = DeviceCommand.create(
-        batch_id=batch.id,
-        external_command_id="EXT-PAY-1",
-        meter_serial="MTR-PAY-1",
-        account_number="ACC-PAY-777",
-        expires_at_utc=now + timedelta(hours=2),
-    ).unwrap()
-    await cmd_repo.save_commands((pay_cmd,))
-
     assert (
         client.post(
-            "/api/v1/ingress/cis-events",
+            "/api/v1/ingress/billing-events",
             content=b'{"account_number":"ACC-PAY-777"}',
             headers={"Content-Type": "application/json", "X-Event-Type": "payment.received"},
         ).status_code
@@ -193,7 +176,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     )
     pay_body = b'{"account_number":"ACC-PAY-777","amount":120.5}'
     ok_pay = client.post(
-        "/api/v1/ingress/cis-events",
+        "/api/v1/ingress/billing-events",
         content=pay_body,
         headers={
             "Content-Type": "application/json",
@@ -205,7 +188,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     assert ok_pay.status_code == 202
     assert len(dispatcher.signaled) == 1
     dup_pay = client.post(
-        "/api/v1/ingress/cis-events",
+        "/api/v1/ingress/billing-events",
         content=pay_body,
         headers={
             "Content-Type": "application/json",
@@ -220,7 +203,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
         f"/api/v1/webhook-endpoints/{ep_id}",
         headers=op_headers,
         json={
-            "name": "CIS Bearer Gateway",
+            "name": "Billing Bearer Gateway",
             "verification_strategy": "BEARER_TOKEN",
             "primary_secret_ref": "bearer_sec",
         },
@@ -228,7 +211,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     assert patch_bearer.status_code == 200
     assert (
         client.post(
-            "/api/v1/ingress/cis-events",
+            "/api/v1/ingress/billing-events",
             content=b'{"account_number":"ACC-PAY-777"}',
             headers={
                 "Content-Type": "application/json",
@@ -240,7 +223,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     )
     assert (
         client.post(
-            "/api/v1/ingress/cis-events",
+            "/api/v1/ingress/billing-events",
             content=b'{"account_number":"ACC-PAY-777"}',
             headers={
                 "Content-Type": "application/json",
@@ -267,7 +250,7 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
     assert deact.status_code == 200
     assert (
         client.post(
-            "/api/v1/ingress/cis-events",
+            "/api/v1/ingress/billing-events",
             content=b'{"account_number":"ACC-PAY-777"}',
             headers={
                 "Content-Type": "application/json",

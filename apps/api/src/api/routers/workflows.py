@@ -10,6 +10,10 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
+from api.application.workflow_context import (
+    GetWorkflowPipelineContextQuery,
+    GetWorkflowPipelineContextUseCase,
+)
 from api.application.workflows import (
     CancelWorkflowCommand,
     CancelWorkflowUseCase,
@@ -670,11 +674,16 @@ async def get_workflow_detail(
     )
     pres = resolver.resolve_run(summary)
     pipeline_ctx = (
-        await runtime.ops_store.get_workflow_pipeline_context(
-            workflow_id=summary.workflow_id,
-            workflow_type=summary.workflow_type,
+        await GetWorkflowPipelineContextUseCase(
+            platform_ops_store=runtime.platform_ops_store,
+            enricher=runtime.plugin_extensions.workflow_pipeline_enricher,
+        ).execute(
+            GetWorkflowPipelineContextQuery(
+                workflow_id=summary.workflow_id,
+                workflow_type=summary.workflow_type,
+            )
         )
-        if runtime.ops_store is not None
+        if runtime.platform_ops_store is not None
         else None
     )
     # Fail CLOSED by default: only allowlisted non-PII workflows expose payloads
@@ -682,7 +691,7 @@ async def get_workflow_detail(
     pipeline_visibility = PiiVisibilityMode.MASKED
     if summary.workflow_type in bundle.non_pii_workflow_types:
         pipeline_visibility = PiiVisibilityMode.UNMASKED
-    elif runtime.ops_store is not None:
+    elif runtime.platform_ops_store is not None:
         pii_mode = await resolve_resource_pii_visibility_mode(
             request,
             operator=operator,
@@ -690,7 +699,7 @@ async def get_workflow_detail(
             resource_id=summary.workflow_id,
         )
         if pii_mode is PiiVisibilityMode.UNMASKED:
-            audit_res = await runtime.ops_store.append_audit_log(
+            audit_res = await runtime.platform_ops_store.append_audit_log(
                 OperatorAuditEntry.create(
                     actor_subject=operator.subject,
                     action=PlatformAuditAction.PII_RECORD_VIEW.value,

@@ -6,22 +6,22 @@ from dataclasses import dataclass
 
 import structlog
 
-from api.application._validation import (
-    validate_audit_resource_id,
-    validate_operator_reason,
-)
 from api.ports import (
     AuthenticatedOperator,
     NotificationAdminPort,
     NotificationInboxPort,
     NotificationPreferencePort,
-    OpsStorePort,
+    PlatformOpsStorePort,
 )
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
 )
 from authz import PlatformCapability
+from http_api import (
+    validate_audit_resource_id,
+    validate_operator_reason,
+)
 from notification import (
     WILDCARD_AUDIENCE,
     AcknowledgeNotificationCommand,
@@ -248,7 +248,7 @@ class ListNotificationDeliveriesUseCase:
 class RetryNotificationDeliveryUseCase:
     """Fail-closed NERC CIP audited manual retry of a FAILED external channel delivery."""
 
-    def __init__(self, *, admin: NotificationAdminPort, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, admin: NotificationAdminPort, ops_store: PlatformOpsStorePort) -> None:
         self._admin = admin
         self._ops_store = ops_store
 
@@ -318,7 +318,7 @@ class ListNotificationRoutesUseCase:
 class CreateNotificationRouteUseCase:
     """Fail-closed NERC CIP audited alert-route creation (validate -> audit -> mutate)."""
 
-    def __init__(self, *, admin: NotificationAdminPort, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, admin: NotificationAdminPort, ops_store: PlatformOpsStorePort) -> None:
         self._admin = admin
         self._ops_store = ops_store
 
@@ -385,7 +385,7 @@ class CreateNotificationRouteUseCase:
 class UpdateNotificationRouteUseCase:
     """Fail-closed NERC CIP audited alert-route update (validate + exists -> audit -> mutate)."""
 
-    def __init__(self, *, admin: NotificationAdminPort, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, admin: NotificationAdminPort, ops_store: PlatformOpsStorePort) -> None:
         self._admin = admin
         self._ops_store = ops_store
 
@@ -469,7 +469,7 @@ class UpdateNotificationRouteUseCase:
 class DeleteNotificationRouteUseCase:
     """Fail-closed NERC CIP audited alert-route deletion (validate + exists -> audit -> delete)."""
 
-    def __init__(self, *, admin: NotificationAdminPort, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, admin: NotificationAdminPort, ops_store: PlatformOpsStorePort) -> None:
         self._admin = admin
         self._ops_store = ops_store
 
@@ -519,7 +519,7 @@ class DeleteNotificationRouteUseCase:
 
 
 class SendTestNotificationUseCase:
-    def __init__(self, *, admin: NotificationAdminPort, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, admin: NotificationAdminPort, ops_store: PlatformOpsStorePort) -> None:
         self._admin = admin
         self._ops_store = ops_store
 
@@ -598,7 +598,7 @@ class UpdateUserPreferenceUseCase:
         self,
         *,
         prefs: NotificationPreferencePort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._prefs = prefs
         self._ops_store = ops_store

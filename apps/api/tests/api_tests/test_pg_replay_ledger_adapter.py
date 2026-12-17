@@ -10,7 +10,6 @@ from sqlalchemy import text
 
 from api.adapters import DatabaseProviderReplayLedgerAdapter
 from database import DatabaseProvider
-from energy_canonical import EnergyIdPrefix
 from replay import REPLAY_ID_PREFIX, ReplayAuditRecord, ReplayStage, ReplayStatus, ReplayTargetType
 from seedwork import generate_id
 
@@ -21,7 +20,7 @@ async def test_database_provider_replay_ledger_adapter_lifecycle_pg(
     db_provider: DatabaseProvider,
 ) -> None:
     adapter = DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
-    tag = generate_id(EnergyIdPrefix.BATCH_MANIFEST)[-10:]
+    tag = generate_id(REPLAY_ID_PREFIX)[-10:]
     replay_id = generate_id(REPLAY_ID_PREFIX)
     idem_key = f"idem-api-pg-{tag}"
     now = datetime.now(UTC)

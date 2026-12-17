@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from api.main import create_app
 from api.ports import (
     ApiRuntime,
-    OpsStorePort,
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
 )
@@ -28,7 +27,6 @@ from connections import (
     SyncMode,
 )
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
-from energy_canonical import CanonicalSyncEntityType, ConnectionCategory, DeliverySourceRefType
 from seedwork import DomainError, Result, ValidationError
 from temporal import (
     WorkflowExecutionPage,
@@ -75,7 +73,7 @@ def _build_pipeline_context() -> WorkflowPipelineContext:
         idempotency_key="oms:rt:feeder:FDR-1:xyz",
         target_system="oms",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_type="METER_EVENT_CLUSTER",
         source_ref_id="FDR-1",
         status=DeliveryStatus.DELIVERED,
         attempt_count=2,
@@ -113,7 +111,7 @@ def _build_rich_workflow_client() -> TestClient:
     conn = ConnectionSpec.create(
         slug="sap-isu-prod",
         name="SAP IS-U",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url="http://localhost:9100/sap",
@@ -123,7 +121,7 @@ def _build_rich_workflow_client() -> TestClient:
     ent = ConnectionEntityConfig.create(
         connection_id=conn.id,
         source_entity_name="Consumer",
-        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        canonical_entity_type="consumer",
         sync_mode=SyncMode.SCHEDULED,
         schedule_interval="15m",
         now_utc=now,
@@ -215,7 +213,7 @@ def _build_rich_workflow_client() -> TestClient:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
-            ops_store=cast("OpsStorePort", StubOpsStore()),
+            platform_ops_store=StubOpsStore(),
             workflow_ops=_RichWorkflowOps(),
             connection_repo=cast("ConnectionRepositoryPort", _StubConnRepo()),
         ),
@@ -230,7 +228,7 @@ def test_workflow_detail_returns_telemetry_pipeline_context() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
-            ops_store=cast("OpsStorePort", StubOpsStore(pipeline_context=ctx)),
+            platform_ops_store=StubOpsStore(pipeline_context=ctx),
             workflow_ops=StubWorkflowOps(detail_workflow_type="energy.OutageBatchWorkflow"),
         ),
     )
@@ -257,7 +255,7 @@ def test_workflow_detail_redacts_non_allowlisted_workflow_payloads() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
-            ops_store=cast("OpsStorePort", StubOpsStore(pipeline_context=ctx)),
+            platform_ops_store=StubOpsStore(pipeline_context=ctx),
             workflow_ops=StubWorkflowOps(detail_workflow_type="energy.ReplayWorkflow"),
         ),
     )

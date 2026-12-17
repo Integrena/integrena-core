@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import structlog
 
-from api.ports import OpsStorePort
+from api.ports import PlatformOpsStorePort
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
@@ -86,7 +86,7 @@ class ExecuteReplayUseCase:
     def __init__(
         self,
         *,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
         replay_coordinator: ReplayCoordinatorPort | None,
     ) -> None:
         self._ops_store = ops_store

@@ -21,23 +21,22 @@ from connections import (
     DiscoveredEntitySchema,
     EntityBatchPage,
 )
-from energy_canonical import ConnectionCategory
 from security import SsrfPolicy
 from seedwork import DomainError, Result
 
 from ._connection_test_fakes import FakeSecretProvider, InMemoryConnectionRepo
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
 def test_connections_router_rejects_plaintext_kafka_create_update() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             allow_http_endpoints=False,
         )
@@ -109,7 +108,7 @@ def test_connections_router_rejects_plaintext_kafka_create_update() -> None:
 @pytest.mark.unit
 def test_connections_router_kafka_test_persists_preflight_status(tmp_path: Path) -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     secrets = FakeSecretProvider(
         {
@@ -126,7 +125,7 @@ def test_connections_router_kafka_test_persists_preflight_status(tmp_path: Path)
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             secret_provider=secrets,
             oauth2_token_manager=None,
@@ -140,7 +139,7 @@ def test_connections_router_kafka_test_persists_preflight_status(tmp_path: Path)
     plain_conn = ConnectionSpec.create(
         slug="legacy-plain-kafka",
         name="Legacy Plain Kafka",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9092",
@@ -157,7 +156,7 @@ def test_connections_router_kafka_test_persists_preflight_status(tmp_path: Path)
     mtls_conn = ConnectionSpec.create(
         slug="missing-cert-kafka",
         name="Missing Cert Kafka",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9093",
@@ -174,7 +173,7 @@ def test_connections_router_kafka_test_persists_preflight_status(tmp_path: Path)
     oauth_conn = ConnectionSpec.create(
         slug="oauth-no-mgr-kafka",
         name="OAuth Kafka",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="itron",
         protocol=ConnectionProtocol.KAFKA,
         endpoint_url="broker.utility.example:9093",
@@ -234,12 +233,12 @@ def test_connections_router_discover_unmapped_entity_rejected_on_save() -> None:
             )
 
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     rest_conn = ConnectionSpec.create(
         slug="generic-erp",
         name="Generic ERP",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="generic_rest",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://erp.utility.example/api",
@@ -250,7 +249,7 @@ def test_connections_router_discover_unmapped_entity_rejected_on_save() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             discovery_connector=_UnmappedDiscovery(),
         )
@@ -282,12 +281,12 @@ def test_connections_router_discover_unmapped_entity_rejected_on_save() -> None:
 @pytest.mark.unit
 def test_connections_router_enforces_ssrf_policy_allowed_hosts() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             allow_http_endpoints=False,
             ssrf_policy=SsrfPolicy.from_cell_config(

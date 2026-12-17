@@ -13,15 +13,16 @@ from connections import (
     ConnectionAuthType,
     ConnectionEntityConfig,
     ConnectionProtocol,
+    ConnectionsIdPrefix,
     ConnectionSpec,
     DatabaseProviderConnectionRepository,
     DatabaseProviderSyncRunRepository,
+    PlatformConnectionCategory,
     SyncMode,
     SyncRun,
     SyncTriggerType,
 )
 from database import DatabaseProvider
-from energy_canonical import CanonicalSyncEntityType, ConnectionCategory, EnergyIdPrefix
 from seedwork import generate_id
 
 
@@ -33,13 +34,13 @@ async def test_database_provider_connection_stores_pg(
     conn_store = DatabaseProviderConnectionRepository(db_provider)
     run_store = DatabaseProviderSyncRunRepository(db_provider)
     raw_store = DatabaseProviderRawEventRepository(db_provider)
-    tag = generate_id(EnergyIdPrefix.BATCH_MANIFEST)[-10:]
+    tag = generate_id(ConnectionsIdPrefix.CONNECTION)[-10:]
     now = datetime.now(UTC)
 
     spec = ConnectionSpec.create(
         slug=f"api-pg-{tag}",
         name=f"API PG Conn {tag}",
-        category=ConnectionCategory.ERP,
+        category=PlatformConnectionCategory.GENERIC,
         vendor="sap_isu",
         protocol=ConnectionProtocol.REST,
         endpoint_url=f"https://sap-{tag}.utility.internal/api",
@@ -69,7 +70,7 @@ async def test_database_provider_connection_stores_pg(
         entity = ConnectionEntityConfig.create(
             connection_id=saved_conn.id,
             source_entity_name="MeterAssets",
-            canonical_entity_type=CanonicalSyncEntityType.METER_ASSET,
+            canonical_entity_type="meter_asset",
             sync_mode=SyncMode.MANUAL,
             now_utc=now,
         ).unwrap()

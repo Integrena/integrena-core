@@ -7,17 +7,11 @@ from datetime import datetime
 
 import structlog
 
-from api.application._shared import (
-    append_operator_audit,
-    connections_store_unavailable,
-    require_aware_now,
-    utc_now,
-)
 from api.ports import (
     AuthenticatedOperator,
     ConnectionHealthDto,
     ConnectionSyncOrchestratorPort,
-    OpsStorePort,
+    PlatformOpsStorePort,
 )
 from audit import PlatformAuditAction
 from connections import (
@@ -25,6 +19,7 @@ from connections import (
     PlatformConnectionCategory,
     ResolvedConnectionAuth,
 )
+from http_api import append_operator_audit, require_aware_now, utc_now
 from http_client import HttpAuthExpiredError, OAuth2TokenManagerPort
 from security import scrub_string_value
 from seedwork import (
@@ -43,7 +38,14 @@ DEFAULT_ALLOWED_CONNECTION_CATEGORIES: frozenset[str] = frozenset(
     category.value for category in PlatformConnectionCategory
 )
 
-store_unavailable = connections_store_unavailable
+
+def store_unavailable() -> DomainError:
+    """Return canonical error when ConnectionRepositoryPort is unavailable on ApiRuntime."""
+    return TransientError(
+        code="CONNECTIONS_STORE_UNAVAILABLE",
+        message="Connections persistence store is not configured on this API runtime.",
+        remediation_hint="Wire ConnectionRepositoryPort on ApiRuntime before serving requests.",
+    )
 
 
 def schedule_id_for(connection_id: str, entity_id: str) -> str:
@@ -66,7 +68,7 @@ def match_health(
 
 
 async def append_connection_audit(
-    ops_store: OpsStorePort | None,
+    ops_store: PlatformOpsStorePort | None,
     *,
     operator: AuthenticatedOperator,
     action: PlatformAuditAction,

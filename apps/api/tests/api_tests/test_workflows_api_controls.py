@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
-from api.ports import ApiRuntime, OpsStorePort
+from api.ports import ApiRuntime
 from audit import PlatformAuditAction
 from authz import PlatformCapability
 from config import CellSettings
@@ -30,7 +28,7 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
                     PlatformCapability.OPS_REPLAY_ADMIN,
                 }
             ),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -69,7 +67,7 @@ def test_workflow_cancel_rejects_whitespace_reason_before_mutation() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -92,7 +90,7 @@ def test_workflow_cancel_rejects_invalid_run_id_before_audit() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -116,7 +114,7 @@ def test_workflow_cancel_fails_closed_when_audit_write_fails() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -176,7 +174,7 @@ def test_workflow_post_schedules_cancel_path_returns_404() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -199,7 +197,7 @@ def test_schedule_trigger_audits_before_executing() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )
@@ -222,7 +220,7 @@ def test_workflow_terminate_forbids_operator_without_replay_admin() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             workflow_ops=wf_ops,
         ),
     )

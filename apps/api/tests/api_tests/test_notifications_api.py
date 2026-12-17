@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
-from api.ports import ApiRuntime, OpsStorePort
+from api.ports import ApiRuntime
 from audit import PlatformAuditAction
 from authz import PlatformCapability
 from config import CellSettings
@@ -46,7 +44,7 @@ def test_notifications_preference_enforces_non_suppressible_lock() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_prefs=prefs,
         ),
     )
@@ -69,7 +67,7 @@ def test_notifications_preference_audits_before_mutating_within_128_chars() -> N
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_prefs=prefs,
         ),
     )
@@ -95,7 +93,7 @@ def test_notification_route_create_fails_closed_when_audit_fails() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_admin=admin,
         ),
     )
@@ -122,7 +120,7 @@ def test_notification_route_delete_returns_404_without_audit_when_missing() -> N
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_admin=admin,
         ),
     )
@@ -142,7 +140,7 @@ def test_notifications_update_unknown_route_returns_404() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_admin=StubAdminPort(),
         ),
     )
@@ -169,7 +167,7 @@ def test_notification_delivery_retry_returns_202_with_audit() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_admin=admin,
         ),
     )
@@ -192,7 +190,7 @@ def test_notification_test_send_returns_202_with_audit() -> None:
         CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
-            ops_store=cast("OpsStorePort", ops_store),
+            platform_ops_store=ops_store,
             notification_admin=admin,
         ),
     )

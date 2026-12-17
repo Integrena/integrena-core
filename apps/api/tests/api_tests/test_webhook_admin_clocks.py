@@ -24,7 +24,7 @@ from api.application.webhooks import (
     UpdateWebhookEndpointCommand,
     UpdateWebhookEndpointUseCase,
 )
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator
 from audit import RawEventAuditRepositoryPort
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
 from config import CellSettings
@@ -37,7 +37,7 @@ from webhooks import (
     WebhookEventRoute,
 )
 
-from ._fakes import InMemoryOpsStore, OidcTestHarness
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 
 
 def _admin_operator() -> AuthenticatedOperator:
@@ -140,7 +140,7 @@ def _naive_clock() -> datetime:
 async def test_webhook_admin_use_cases_reject_naive_clock() -> None:
     endpoint_with_route, route = _build_webhook_fixture()
     repo = _SingleWebhookRepo(endpoint_with_route)
-    ops = cast("OpsStorePort", InMemoryOpsStore())
+    ops = InMemoryPlatformOpsStore()
     op = _admin_operator()
 
     for res in (
@@ -238,7 +238,7 @@ async def test_create_webhook_route_fails_closed_when_bound_connection_repo_miss
     res = await CreateWebhookEventRouteUseCase(
         webhook_endpoint_repo=repo,
         connection_repo=None,
-        ops_store=cast("OpsStorePort", InMemoryOpsStore()),
+        ops_store=InMemoryPlatformOpsStore(),
     ).execute(
         CreateWebhookEventRouteCommand(
             endpoint_id="ig_whe_1",
@@ -259,7 +259,7 @@ async def test_update_webhook_endpoint_preserves_unset_fields() -> None:
     now = datetime(2026, 6, 1, tzinfo=UTC)
     endpoint_with_route, _ = _build_webhook_fixture()
     repo = _SingleWebhookRepo(endpoint_with_route)
-    ops = cast("OpsStorePort", InMemoryOpsStore())
+    ops = InMemoryPlatformOpsStore()
 
     upd_res = await UpdateWebhookEndpointUseCase(
         webhook_endpoint_repo=repo,
@@ -287,7 +287,7 @@ async def test_update_webhook_endpoint_clears_bound_connection_on_explicit_none(
     now = datetime(2026, 6, 1, tzinfo=UTC)
     endpoint_with_route, _ = _build_webhook_fixture()
     repo = _SingleWebhookRepo(endpoint_with_route)
-    ops = cast("OpsStorePort", InMemoryOpsStore())
+    ops = InMemoryPlatformOpsStore()
 
     upd_res = await UpdateWebhookEndpointUseCase(
         webhook_endpoint_repo=repo,
@@ -314,7 +314,7 @@ def test_put_webhook_endpoint_http_distinguishes_explicit_null_from_omitted_fiel
         settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
-            ops_store=cast("OpsStorePort", InMemoryOpsStore()),
+            platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=repo,
         ),
         plugins=(),
