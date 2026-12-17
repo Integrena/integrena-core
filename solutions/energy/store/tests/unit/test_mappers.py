@@ -247,7 +247,7 @@ def test_energy_store_registers_all_canonical_tables_on_base_metadata() -> None:
         "extraction_jobs",
         "extraction_slices",
         "delivery_ledger",
-        "outages",
+        "meter_events",
         "audit_log",
         "raw_event_audit",
         "global_entity_map",

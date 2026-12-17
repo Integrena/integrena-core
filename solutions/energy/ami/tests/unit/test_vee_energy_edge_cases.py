@@ -23,7 +23,7 @@ from energy_ami.vee import (
 from energy_canonical import (
     HesVendor,
     MeterAssetVeeSnapshot,
-    OutageSeverity,
+    MeterEventSeverity,
     ProfileType,
     QualityFlag,
     QuarantineReasonCode,
@@ -964,7 +964,7 @@ def test_feeder_outage_clusterer_suppresses_adjacent_bucket_straggler_alerts() -
 
     assert len(res.outage_clusters) == 1
     cluster = res.outage_clusters[0]
-    assert cluster.severity is OutageSeverity.FEEDER
+    assert cluster.severity is MeterEventSeverity.FEEDER
     assert cluster.transformer_id is None
     assert cluster.outage_meter_count == 5
 
@@ -1003,7 +1003,7 @@ def test_feeder_outage_clusterer_preserves_distinct_transformer_id_per_single_me
         .unwrap()
     )
     assert len(solo.outage_clusters) == 2
-    assert all(c.severity is OutageSeverity.SINGLE_METER for c in solo.outage_clusters)
+    assert all(c.severity is MeterEventSeverity.SINGLE_METER for c in solo.outage_clusters)
     by_serial = {c.affected_meter_serials[0]: c.transformer_id for c in solo.outage_clusters}
     assert by_serial == {"MTR-S1": "TX-ALPHA", "MTR-S2": "TX-BETA"}
 

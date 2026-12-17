@@ -66,9 +66,10 @@ from energy_canonical import (
     ExtractionJobStatus,
     ExtractionSliceStatus,
     HesVendor,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterLifecycleStatus,
-    OutageSeverity,
-    OutageStatus,
     PhaseConfiguration,
     PremiseType,
     ProfileType,
@@ -89,8 +90,8 @@ from energy_store.models import (
     ExtractionSliceRecord,
     GridTopologyRecord,
     MeterAssetRecord,
+    MeterEventRecord,
     MeterHesBindingRecord,
-    OutageRecordOrm,
     PremiseRecord,
     ServiceOrderRecord,
     ServicePointRecord,
@@ -1265,37 +1266,43 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
         pg_insert(DeliveryLedgerRecord).values(delivery_rows).on_conflict_do_nothing()
     )
 
-    outage_rows = [
+    meter_event_rows = [
         {
-            "id": "ig_out_local_001",
-            "external_outage_id": "ext-outage-feeder-north-12",
+            "id": "ig_mev_local_001",
+            "external_event_id": "ext-outage-feeder-north-12",
             "meter_serial": "MTR-LG-10001",
+            "event_category": MeterEventCategory.OUTAGE.value,
+            "event_type_code": "LAST_GASP",
             "service_point_id": "SP-NORTH-1001",
             "transformer_id": "TX-401",
             "feeder_id": "FDR-NORTH-12",
             "hes_vendor": HesVendor.LANDIS_GYR.value,
-            "severity": OutageSeverity.FEEDER.value,
-            "status": OutageStatus.ESCALATED.value,
+            "severity": MeterEventSeverity.FEEDER.value,
+            "status": MeterEventStatus.ESCALATED.value,
             "escalation_group_workflow_id": "outage-esc:FDR-NORTH-12",
             "detected_at_utc": now - timedelta(minutes=30),
             "escalated_at_utc": now - timedelta(minutes=24),
         },
         {
-            "id": "ig_out_local_002",
-            "external_outage_id": "ext-outage-meter-south-10002",
+            "id": "ig_mev_local_002",
+            "external_event_id": "ext-outage-meter-south-10002",
             "meter_serial": "MTR-LG-10002",
+            "event_category": MeterEventCategory.OUTAGE.value,
+            "event_type_code": "LAST_GASP",
             "service_point_id": "SP-SOUTH-2001",
             "transformer_id": "TX-402",
             "feeder_id": "FDR-SOUTH-04",
             "hes_vendor": HesVendor.LANDIS_GYR.value,
-            "severity": OutageSeverity.SINGLE_METER.value,
-            "status": OutageStatus.OPEN.value,
+            "severity": MeterEventSeverity.SINGLE_METER.value,
+            "status": MeterEventStatus.OPEN.value,
             "escalation_group_workflow_id": None,
             "detected_at_utc": now - timedelta(minutes=8),
             "escalated_at_utc": None,
         },
     ]
-    await session.execute(pg_insert(OutageRecordOrm).values(outage_rows).on_conflict_do_nothing())
+    await session.execute(
+        pg_insert(MeterEventRecord).values(meter_event_rows).on_conflict_do_nothing()
+    )
 
     trace_rows = [
         {
@@ -1695,7 +1702,7 @@ async def _seed_postgres(session: AsyncSession, digests: dict[str, tuple[str, in
             "idempotency_key": "seed-ntf-outage-001",
             "source_service": "energy.OutageEscalationSweepWorkflow",
             "correlation_id": "outage-esc:FDR-NORTH-12",
-            "deep_link_path": "/explorer?entityKey=outages&q=FDR-NORTH-12",
+            "deep_link_path": "/explorer?entityKey=meter_events&q=FDR-NORTH-12",
             "payload_json": {"feeder_id": "FDR-NORTH-12", "transformer_id": "TX-401"},
             "target_audiences": ["*"],
             "recipient_subject": None,
@@ -2060,7 +2067,7 @@ def main(argv: list[str] | None = None) -> int:
         "- Batches: ig_bat_local_001 (NORMALIZED + 3 quarantine rows), ig_bat_local_002 (DELIVERED + gzip)\n"
         "- Extraction Jobs: ig_job_local_001 (PARTIAL_SLA, failed slice ig_slc_local_003), ig_job_local_002 (COMPLETED)\n"
         "- Deliveries: ig_dlv_local_001 (FAILED 503 - replayable), ig_dlv_local_002 (DELIVERED)\n"
-        "- Outages: ig_out_local_001 (ESCALATED FDR-NORTH-12), ig_out_local_002 (OPEN SINGLE_METER)\n"
+        "- Meter Events: ig_mev_local_001 (OUTAGE ESCALATED FDR-NORTH-12), ig_mev_local_002 (OUTAGE OPEN SINGLE_METER)\n"
         "- Local Keycloak OIDC Logins (password: integrena123): admin@utility.local, operator@utility.local, viewer@utility.local\n"
     )
     return 0

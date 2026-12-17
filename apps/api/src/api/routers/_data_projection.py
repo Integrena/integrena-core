@@ -9,11 +9,11 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from api.application import (
+    NON_PII_LINEAGE_PAYLOAD_ENTITIES,
     CanonicalEntitySpec,
     DataEntityRecordDetailDto,
     ListDataEntityRecordsResultDto,
 )
-from api.application.data_explorer import _NON_PII_LINEAGE_PAYLOAD_ENTITIES
 from api.auth import extract_bearer_token, get_api_runtime
 from api.ports import AuthenticatedOperator, PiiVisibilityMode
 from api.routers.errors import raise_http_for_domain_error
@@ -301,7 +301,7 @@ def build_entity_record_detail_response(
         PiiVisibilityMode.UNMASKED
         if (
             not dto.pii_masked
-            and (dto.spec.pii_protected or dto.spec.entity_key in _NON_PII_LINEAGE_PAYLOAD_ENTITIES)
+            and (dto.spec.pii_protected or dto.spec.entity_key in NON_PII_LINEAGE_PAYLOAD_ENTITIES)
         )
         else PiiVisibilityMode.MASKED
     )
@@ -319,8 +319,8 @@ def build_entity_record_detail_response(
                     lin.device_command.meter_serial
                     if lin.device_command is not None
                     else (
-                        lin.outage.meter_serial
-                        if lin.outage is not None
+                        lin.meter_event.meter_serial
+                        if lin.meter_event is not None
                         else (lin.hes_binding.meter_serial if lin.hes_binding is not None else None)
                     )
                 )
@@ -334,7 +334,11 @@ def build_entity_record_detail_response(
                     else (
                         lin.device_command.service_point_code
                         if lin.device_command is not None and lin.device_command.service_point_code
-                        else (lin.outage.service_point_id if lin.outage is not None else None)
+                        else (
+                            lin.meter_event.service_point_id
+                            if lin.meter_event is not None
+                            else None
+                        )
                     )
                 )
             ),
@@ -366,7 +370,7 @@ def build_entity_record_detail_response(
                 else (
                     lin.device_command.hes_vendor
                     if lin.device_command is not None and lin.device_command.hes_vendor
-                    else (lin.outage.hes_vendor if lin.outage is not None else None)
+                    else (lin.meter_event.hes_vendor if lin.meter_event is not None else None)
                 )
             ),
             hes_endpoint_key=(
@@ -383,12 +387,12 @@ def build_entity_record_detail_response(
             feeder_id=(
                 lin.grid_topology.feeder_id
                 if lin.grid_topology is not None and lin.grid_topology.feeder_id
-                else (lin.outage.feeder_id if lin.outage is not None else None)
+                else (lin.meter_event.feeder_id if lin.meter_event is not None else None)
             ),
             transformer_id=(
                 lin.grid_topology.transformer_id
                 if lin.grid_topology is not None and lin.grid_topology.transformer_id
-                else (lin.outage.transformer_id if lin.outage is not None else None)
+                else (lin.meter_event.transformer_id if lin.meter_event is not None else None)
             ),
             workflow_id=lin.workflow_id,
             raw_event=(

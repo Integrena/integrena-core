@@ -7,6 +7,7 @@ import {
 } from '@integrena/ui';
 import { AlertTriangle } from 'lucide-react';
 import React from 'react';
+import { EntityColumnDataType } from '../../domain';
 import { mapOpsStatusTone } from './status-mapping';
 
 export interface ReadOnlyFieldItem {
@@ -70,7 +71,7 @@ export function ReadOnlyFieldGrid({
 }
 
 const INTEGRENA_PREFIX_ID_REGEX =
-  /^ig_(?:bat|job|slc|dlv|out|mtr|sro|wko|trc|rpl|aud|con)_[a-zA-Z0-9_-]{4,}$/;
+  /^ig_(?:bat|job|slc|dlv|mev|mtr|sro|wko|trc|rpl|aud|con)_[a-zA-Z0-9_-]{4,}$/;
 
 const RECOGNIZED_STATUS_SET = new Set([
   'ACTIVE',
@@ -90,7 +91,7 @@ const RECOGNIZED_STATUS_SET = new Set([
   'OPEN',
   'ESCALATING',
   'ESCALATED',
-  'RESTORED',
+  'RESOLVED',
   'HEALTHY',
   'WARNING',
   'CRITICAL',
@@ -99,7 +100,7 @@ const RECOGNIZED_STATUS_SET = new Set([
   'HALF_OPEN',
 ]);
 
-export function formatRecordValueNode(val: unknown): React.JSX.Element {
+export function formatRecordValueNode(val: unknown, dataType?: string): React.JSX.Element {
   if (val === null || val === undefined || val === '') {
     return <span className="text-sm text-muted-foreground/60">—</span>;
   }
@@ -120,6 +121,9 @@ export function formatRecordValueNode(val: unknown): React.JSX.Element {
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
+    if (dataType === EntityColumnDataType.BADGE && trimmed.length > 0) {
+      return <StatusBadge label={trimmed} tone={mapOpsStatusTone(trimmed)} />;
+    }
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
       return (
         <span

@@ -568,19 +568,29 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       ],
     },
     {
-      entityKey: KnownDataEntityKey.OUTAGES,
-      label: 'Outages',
-      canonicalEntityType: 'OUTAGE',
-      primaryKey: 'external_outage_id',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+      label: 'Meter Events',
+      canonicalEntityType: 'METER_EVENT',
+      primaryKey: 'external_event_id',
       storageTier: DataEntityStorageTier.POSTGRES,
       piiProtected: false,
       totalCount: 1,
       columns: [
         {
-          key: 'external_outage_id',
-          label: 'External Outage ID',
+          key: 'external_event_id',
+          label: 'External Event ID',
           dataType: EntityColumnDataType.STRING,
           primary: true,
+          pii: false,
+          filterable: true,
+          sortable: true,
+          hiddenByDefault: false,
+        },
+        {
+          key: 'event_category',
+          label: 'Category',
+          dataType: EntityColumnDataType.BADGE,
+          primary: false,
           pii: false,
           filterable: true,
           sortable: true,
@@ -785,16 +795,18 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
           source_connection_id: 'ig_con_local_sap_isu',
         },
       ],
-      [KnownDataEntityKey.OUTAGES]: [
+      [KnownDataEntityKey.METER_EVENTS]: [
         {
-          id: 'ig_out_01J9OUT0001',
-          external_outage_id: 'HES_LANDIS_GYR-T00001-00001',
+          id: 'ig_mev_01J9MEV0001',
+          external_event_id: 'HES_LANDIS_GYR-T00001-00001',
+          event_category: 'OUTAGE',
+          event_type_code: '3.26.0.85',
           meter_serial: 'M-100',
           hes_vendor: 'landis_gyr',
           severity: 'FEEDER',
           status: 'ESCALATED',
-          feeder_id: 'FDR-NORTH-12',
-          transformer_id: 'TX-401',
+          feeder_id: 'FDR-7',
+          transformer_id: 'TX-42',
           service_point_id: 'SP-100',
         },
       ],
@@ -875,19 +887,35 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
   ): DataEntityRecordDetail {
     const spec =
       this.dataCatalog.find((item) => item.entityKey === entityKey) ?? this.dataCatalog[0]!;
+    const isMeterEvent = spec.entityKey === KnownDataEntityKey.METER_EVENTS;
     return {
       entityKey: spec.entityKey,
       recordId,
       piiMasked: spec.piiProtected,
       columns: spec.columns,
-      data: {
-        id: recordId,
-        meter_serial: 'M-100',
-        service_point_code: 'SP-100',
-        model_code: 'E650',
-        iana_timezone: 'America/Chicago',
-        lifecycle_status: 'ENERGIZED',
-      },
+      data: isMeterEvent
+        ? {
+            id: recordId,
+            external_event_id: 'HES_LANDIS_GYR-T00001-00001',
+            event_category: 'OUTAGE',
+            event_type_code: '3.26.0.85',
+            meter_serial: 'M-100',
+            hes_vendor: 'landis_gyr',
+            severity: 'FEEDER',
+            status: 'ESCALATED',
+            feeder_id: 'FDR-7',
+            transformer_id: 'TX-42',
+            service_point_id: 'SP-100',
+            detected_at_utc: '2026-12-08T11:30:00Z',
+          }
+        : {
+            id: recordId,
+            meter_serial: 'M-100',
+            service_point_code: 'SP-100',
+            model_code: 'E650',
+            iana_timezone: 'America/Chicago',
+            lifecycle_status: 'ENERGIZED',
+          },
       lineage: {
         meterSerial: 'M-100',
         servicePointCode: 'SP-100',
@@ -901,8 +929,8 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
         transformerId: 'TX-42',
         rawEvent: {
           id: 'ig_rev_01J9REV0001',
-          sourceSystem: 'sap_isu',
-          eventType: 'sync.meter_assets',
+          sourceSystem: isMeterEvent ? 'landis_gyr' : 'sap_isu',
+          eventType: isMeterEvent ? 'stream:energy.outages.realtime' : 'sync.meter_assets',
           status: 'NORMALIZED',
           payloadSha256: 'a'.repeat(64),
           payloadBytes: 512,
@@ -1624,7 +1652,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       dedupKey: 'outage:FDR-NORTH-12',
       sourceService: 'energy.OutageEscalationSweepWorkflow',
       correlationId: 'outage-esc:FDR-NORTH-12',
-      deepLinkPath: '/explorer?entityKey=outages&q=FDR-NORTH-12',
+      deepLinkPath: '/explorer?entityKey=meter_events&q=FDR-NORTH-12',
       suppressedCount: 42,
       createdAt: '2026-12-11T06:36:00Z',
       isRead: false,
@@ -1784,7 +1812,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       rawEvent: {
         id: 'ig_raw_wf_001',
         sourceSystem: 'landis_gyr',
-        eventType: 'stream:utility.outages.realtime',
+        eventType: 'stream:energy.outages.realtime',
         status: 'NORMALIZED',
         payloadSha256: 'a'.repeat(64),
         payloadBytes: 512,
@@ -1795,7 +1823,7 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
           batchId: found.workflowId,
           receivedCount: 2,
           events: [
-            { externalOutageId: 'HES-OUT-001', meterSerial: 'MTR-LG-100001', severity: 'FEEDER' },
+            { externalEventId: 'HES-OUT-001', meterSerial: 'MTR-LG-100001', severity: 'FEEDER' },
           ],
         },
         responsePayloadJson: {
@@ -1832,11 +1860,11 @@ export class InMemoryOpsCockpitRepository implements OpsCockpitRepositoryPort {
       })),
       batchRecords: [
         {
-          entityKey: 'outages',
-          recordId: 'ig_out_001',
+          entityKey: 'meter_events',
+          recordId: 'ig_mev_001',
           displayKey: 'HES-OUT-001',
           meterSerial: 'MTR-LG-100001',
-          summary: 'FEEDER · FDR-NORTH-12',
+          summary: 'OUTAGE · FEEDER · FDR-NORTH-12',
           status: 'OPEN',
           deliveryStatus: 'DELIVERED',
         },

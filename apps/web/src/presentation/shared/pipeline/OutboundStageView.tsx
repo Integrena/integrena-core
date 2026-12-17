@@ -60,26 +60,36 @@ export function OutboundStageView({
         totalBatchItems: 0,
       };
     }
-    const outages = Array.isArray(req['outages']) ? req['outages'] : null;
-    if (!outages || (!recordFocusId && !recordFocusExternalId)) {
+    const batchItems = Array.isArray(req['outages'])
+      ? req['outages']
+      : Array.isArray(req['events'])
+        ? req['events']
+        : Array.isArray(req['meterEvents'])
+          ? req['meterEvents']
+          : null;
+    if (!batchItems || (!recordFocusId && !recordFocusExternalId)) {
       return {
         displayed: req,
         hasRecordSlice: false,
-        totalBatchItems: outages ? outages.length : 0,
+        totalBatchItems: batchItems ? batchItems.length : 0,
       };
     }
-    const matched = outages.find((item) => {
+    const matched = batchItems.find((item) => {
       if (!isRecordObject(item)) return false;
+      const itemId =
+        item['meterEventId'] ?? item['meter_event_id'] ?? item['outageId'] ?? item['id'];
+      const itemExtId =
+        item['externalEventId'] ?? item['external_event_id'] ?? item['externalOutageId'];
       return (
-        (recordFocusId && item['outageId'] === recordFocusId) ||
-        (recordFocusExternalId && item['externalOutageId'] === recordFocusExternalId)
+        (recordFocusId && (itemId === recordFocusId || itemExtId === recordFocusId)) ||
+        (recordFocusExternalId && itemExtId === recordFocusExternalId)
       );
     });
     if (!matched || !isRecordObject(matched)) {
       return {
         displayed: req,
         hasRecordSlice: false,
-        totalBatchItems: outages.length,
+        totalBatchItems: batchItems.length,
       };
     }
     return {
@@ -88,11 +98,11 @@ export function OutboundStageView({
         : {
             clusterRefId: req['clusterRefId'] ?? active?.sourceRefId ?? null,
             correlationId: req['correlationId'] ?? active?.correlationId ?? null,
-            batchCount: outages.length,
+            batchCount: batchItems.length,
             record: matched,
           },
-      hasRecordSlice: outages.length > 1,
-      totalBatchItems: outages.length,
+      hasRecordSlice: batchItems.length > 1,
+      totalBatchItems: batchItems.length,
     };
   }, [active, recordFocusId, recordFocusExternalId, showFullBatchRequest]);
 

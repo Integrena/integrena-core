@@ -184,13 +184,13 @@ export function OpsCommandPalette({
             <span>Outbound Delivery Ledger</span>
           </CommandItem>
           <CommandItem
-            value="grid outages feeder escalations"
+            value="meter events outages tamper feeder escalations"
             onSelect={() =>
-              closeAndNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES })
+              closeAndNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.METER_EVENTS })
             }
           >
             <Zap aria-hidden="true" className="h-4 w-4" />
-            <span>Outages &amp; Escalations</span>
+            <span>Meter Events &amp; Escalations</span>
           </CommandItem>
           <CommandItem
             value="connections certificates catalog"

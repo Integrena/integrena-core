@@ -29,6 +29,7 @@ import {
 } from '../presentation/pages';
 import {
   computeNextSyncLabel,
+  InboundStageView,
   mapOpsStatusTone,
   OutboundStageView,
   parseScheduleToDraft,
@@ -202,8 +203,8 @@ describe('Architect Remediation Frontend Regressions', () => {
             httpStatusCode: 503,
             errorCode: 'OMS_503',
             idempotencyKey: 'idem-1',
-            sourceRefType: 'OUTAGE',
-            sourceRefId: 'ig_out_1',
+            sourceRefType: 'METER_EVENT',
+            sourceRefId: 'ig_mev_1',
             correlationId: 'corr-1',
             attemptCount: 3,
             recordCount: 1,
@@ -314,5 +315,82 @@ describe('Architect Remediation Frontend Regressions', () => {
     };
     const nextDayLabel = computeNextSyncLabel(baseEntity, Date.parse('2026-12-15T10:05:00Z'));
     expect(nextDayLabel).toMatch(/^Next \d{2} [A-Z][a-z]{2} 2026, \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('scopes InboundStageView batch payload by externalEventId and falls back from topic to sourceTopic', async () => {
+    renderWithCockpit(
+      <InboundStageView
+        recordFocusId="ig_mev_2"
+        recordFocusExternalId="HES-EV-002"
+        rawEvent={{
+          id: 'ig_raw_batch_1',
+          sourceSystem: 'landis_gyr',
+          eventType: 'stream:energy.outages.realtime',
+          status: 'NORMALIZED',
+          payloadSha256: 'a'.repeat(64),
+          payloadBytes: 512,
+          bronzeUri: null,
+          correlationId: 'batch-1',
+          httpStatusCode: 200,
+          receivedAtUtc: '2026-12-08T12:00:00Z',
+          requestPayloadJson: {
+            batchId: 'batch-1',
+            topic: 'energy.outages.realtime',
+            events: [
+              { externalEventId: 'HES-EV-001', meterSerial: 'M-100' },
+              { externalEventId: 'HES-EV-002', meterSerial: 'M-200' },
+            ],
+          },
+          responsePayloadJson: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Scoped to this record')).toBeInTheDocument();
+    expect(screen.getByText(/"sourceTopic": "energy\.outages\.realtime"/)).toBeInTheDocument();
+    expect(screen.getByText(/"meterSerial": "M-200"/)).toBeInTheDocument();
+    expect(screen.queryByText(/"meterSerial": "M-100"/)).not.toBeInTheDocument();
+
+    const user = userEvent.setup({ delay: null });
+    await user.click(screen.getByRole('button', { name: /Show full batch payload \(2\)/i }));
+    expect(screen.getByText(/"meterSerial": "M-100"/)).toBeInTheDocument();
+  });
+
+  it('scopes OutboundStageView batch payloads across events and meterEvents arrays by meterEventId/externalEventId', () => {
+    for (const arrayKey of ['events', 'meterEvents'] as const) {
+      const { unmount } = renderWithCockpit(
+        <OutboundStageView
+          recordFocusId="ig_mev_2"
+          recordFocusExternalId="HES-EV-002"
+          deliveries={[
+            {
+              id: 'ig_dlv_ev_1',
+              targetSystem: 'oms',
+              transport: DeliveryTransport.REST,
+              status: DeliveryStatus.DELIVERED,
+              externalAckId: 'oms-ack-1',
+              httpStatusCode: 202,
+              errorCode: null,
+              sourceRefType: 'METER_EVENT_CLUSTER',
+              sourceRefId: 'FDR-1',
+              correlationId: 'corr-1',
+              requestPayloadJson: {
+                clusterRefId: 'FDR-1',
+                [arrayKey]: [
+                  { meterEventId: 'ig_mev_1', externalEventId: 'HES-EV-001', meterSerial: 'M-100' },
+                  { meterEventId: 'ig_mev_2', externalEventId: 'HES-EV-002', meterSerial: 'M-200' },
+                ],
+              },
+              responsePayloadJson: { ackId: 'oms-ack-1' },
+            },
+          ]}
+        />,
+      );
+
+      expect(screen.getByText('Scoped to this record')).toBeInTheDocument();
+      expect(screen.getByText(/"meterSerial": "M-200"/)).toBeInTheDocument();
+      expect(screen.queryByText(/"meterSerial": "M-100"/)).not.toBeInTheDocument();
+      unmount();
+    }
   });
 });

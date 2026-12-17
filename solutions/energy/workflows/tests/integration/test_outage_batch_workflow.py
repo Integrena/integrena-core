@@ -27,7 +27,12 @@ from temporal import (
     replay_workflow_history_json,
 )
 
-from .._fakes import FakeOmsPublisher, InMemoryMeterAssetRepo, InMemoryOutageRepo, make_meter_asset
+from .._fakes import (
+    FakeOmsPublisher,
+    InMemoryMeterAssetRepo,
+    InMemoryMeterEventRepo,
+    make_meter_asset,
+)
 
 
 def _valid_outage_bytes() -> bytes:
@@ -54,11 +59,11 @@ async def test_outage_batch_workflow_processes_valid_messages_rejecting_corrupt(
             ).unwrap(),
         ),
     )
-    outage_repo = InMemoryOutageRepo()
+    meter_event_repo = InMemoryMeterEventRepo()
     oms = FakeOmsPublisher()
     activities = OutageBatchActivities(
         meter_asset_repo=asset_repo,
-        outage_repo=outage_repo,
+        meter_event_repo=meter_event_repo,
         oms_publisher=oms,
     )
     catalog = WorkflowCatalog.from_workflows((OutageBatchWorkflow,))
@@ -106,7 +111,7 @@ async def test_outage_batch_workflow_processes_valid_messages_rejecting_corrupt(
         0,
         2,
     )
-    assert "out-wf-100" in outage_repo.records
+    assert "out-wf-100" in meter_event_repo.records
     assert oms.published[0][1] == "FDR-ALPHA"
 
 
@@ -122,11 +127,11 @@ async def test_outage_batch_workflow_history_replays_deterministically() -> None
             ).unwrap(),
         ),
     )
-    outage_repo = InMemoryOutageRepo()
+    meter_event_repo = InMemoryMeterEventRepo()
     oms = FakeOmsPublisher()
     activities = OutageBatchActivities(
         meter_asset_repo=asset_repo,
-        outage_repo=outage_repo,
+        meter_event_repo=meter_event_repo,
         oms_publisher=oms,
     )
     catalog = WorkflowCatalog.from_workflows((OutageBatchWorkflow,))

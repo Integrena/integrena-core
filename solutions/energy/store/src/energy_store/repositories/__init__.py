@@ -41,12 +41,12 @@ from energy_store.repositories.meter_asset_repository import (
     meter_asset_to_domain,
     meter_asset_to_record,
 )
-from energy_store.repositories.ops_read_repository import SqlAlchemyOpsReadRepository
-from energy_store.repositories.outage_repository import (
-    SqlAlchemyOutageRepository,
-    outage_to_domain,
-    outage_to_record,
+from energy_store.repositories.meter_event_repository import (
+    SqlAlchemyMeterEventRepository,
+    meter_event_to_domain,
+    meter_event_to_record,
 )
+from energy_store.repositories.ops_read_repository import SqlAlchemyOpsReadRepository
 from energy_store.repositories.transactional_repositories import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,
@@ -64,9 +64,9 @@ __all__ = [
     "SqlAlchemyExtractionJobRepository",
     "SqlAlchemyGridTopologyRepository",
     "SqlAlchemyMeterAssetRepository",
+    "SqlAlchemyMeterEventRepository",
     "SqlAlchemyMeterHesBindingRepository",
     "SqlAlchemyOpsReadRepository",
-    "SqlAlchemyOutageRepository",
     "SqlAlchemyPremiseRepository",
     "SqlAlchemyServiceOrderRepository",
     "SqlAlchemyServicePointRepository",
@@ -87,9 +87,9 @@ __all__ = [
     "grid_topology_to_domain",
     "meter_asset_to_domain",
     "meter_asset_to_record",
+    "meter_event_to_domain",
+    "meter_event_to_record",
     "meter_hes_binding_to_domain",
-    "outage_to_domain",
-    "outage_to_record",
     "premise_to_domain",
     "service_order_to_domain",
     "service_order_to_record",

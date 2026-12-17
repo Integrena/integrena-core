@@ -13,7 +13,7 @@ from energy_ami.vee.policy import (
 )
 from energy_canonical import (
     EnergyIdPrefix,
-    OutageSeverity,
+    MeterEventSeverity,
     QualityFlag,
 )
 from seedwork import generate_id
@@ -25,7 +25,7 @@ class FeederOutageClusterer:
     """Groups 0V and power-fail AMI readings into Feeder or Single-Meter outage clusters.
 
     - Collapses ``>= feeder_cluster_threshold_meters`` simultaneous outages on the same feeder within a
-      time bucket into a single ``OutageSeverity.FEEDER`` incident.
+      time bucket into a single ``MeterEventSeverity.FEEDER`` incident.
     - Suppresses adjacent-bucket (``+/- 1`` window) ``SINGLE_METER`` straggler alerts for meters
       already covered by a ``FEEDER`` outage cluster.
     - Preserves each meter's own ``transformer_id`` on ``SINGLE_METER`` clusters, and emits
@@ -124,11 +124,11 @@ class FeederOutageClusterer:
             if len(meters_raw) >= effective_policy.feeder_cluster_threshold_meters:
                 feeder_clusters.append(
                     FeederOutageCluster(
-                        cluster_id=generate_id(EnergyIdPrefix.OUTAGE),
+                        cluster_id=generate_id(EnergyIdPrefix.METER_EVENT),
                         batch_id=batch_id,
                         feeder_id=feeder_id,
                         transformer_id=feeder_transformer_id,
-                        severity=OutageSeverity.FEEDER,
+                        severity=MeterEventSeverity.FEEDER,
                         outage_meter_count=len(meters_raw),
                         affected_meter_serials=tuple(meters_raw),
                         outage_start_utc=cluster_start,
@@ -163,11 +163,11 @@ class FeederOutageClusterer:
             last_single_bucket[dedup_key] = bucket_dt
             single_clusters.append(
                 FeederOutageCluster(
-                    cluster_id=generate_id(EnergyIdPrefix.OUTAGE),
+                    cluster_id=generate_id(EnergyIdPrefix.METER_EVENT),
                     batch_id=batch_id,
                     feeder_id=feeder_id,
                     transformer_id=meter_transformer_id,
-                    severity=OutageSeverity.SINGLE_METER,
+                    severity=MeterEventSeverity.SINGLE_METER,
                     outage_meter_count=1,
                     affected_meter_serials=(m_serial,),
                     outage_start_utc=m_start,

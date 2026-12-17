@@ -37,8 +37,8 @@ class HealthOverviewResponse(BaseModel):
     quarantined_rows_24h: int
     duplicate_rows_24h: int = 0
     active_extraction_jobs: int
-    open_outages: int
-    escalated_outages: int
+    open_meter_events: int
+    escalated_meter_events: int
     failed_deliveries_24h: int
     computed_at_utc: datetime
 
@@ -109,8 +109,8 @@ async def get_health_overview(
         quarantined_rows_24h=dto.quarantined_rows_24h,
         duplicate_rows_24h=dto.duplicate_rows_24h,
         active_extraction_jobs=dto.active_extraction_jobs,
-        open_outages=dto.open_outages,
-        escalated_outages=dto.escalated_outages,
+        open_meter_events=dto.open_meter_events,
+        escalated_meter_events=dto.escalated_meter_events,
         failed_deliveries_24h=dto.failed_deliveries_24h,
         computed_at_utc=dto.computed_at_utc,
     )

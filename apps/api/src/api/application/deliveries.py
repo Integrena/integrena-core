@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 import structlog
 
-from api.ports import OpsPage, OpsStorePort
+from api.ports import OpsPage, OpsStorePort, derive_delivery_workflow_id
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
@@ -17,7 +17,6 @@ from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
 )
-from energy_canonical import DeliverySourceRefType
 from replay import (
     REPLAY_ID_PREFIX,
     ExecuteReplayCommandDTO,
@@ -62,6 +61,18 @@ class ListDeliveriesUseCase:
     async def execute(
         self, query: ListDeliveriesQuery
     ) -> Result[OpsPage[DeliveryLedgerEntry], DomainError]:
+        if (
+            query.from_utc is not None
+            and query.to_utc is not None
+            and query.from_utc.astimezone(UTC) > query.to_utc.astimezone(UTC)
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_TIME_RANGE",
+                    message="from_utc must be less than or equal to to_utc.",
+                    remediation_hint="Provide a valid chronological [from_utc, to_utc] window.",
+                )
+            )
         page = await self._ops_store.list_deliveries(
             target_system=query.target_system,
             status=query.status,
@@ -88,15 +99,6 @@ class DeliveryDetailDto:
 
     entry: DeliveryLedgerEntry
     workflow_id: str | None = None
-
-
-def _derive_delivery_workflow_id(entry: DeliveryLedgerEntry) -> str | None:
-    if entry.correlation_id and entry.source_ref_type in (
-        DeliverySourceRefType.OUTAGE,
-        DeliverySourceRefType.OUTAGE_CLUSTER,
-    ):
-        return f"stream-outage_telemetry-{entry.correlation_id}"
-    return None
 
 
 class GetDeliveryDetailUseCase:
@@ -129,7 +131,7 @@ class GetDeliveryDetailUseCase:
         return Result.ok(
             DeliveryDetailDto(
                 entry=entry,
-                workflow_id=_derive_delivery_workflow_id(entry),
+                workflow_id=derive_delivery_workflow_id(entry),
             )
         )
 

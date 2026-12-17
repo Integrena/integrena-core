@@ -8,7 +8,7 @@ description: Enterprise Frontend Engineer for Integrena Energy Operations Cockpi
 ## Core UX Identity: Energy Operations & Audit Cockpit
 - `apps/web` is a **support, monitoring, reconciliation, and surgical replay cockpit** — NEVER build dynamic drag-and-drop workflow builders, Blueprint card pickers, or browser Python IDEs.
 - Prioritize the 3 customer-support guarantees:
-  1. **<2s Global Search** across any ID (`meter_serial`, `service_point_id`, `correlation_id`, `batch_id`, `work_order_id`, `external_ack_id`, `outage_id`) with a Plain-English Diagnosis Card.
+  1. **<2s Global Search** across any ID (`meter_serial`, `service_point_id`, `correlation_id`, `batch_id`, `work_order_id`, `external_ack_id`, `meter_event_id`) with a Plain-English Diagnosis Card.
   2. **Live Visual Pipeline & 3-Stage Payload Inspection:** Render static `PipelineGraphSpec` topologies with live stage counts/lag/error badges; show exact Bronze Raw snippet (Byte-Range GET), Silver Canonical / Quarantine table, and Outbound Wire Payload.
   3. **Surgical 4-Stage Replay + Dry-Run Preview Diff:** Always preview side-by-side diffs before executing Source, Bronze, Quarantine, or Silver replays, capturing an audited reason string.
 

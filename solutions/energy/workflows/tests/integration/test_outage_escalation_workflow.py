@@ -8,9 +8,10 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 
 from energy_canonical import (
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
+    InboundMeterEvent,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
 )
 from energy_workflows.activities import OutageEscalationActivities
 from energy_workflows.contracts import OutageEscalationSweepInput
@@ -25,45 +26,53 @@ from temporal import (
     replay_workflow_history_json,
 )
 
-from .._fakes import FakeOmsPublisher, InMemoryOutageRepo
+from .._fakes import FakeOmsPublisher, InMemoryMeterEventRepo
 
 
 @pytest.mark.narrow_integration
 async def test_outage_escalation_sweep_workflow_processes_multiple_chunks() -> None:
     fixed_now = datetime(2026, 6, 1, 13, 0, tzinfo=UTC)
     old_ts = fixed_now - timedelta(minutes=20)
-    outage_repo = InMemoryOutageRepo()
-    await outage_repo.bulk_upsert(
+    meter_event_repo = InMemoryMeterEventRepo()
+    await meter_event_repo.bulk_upsert(
         [
-            OutageRecord.open_from_event(
-                OutageEvent(
-                    "ext-f1", "M1", "landis_gyr", old_ts, OutageSeverity.FEEDER, feeder_id="F1"
-                )
-            ),
-            OutageRecord.open_from_event(
-                OutageEvent(
-                    "ext-f2",
-                    "M2",
-                    "landis_gyr",
-                    old_ts + timedelta(seconds=1),
-                    OutageSeverity.FEEDER,
+            MeterEvent.from_inbound(
+                InboundMeterEvent(
+                    external_event_id="ext-f1",
+                    meter_serial="M1",
+                    hes_vendor="landis_gyr",
+                    detected_at_utc=old_ts,
+                    event_category=MeterEventCategory.OUTAGE,
+                    severity=MeterEventSeverity.FEEDER,
                     feeder_id="F1",
                 )
-            ),
-            OutageRecord.open_from_event(
-                OutageEvent(
-                    "ext-s1",
-                    "M3",
-                    "itron",
-                    old_ts + timedelta(seconds=2),
-                    OutageSeverity.SINGLE_METER,
+            ).unwrap(),
+            MeterEvent.from_inbound(
+                InboundMeterEvent(
+                    external_event_id="ext-f2",
+                    meter_serial="M2",
+                    hes_vendor="landis_gyr",
+                    detected_at_utc=old_ts + timedelta(seconds=1),
+                    event_category=MeterEventCategory.OUTAGE,
+                    severity=MeterEventSeverity.FEEDER,
+                    feeder_id="F1",
                 )
-            ),
+            ).unwrap(),
+            MeterEvent.from_inbound(
+                InboundMeterEvent(
+                    external_event_id="ext-s1",
+                    meter_serial="M3",
+                    hes_vendor="itron",
+                    detected_at_utc=old_ts + timedelta(seconds=2),
+                    event_category=MeterEventCategory.OUTAGE,
+                    severity=MeterEventSeverity.SINGLE_METER,
+                )
+            ).unwrap(),
         ]
     )
     oms = FakeOmsPublisher()
     escalation_acts = OutageEscalationActivities(
-        outage_repo=outage_repo,
+        meter_event_repo=meter_event_repo,
         oms_publisher=oms,
         clock=lambda: fixed_now,
     )

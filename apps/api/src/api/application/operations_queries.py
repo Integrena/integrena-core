@@ -1,4 +1,4 @@
-"""Co-located CQRS read use cases for Pipelines, Connections Health, Outages, and Audit Log."""
+"""Co-located CQRS read use cases for Pipelines, Connections Health, Meter Events, and Audit Log."""
 
 from __future__ import annotations
 
@@ -15,17 +15,23 @@ from api.ports import (
 )
 from audit import OperatorAuditEntry
 from energy_canonical import (
-    OutageRecord,
-    OutageStatus,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
 )
-from seedwork import DomainError, Result, TransientError
+from seedwork import DomainError, Result, TransientError, ValidationError, require_aware_utc
 
 
 @dataclass(frozen=True)
-class ListOutagesQuery:
-    """Co-located CQRS query DTO for paginated Grid Outages listing."""
+class ListMeterEventsQuery:
+    """Co-located CQRS query DTO for paginated canonical Meter Events listing."""
 
-    status: OutageStatus | None = None
+    query: str | None = None
+    event_category: MeterEventCategory | None = None
+    severity: MeterEventSeverity | None = None
+    status: MeterEventStatus | None = None
+    hes_vendor: str | None = None
     feeder_id: str | None = None
     transformer_id: str | None = None
     meter_serial: str | None = None
@@ -85,15 +91,41 @@ class GetConnectionsHealthUseCase:
         return Result.ok(await self._connection_health.list_connection_health())
 
 
-class ListOutagesUseCase:
-    """Lists paginated Grid Outages through OpsStorePort."""
+class ListMeterEventsUseCase:
+    """Lists paginated canonical Meter Events through OpsStorePort."""
 
     def __init__(self, *, ops_store: OpsStorePort) -> None:
         self._ops_store = ops_store
 
-    async def execute(self, query: ListOutagesQuery) -> OpsPage[OutageRecord]:
-        return await self._ops_store.list_outages(
+    async def execute(
+        self, query: ListMeterEventsQuery
+    ) -> Result[OpsPage[MeterEvent], DomainError]:
+        if query.from_utc is not None:
+            from_err = require_aware_utc(query.from_utc, field_name="from_utc")
+            if from_err is not None:
+                return Result.fail(from_err)
+        if query.to_utc is not None:
+            to_err = require_aware_utc(query.to_utc, field_name="to_utc")
+            if to_err is not None:
+                return Result.fail(to_err)
+        if (
+            query.from_utc is not None
+            and query.to_utc is not None
+            and query.from_utc > query.to_utc
+        ):
+            return Result.fail(
+                ValidationError(
+                    code="INVALID_TIME_RANGE",
+                    message="from_utc must be less than or equal to to_utc.",
+                    remediation_hint="Provide a valid UTC date range where from_utc <= to_utc.",
+                )
+            )
+        page = await self._ops_store.list_meter_events(
+            query=query.query,
+            event_category=query.event_category,
+            severity=query.severity,
             status=query.status,
+            hes_vendor=query.hes_vendor,
             feeder_id=query.feeder_id,
             transformer_id=query.transformer_id,
             meter_serial=query.meter_serial,
@@ -102,6 +134,7 @@ class ListOutagesUseCase:
             limit=query.limit,
             offset=query.offset,
         )
+        return Result.ok(page)
 
 
 class ListAuditLogUseCase:

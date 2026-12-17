@@ -311,7 +311,7 @@ class WorkflowPresentationResolver:
                 display_name=base_name,
                 category=category,
                 trigger_label="Stream",
-                target_summary=f"utility.outages.realtime · Batch {short_batch}",
+                target_summary=f"energy.outages.realtime · Batch {short_batch}",
             )
 
         if wf_id.startswith("outage-esc:"):

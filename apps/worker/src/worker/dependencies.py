@@ -68,8 +68,8 @@ from energy_store import (
     DatabaseProviderExtractionJobRepository,
     DatabaseProviderGridTopologyRepository,
     DatabaseProviderMeterAssetRepository,
+    DatabaseProviderMeterEventRepository,
     DatabaseProviderMeterHesBindingRepository,
-    DatabaseProviderOutageRepository,
     DatabaseProviderPremiseRepository,
     DatabaseProviderServiceOrderRepository,
     DatabaseProviderServicePointRepository,
@@ -622,7 +622,7 @@ class WorkerDependencies:
     meter_hes_binding_repo: DatabaseProviderMeterHesBindingRepository
     grid_topology_repo: DatabaseProviderGridTopologyRepository
     batch_manifest_repo: DatabaseProviderBatchManifestRepository
-    outage_repo: DatabaseProviderOutageRepository
+    meter_event_repo: DatabaseProviderMeterEventRepository
     extraction_job_repo: DatabaseProviderExtractionJobRepository
     gem_repo: DatabaseProviderGlobalEntityMapRepository
     delivery_ledger_repo: DatabaseProviderDeliveryLedgerRepository
@@ -721,13 +721,13 @@ class WorkerDependencies:
 
         notification_trigger = TemporalNotificationDispatchTrigger(client_resolver=_resolve_client)
         escalation_activities = OutageEscalationActivities(
-            outage_repo=self.outage_repo,
+            meter_event_repo=self.meter_event_repo,
             oms_publisher=oms_publisher,
             notification_trigger=notification_trigger,
         )
         outage_batch_activities = OutageBatchActivities(
             meter_asset_repo=self.meter_asset_repo,
-            outage_repo=self.outage_repo,
+            meter_event_repo=self.meter_event_repo,
             oms_publisher=oms_publisher,
             raw_event_repo=self.raw_event_repo,
             object_storage=self.object_storage,
@@ -799,7 +799,7 @@ def build_worker_dependencies(
         meter_hes_binding_repo = DatabaseProviderMeterHesBindingRepository(db_provider)
         grid_topology_repo = DatabaseProviderGridTopologyRepository(db_provider)
         batch_manifest_repo = DatabaseProviderBatchManifestRepository(db_provider)
-        outage_repo = DatabaseProviderOutageRepository(db_provider)
+        meter_event_repo = DatabaseProviderMeterEventRepository(db_provider)
         extraction_job_repo = DatabaseProviderExtractionJobRepository(db_provider)
         gem_repo = DatabaseProviderGlobalEntityMapRepository(db_provider)
         delivery_ledger_repo = DatabaseProviderDeliveryLedgerRepository(db_provider)
@@ -964,7 +964,7 @@ def build_worker_dependencies(
             meter_hes_binding_repo=meter_hes_binding_repo,
             service_point_repo=service_point_repo,
             consumer_repo=consumer_repo,
-            outage_repo=outage_repo,
+            meter_event_repo=meter_event_repo,
             hes_command_port=hes_command_adapter,
             cis_billing_port=cis_billing_adapter,
             mdm_callback_port=mdm_callback_adapter,
@@ -1014,7 +1014,7 @@ def build_worker_dependencies(
         meter_hes_binding_repo=meter_hes_binding_repo,
         grid_topology_repo=grid_topology_repo,
         batch_manifest_repo=batch_manifest_repo,
-        outage_repo=outage_repo,
+        meter_event_repo=meter_event_repo,
         extraction_job_repo=extraction_job_repo,
         gem_repo=gem_repo,
         delivery_ledger_repo=delivery_ledger_repo,

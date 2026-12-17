@@ -42,12 +42,13 @@ from energy_canonical import (
     ExtractionSliceStatus,
     GridTopology,
     HesDispatchMode,
+    InboundMeterEvent,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterHesBinding,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
     PhaseConfiguration,
     Premise,
     PremiseType,
@@ -64,9 +65,9 @@ from energy_store import (
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyGridTopologyRepository,
     SqlAlchemyMeterAssetRepository,
+    SqlAlchemyMeterEventRepository,
     SqlAlchemyMeterHesBindingRepository,
     SqlAlchemyOpsReadRepository,
-    SqlAlchemyOutageRepository,
     SqlAlchemyPremiseRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyServicePointRepository,
@@ -153,9 +154,10 @@ async def test_ops_read_repository_aggregates_24h_metrics_pg(
 ) -> None:
     now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     batch_repo = SqlAlchemyBatchManifestRepository(db_session)
-    outage_repo = SqlAlchemyOutageRepository(db_session)
+    meter_event_repo = SqlAlchemyMeterEventRepository(db_session)
     read_repo = SqlAlchemyOpsReadRepository(db_session)
 
+    before_metrics = await read_repo.get_24h_health_metrics(since_utc=now - timedelta(hours=24))
     batch = BatchManifest(
         id="ig_bat_ops_pg_1",
         hes_vendor="landis_gyr",
@@ -173,23 +175,49 @@ async def test_ops_read_repository_aggregates_24h_metrics_pg(
         normalized_at_utc=now - timedelta(hours=1),
     )
     assert (await batch_repo.save(batch)).is_ok
-    outage = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-ops-pg-1",
+    event = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-ops-pg-1",
             meter_serial="M-PG-1",
             hes_vendor="landis_gyr",
             detected_at_utc=now - timedelta(minutes=30),
-            severity=OutageSeverity.TRANSFORMER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.TRANSFORMER,
             feeder_id="FDR-PG-1",
         )
-    )
-    assert (await outage_repo.bulk_upsert([outage])).is_ok
+    ).unwrap()
+    escalated_outage = MeterEvent.create(
+        external_event_id="ext-ops-pg-esc-1",
+        meter_serial="M-PG-2",
+        hes_vendor="landis_gyr",
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.FEEDER,
+        status=MeterEventStatus.ESCALATED,
+        detected_at_utc=now - timedelta(minutes=40),
+        escalation_group_workflow_id="outage-esc:pg:1",
+        escalated_at_utc=now - timedelta(minutes=10),
+        feeder_id="FDR-PG-1",
+    ).unwrap()
+    open_tamper = MeterEvent.create(
+        external_event_id="ext-ops-pg-tamper-1",
+        meter_serial="M-PG-3",
+        hes_vendor="itron",
+        event_category=MeterEventCategory.TAMPER,
+        severity=MeterEventSeverity.SINGLE_METER,
+        detected_at_utc=now - timedelta(minutes=20),
+    ).unwrap()
+    assert (await meter_event_repo.bulk_upsert([event, escalated_outage, open_tamper])).is_ok
 
     metrics = await read_repo.get_24h_health_metrics(since_utc=now - timedelta(hours=24))
-    assert metrics.raw_rows_24h >= 200
-    assert metrics.valid_rows_24h >= 195
-    assert metrics.quarantined_rows_24h >= 5
-    assert metrics.open_outages >= 1
+    assert metrics.raw_rows_24h >= before_metrics.raw_rows_24h + 200
+    assert metrics.valid_rows_24h >= before_metrics.valid_rows_24h + 195
+    assert metrics.quarantined_rows_24h >= before_metrics.quarantined_rows_24h + 5
+    # open_meter_events includes OUTAGE + TAMPER (+2); open_outage_events includes OUTAGE only (+1)
+    assert metrics.open_meter_events == before_metrics.open_meter_events + 2
+    assert metrics.open_outage_events == before_metrics.open_outage_events + 1
+    assert metrics.escalated_meter_events == before_metrics.escalated_meter_events + 1
+    assert metrics.outage_events_24h == before_metrics.outage_events_24h + 2
+    assert metrics.escalated_outage_events_24h == before_metrics.escalated_outage_events_24h + 1
 
     listed_batches = await read_repo.list_batches(
         status=BatchStatus.NORMALIZED,
@@ -211,18 +239,20 @@ async def test_ops_read_repository_aggregates_24h_metrics_pg(
         == 1
     )
 
-    listed_outages = await read_repo.list_outages(
-        status=OutageStatus.OPEN,
+    listed_events = await read_repo.list_meter_events(
+        event_category=MeterEventCategory.OUTAGE,
+        status=MeterEventStatus.OPEN,
         feeder_id="FDR-PG-1",
         meter_serial="M-PG-1",
         from_utc=now - timedelta(hours=1),
         to_utc=now,
     )
-    assert len(listed_outages) == 1
-    assert listed_outages[0].meter_serial == "M-PG-1"
+    assert len(listed_events) == 1
+    assert listed_events[0].meter_serial == "M-PG-1"
     assert (
-        await read_repo.count_outages(
-            status=OutageStatus.OPEN,
+        await read_repo.count_meter_events(
+            event_category=MeterEventCategory.OUTAGE,
+            status=MeterEventStatus.OPEN,
             feeder_id="FDR-PG-1",
             meter_serial="M-PG-1",
             from_utc=now - timedelta(hours=1),
@@ -243,7 +273,7 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     meter_repo = SqlAlchemyMeterAssetRepository(db_session)
     so_repo = SqlAlchemyServiceOrderRepository(db_session)
     wo_repo = SqlAlchemyWorkOrderRepository(db_session)
-    outage_repo = SqlAlchemyOutageRepository(db_session)
+    meter_event_repo = SqlAlchemyMeterEventRepository(db_session)
 
     job = ExtractionJob(
         id="ig_job_ops_pg_1",
@@ -324,17 +354,18 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     ).unwrap()
     assert (await wo_repo.upsert(wo)).is_ok
 
-    outage = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-out-lineage-1",
+    event = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-mev-lineage-1",
             meter_serial="M-OPS-PG-99",
             service_point_id="SP-OPS-PG-99",
             hes_vendor="itron",
             detected_at_utc=now - timedelta(minutes=6),
-            severity=OutageSeverity.SINGLE_METER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.SINGLE_METER,
         )
-    )
-    assert (await outage_repo.bulk_upsert([outage])).is_ok
+    ).unwrap()
+    assert (await meter_event_repo.bulk_upsert([event])).is_ok
 
     jobs = await read_repo.list_extraction_jobs(
         status=ExtractionJobStatus.RUNNING,
@@ -383,8 +414,8 @@ async def test_ops_read_repository_lists_counts_lineage_lookups_pg(
     assert await read_repo.find_service_orders_matching("") == ()
     assert len(await read_repo.find_work_orders_matching("SP-OPS-PG-99")) == 1
     assert await read_repo.find_work_orders_matching("") == ()
-    assert len(await read_repo.find_outages_matching("SP-OPS-PG-99")) == 1
-    assert await read_repo.find_outages_matching("") == ()
+    assert len(await read_repo.find_meter_events_matching("SP-OPS-PG-99")) == 1
+    assert await read_repo.find_meter_events_matching("") == ()
 
 
 @pytest.mark.narrow_integration
@@ -585,3 +616,62 @@ async def test_ops_read_repository_queries_device_commands_batches_deliveries_pg
     assert len(deliveries) == 1
     assert deliveries[0].id == dlv.id
     assert await read_repo.get_deliveries_by_ids([]) == ()
+
+
+@pytest.mark.narrow_integration
+async def test_find_meter_event_cluster_deliveries_matches_by_event_ids_pg(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
+    read_repo = SqlAlchemyOpsReadRepository(db_session)
+    dlv_repo = SqlAlchemyDeliveryLedgerRepository(db_session)
+
+    matching_entry = DeliveryLedgerEntry.in_flight(
+        idempotency_key="idem-cluster-pg-match",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id="cluster:unmapped:2:abcd1234",
+        correlation_id="corr-cluster-pg-1",
+        payload_sha256="c" * 64,
+        request_payload_json={
+            "outages": [
+                {"outageId": "ig_mev_cluster_target", "externalOutageId": "ext-cluster-target"},
+                {"outageId": "ig_mev_cluster_peer", "externalOutageId": "ext-cluster-peer"},
+            ]
+        },
+        record_count=2,
+        created_at_utc=now,
+    ).unwrap()
+    unrelated_entry = DeliveryLedgerEntry.in_flight(
+        idempotency_key="idem-cluster-pg-other",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id="cluster:unmapped:1:ffff9999",
+        correlation_id="corr-cluster-pg-2",
+        payload_sha256="d" * 64,
+        request_payload_json={"other": True},
+        record_count=1,
+        created_at_utc=now,
+    ).unwrap()
+    claimed_match = (await dlv_repo.claim_in_flight(matching_entry, now_utc=now)).unwrap().entry
+    (await dlv_repo.claim_in_flight(unrelated_entry, now_utc=now)).unwrap()
+
+    by_id = await read_repo.find_meter_event_cluster_deliveries(
+        event_id="ig_mev_cluster_target",
+        external_event_id="",
+    )
+    assert [d.id for d in by_id] == [claimed_match.id]
+
+    by_ext = await read_repo.find_meter_event_cluster_deliveries(
+        event_id="",
+        external_event_id="ext-cluster-target",
+    )
+    assert [d.id for d in by_ext] == [claimed_match.id]
+
+    no_match = await read_repo.find_meter_event_cluster_deliveries(
+        event_id="ig_mev_nonexistent",
+        external_event_id="ext-nonexistent",
+    )
+    assert no_match == ()

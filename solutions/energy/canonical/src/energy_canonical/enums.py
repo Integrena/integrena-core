@@ -202,8 +202,7 @@ class DeliverySourceRefType(StrEnum):
 
     BATCH = "BATCH"
     METER_EVENT = "METER_EVENT"
-    OUTAGE = "OUTAGE"
-    OUTAGE_CLUSTER = "OUTAGE_CLUSTER"
+    METER_EVENT_CLUSTER = "METER_EVENT_CLUSTER"
     METER_ASSET = "METER_ASSET"
     SERVICE_ORDER = "SERVICE_ORDER"
     WORK_ORDER = "WORK_ORDER"
@@ -222,7 +221,7 @@ class GemEntityType(StrEnum):
     GRID_TOPOLOGY = "GRID_TOPOLOGY"
     SERVICE_ORDER = "SERVICE_ORDER"
     WORK_ORDER = "WORK_ORDER"
-    OUTAGE = "OUTAGE"
+    METER_EVENT = "METER_EVENT"
 
 
 class ServiceOrderType(StrEnum):
@@ -295,21 +294,31 @@ class TargetSystem(StrEnum):
     SENSUS = "sensus"
 
 
-class OutageSeverity(StrEnum):
-    """Grid topology scope of a detected outage."""
+class MeterEventCategory(StrEnum):
+    """IEC 61968-9 EndDeviceEvent category classification across smart-meter telemetry streams."""
+
+    OUTAGE = "OUTAGE"
+    TAMPER = "TAMPER"
+    POWER_QUALITY = "POWER_QUALITY"
+    HARDWARE = "HARDWARE"
+    COMMUNICATION = "COMMUNICATION"
+
+
+class MeterEventSeverity(StrEnum):
+    """Grid topology scope of a detected meter event."""
 
     SINGLE_METER = "SINGLE_METER"
     TRANSFORMER = "TRANSFORMER"
     FEEDER = "FEEDER"
 
 
-class OutageStatus(StrEnum):
-    """Lifecycle status of a grid outage record (including two-phase escalation lease)."""
+class MeterEventStatus(StrEnum):
+    """Lifecycle status of an authoritative meter event (including two-phase escalation lease)."""
 
     OPEN = "OPEN"
     ESCALATING = "ESCALATING"
     ESCALATED = "ESCALATED"
-    RESTORED = "RESTORED"
+    RESOLVED = "RESOLVED"
 
 
 class ConnectionCategory(StrEnum):

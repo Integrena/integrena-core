@@ -23,9 +23,10 @@ from delivery_ledger import (
 )
 from energy_canonical import (
     ConnectionCategory,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
+    InboundMeterEvent,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
 )
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
@@ -114,16 +115,17 @@ class _PassThroughDelivery(DeliveryExecutorPort):
         )
 
 
-def _sample_outage() -> OutageRecord:
-    return OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="EXT-1",
+def _sample_outage() -> MeterEvent:
+    return MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="EXT-1",
             meter_serial="MTR-1",
             hes_vendor="landis_gyr",
             detected_at_utc=datetime(2026, 7, 15, 10, 0, tzinfo=UTC),
-            severity=OutageSeverity.SINGLE_METER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.SINGLE_METER,
         )
-    )
+    ).unwrap()
 
 
 @pytest.mark.unit

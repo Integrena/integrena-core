@@ -20,11 +20,12 @@ from energy_canonical import (
     DeliverySourceRefType,
     GemEntityType,
     HesVendor,
+    InboundMeterEvent,
     MeterAsset,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
 )
 from entity_map import GlobalEntityMapEntry
 from simulators.common import MeterFleetSpec, build_meter_fleet
@@ -33,7 +34,7 @@ from simulators.outage_burst_bench import (
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
     InMemoryMeterAssetStore,
-    InMemoryOutageStore,
+    InMemoryMeterEventStore,
     OutageBurstBenchmarkRunner,
     OutageBurstConfig,
     OutageBurstPreset,
@@ -175,28 +176,29 @@ async def test_in_memory_meter_asset_store_enforces_scd2_keyset_pagination() -> 
 
 
 @pytest.mark.unit
-async def test_in_memory_outage_store_enforces_lease_fencing_pg_error_codes() -> None:
+async def test_in_memory_meter_event_store_enforces_lease_fencing_pg_error_codes() -> None:
     t1 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     t2 = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
     t3 = datetime(2026, 6, 1, 1, 0, tzinfo=UTC)
     naive = datetime(2026, 6, 1, 0, 0)
-    store = InMemoryOutageStore()
+    store = InMemoryMeterEventStore()
 
-    rec = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="OUT-LEASE-1",
+    rec = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="OUT-LEASE-1",
             meter_serial="MTR-1",
             hes_vendor=HesVendor.LANDIS_GYR.value,
+            event_category=MeterEventCategory.OUTAGE,
             detected_at_utc=t1,
-            severity=OutageSeverity.SINGLE_METER,
+            severity=MeterEventSeverity.SINGLE_METER,
             feeder_id="FDR-001",
         )
-    )
+    ).unwrap()
     (await store.bulk_upsert((rec,))).unwrap()
 
     # PG error-code parity checks
     assert (
-        await store.claim_overdue_open_outages(
+        await store.claim_overdue_open_events(
             older_than_utc=t2,
             escalation_workflow_id="  ",
             now_utc=t2,
@@ -204,7 +206,7 @@ async def test_in_memory_outage_store_enforces_lease_fencing_pg_error_codes() ->
         )
     ).unwrap_err().code == "INVALID_ESCALATION_WORKFLOW_ID"
     assert (
-        await store.claim_overdue_open_outages(
+        await store.claim_overdue_open_events(
             older_than_utc=naive,
             escalation_workflow_id="wf-1",
             now_utc=t2,
@@ -212,7 +214,7 @@ async def test_in_memory_outage_store_enforces_lease_fencing_pg_error_codes() ->
         )
     ).unwrap_err().code == "NAIVE_TIMESTAMP"
     assert (
-        await store.claim_overdue_open_outages(
+        await store.claim_overdue_open_events(
             older_than_utc=t2,
             escalation_workflow_id="wf-1",
             now_utc=t2,
@@ -221,7 +223,7 @@ async def test_in_memory_outage_store_enforces_lease_fencing_pg_error_codes() ->
         )
     ).unwrap_err().code == "INVALID_LIMIT"
     assert (
-        await store.claim_overdue_open_outages(
+        await store.claim_overdue_open_events(
             older_than_utc=t2,
             escalation_workflow_id="wf-1",
             now_utc=t2,
@@ -230,37 +232,127 @@ async def test_in_memory_outage_store_enforces_lease_fencing_pg_error_codes() ->
     ).unwrap_err().code == "INVALID_ESCALATION_LEASE"
 
     claimed = (
-        await store.claim_overdue_open_outages(
+        await store.claim_overdue_open_events(
             older_than_utc=t2,
             escalation_workflow_id="wf-esc-1",
             now_utc=t2,
             lease_expires_at_utc=t2 + timedelta(minutes=10),
+            event_category=MeterEventCategory.OUTAGE,
         )
     ).unwrap()
     assert len(claimed) == 1
-    assert claimed[0].status is OutageStatus.ESCALATING
+    assert claimed[0].status is MeterEventStatus.ESCALATING
 
-    # ESCALATING -> RESTORED clears escalation_group_workflow_id when escalated_at_utc is None
-    restored_from_esc = (
-        await store.mark_restored(external_outage_id="OUT-LEASE-1", restored_at_utc=t2)
+    # ESCALATING -> RESOLVED clears escalation_group_workflow_id when escalated_at_utc is None
+    resolved_from_esc = (
+        await store.mark_resolved(external_event_id="OUT-LEASE-1", resolved_at_utc=t2)
     ).unwrap()
-    assert restored_from_esc.status is OutageStatus.RESTORED
-    assert restored_from_esc.escalation_group_workflow_id is None
-    assert restored_from_esc.escalation_lease_expires_at_utc is None
+    assert resolved_from_esc.status is MeterEventStatus.RESOLVED
+    assert resolved_from_esc.escalation_group_workflow_id is None
+    assert resolved_from_esc.escalation_lease_expires_at_utc is None
 
-    # Idempotent RESTORED short-circuits before timestamp order check
+    # Idempotent RESOLVED short-circuits before timestamp order check
     idempotent = (
-        await store.mark_restored(
-            external_outage_id="OUT-LEASE-1", restored_at_utc=t1 - timedelta(hours=1)
+        await store.mark_resolved(
+            external_event_id="OUT-LEASE-1", resolved_at_utc=t1 - timedelta(hours=1)
         )
     ).unwrap()
-    assert idempotent.restored_at_utc == t2
+    assert idempotent.resolved_at_utc == t2
     assert (
-        await store.mark_restored(external_outage_id="  ", restored_at_utc=t2)
-    ).unwrap_err().code == "INVALID_EXTERNAL_OUTAGE_ID"
+        await store.mark_resolved(external_event_id="  ", resolved_at_utc=t2)
+    ).unwrap_err().code == "INVALID_EXTERNAL_EVENT_ID"
     assert (
-        await store.mark_restored(external_outage_id="OUT-MISSING", restored_at_utc=t2)
-    ).unwrap_err().code == "OUTAGE_NOT_FOUND"
+        await store.mark_resolved(external_event_id="OUT-MISSING", resolved_at_utc=t2)
+    ).unwrap_err().code == "METER_EVENT_NOT_FOUND"
+
+    # Cross-category identity collision rejected & category-scoped queries isolate TAMPER vs OUTAGE
+    tamper = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="TAMPER-1",
+            meter_serial="MTR-TAMPER",
+            hes_vendor=HesVendor.LANDIS_GYR.value,
+            event_category=MeterEventCategory.TAMPER,
+            detected_at_utc=t1,
+            severity=MeterEventSeverity.SINGLE_METER,
+            details_json={"cover_removed": True},
+        )
+    ).unwrap()
+    (await store.bulk_upsert((tamper,))).unwrap()
+    assert (
+        await store.list_open_event_meter_serials(
+            ("MTR-TAMPER",), event_category=MeterEventCategory.OUTAGE
+        )
+        == frozenset()
+    )
+    assert await store.list_open_event_meter_serials(
+        ("MTR-TAMPER",), event_category=MeterEventCategory.TAMPER
+    ) == frozenset({"MTR-TAMPER"})
+    collision = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="TAMPER-1",
+            meter_serial="MTR-TAMPER",
+            hes_vendor=HesVendor.LANDIS_GYR.value,
+            event_category=MeterEventCategory.OUTAGE,
+            detected_at_utc=t1,
+            severity=MeterEventSeverity.FEEDER,
+        )
+    ).unwrap()
+    assert (
+        await store.bulk_upsert((collision,))
+    ).unwrap_err().code == "METER_EVENT_IDENTITY_CONFLICT"
+
+    # RESOLVED record remains immutable across subsequent bulk_upsert replays
+    late_replay = MeterEvent.create(
+        external_event_id="OUT-LEASE-1",
+        meter_serial="MTR-1",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.FEEDER,
+        detected_at_utc=t1 - timedelta(minutes=5),
+        details_json={"mutated": True},
+    ).unwrap()
+    replayed = (await store.bulk_upsert((late_replay,))).unwrap()
+    assert replayed[0].status is MeterEventStatus.RESOLVED
+    assert replayed[0].severity is MeterEventSeverity.SINGLE_METER
+    assert replayed[0].details_json is None
+
+    # confirm_escalated enforces workflow fencing and clamps backward clock skew
+    skew_ev = MeterEvent.create(
+        external_event_id="OUT-SKEW-MEM-1",
+        meter_serial="MTR-SKEW-MEM",
+        hes_vendor=HesVendor.LANDIS_GYR.value,
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.SINGLE_METER,
+        detected_at_utc=t2,
+    ).unwrap()
+    (await store.bulk_upsert((skew_ev,))).unwrap()
+    leased_skew = (
+        await store.claim_overdue_open_events(
+            older_than_utc=t2,
+            escalation_workflow_id="wf-mem-skew",
+            now_utc=t2,
+            lease_expires_at_utc=t3,
+            event_category=MeterEventCategory.OUTAGE,
+        )
+    ).unwrap()
+    assert (
+        await store.confirm_escalated(
+            event_ids=(leased_skew[0].id,),
+            escalation_workflow_id="wf-other",
+            escalated_at_utc=t3,
+        )
+    ).unwrap() == 0
+    assert (
+        await store.confirm_escalated(
+            event_ids=(leased_skew[0].id,),
+            escalation_workflow_id="wf-mem-skew",
+            escalated_at_utc=t2 - timedelta(seconds=2),
+        )
+    ).unwrap() == 1
+    confirmed_skew = await store.get_by_external_id("OUT-SKEW-MEM-1")
+    assert confirmed_skew is not None
+    assert confirmed_skew.status is MeterEventStatus.ESCALATED
+    assert confirmed_skew.escalated_at_utc == t2
 
 
 @pytest.mark.unit

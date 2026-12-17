@@ -24,7 +24,7 @@ cd <repo-root>/integrena-core
 | `pnpm infra:up:obs` | Core + **OpenObserve** + **OTel Collector** | Optional OTLP traces, metrics & log-scrubbing audits |
 | `pnpm infra:up:full` | All 11 services (Core + Analytics + Observability + Temporal UI) | Full pre-release soak test |
 | `pnpm bootstrap` | Clean volume wipe (`down -v`) + `pnpm infra:up` (Day-0 platform config: migrations, empty bucket, certs, default alert routes — **0 connections, 0 business rows**) | Start completely from scratch |
-| `pnpm db:seed` | Optional demo data seeder (10 connections, 200+ sample records, sample batches/outages) | Quick UI demo without manual connection setup |
+| `pnpm db:seed` | Optional demo data seeder (10 connections, 200+ sample records, sample batches/meter events) | Quick UI demo without manual connection setup |
 | `pnpm infra:restart` | Restart Core containers (preserves volumes; `:analytics`, `:obs`, `:full` also available) | Clean container restart without losing data |
 
 ### Key Local Service Endpoints
@@ -112,7 +112,7 @@ Open **`http://localhost:5173`** (redirects to `http://localhost:8088/realms/int
 ### 1D. Real-Time Outage Burst, Escalation & OMS Delivery (`<5s` SLA)
 | Test ID | Action | Pass Criteria |
 | :--- | :--- | :--- |
-| **TX-4.1** | Set `hes_landis_gyr` to `CRITICAL` load and emit an outage burst:<br>`uv run python -m simulators.control.cli set hes_landis_gyr --load CRITICAL --health HEALTHY`<br>`uv run python -m simulators.control.cli tick hes_landis_gyr` | Events flow `Redpanda (energy.outages.realtime) → Stream Bridge → Temporal OutageBatchWorkflow → Postgres + OMS Core`; outages appear in **Integration → Data → Outages** (`/explorer?entityKey=outages`). |
+| **TX-4.1** | Set `hes_landis_gyr` to `CRITICAL` load and emit an outage burst:<br>`uv run python -m simulators.control.cli set hes_landis_gyr --load CRITICAL --health HEALTHY`<br>`uv run python -m simulators.control.cli tick hes_landis_gyr` | Events flow `Redpanda (energy.outages.realtime) → Stream Bridge → Temporal OutageBatchWorkflow → Postgres + OMS Core`; outage meter events appear in **Integration → Data → Meter Events** (`/explorer?entityKey=meter_events`). |
 | **TX-4.2** | Run zero-loss reconciliation:<br>`uv run python -m simulators.control.cli reconcile` | `outages_emitted == oms_outages_received`, `zero_duplicates_verified: true`, `healthy_reconciliation: true`, `max_detection_latency_ms < 5000`. |
 | **TX-4.3** | **Degraded OMS Recovery:**<br>`uv run python -m simulators.control.cli set oms_core --health DEGRADED`<br>`uv run python -m simulators.control.cli tick hes_landis_gyr` | Initial `503` retries cleanly; final OMS count matches emitted count with **`duplicate_attempts == 0`**. Reset via:<br>`uv run python -m simulators.control.cli reset` |
 

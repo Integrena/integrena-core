@@ -31,13 +31,13 @@ from energy_canonical.models.meter_asset import (
     MeterAssetVeeSnapshot,
     MeterTopologySnapshot,
 )
+from energy_canonical.models.meter_event import (
+    FeederEventGroup,
+    InboundMeterEvent,
+    MeterEvent,
+)
 from energy_canonical.models.meter_hes_binding import MeterHesBinding
 from energy_canonical.models.meter_reading import CanonicalMeterReading
-from energy_canonical.models.outage import (
-    FeederOutageGroup,
-    OutageEvent,
-    OutageRecord,
-)
 from energy_canonical.models.premise import Premise
 from energy_canonical.models.service_point import ServicePoint
 from energy_canonical.models.transactional import (
@@ -69,18 +69,18 @@ __all__ = [
     "EnergyAuditAction",
     "ExtractionJob",
     "ExtractionSlice",
-    "FeederOutageGroup",
+    "FeederEventGroup",
     "GridTopology",
     "HappyHourBlackout",
+    "InboundMeterEvent",
     "MdmExtractCommand",
     "MeterAsset",
     "MeterAssetVeeSnapshot",
+    "MeterEvent",
     "MeterHesBinding",
     "MeterTopologySnapshot",
     "OpsHealthMetricsSnapshot",
     "OrphanCheckSummary",
-    "OutageEvent",
-    "OutageRecord",
     "Premise",
     "ServiceOrder",
     "ServicePoint",

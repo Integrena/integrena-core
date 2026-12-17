@@ -29,12 +29,13 @@ from energy_ami.vee.policy import (
 )
 from energy_canonical import (
     HesVendor,
+    InboundMeterEvent,
     MeterAsset,
     MeterAssetVeeSnapshot,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     QualityFlag,
     QuarantineReasonCode,
     ServiceOrder,
@@ -68,7 +69,7 @@ from simulators.outage_burst_bench import (
     InMemoryBatchManifestStore,
     InMemoryDeliveryLedgerStore,
     InMemoryGlobalEntityMapStore,
-    InMemoryOutageStore,
+    InMemoryMeterEventStore,
 )
 from storage import StorageLayer
 from storage.adapters.filesystem import FileSystemObjectStorage
@@ -653,38 +654,42 @@ async def test_edge_case_9_scd2_meter_swap_backfill_applies_historical_multiplie
 
 
 @pytest.mark.e2e
-async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() -> None:
-    outage_store = InMemoryOutageStore()
+async def test_edge_case_10_4h_feeder_escalation_sweep_skips_resolved_outages() -> None:
+    meter_event_store = InMemoryMeterEventStore()
     t_detected = datetime(2026, 6, 1, 8, 0, tzinfo=UTC)
     t_sweep = t_detected + timedelta(hours=5)
 
     events = [
-        OutageEvent(
-            f"EXT-F1-{i}",
-            f"M-F1-{i}",
-            "landis_gyr",
-            t_detected,
-            OutageSeverity.FEEDER,
+        InboundMeterEvent(
+            external_event_id=f"EXT-F1-{i}",
+            meter_serial=f"M-F1-{i}",
+            hes_vendor="landis_gyr",
+            event_category=MeterEventCategory.OUTAGE,
+            detected_at_utc=t_detected,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-1",
         )
         for i in range(4)
     ] + [
-        OutageEvent(
-            f"EXT-F2-{i}",
-            f"M-F2-{i}",
-            "itron",
-            t_detected,
-            OutageSeverity.FEEDER,
+        InboundMeterEvent(
+            external_event_id=f"EXT-F2-{i}",
+            meter_serial=f"M-F2-{i}",
+            hes_vendor="itron",
+            event_category=MeterEventCategory.OUTAGE,
+            detected_at_utc=t_detected,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-2",
         )
         for i in range(2)
     ]
-    (await outage_store.bulk_upsert([OutageRecord.open_from_event(e) for e in events])).unwrap()
+    (
+        await meter_event_store.bulk_upsert([MeterEvent.from_inbound(e).unwrap() for e in events])
+    ).unwrap()
 
     (
-        await outage_store.mark_restored(
-            external_outage_id="EXT-F1-0",
-            restored_at_utc=t_detected + timedelta(hours=2),
+        await meter_event_store.mark_resolved(
+            external_event_id="EXT-F1-0",
+            resolved_at_utc=t_detected + timedelta(hours=2),
         )
     ).unwrap()
 
@@ -696,7 +701,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
             delivery_executor=TwoPhaseDeliveryExecutor(ledger_repo=InMemoryDeliveryLedgerStore()),
         )
         esc_acts = OutageEscalationActivities(
-            outage_repo=outage_store,
+            meter_event_repo=meter_event_store,
             oms_publisher=oms_pub,
             clock=lambda: t_sweep,
         )
@@ -723,7 +728,7 @@ async def test_edge_case_10_4h_feeder_escalation_sweep_skips_restored_outages() 
     assert summary.total_feeder_groups == 2
     assert oms_state.total_oms_outages_received == 5
     assert len(oms_state.oms_batches) == 2
-    restored_rec = await outage_store.get_by_external_id("EXT-F1-0")
-    assert restored_rec is not None and restored_rec.status is OutageStatus.RESTORED
-    escalated_rec = await outage_store.get_by_external_id("EXT-F1-1")
-    assert escalated_rec is not None and escalated_rec.status is OutageStatus.ESCALATED
+    resolved_rec = await meter_event_store.get_by_external_id("EXT-F1-0")
+    assert resolved_rec is not None and resolved_rec.status is MeterEventStatus.RESOLVED
+    escalated_rec = await meter_event_store.get_by_external_id("EXT-F1-1")
+    assert escalated_rec is not None and escalated_rec.status is MeterEventStatus.ESCALATED

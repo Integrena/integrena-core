@@ -255,75 +255,141 @@ class ExtractionSliceRecord(Base):
     completed_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class OutageRecordOrm(Base):
-    """Outage state table supporting two-phase lease feeder-grouped escalation sweeps."""
+class MeterEventRecord(Base):
+    """Canonical IEC 61968-9 EndDeviceEvent table supporting two-phase lease escalation sweeps."""
 
-    __tablename__ = "outages"
+    __tablename__ = "meter_events"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('OPEN', 'ESCALATING', 'ESCALATED', 'RESTORED')",
-            name="ck_outages_status",
+            "btrim(external_event_id) <> ''",
+            name="ck_meter_events_external_id_non_blank",
+        ),
+        CheckConstraint(
+            "btrim(meter_serial) <> ''",
+            name="ck_meter_events_meter_serial_non_blank",
+        ),
+        CheckConstraint(
+            "btrim(hes_vendor) <> ''",
+            name="ck_meter_events_hes_vendor_non_blank",
+        ),
+        CheckConstraint(
+            "event_type_code IS NULL OR btrim(event_type_code) <> ''",
+            name="ck_meter_events_type_code_non_blank",
+        ),
+        CheckConstraint(
+            "escalation_group_workflow_id IS NULL OR btrim(escalation_group_workflow_id) <> ''",
+            name="ck_meter_events_workflow_id_non_blank",
+        ),
+        CheckConstraint(
+            "event_category IN ('OUTAGE', 'TAMPER', 'POWER_QUALITY', 'HARDWARE', 'COMMUNICATION')",
+            name="ck_meter_events_category",
+        ),
+        CheckConstraint(
+            "status IN ('OPEN', 'ESCALATING', 'ESCALATED', 'RESOLVED')",
+            name="ck_meter_events_status",
         ),
         CheckConstraint(
             "severity IN ('SINGLE_METER', 'TRANSFORMER', 'FEEDER')",
-            name="ck_outages_severity",
+            name="ck_meter_events_severity",
+        ),
+        CheckConstraint(
+            "details_json IS NULL OR jsonb_typeof(details_json) = 'object'",
+            name="ck_meter_events_details_object",
         ),
         CheckConstraint(
             "(status = 'ESCALATING' AND escalation_group_workflow_id IS NOT NULL "
             "AND escalation_lease_expires_at_utc IS NOT NULL) "
             "OR (status <> 'ESCALATING' AND escalation_lease_expires_at_utc IS NULL)",
-            name="ck_outages_lease",
+            name="ck_meter_events_lease",
         ),
         CheckConstraint(
             "(status = 'ESCALATED' AND escalation_group_workflow_id IS NOT NULL AND escalated_at_utc IS NOT NULL) "
             "OR (status = 'OPEN' AND escalation_group_workflow_id IS NULL AND escalated_at_utc IS NULL) "
             "OR (status = 'ESCALATING' AND escalated_at_utc IS NULL) "
-            "OR status = 'RESTORED'",
-            name="ck_outages_escalation",
+            "OR (status = 'RESOLVED' AND ("
+            "(escalation_group_workflow_id IS NULL AND escalated_at_utc IS NULL) "
+            "OR (escalation_group_workflow_id IS NOT NULL AND escalated_at_utc IS NOT NULL)))",
+            name="ck_meter_events_escalation",
         ),
         CheckConstraint(
-            "(status = 'RESTORED' AND restored_at_utc IS NOT NULL) "
-            "OR (status <> 'RESTORED' AND restored_at_utc IS NULL)",
-            name="ck_outages_restoration",
+            "(status = 'RESOLVED' AND resolved_at_utc IS NOT NULL) "
+            "OR (status <> 'RESOLVED' AND resolved_at_utc IS NULL)",
+            name="ck_meter_events_resolution",
         ),
         CheckConstraint(
-            "restored_at_utc IS NULL OR restored_at_utc >= detected_at_utc",
-            name="ck_outages_restore_after_detect",
+            "escalated_at_utc IS NULL OR escalated_at_utc >= detected_at_utc",
+            name="ck_meter_events_escalate_after_detect",
+        ),
+        CheckConstraint(
+            "resolved_at_utc IS NULL OR resolved_at_utc >= detected_at_utc",
+            name="ck_meter_events_resolve_after_detect",
         ),
         Index(
-            "ix_outages_open_escalation_sweep",
+            "ix_meter_events_open_escalation_sweep",
+            "event_category",
             "detected_at_utc",
             "id",
             postgresql_where=text("status IN ('OPEN', 'ESCALATING')"),
         ),
         Index(
-            "ix_outages_escalating_lease",
+            "ix_meter_events_open_sweep_all",
+            "detected_at_utc",
+            "id",
+            postgresql_where=text("status IN ('OPEN', 'ESCALATING')"),
+        ),
+        Index(
+            "ix_meter_events_escalating_lease",
             "escalation_lease_expires_at_utc",
             postgresql_where=text("status = 'ESCALATING'"),
         ),
         Index(
-            "ix_outages_detected_at_id",
+            "ix_meter_events_open_by_serial_cat",
+            "meter_serial",
+            "event_category",
+            postgresql_where=text("status IN ('OPEN', 'ESCALATING', 'ESCALATED')"),
+        ),
+        Index(
+            "ix_meter_events_detected_at_id",
             text("detected_at_utc DESC"),
             text("id DESC"),
+        ),
+        Index(
+            "ix_meter_events_category_detected_at",
+            "event_category",
+            text("detected_at_utc DESC"),
+        ),
+        Index(
+            "ix_meter_events_category_escalated_at",
+            "event_category",
+            text("escalated_at_utc DESC"),
+            postgresql_where=text("escalated_at_utc IS NOT NULL"),
+        ),
+        Index(
+            "ix_meter_events_escalation_workflow_id",
+            "escalation_group_workflow_id",
+            postgresql_where=text("escalation_group_workflow_id IS NOT NULL"),
         ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    external_outage_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    external_event_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     meter_serial: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    event_category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    event_type_code: Mapped[str | None] = mapped_column(String(64))
     service_point_id: Mapped[str | None] = mapped_column(String(128), index=True)
     transformer_id: Mapped[str | None] = mapped_column(String(128), index=True)
     feeder_id: Mapped[str | None] = mapped_column(String(128), index=True)
     hes_vendor: Mapped[str] = mapped_column(String(64), nullable=False)
     severity: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    details_json: Mapped[JsonDict | None] = mapped_column(JSONB(none_as_null=True))
     escalation_group_workflow_id: Mapped[str | None] = mapped_column(String(256))
     escalation_lease_expires_at_utc: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
     detected_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     escalated_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    restored_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ServiceOrderRecord(Base):

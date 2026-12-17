@@ -9,9 +9,9 @@ import { InMemoryOpsCockpitRepository, renderWithCockpit } from '../testing';
 
 describe('parseCockpitDeepLink', () => {
   it('parses internal deep links with query parameters', () => {
-    expect(parseCockpitDeepLink('/explorer?entityKey=outages&q=FDR-NORTH-12')).toEqual({
+    expect(parseCockpitDeepLink('/explorer?entityKey=meter_events&q=FDR-NORTH-12')).toEqual({
       to: '/explorer',
-      entityKey: KnownDataEntityKey.OUTAGES,
+      entityKey: KnownDataEntityKey.METER_EVENTS,
       q: 'FDR-NORTH-12',
     });
     expect(parseCockpitDeepLink('/quarantine?batchId=ig_bat_001')).toEqual({
@@ -198,7 +198,7 @@ describe('NotificationsPage', () => {
     await user.click(inspectButtons[0]!);
     expect(onNavigate).toHaveBeenCalledWith({
       to: '/explorer',
-      entityKey: KnownDataEntityKey.OUTAGES,
+      entityKey: KnownDataEntityKey.METER_EVENTS,
       q: 'FDR-NORTH-12',
     });
   });

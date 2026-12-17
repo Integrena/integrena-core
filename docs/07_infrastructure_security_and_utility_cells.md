@@ -83,7 +83,7 @@ Every utility cell is strictly split into **two independent deployment layers** 
 3. **Immutable Regulatory Audit (WORM):** Bronze object storage enables **S3 Object Lock (WORM)** — natively supported on both Amazon S3 and On-Prem **MinIO** — with utility-configurable retention (typically 3–7 years for billing disputes) + lifecycle archival.
 4. **Least-Privilege Bulkheads (K8s `NetworkPolicy` + ServiceAccount RBAC):**
    * `ami-bulk-worker` pods: Read Bronze + Write Silver/Quarantine + Postgres + Kafka (blocked at L3/L4 from HES mTLS private keys!).
-   * `storm-outage-worker` pods: Read `energy.outages.realtime` + Postgres outages + OMS secret only (blocked from Bronze/Silver billing data!).
+   * `storm-outage-worker` pods: Read `energy.outages.realtime` + Postgres `meter_events` + OMS secret only (blocked from Bronze/Silver billing data!).
    * `command-erp-worker` pods: Mounted strictly with HES/MDM/SAP ESO secrets and egress-restricted to allowlisted utility endpoints.
 5. **Supply-Chain Integrity:** All OCI container images built in CI are scanned with Trivy (0 Critical/High CVEs), CycloneDX SBOM-generated, and signed with Cosign (verifiable offline in air-gapped data centers).
 

@@ -61,7 +61,7 @@ REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
     "meter_hes_bindings",
     "grid_topology",
     "batch_manifests",
-    "outages",
+    "meter_events",
     "notification_routes",
     "notification_records",
     "notification_deliveries",

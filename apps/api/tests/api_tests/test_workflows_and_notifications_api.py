@@ -524,7 +524,7 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
     now = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
     raw = RawEventAudit.received(
         source_system="landis_gyr",
-        event_type="stream:utility.outages.realtime",
+        event_type="stream:energy.outages.realtime",
         external_dedup_key="batch-xyz",
         payload_sha256="a" * 64,
         payload_bytes=120,
@@ -554,7 +554,7 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
         idempotency_key="oms:rt:feeder:FDR-1:xyz",
         target_system="oms",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
         source_ref_id="FDR-1",
         status=DeliveryStatus.DELIVERED,
         attempt_count=2,
@@ -575,8 +575,8 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
         deliveries=(dlv,),
         batch_records=(
             WorkflowPipelineBatchRecord(
-                entity_key="outages",
-                record_id="ig_out_1",
+                entity_key="meter_events",
+                record_id="ig_mev_1",
                 display_key="HES-OUT-1",
                 meter_serial="LG-100001",
                 summary="FEEDER · FDR-1",
@@ -606,7 +606,7 @@ def test_workflow_detail_includes_inbound_outbound_and_batch_records() -> None:
     assert len(body["deliveries"]) == 1
     assert body["deliveries"][0]["request_payload_json"]["clusterRefId"] == "FDR-1"
     assert body["deliveries"][0]["response_payload_json"]["ackId"] == "oms-ack-xyz"
-    assert body["batch_records"][0]["record_id"] == "ig_out_1"
+    assert body["batch_records"][0]["record_id"] == "ig_mev_1"
     assert body["batch_records"][0]["delivery_status"] == "DELIVERED"
 
     # Fail-closed PII check: non-allowlisted workflow (e.g. ReplayWorkflow) redacts payloads without PII_VIEWER
@@ -1236,8 +1236,8 @@ def test_delivery_detail_enforces_fail_closed_pii_visibility_and_audit() -> None
         idempotency_key="oms:out:tel-1",
         target_system="oms",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.OUTAGE,
-        source_ref_id="ig_out_1",
+        source_ref_type=DeliverySourceRefType.METER_EVENT,
+        source_ref_id="ig_mev_1",
         status=DeliveryStatus.DELIVERED,
         attempt_count=1,
         payload_sha256="d" * 64,
@@ -1248,7 +1248,7 @@ def test_delivery_detail_enforces_fail_closed_pii_visibility_and_audit() -> None
         correlation_id="corr-out-1",
         http_status_code=202,
         external_ack_id="oms-ack-1",
-        request_payload_json={"outages": [{"outageId": "ig_out_1"}]},
+        request_payload_json={"outages": [{"outageId": "ig_mev_1"}]},
         response_payload_json={"ackId": "oms-ack-1"},
     )
     ops_store.deliveries[service_order_dlv.id] = service_order_dlv
@@ -1284,7 +1284,7 @@ def test_delivery_detail_enforces_fail_closed_pii_visibility_and_audit() -> None
         a.action == PlatformAuditAction.PII_RECORD_VIEW.value for a in ops_store.audit_entries
     )
 
-    # Telemetry OUTAGE delivery remains visible to OPS_VIEWER
+    # Telemetry METER_EVENT delivery remains visible to OPS_VIEWER
     tel_resp = client.get(f"/api/v1/deliveries/{outage_dlv.id}", headers=viewer_headers)
     assert tel_resp.status_code == 200
-    assert tel_resp.json()["request_payload_json"]["outages"][0]["outageId"] == "ig_out_1"
+    assert tel_resp.json()["request_payload_json"]["outages"][0]["outageId"] == "ig_mev_1"

@@ -420,7 +420,7 @@ export function LineageSearchPage({
           <Input
             aria-label="Search lineage identifier"
             className="border-0 bg-transparent pl-9 font-mono text-sm shadow-none focus-visible:ring-0"
-            placeholder="Enter Meter Serial (M-100), Batch ID (ig_bat_...), Correlation ID, or Outage ID…"
+            placeholder="Enter Meter Serial (M-100), Batch ID (ig_bat_...), Correlation ID, or Event ID…"
             value={inputValue}
             onChange={(event) => setInputValue(event.target.value)}
           />
@@ -582,7 +582,7 @@ export function LineageSearchPage({
           ) : null}
 
           {extractionJobId ||
-          result.outageIds.length > 0 ||
+          result.meterEventIds.length > 0 ||
           result.serviceOrderId ||
           result.workOrderId ? (
             <FormSection
@@ -617,20 +617,20 @@ export function LineageSearchPage({
                 {result.workOrderId ? (
                   <CopyableIdPill value={result.workOrderId} prefixLabel="Work Order" />
                 ) : null}
-                {result.outageIds.map((outageId) => (
-                  <div key={outageId} className="inline-flex items-center gap-1">
-                    <CopyableIdPill value={outageId} prefixLabel="Outage" />
+                {result.meterEventIds.map((eventId) => (
+                  <div key={eventId} className="inline-flex items-center gap-1">
+                    <CopyableIdPill value={eventId} prefixLabel="Meter Event" />
                     {onNavigate ? (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={`Open outages for ${outageId}`}
+                        aria-label={`Open meter event ${eventId}`}
                         onClick={() =>
                           onNavigate({
                             to: '/explorer/$entityKey/$recordId',
-                            entityKey: KnownDataEntityKey.OUTAGES,
-                            recordId: outageId,
+                            entityKey: KnownDataEntityKey.METER_EVENTS,
+                            recordId: eventId,
                           })
                         }
                       >

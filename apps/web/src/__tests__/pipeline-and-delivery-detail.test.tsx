@@ -90,8 +90,8 @@ describe('Full-Page Pipeline & Delivery Detail Inspectors', () => {
     await user.click(screen.getByRole('button', { name: /Inspect/i }));
     expect(onNavigate).toHaveBeenCalledWith({
       to: '/explorer/$entityKey/$recordId',
-      entityKey: KnownDataEntityKey.OUTAGES,
-      recordId: 'ig_out_001',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+      recordId: 'ig_mev_001',
     });
   });
 });

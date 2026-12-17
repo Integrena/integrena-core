@@ -11,10 +11,11 @@ import pytest
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
 from energy_canonical import (
     HesVendor,
+    InboundMeterEvent,
     MeterAsset,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
@@ -352,16 +353,17 @@ async def test_oms_simulator_publishes_outage_cluster_reports_stats() -> None:
         )
         now = datetime.now(UTC)
         records = tuple(
-            OutageRecord.open_from_event(
-                OutageEvent(
-                    external_outage_id=f"EXT-OMS-{i}",
+            MeterEvent.from_inbound(
+                InboundMeterEvent(
+                    external_event_id=f"EXT-OMS-{i}",
                     meter_serial=f"MTR-{i}",
                     hes_vendor=HesVendor.LANDIS_GYR.value,
+                    event_category=MeterEventCategory.OUTAGE,
                     detected_at_utc=now,
-                    severity=OutageSeverity.FEEDER,
+                    severity=MeterEventSeverity.FEEDER,
                     feeder_id="FDR-001",
                 )
-            )
+            ).unwrap()
             for i in range(3)
         )
         res = await oms.publish_outages(

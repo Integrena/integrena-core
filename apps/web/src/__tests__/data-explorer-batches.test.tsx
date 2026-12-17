@@ -162,4 +162,30 @@ describe('Canonical Data Explorer & Batches screens', () => {
     await user.click(screen.getByRole('button', { name: /Replay Delivery/i }));
     expect(await screen.findByText('Replay Pipeline Stage')).toBeInTheDocument();
   });
+
+  it('renders METER_EVENTS RecordDetailPage with category/severity/status badges and Meter Events feeder link', async () => {
+    const onNavigate = vi.fn();
+    renderWithCockpit(
+      <RecordDetailPage
+        entityKey={KnownDataEntityKey.METER_EVENTS}
+        recordId="ig_mev_01J9MEV0001"
+        onNavigate={onNavigate}
+      />,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /HES_LANDIS_GYR-T00001-00001/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('OUTAGE')).toBeInTheDocument();
+    expect(screen.getByText('FEEDER')).toBeInTheDocument();
+    expect(screen.getAllByText('ESCALATED').length).toBeGreaterThanOrEqual(2);
+
+    const user = userEvent.setup({ delay: null });
+    await user.click(screen.getByRole('button', { name: 'Open Feeder FDR-7' }));
+    expect(onNavigate).toHaveBeenCalledWith({
+      to: '/explorer',
+      entityKey: KnownDataEntityKey.METER_EVENTS,
+      q: 'FDR-7',
+    });
+  });
 });

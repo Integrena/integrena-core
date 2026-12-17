@@ -77,22 +77,34 @@ export const DeliveryStatus = {
 
 export type DeliveryStatusValue = (typeof DeliveryStatus)[keyof typeof DeliveryStatus];
 
-export const OutageStatus = {
+export const MeterEventCategory = {
+  OUTAGE: 'OUTAGE',
+  TAMPER: 'TAMPER',
+  POWER_QUALITY: 'POWER_QUALITY',
+  HARDWARE: 'HARDWARE',
+  COMMUNICATION: 'COMMUNICATION',
+} as const;
+
+export type MeterEventCategoryValue =
+  (typeof MeterEventCategory)[keyof typeof MeterEventCategory];
+
+export const MeterEventStatus = {
   OPEN: 'OPEN',
   ESCALATING: 'ESCALATING',
   ESCALATED: 'ESCALATED',
-  RESTORED: 'RESTORED',
+  RESOLVED: 'RESOLVED',
 } as const;
 
-export type OutageStatusValue = (typeof OutageStatus)[keyof typeof OutageStatus];
+export type MeterEventStatusValue = (typeof MeterEventStatus)[keyof typeof MeterEventStatus];
 
-export const OutageSeverity = {
+export const MeterEventSeverity = {
   SINGLE_METER: 'SINGLE_METER',
   TRANSFORMER: 'TRANSFORMER',
   FEEDER: 'FEEDER',
 } as const;
 
-export type OutageSeverityValue = (typeof OutageSeverity)[keyof typeof OutageSeverity];
+export type MeterEventSeverityValue =
+  (typeof MeterEventSeverity)[keyof typeof MeterEventSeverity];
 
 export const CertExpiryStatus = {
   HEALTHY: 'HEALTHY',
@@ -213,7 +225,7 @@ export const KnownDataEntityKey = {
   GRID_TOPOLOGY: 'grid_topology',
   SERVICE_ORDERS: 'service_orders',
   WORK_ORDERS: 'work_orders',
-  OUTAGES: 'outages',
+  METER_EVENTS: 'meter_events',
   DEVICE_COMMANDS: 'device_commands',
   INTERVAL_READINGS: 'interval_readings',
 } as const;

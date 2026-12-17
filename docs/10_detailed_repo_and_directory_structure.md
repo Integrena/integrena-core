@@ -85,7 +85,7 @@ integrena-core/
 │   │   │   ├── dependencies.py                      # DI Composition Root assembling platform/* & solutions/energy/{canonical,store,ami,connectors}
 │   │   │   ├── auth/                                # OIDC JWKS verifier + fail-closed 503 hierarchical Local PDP
 │   │   │   ├── application/                         # Co-located CQRS use cases (connections, webhooks, data_explorer, lineage, replay, workflows, notifications)
-│   │   │   └── routers/                             # health, lineage, pipelines, extractions, batches, deliveries, outages, connections, webhooks, workflows, notifications
+│   │   │   └── routers/                             # health, lineage, pipelines, extractions, batches, deliveries, meter_events, connections, webhooks, workflows, notifications
 │   │   └── tests/
 │   │
 │   ├── worker/                                      # Dedicated Temporal workload-tier workers & generic Pub/Sub stream bridge runner
@@ -102,7 +102,7 @@ integrena-core/
 │           ├── ports/                               # Repository & navigation interfaces
 │           ├── adapters/http/                       # Typed HTTP client + Zod schemas + mappers
 │           ├── application/                         # TanStack Query keys & hooks
-│           ├── presentation/                        # layout, health, pipelines, extractions, lineage, quarantine, replay, outages, connections
+│           ├── presentation/                        # layout, health, pipelines, extractions, lineage, quarantine, replay, explorer, connections
 │           ├── routes/                              # TanStack Router file-based routes
 │           └── testing/                             # In-memory fakes & Vitest fixtures
 │

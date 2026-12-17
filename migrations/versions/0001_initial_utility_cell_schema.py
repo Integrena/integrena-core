@@ -329,75 +329,150 @@ def upgrade() -> None:
         "delivery_ledger",
         [sa.text("created_at_utc DESC"), sa.text("id DESC")],
     )
+    op.create_index(
+        "ix_delivery_ledger_request_payload_gin",
+        "delivery_ledger",
+        ["request_payload_json"],
+        postgresql_using="gin",
+        postgresql_ops={"request_payload_json": "jsonb_path_ops"},
+        postgresql_where=sa.text("request_payload_json IS NOT NULL"),
+    )
 
     op.create_table(
-        "outages",
+        "meter_events",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("external_outage_id", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("external_event_id", sa.String(length=128), nullable=False, unique=True),
         sa.Column("meter_serial", sa.String(length=128), nullable=False),
+        sa.Column("event_category", sa.String(length=32), nullable=False),
+        sa.Column("event_type_code", sa.String(length=64), nullable=True),
         sa.Column("service_point_id", sa.String(length=128), nullable=True),
         sa.Column("transformer_id", sa.String(length=128), nullable=True),
         sa.Column("feeder_id", sa.String(length=128), nullable=True),
         sa.Column("hes_vendor", sa.String(length=64), nullable=False),
         sa.Column("severity", sa.String(length=32), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("details_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("escalation_group_workflow_id", sa.String(length=256), nullable=True),
         sa.Column("escalation_lease_expires_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.Column("detected_at_utc", sa.DateTime(timezone=True), nullable=False),
         sa.Column("escalated_at_utc", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("restored_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("resolved_at_utc", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
-            "status IN ('OPEN', 'ESCALATING', 'ESCALATED', 'RESTORED')",
-            name="ck_outages_status",
+            "btrim(external_event_id) <> ''",
+            name="ck_meter_events_external_id_non_blank",
+        ),
+        sa.CheckConstraint(
+            "btrim(meter_serial) <> ''",
+            name="ck_meter_events_meter_serial_non_blank",
+        ),
+        sa.CheckConstraint(
+            "btrim(hes_vendor) <> ''",
+            name="ck_meter_events_hes_vendor_non_blank",
+        ),
+        sa.CheckConstraint(
+            "event_type_code IS NULL OR btrim(event_type_code) <> ''",
+            name="ck_meter_events_type_code_non_blank",
+        ),
+        sa.CheckConstraint(
+            "escalation_group_workflow_id IS NULL OR btrim(escalation_group_workflow_id) <> ''",
+            name="ck_meter_events_workflow_id_non_blank",
+        ),
+        sa.CheckConstraint(
+            "event_category IN ('OUTAGE', 'TAMPER', 'POWER_QUALITY', 'HARDWARE', 'COMMUNICATION')",
+            name="ck_meter_events_category",
+        ),
+        sa.CheckConstraint(
+            "status IN ('OPEN', 'ESCALATING', 'ESCALATED', 'RESOLVED')",
+            name="ck_meter_events_status",
         ),
         sa.CheckConstraint(
             "severity IN ('SINGLE_METER', 'TRANSFORMER', 'FEEDER')",
-            name="ck_outages_severity",
+            name="ck_meter_events_severity",
+        ),
+        sa.CheckConstraint(
+            "details_json IS NULL OR jsonb_typeof(details_json) = 'object'",
+            name="ck_meter_events_details_object",
         ),
         sa.CheckConstraint(
             "(status = 'ESCALATING' AND escalation_group_workflow_id IS NOT NULL "
             "AND escalation_lease_expires_at_utc IS NOT NULL) "
             "OR (status <> 'ESCALATING' AND escalation_lease_expires_at_utc IS NULL)",
-            name="ck_outages_lease",
+            name="ck_meter_events_lease",
         ),
         sa.CheckConstraint(
             "(status = 'ESCALATED' AND escalation_group_workflow_id IS NOT NULL AND escalated_at_utc IS NOT NULL) "
             "OR (status = 'OPEN' AND escalation_group_workflow_id IS NULL AND escalated_at_utc IS NULL) "
             "OR (status = 'ESCALATING' AND escalated_at_utc IS NULL) "
-            "OR status = 'RESTORED'",
-            name="ck_outages_escalation",
+            "OR (status = 'RESOLVED' AND ("
+            "(escalation_group_workflow_id IS NULL AND escalated_at_utc IS NULL) "
+            "OR (escalation_group_workflow_id IS NOT NULL AND escalated_at_utc IS NOT NULL)))",
+            name="ck_meter_events_escalation",
         ),
         sa.CheckConstraint(
-            "(status = 'RESTORED' AND restored_at_utc IS NOT NULL) "
-            "OR (status <> 'RESTORED' AND restored_at_utc IS NULL)",
-            name="ck_outages_restoration",
+            "(status = 'RESOLVED' AND resolved_at_utc IS NOT NULL) "
+            "OR (status <> 'RESOLVED' AND resolved_at_utc IS NULL)",
+            name="ck_meter_events_resolution",
         ),
         sa.CheckConstraint(
-            "restored_at_utc IS NULL OR restored_at_utc >= detected_at_utc",
-            name="ck_outages_restore_after_detect",
+            "escalated_at_utc IS NULL OR escalated_at_utc >= detected_at_utc",
+            name="ck_meter_events_escalate_after_detect",
+        ),
+        sa.CheckConstraint(
+            "resolved_at_utc IS NULL OR resolved_at_utc >= detected_at_utc",
+            name="ck_meter_events_resolve_after_detect",
         ),
     )
     op.create_index(
-        "ix_outages_open_escalation_sweep",
-        "outages",
+        "ix_meter_events_open_escalation_sweep",
+        "meter_events",
+        ["event_category", "detected_at_utc", "id"],
+        postgresql_where=sa.text("status IN ('OPEN', 'ESCALATING')"),
+    )
+    op.create_index(
+        "ix_meter_events_open_sweep_all",
+        "meter_events",
         ["detected_at_utc", "id"],
         postgresql_where=sa.text("status IN ('OPEN', 'ESCALATING')"),
     )
     op.create_index(
-        "ix_outages_escalating_lease",
-        "outages",
+        "ix_meter_events_escalating_lease",
+        "meter_events",
         ["escalation_lease_expires_at_utc"],
         postgresql_where=sa.text("status = 'ESCALATING'"),
     )
-    op.create_index("ix_outages_meter_serial", "outages", ["meter_serial"])
-    op.create_index("ix_outages_service_point_id", "outages", ["service_point_id"])
-    op.create_index("ix_outages_transformer_id", "outages", ["transformer_id"])
-    op.create_index("ix_outages_feeder_id", "outages", ["feeder_id"])
-    op.create_index("ix_outages_status", "outages", ["status"])
     op.create_index(
-        "ix_outages_detected_at_id",
-        "outages",
+        "ix_meter_events_open_by_serial_cat",
+        "meter_events",
+        ["meter_serial", "event_category"],
+        postgresql_where=sa.text("status IN ('OPEN', 'ESCALATING', 'ESCALATED')"),
+    )
+    op.create_index("ix_meter_events_meter_serial", "meter_events", ["meter_serial"])
+    op.create_index("ix_meter_events_event_category", "meter_events", ["event_category"])
+    op.create_index("ix_meter_events_service_point_id", "meter_events", ["service_point_id"])
+    op.create_index("ix_meter_events_transformer_id", "meter_events", ["transformer_id"])
+    op.create_index("ix_meter_events_feeder_id", "meter_events", ["feeder_id"])
+    op.create_index("ix_meter_events_status", "meter_events", ["status"])
+    op.create_index(
+        "ix_meter_events_detected_at_id",
+        "meter_events",
         [sa.text("detected_at_utc DESC"), sa.text("id DESC")],
+    )
+    op.create_index(
+        "ix_meter_events_category_detected_at",
+        "meter_events",
+        ["event_category", sa.text("detected_at_utc DESC")],
+    )
+    op.create_index(
+        "ix_meter_events_category_escalated_at",
+        "meter_events",
+        ["event_category", sa.text("escalated_at_utc DESC")],
+        postgresql_where=sa.text("escalated_at_utc IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_meter_events_escalation_workflow_id",
+        "meter_events",
+        ["escalation_group_workflow_id"],
+        postgresql_where=sa.text("escalation_group_workflow_id IS NOT NULL"),
     )
 
     op.create_table(
@@ -1899,7 +1974,7 @@ def downgrade() -> None:
     op.drop_table("replay_ledger", if_exists=True)
     op.drop_table("trace_events", if_exists=True)
     op.drop_table("audit_log", if_exists=True)
-    op.drop_table("outages", if_exists=True)
+    op.drop_table("meter_events", if_exists=True)
     op.drop_table("delivery_ledger", if_exists=True)
     op.drop_table("extraction_slices", if_exists=True)
     op.drop_table("extraction_jobs", if_exists=True)

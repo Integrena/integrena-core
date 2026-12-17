@@ -12,7 +12,7 @@ class EnergyIdPrefix(StrEnum):
     BATCH_MANIFEST = "ig_bat"
     EXTRACTION_JOB = "ig_job"
     EXTRACTION_SLICE = "ig_slc"
-    OUTAGE = "ig_out"
+    METER_EVENT = "ig_mev"
     SERVICE_ORDER = "ig_sro"
     WORK_ORDER = "ig_wko"
     DEVICE_COMMAND = "ig_cmd"

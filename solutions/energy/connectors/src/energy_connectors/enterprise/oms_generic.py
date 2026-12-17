@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 import structlog
@@ -29,7 +29,8 @@ from delivery_ledger import (
 from energy_canonical import (
     ConnectionCategory,
     DeliverySourceRefType,
-    OutageRecord,
+    MeterEvent,
+    MeterEventCategory,
     TargetSystem,
 )
 from energy_connectors.ports.outbound import OutageAlertReceipt, to_delivery_failure
@@ -85,6 +86,29 @@ def resolve_oms_outages_endpoint(base_or_full_url: str) -> str:
     return f"{cleaned}{_OMS_OUTAGES_PATH}"
 
 
+def _validate_oms_outages_batch(outages: Sequence[MeterEvent]) -> DomainError | None:
+    if not outages:
+        return ValidationError(
+            code="EMPTY_OUTAGE_BATCH",
+            message="Cannot publish an empty outage tuple to OMS.",
+            remediation_hint="Provide at least one MeterEvent.",
+        )
+    non_outage = next(
+        (o for o in outages if o.event_category is not MeterEventCategory.OUTAGE),
+        None,
+    )
+    if non_outage is not None:
+        return ValidationError(
+            code="NON_OUTAGE_METER_EVENT",
+            message=(
+                f"Refusing to publish non-outage MeterEvent '{non_outage.id}' "
+                f"(category={non_outage.event_category.value}) to OMS outages endpoint."
+            ),
+            remediation_hint="Filter events to MeterEventCategory.OUTAGE before publishing to OMS.",
+        )
+    return None
+
+
 class OmsHttpPublisher:
     """Publishes real-time single-meter or feeder-grouped outage alerts to utility OMS/ADMS."""
 
@@ -120,39 +144,38 @@ class OmsHttpPublisher:
 
     async def publish_outages(
         self,
-        outages: tuple[OutageRecord, ...],
+        outages: tuple[MeterEvent, ...],
         *,
         idempotency_key: str,
         correlation_id: str | None = None,
         cluster_ref_id: str | None = None,
     ) -> Result[OutageAlertReceipt, DomainError]:
-        if not outages:
-            return Result.fail(
-                ValidationError(
-                    code="EMPTY_OUTAGE_BATCH",
-                    message="Cannot publish an empty outage tuple to OMS.",
-                    remediation_hint="Provide at least one OutageRecord.",
-                )
-            )
+        validation_err = _validate_oms_outages_batch(outages)
+        if validation_err is not None:
+            return Result.fail(validation_err)
         if len(outages) == 1:
-            source_ref_type = DeliverySourceRefType.OUTAGE
-            source_ref_id = outages[0].id
+            source_ref_type = DeliverySourceRefType.METER_EVENT
+            source_ref_id = outages[0].id.strip()[:128]
         else:
-            source_ref_type = DeliverySourceRefType.OUTAGE_CLUSTER
+            source_ref_type = DeliverySourceRefType.METER_EVENT_CLUSTER
             cleaned_cluster = cluster_ref_id.strip() if cluster_ref_id else ""
             if cleaned_cluster:
-                source_ref_id = cleaned_cluster
+                source_ref_id = cleaned_cluster[:128]
             else:
                 member_digest = hashlib.sha256(
                     ",".join(sorted(o.id for o in outages)).encode("utf-8")
                 ).hexdigest()[:12]
-                source_ref_id = f"cluster:{outages[0].feeder_id or outages[0].id}:{len(outages)}:{member_digest}"
+                first_feeder = outages[0].feeder_id.strip() if outages[0].feeder_id else ""
+                prefix = (first_feeder or outages[0].id.strip())[:96]
+                source_ref_id = f"cluster:{prefix}:{len(outages)}:{member_digest}"[:128]
 
         events_list: list[JsonValue] = [
             {
                 "outageId": o.id,
-                "externalOutageId": o.external_outage_id,
+                "externalOutageId": o.external_event_id,
                 "meterSerial": o.meter_serial,
+                "eventCategory": o.event_category.value,
+                "eventTypeCode": o.event_type_code,
                 "servicePointId": o.service_point_id,
                 "transformerId": o.transformer_id,
                 "feederId": o.feeder_id,
@@ -163,8 +186,8 @@ class OmsHttpPublisher:
             }
             for o in outages
         ]
+        # Exclude volatile correlationId from the idempotency-hashed body; send it via X-Correlation-Id header.
         payload: JsonDict = {
-            "correlationId": correlation_id,
             "clusterRefId": source_ref_id if len(outages) > 1 else None,
             "count": len(outages),
             "outages": events_list,
@@ -356,12 +379,15 @@ class ConnectionBackedOmsPublisher:
 
     async def publish_outages(
         self,
-        outages: tuple[OutageRecord, ...],
+        outages: tuple[MeterEvent, ...],
         *,
         idempotency_key: str,
         correlation_id: str | None = None,
         cluster_ref_id: str | None = None,
     ) -> Result[OutageAlertReceipt, DomainError]:
+        validation_err = _validate_oms_outages_batch(outages)
+        if validation_err is not None:
+            return Result.fail(validation_err)
         all_connections = await self._list_connections_cached()
         active_oms_list = [
             conn

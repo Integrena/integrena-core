@@ -34,9 +34,10 @@ from energy_canonical import (
     GridTopology,
     MeterAsset,
     MeterAssetVeeSnapshot,
+    MeterEvent,
+    MeterEventCategory,
     MeterHesBinding,
     MeterTopologySnapshot,
-    OutageRecord,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -49,8 +50,8 @@ from energy_store.db_provider_repositories import (
     DatabaseProviderExtractionJobRepository,
     DatabaseProviderGridTopologyRepository,
     DatabaseProviderMeterAssetRepository,
+    DatabaseProviderMeterEventRepository,
     DatabaseProviderMeterHesBindingRepository,
-    DatabaseProviderOutageRepository,
     DatabaseProviderPremiseRepository,
     DatabaseProviderServiceOrderRepository,
     DatabaseProviderServicePointRepository,
@@ -238,32 +239,32 @@ async def test_meter_asset_provider_repository_delegates_all_operations(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_outage_provider_repository_delegates_all_operations(
+async def test_meter_event_provider_repository_delegates_all_operations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recorded = _RecordedCalls()
-    outage = cast("OutageRecord", object())
+    event = cast("MeterEvent", object())
     now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
     class _FakeRepo:
         def __init__(self, _session: AsyncSession) -> None:
             pass
 
-        async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
-            recorded.record("get_by_external_id", external_outage_id)
-            return outage
+        async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
+            recorded.record("get_by_external_id", external_event_id)
+            return event
 
         async def bulk_upsert(
-            self, records: Sequence[OutageRecord]
-        ) -> Result[tuple[OutageRecord, ...], DomainError]:
+            self, records: Sequence[MeterEvent]
+        ) -> Result[tuple[MeterEvent, ...], DomainError]:
             recorded.record("bulk_upsert", len(records))
             return Result.ok(tuple(records))
 
-        async def claim_overdue_open_outages(
+        async def claim_overdue_open_events(
             self, **kwargs: object
-        ) -> Result[tuple[OutageRecord, ...], DomainError]:
-            recorded.record("claim_overdue_open_outages", **kwargs)
-            return Result.ok((outage,))
+        ) -> Result[tuple[MeterEvent, ...], DomainError]:
+            recorded.record("claim_overdue_open_events", **kwargs)
+            return Result.ok((event,))
 
         async def confirm_escalated(self, **kwargs: object) -> Result[int, DomainError]:
             recorded.record("confirm_escalated", **kwargs)
@@ -273,44 +274,62 @@ async def test_outage_provider_repository_delegates_all_operations(
             recorded.record("release_escalation_claim", **kwargs)
             return Result.ok(1)
 
-        async def mark_restored(self, **kwargs: object) -> Result[OutageRecord, DomainError]:
-            recorded.record("mark_restored", **kwargs)
-            return Result.ok(outage)
+        async def mark_resolved(self, **kwargs: object) -> Result[MeterEvent, DomainError]:
+            recorded.record("mark_resolved", **kwargs)
+            return Result.ok(event)
 
-    monkeypatch.setattr(dpr, "SqlAlchemyOutageRepository", _FakeRepo)
+        async def list_open_event_meter_serials(
+            self,
+            meter_serials: Sequence[str],
+            *,
+            event_category: MeterEventCategory | None = None,
+        ) -> frozenset[str]:
+            recorded.record(
+                "list_open_event_meter_serials",
+                tuple(meter_serials),
+                event_category=event_category,
+            )
+            return frozenset({"MTR-1"})
+
+    monkeypatch.setattr(dpr, "SqlAlchemyMeterEventRepository", _FakeRepo)
     stub_provider = _StubProvider()
-    repo = DatabaseProviderOutageRepository(cast("DatabaseProvider", stub_provider))
+    repo = DatabaseProviderMeterEventRepository(cast("DatabaseProvider", stub_provider))
 
-    assert await repo.get_by_external_id("EXT-1") is outage
-    assert (await repo.bulk_upsert([outage])).is_ok
+    assert await repo.get_by_external_id("EXT-1") is event
+    assert (await repo.bulk_upsert([event])).is_ok
     assert (
-        await repo.claim_overdue_open_outages(
+        await repo.claim_overdue_open_events(
             older_than_utc=now,
             escalation_workflow_id="wf-1",
             now_utc=now,
             lease_expires_at_utc=now,
+            event_category=MeterEventCategory.OUTAGE,
             limit=10,
         )
     ).is_ok
     assert (
         await repo.confirm_escalated(
-            outage_ids=["ig_out_1"],
+            event_ids=["ig_mev_1"],
             escalation_workflow_id="wf-1",
             escalated_at_utc=now,
         )
     ).unwrap() == 1
     assert (
         await repo.release_escalation_claim(
-            outage_ids=["ig_out_1"],
+            event_ids=["ig_mev_1"],
             escalation_workflow_id="wf-1",
         )
     ).unwrap() == 1
     assert (
-        await repo.mark_restored(external_outage_id="EXT-1", restored_at_utc=now)
-    ).unwrap() is outage
-    assert len(recorded.calls) == 6
+        await repo.mark_resolved(external_event_id="EXT-1", resolved_at_utc=now)
+    ).unwrap() is event
+    assert await repo.list_open_event_meter_serials(
+        ["MTR-1"], event_category=MeterEventCategory.OUTAGE
+    ) == frozenset({"MTR-1"})
+    assert len(recorded.calls) == 7
     assert stub_provider.sessions[0].committed is False
-    assert all(sess.committed for sess in stub_provider.sessions[1:])
+    assert all(sess.committed for sess in stub_provider.sessions[1:6])
+    assert stub_provider.sessions[6].committed is False
 
 
 @pytest.mark.unit
@@ -495,8 +514,8 @@ async def test_gem_delivery_ledger_provider_repositories_delegate(
     assert await ledger_repo.get_by_id("ig_dlv_1") is ledger
     assert await ledger_repo.get_by_idempotency_key("idem-1") is ledger
     assert await ledger_repo.list_by_source_ref(
-        source_ref_type=DeliverySourceRefType.OUTAGE,
-        source_ref_id="ig_out_1",
+        source_ref_type=DeliverySourceRefType.METER_EVENT,
+        source_ref_id="ig_mev_1",
     ) == (ledger,)
     assert (await ledger_repo.claim_in_flight(ledger, now_utc=now)).unwrap() is claim
     assert (await ledger_repo.update_final(ledger)).unwrap() is ledger

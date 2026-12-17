@@ -31,8 +31,8 @@ from seedwork import JsonDict
 
 _NON_PII_DELIVERY_SOURCE_TYPES: frozenset[DeliverySourceRefType] = frozenset(
     {
-        DeliverySourceRefType.OUTAGE,
-        DeliverySourceRefType.OUTAGE_CLUSTER,
+        DeliverySourceRefType.METER_EVENT,
+        DeliverySourceRefType.METER_EVENT_CLUSTER,
         DeliverySourceRefType.BATCH,
         DeliverySourceRefType.EXTRACTION_SLICE,
     }
@@ -94,10 +94,10 @@ async def list_deliveries(
         AuthenticatedOperator,
         Depends(RequireCapability(UtilityCapability.OPS_VIEWER, resource_type="delivery_ledger")),
     ],
-    target_system: Annotated[str | None, Query()] = None,
+    target_system: Annotated[str | None, Query(max_length=64)] = None,
     status: Annotated[DeliveryStatus | None, Query()] = None,
-    correlation_id: Annotated[str | None, Query()] = None,
-    external_ack_id: Annotated[str | None, Query()] = None,
+    correlation_id: Annotated[str | None, Query(max_length=128)] = None,
+    external_ack_id: Annotated[str | None, Query(max_length=256)] = None,
     from_utc: Annotated[AwareDatetime | None, Query()] = None,
     to_utc: Annotated[AwareDatetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,

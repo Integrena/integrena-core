@@ -29,6 +29,7 @@ from api.routers._data_projection import (
 )
 from api.routers.errors import raise_http_for_domain_error, require_ops_store
 from authz import UtilityCapability
+from energy_canonical import MeterEventCategory, MeterEventSeverity
 
 router = APIRouter(prefix="/api/v1/data", tags=["data"])
 
@@ -108,6 +109,8 @@ async def list_entity_records(
     ],
     q: Annotated[str | None, Query(max_length=256)] = None,
     connection_id: Annotated[str | None, Query(max_length=64)] = None,
+    event_category: Annotated[MeterEventCategory | None, Query()] = None,
+    severity: Annotated[MeterEventSeverity | None, Query()] = None,
     status: Annotated[str | None, Query(max_length=64)] = None,
     hes_vendor: Annotated[str | None, Query(max_length=64)] = None,
     batch_id: Annotated[str | None, Query(max_length=64)] = None,
@@ -132,6 +135,8 @@ async def list_entity_records(
             entity_key=entity_key,
             query=q,
             connection_id=connection_id,
+            event_category=event_category,
+            severity=severity,
             status=status,
             hes_vendor=hes_vendor,
             batch_id=batch_id,

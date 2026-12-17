@@ -20,11 +20,13 @@ from energy_canonical import (
     HesVendor,
     MeterAsset,
     MeterAssetVeeSnapshot,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterHesBinding,
     MeterLifecycleStatus,
     MeterTopologySnapshot,
-    OutageRecord,
-    OutageStatus,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -536,16 +538,21 @@ class FakeMdmEgress:
         )
 
 
-class InMemoryOutageRepo:
+class InMemoryMeterEventRepo:
     def __init__(self, *, fail_upsert: bool = False, fail_confirm: bool = False) -> None:
-        self.records: dict[str, OutageRecord] = {}
+        self.records: dict[str, MeterEvent] = {}
         self.fail_upsert = fail_upsert
         self.fail_confirm = fail_confirm
 
-    async def get_by_external_id(self, external_outage_id: str) -> OutageRecord | None:
-        return self.records.get(external_outage_id)
+    async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
+        return self.records.get(external_event_id)
 
-    async def list_open_outage_meter_serials(self, meter_serials: Sequence[str]) -> frozenset[str]:
+    async def list_open_event_meter_serials(
+        self,
+        meter_serials: Sequence[str],
+        *,
+        event_category: MeterEventCategory | None = None,
+    ) -> frozenset[str]:
         targets = {s.strip() for s in meter_serials if s.strip()}
         if not targets:
             return frozenset()
@@ -553,62 +560,117 @@ class InMemoryOutageRepo:
             rec.meter_serial
             for rec in self.records.values()
             if rec.meter_serial in targets
-            and rec.status in (OutageStatus.OPEN, OutageStatus.ESCALATING, OutageStatus.ESCALATED)
+            and (event_category is None or rec.event_category is event_category)
+            and rec.status
+            in (MeterEventStatus.OPEN, MeterEventStatus.ESCALATING, MeterEventStatus.ESCALATED)
         )
 
     async def bulk_upsert(
-        self, records: Sequence[OutageRecord]
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
+        self, records: Sequence[MeterEvent]
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
         if self.fail_upsert:
             return Result.fail(TransientError(code="DB_UNAVAILABLE", message="PG connection lost"))
-        deduped: dict[str, OutageRecord] = {}
+        severity_rank = {
+            MeterEventSeverity.SINGLE_METER: 1,
+            MeterEventSeverity.TRANSFORMER: 2,
+            MeterEventSeverity.FEEDER: 3,
+        }
+        deduped: dict[str, MeterEvent] = {}
         for rec in records:
-            existing = self.records.get(rec.external_outage_id)
-            if existing is not None and existing.status in (
-                OutageStatus.ESCALATING,
-                OutageStatus.ESCALATED,
-                OutageStatus.RESTORED,
-            ):
-                deduped[rec.external_outage_id] = existing
+            existing = self.records.get(rec.external_event_id)
+            if existing is None:
+                self.records[rec.external_event_id] = rec
+                deduped[rec.external_event_id] = rec
                 continue
-            self.records[rec.external_outage_id] = rec
-            deduped[rec.external_outage_id] = rec
+            if (
+                existing.event_category is not rec.event_category
+                or existing.meter_serial != rec.meter_serial
+                or existing.hes_vendor != rec.hes_vendor
+            ):
+                return Result.fail(
+                    ConflictError(
+                        code="METER_EVENT_IDENTITY_CONFLICT",
+                        message=f"Conflicting identity for '{rec.external_event_id}'.",
+                    )
+                )
+            if existing.status is MeterEventStatus.RESOLVED:
+                deduped[rec.external_event_id] = existing
+                continue
+            merged_details = (
+                {**existing.details_json, **rec.details_json}
+                if existing.details_json is not None and rec.details_json is not None
+                else (rec.details_json if rec.details_json is not None else existing.details_json)
+            )
+            higher_sev = (
+                rec.severity
+                if severity_rank[rec.severity] > severity_rank[existing.severity]
+                else existing.severity
+            )
+            merged = MeterEvent(
+                id=existing.id,
+                external_event_id=existing.external_event_id,
+                meter_serial=existing.meter_serial,
+                hes_vendor=existing.hes_vendor,
+                event_category=existing.event_category,
+                event_type_code=rec.event_type_code or existing.event_type_code,
+                severity=higher_sev,
+                status=existing.status,
+                detected_at_utc=min(existing.detected_at_utc, rec.detected_at_utc),
+                service_point_id=rec.service_point_id or existing.service_point_id,
+                transformer_id=rec.transformer_id or existing.transformer_id,
+                feeder_id=rec.feeder_id or existing.feeder_id,
+                details_json=merged_details,
+                escalation_group_workflow_id=existing.escalation_group_workflow_id,
+                escalation_lease_expires_at_utc=existing.escalation_lease_expires_at_utc,
+                escalated_at_utc=existing.escalated_at_utc,
+                resolved_at_utc=existing.resolved_at_utc,
+            )
+            self.records[rec.external_event_id] = merged
+            deduped[rec.external_event_id] = merged
         return Result.ok(tuple(deduped.values()))
 
-    async def claim_overdue_open_outages(
+    async def claim_overdue_open_events(
         self,
         *,
         older_than_utc: datetime,
         escalation_workflow_id: str,
         now_utc: datetime,
         lease_expires_at_utc: datetime,
+        event_category: MeterEventCategory | None = None,
         limit: int = 500,
-    ) -> Result[tuple[OutageRecord, ...], DomainError]:
-        claimed: list[OutageRecord] = []
+    ) -> Result[tuple[MeterEvent, ...], DomainError]:
+        claimed: list[MeterEvent] = []
         for ext_id, rec in sorted(
             self.records.items(), key=lambda kv: (kv[1].detected_at_utc, kv[1].id)
         ):
             if len(claimed) >= limit:
                 break
-            is_open_due = rec.status is OutageStatus.OPEN and rec.detected_at_utc <= older_than_utc
+            if event_category is not None and rec.event_category is not event_category:
+                continue
+            is_open_due = (
+                rec.status is MeterEventStatus.OPEN and rec.detected_at_utc <= older_than_utc
+            )
             is_expired_lease = (
-                rec.status is OutageStatus.ESCALATING
+                rec.status is MeterEventStatus.ESCALATING
                 and rec.detected_at_utc <= older_than_utc
                 and rec.escalation_lease_expires_at_utc is not None
                 and rec.escalation_lease_expires_at_utc <= now_utc
             )
             if is_open_due or is_expired_lease:
-                updated = OutageRecord(
+                updated = MeterEvent(
                     id=rec.id,
-                    external_outage_id=rec.external_outage_id,
+                    external_event_id=rec.external_event_id,
                     meter_serial=rec.meter_serial,
                     hes_vendor=rec.hes_vendor,
+                    event_category=rec.event_category,
+                    event_type_code=rec.event_type_code,
                     severity=rec.severity,
-                    status=OutageStatus.ESCALATING,
+                    status=MeterEventStatus.ESCALATING,
                     detected_at_utc=rec.detected_at_utc,
                     service_point_id=rec.service_point_id,
                     transformer_id=rec.transformer_id,
                     feeder_id=rec.feeder_id,
+                    details_json=rec.details_json,
                     escalation_group_workflow_id=escalation_workflow_id,
                     escalation_lease_expires_at_utc=lease_expires_at_utc,
                 )
@@ -619,34 +681,37 @@ class InMemoryOutageRepo:
     async def confirm_escalated(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
         escalated_at_utc: datetime,
     ) -> Result[int, DomainError]:
         if self.fail_confirm:
             return Result.fail(TransientError(code="DB_UNAVAILABLE", message="Confirm failed"))
-        id_set = set(outage_ids)
+        id_set = set(event_ids)
         count = 0
         for ext_id, rec in list(self.records.items()):
             if (
                 rec.id in id_set
-                and rec.status is OutageStatus.ESCALATING
+                and rec.status is MeterEventStatus.ESCALATING
                 and rec.escalation_group_workflow_id == escalation_workflow_id
             ):
-                self.records[ext_id] = OutageRecord(
+                self.records[ext_id] = MeterEvent(
                     id=rec.id,
-                    external_outage_id=rec.external_outage_id,
+                    external_event_id=rec.external_event_id,
                     meter_serial=rec.meter_serial,
                     hes_vendor=rec.hes_vendor,
+                    event_category=rec.event_category,
+                    event_type_code=rec.event_type_code,
                     severity=rec.severity,
-                    status=OutageStatus.ESCALATED,
+                    status=MeterEventStatus.ESCALATED,
                     detected_at_utc=rec.detected_at_utc,
                     service_point_id=rec.service_point_id,
                     transformer_id=rec.transformer_id,
                     feeder_id=rec.feeder_id,
+                    details_json=rec.details_json,
                     escalation_group_workflow_id=escalation_workflow_id,
                     escalation_lease_expires_at_utc=None,
-                    escalated_at_utc=escalated_at_utc,
+                    escalated_at_utc=max(rec.detected_at_utc, escalated_at_utc),
                 )
                 count += 1
         return Result.ok(count)
@@ -654,28 +719,31 @@ class InMemoryOutageRepo:
     async def release_escalation_claim(
         self,
         *,
-        outage_ids: Sequence[str],
+        event_ids: Sequence[str],
         escalation_workflow_id: str,
     ) -> Result[int, DomainError]:
-        id_set = set(outage_ids)
+        id_set = set(event_ids)
         count = 0
         for ext_id, rec in list(self.records.items()):
             if (
                 rec.id in id_set
-                and rec.status is OutageStatus.ESCALATING
+                and rec.status is MeterEventStatus.ESCALATING
                 and rec.escalation_group_workflow_id == escalation_workflow_id
             ):
-                self.records[ext_id] = OutageRecord(
+                self.records[ext_id] = MeterEvent(
                     id=rec.id,
-                    external_outage_id=rec.external_outage_id,
+                    external_event_id=rec.external_event_id,
                     meter_serial=rec.meter_serial,
                     hes_vendor=rec.hes_vendor,
+                    event_category=rec.event_category,
+                    event_type_code=rec.event_type_code,
                     severity=rec.severity,
-                    status=OutageStatus.OPEN,
+                    status=MeterEventStatus.OPEN,
                     detected_at_utc=rec.detected_at_utc,
                     service_point_id=rec.service_point_id,
                     transformer_id=rec.transformer_id,
                     feeder_id=rec.feeder_id,
+                    details_json=rec.details_json,
                     escalation_group_workflow_id=None,
                     escalation_lease_expires_at_utc=None,
                     escalated_at_utc=None,
@@ -683,28 +751,35 @@ class InMemoryOutageRepo:
                 count += 1
         return Result.ok(count)
 
-    async def mark_restored(
-        self, *, external_outage_id: str, restored_at_utc: datetime
-    ) -> Result[OutageRecord, DomainError]:
-        rec = self.records.get(external_outage_id)
+    async def mark_resolved(
+        self, *, external_event_id: str, resolved_at_utc: datetime
+    ) -> Result[MeterEvent, DomainError]:
+        rec = self.records.get(external_event_id)
         if rec is None:
-            return Result.fail(NotFoundError(code="OUTAGE_NOT_FOUND", message="Not found"))
-        if rec.status is OutageStatus.RESTORED:
+            return Result.fail(NotFoundError(code="METER_EVENT_NOT_FOUND", message="Not found"))
+        if rec.status is MeterEventStatus.RESOLVED:
             return Result.ok(rec)
-        updated = OutageRecord(
+        updated = MeterEvent(
             id=rec.id,
-            external_outage_id=rec.external_outage_id,
+            external_event_id=rec.external_event_id,
             meter_serial=rec.meter_serial,
             hes_vendor=rec.hes_vendor,
+            event_category=rec.event_category,
+            event_type_code=rec.event_type_code,
             severity=rec.severity,
-            status=OutageStatus.RESTORED,
+            status=MeterEventStatus.RESOLVED,
             detected_at_utc=rec.detected_at_utc,
             service_point_id=rec.service_point_id,
             transformer_id=rec.transformer_id,
             feeder_id=rec.feeder_id,
-            restored_at_utc=restored_at_utc,
+            details_json=rec.details_json,
+            escalation_group_workflow_id=(
+                None if rec.escalated_at_utc is None else rec.escalation_group_workflow_id
+            ),
+            escalated_at_utc=rec.escalated_at_utc,
+            resolved_at_utc=resolved_at_utc,
         )
-        self.records[external_outage_id] = updated
+        self.records[external_event_id] = updated
         return Result.ok(updated)
 
 
@@ -718,7 +793,7 @@ class FakeOmsPublisher:
         self.fail_publish = fail_publish
         self.fail_after_n_calls = fail_after_n_calls
         self.call_count = 0
-        self.published: list[tuple[str, str | None, tuple[OutageRecord, ...]]] = []
+        self.published: list[tuple[str, str | None, tuple[MeterEvent, ...]]] = []
 
     @property
     def target_system(self) -> str:
@@ -726,7 +801,7 @@ class FakeOmsPublisher:
 
     async def publish_outages(
         self,
-        outages: tuple[OutageRecord, ...],
+        outages: tuple[MeterEvent, ...],
         *,
         idempotency_key: str,
         correlation_id: str | None = None,

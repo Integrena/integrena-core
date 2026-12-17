@@ -21,8 +21,8 @@ class HealthOverviewDto:
     quarantined_rows_24h: int
     duplicate_rows_24h: int
     active_extraction_jobs: int
-    open_outages: int
-    escalated_outages: int
+    open_meter_events: int
+    escalated_meter_events: int
     failed_deliveries_24h: int
     computed_at_utc: datetime
 
@@ -66,8 +66,8 @@ class GetHealthOverviewUseCase:
             quarantined_rows_24h=metrics.quarantined_rows_24h,
             duplicate_rows_24h=metrics.duplicate_rows_24h,
             active_extraction_jobs=metrics.active_extraction_jobs,
-            open_outages=metrics.open_outages,
-            escalated_outages=metrics.escalated_outages,
+            open_meter_events=metrics.open_meter_events,
+            escalated_meter_events=metrics.escalated_meter_events,
             failed_deliveries_24h=metrics.failed_deliveries_24h,
             computed_at_utc=now,
         )

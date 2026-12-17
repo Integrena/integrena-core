@@ -19,8 +19,8 @@ from energy_canonical import (
     HesVendor,
     MeterAsset,
     MeterBillingStatusSnapshot,
+    MeterEvent,
     MeterHesBinding,
-    OutageRecord,
     ServiceOrder,
     WorkOrder,
 )
@@ -245,7 +245,7 @@ class OmsPublisherPort(Protocol):
 
     async def publish_outages(
         self,
-        outages: tuple[OutageRecord, ...],
+        outages: tuple[MeterEvent, ...],
         *,
         idempotency_key: str,
         correlation_id: str | None = None,

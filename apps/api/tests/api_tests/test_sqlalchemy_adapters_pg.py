@@ -49,11 +49,12 @@ from energy_canonical import (
     ExtractionJobStatus,
     ExtractionSlice,
     ExtractionSliceStatus,
+    InboundMeterEvent,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
     MeterLifecycleStatus,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
     ServiceOrder,
     ServiceOrderStatus,
     ServiceOrderType,
@@ -65,7 +66,7 @@ from energy_store import (
     SqlAlchemyBatchManifestRepository,
     SqlAlchemyExtractionJobRepository,
     SqlAlchemyMeterAssetRepository,
-    SqlAlchemyOutageRepository,
+    SqlAlchemyMeterEventRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,
 )
@@ -315,22 +316,63 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         correlation_id=corr_id,
         created_at_utc=now,
     ).unwrap()
-    outage_event = OutageEvent(
-        external_outage_id=f"ext-out-{tag}",
-        meter_serial=meter_serial,
+    meter_event = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id=f"ext-mev-{tag}",
+            meter_serial=meter_serial,
+            hes_vendor="landis_gyr",
+            service_point_id=sp_id,
+            feeder_id=f"FDR-{tag}",
+            transformer_id=f"TX-{tag}",
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.TRANSFORMER,
+            detected_at_utc=now,
+        )
+    ).unwrap()
+    meter_event_peer = MeterEvent.create(
+        external_event_id=f"ext-mev-peer-{tag}",
+        meter_serial=f"MTR-PEER-{tag}",
         hes_vendor="landis_gyr",
-        service_point_id=sp_id,
         feeder_id=f"FDR-{tag}",
-        transformer_id=f"TX-{tag}",
-        severity=OutageSeverity.TRANSFORMER,
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.FEEDER,
         detected_at_utc=now,
-    )
-    outage = OutageRecord.open_from_event(outage_event)
+    ).unwrap()
+    unmapped_event = MeterEvent.create(
+        external_event_id=f"ext-mev-unmapped-{tag}",
+        meter_serial=f"MTR-UNMAPPED-{tag}",
+        hes_vendor="landis_gyr",
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.SINGLE_METER,
+        detected_at_utc=now,
+    ).unwrap()
+    unmapped_cluster_dlv = DeliveryLedgerEntry.in_flight(
+        idempotency_key=f"idem-ops-unmapped-{tag}",
+        target_system="oms",
+        transport=DeliveryTransport.REST,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
+        source_ref_id=f"cluster:unmapped:1:{tag[:8]}",
+        payload_sha256=sha,
+        request_payload_json={
+            "clusterRefId": f"cluster:unmapped:1:{tag[:8]}",
+            "count": 1,
+            "outages": [
+                {
+                    "outageId": unmapped_event.id,
+                    "externalOutageId": unmapped_event.external_event_id,
+                    "meterSerial": unmapped_event.meter_serial,
+                }
+            ],
+        },
+        record_count=1,
+        correlation_id=f"batch-unmapped-{tag}",
+        created_at_utc=now,
+    ).unwrap()
     oms_dlv = DeliveryLedgerEntry.in_flight(
         idempotency_key=f"idem-ops-oms-{tag}",
         target_system="oms",
         transport=DeliveryTransport.REST,
-        source_ref_type=DeliverySourceRefType.OUTAGE_CLUSTER,
+        source_ref_type=DeliverySourceRefType.METER_EVENT_CLUSTER,
         source_ref_id=f"FDR-{tag}",
         payload_sha256=sha,
         request_payload_json={
@@ -338,8 +380,8 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
             "count": 1,
             "outages": [
                 {
-                    "outageId": outage.id,
-                    "externalOutageId": outage.external_outage_id,
+                    "outageId": meter_event.id,
+                    "externalOutageId": meter_event.external_event_id,
                     "meterSerial": meter_serial,
                 }
             ],
@@ -385,7 +427,16 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
                     oms_dlv, now_utc=now
                 )
             ).is_ok
-            assert (await SqlAlchemyOutageRepository(seed_session).bulk_upsert([outage])).is_ok
+            assert (
+                await SqlAlchemyDeliveryLedgerRepository(seed_session).claim_in_flight(
+                    unmapped_cluster_dlv, now_utc=now
+                )
+            ).is_ok
+            assert (
+                await SqlAlchemyMeterEventRepository(seed_session).bulk_upsert(
+                    [meter_event, meter_event_peer, unmapped_event]
+                )
+            ).is_ok
             assert (await SqlAlchemyServiceOrderRepository(seed_session).upsert(so)).is_ok
             assert (await SqlAlchemyWorkOrderRepository(seed_session).upsert(wo)).is_ok
             await seed_session.commit()
@@ -412,8 +463,8 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         assert dlv_page.total_count == 1
         assert await store.get_delivery_by_id(dlv.id) is not None
 
-        outage_page = await store.list_outages(meter_serial=meter_serial)
-        assert outage_page.total_count == 1
+        event_page = await store.list_meter_events(meter_serial=meter_serial)
+        assert event_page.total_count == 1
 
         audit_entry = OperatorAuditEntry.create(
             actor_subject=f"ops-pg-{tag}",
@@ -442,8 +493,23 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         assert sp_lineage.meter_asset.meter_serial == meter_serial
         assert sp_lineage.service_order is not None
         assert sp_lineage.work_order is not None
-        assert len(sp_lineage.outages) == 1
+        assert len(sp_lineage.meter_events) == 1
         assert any(d.id == oms_dlv.id for d in sp_lineage.deliveries)
+
+        # Reverse cross-link: searching by meter_event.id resolves meter_asset too
+        ev_lineage = await store.search_lineage_snapshot(meter_event.id)
+        assert ev_lineage.meter_asset is not None
+        assert ev_lineage.meter_asset.meter_serial == meter_serial
+        assert any(d.id == oms_dlv.id for d in ev_lineage.deliveries)
+
+        # Multi-meter feeder search does NOT arbitrarily back-fill a single meter's asset/orders
+        feeder_lineage = await store.search_lineage_snapshot(f"FDR-{tag}")
+        assert len(feeder_lineage.meter_events) == 2
+        assert feeder_lineage.meter_asset is None
+
+        # Unmapped event cluster delivery resolves via JSONB GIN containment
+        unmapped_lineage = await store.search_lineage_snapshot(unmapped_event.id)
+        assert any(d.id == unmapped_cluster_dlv.id for d in unmapped_lineage.deliveries)
 
         batch_lineage = await store.search_lineage_snapshot(batch.id)
         assert batch_lineage.extraction_job is not None
@@ -464,13 +530,13 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
         )
         assert wo_detail is not None
         assert wo_detail.work_order is not None
-        outage_detail = await store.get_record_detail_snapshot(
-            entity_type="outages", record_id=outage.external_outage_id
+        event_detail = await store.get_record_detail_snapshot(
+            entity_type="meter_events", record_id=meter_event.external_event_id
         )
-        assert outage_detail is not None
-        assert outage_detail.outage is not None
-        assert outage_detail.outage.id == outage.id
-        assert any(d.id == oms_dlv.id for d in outage_detail.deliveries)
+        assert event_detail is not None
+        assert event_detail.meter_event is not None
+        assert event_detail.meter_event.id == meter_event.id
+        assert any(d.id == oms_dlv.id for d in event_detail.deliveries)
 
         assert (
             await store.get_record_detail_snapshot(entity_type="meter_asset", record_id=" ") is None
@@ -496,12 +562,23 @@ async def test_sqlalchemy_ops_store_reads_record_lineage_pg(
                 text("DELETE FROM delivery_ledger WHERE id = :id"), {"id": oms_dlv.id}
             )
             await cleanup.execute(
+                text("DELETE FROM delivery_ledger WHERE id = :id"),
+                {"id": unmapped_cluster_dlv.id},
+            )
+            await cleanup.execute(
                 text("DELETE FROM extraction_slices WHERE id = :id"), {"id": slc.id}
             )
             await cleanup.execute(
                 text("DELETE FROM extraction_jobs WHERE id = :id"), {"id": job.id}
             )
-            await cleanup.execute(text("DELETE FROM outages WHERE id = :id"), {"id": outage.id})
+            await cleanup.execute(
+                text("DELETE FROM meter_events WHERE id IN (:id1, :id2, :id3)"),
+                {
+                    "id1": meter_event.id,
+                    "id2": meter_event_peer.id,
+                    "id3": unmapped_event.id,
+                },
+            )
             await cleanup.execute(text("DELETE FROM service_orders WHERE id = :id"), {"id": so.id})
             await cleanup.execute(text("DELETE FROM work_orders WHERE id = :id"), {"id": wo.id})
             await cleanup.execute(

@@ -54,8 +54,8 @@ export function InboundStageView({
     }
     const matched = events.find((item) => {
       if (!isRecordObject(item)) return false;
-      const extId = item['externalOutageId'] ?? item['external_outage_id'] ?? item['id'];
-      const recId = item['outageId'] ?? item['recordId'] ?? item['id'];
+      const extId = item['externalEventId'] ?? item['external_event_id'] ?? item['id'];
+      const recId = item['meterEventId'] ?? item['recordId'] ?? item['id'];
       return (
         (recordFocusExternalId && extId === recordFocusExternalId) ||
         (recordFocusId && (recId === recordFocusId || extId === recordFocusId))
@@ -73,7 +73,7 @@ export function InboundStageView({
         ? req
         : {
             batchId: req['batchId'] ?? rawEvent?.correlationId ?? null,
-            sourceTopic: req['sourceTopic'] ?? null,
+            sourceTopic: req['sourceTopic'] ?? req['topic'] ?? null,
             record: matched,
           },
       hasRecordSlice: events.length > 1,

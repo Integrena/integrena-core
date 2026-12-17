@@ -49,6 +49,7 @@ from api.application.connections import (
     UpsertConnectionEntityInput,
 )
 from api.application.data_explorer import (
+    NON_PII_LINEAGE_PAYLOAD_ENTITIES,
     CanonicalEntitySpec,
     ColumnDataType,
     DataEntityRecordDetailDto,
@@ -132,8 +133,8 @@ from api.application.operations_queries import (
     GetConnectionsHealthUseCase,
     ListAuditLogQuery,
     ListAuditLogUseCase,
-    ListOutagesQuery,
-    ListOutagesUseCase,
+    ListMeterEventsQuery,
+    ListMeterEventsUseCase,
     ListPipelinesUseCase,
 )
 from api.application.overview import GetHealthOverviewUseCase, HealthOverviewDto
@@ -191,6 +192,7 @@ from api.application.workflows import (
 __all__ = [
     "CONNECTOR_DIRECTORY_CATALOG",
     "MAX_RAW_SNIPPET_BYTES",
+    "NON_PII_LINEAGE_PAYLOAD_ENTITIES",
     "WORKFLOW_CATALOG",
     "AcknowledgeNotificationUseCase",
     "AcknowledgeOperatorNotificationCommand",
@@ -274,12 +276,12 @@ __all__ = [
     "ListEntityRunsUseCase",
     "ListExtractionJobsQuery",
     "ListExtractionJobsUseCase",
+    "ListMeterEventsQuery",
+    "ListMeterEventsUseCase",
     "ListNotificationDeliveriesUseCase",
     "ListNotificationInboxUseCase",
     "ListNotificationRoutesUseCase",
     "ListOperatorInboxQuery",
-    "ListOutagesQuery",
-    "ListOutagesUseCase",
     "ListPipelinesUseCase",
     "ListSchedulesQuery",
     "ListSchedulesUseCase",

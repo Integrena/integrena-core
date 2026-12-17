@@ -33,10 +33,11 @@ from energy_canonical import (
     DeviceCommandType,
     GemEntityType,
     HesVendor,
+    InboundMeterEvent,
     MeterAsset,
-    OutageEvent,
-    OutageRecord,
-    OutageSeverity,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
     ServiceOrder,
     ServiceOrderType,
     TargetSystem,
@@ -1883,36 +1884,39 @@ async def test_oms_publisher_handles_empty_single_cluster_digest_http_errors() -
 
     repo = _InMemoryDeliveryLedgerRepo()
     executor = TwoPhaseDeliveryExecutor(repo)
-    o1 = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-o1",
+    o1 = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-o1",
             meter_serial="MTR-1",
             hes_vendor=HesVendor.LANDIS_GYR.value,
             detected_at_utc=_utc(4),
-            severity=OutageSeverity.FEEDER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-01",
         )
-    )
-    o2 = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-o2",
+    ).unwrap()
+    o2 = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-o2",
             meter_serial="MTR-2",
             hes_vendor=HesVendor.LANDIS_GYR.value,
             detected_at_utc=_utc(4),
-            severity=OutageSeverity.FEEDER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-01",
         )
-    )
-    o3 = OutageRecord.open_from_event(
-        OutageEvent(
-            external_outage_id="ext-o3",
+    ).unwrap()
+    o3 = MeterEvent.from_inbound(
+        InboundMeterEvent(
+            external_event_id="ext-o3",
             meter_serial="MTR-3",
             hes_vendor=HesVendor.LANDIS_GYR.value,
             detected_at_utc=_utc(4),
-            severity=OutageSeverity.FEEDER,
+            event_category=MeterEventCategory.OUTAGE,
+            severity=MeterEventSeverity.FEEDER,
             feeder_id="FDR-01",
         )
-    )
+    ).unwrap()
 
     async with ResilientHttpClient(
         resolver=_StaticResolver(),
@@ -1929,13 +1933,13 @@ async def test_oms_publisher_handles_empty_single_cluster_digest_http_errors() -
             await oms.publish_outages((), idempotency_key="oms:empty")
         ).unwrap_err().code == "EMPTY_OUTAGE_BATCH"
 
-        # Single outage uses DeliverySourceRefType.OUTAGE
+        # Single event uses DeliverySourceRefType.METER_EVENT
         single_receipt = (await oms.publish_outages((o1,), idempotency_key="oms:single:1")).unwrap()
         assert single_receipt.published_count == 1
         assert (
             len(
                 await repo.list_by_source_ref(
-                    source_ref_type=DeliverySourceRefType.OUTAGE, source_ref_id=o1.id
+                    source_ref_type=DeliverySourceRefType.METER_EVENT, source_ref_id=o1.id
                 )
             )
             == 1
@@ -1947,7 +1951,7 @@ async def test_oms_publisher_handles_empty_single_cluster_digest_http_errors() -
         r1 = await repo.get_by_idempotency_key("oms:c1")
         r2 = await repo.get_by_idempotency_key("oms:c2")
         assert r1 is not None and r2 is not None
-        assert r1.source_ref_type == DeliverySourceRefType.OUTAGE_CLUSTER
+        assert r1.source_ref_type == DeliverySourceRefType.METER_EVENT_CLUSTER
         assert r1.source_ref_id != r2.source_ref_id
 
         # HTTP 503 surfaces retryable OMS_HTTP_ERROR
@@ -1959,3 +1963,72 @@ async def test_oms_publisher_handles_empty_single_cluster_digest_http_errors() -
         assert (
             await oms_err.publish_outages((o1,), idempotency_key="oms:err:503")
         ).unwrap_err().code == "OMS_HTTP_ERROR"
+
+        # Non-OUTAGE MeterEvent (single or mixed batch) fails closed with NON_OUTAGE_METER_EVENT
+        tamper = MeterEvent.from_inbound(
+            InboundMeterEvent(
+                external_event_id="ext-tamper-1",
+                meter_serial="MTR-9",
+                hes_vendor=HesVendor.LANDIS_GYR.value,
+                detected_at_utc=_utc(4),
+                event_category=MeterEventCategory.TAMPER,
+                severity=MeterEventSeverity.SINGLE_METER,
+            )
+        ).unwrap()
+        assert (
+            await oms.publish_outages((tamper,), idempotency_key="oms:tamper:1")
+        ).unwrap_err().code == "NON_OUTAGE_METER_EVENT"
+        assert (
+            await oms.publish_outages((o1, tamper), idempotency_key="oms:mixed:1")
+        ).unwrap_err().code == "NON_OUTAGE_METER_EVENT"
+
+        # Cross-batch redelivery with different correlation_id succeeds idempotently (no payload mismatch)
+        first_pub = (
+            await oms.publish_outages((o1,), idempotency_key="oms:xbatch:1", correlation_id="b-1")
+        ).unwrap()
+        second_pub = (
+            await oms.publish_outages((o1,), idempotency_key="oms:xbatch:1", correlation_id="b-2")
+        ).unwrap()
+        assert first_pub.was_idempotent_replay is False
+        assert second_pub.was_idempotent_replay is True
+
+        # Long feeder_id fallback cluster source_ref_id stays strictly <= 128 chars
+        long_feeder = "FDR-" + ("X" * 124)
+        o_long_1 = MeterEvent.from_inbound(
+            InboundMeterEvent(
+                external_event_id="ext-long-1",
+                meter_serial="MTR-L1",
+                hes_vendor=HesVendor.LANDIS_GYR.value,
+                detected_at_utc=_utc(4),
+                event_category=MeterEventCategory.OUTAGE,
+                severity=MeterEventSeverity.FEEDER,
+                feeder_id=long_feeder,
+            )
+        ).unwrap()
+        o_long_2 = MeterEvent.from_inbound(
+            InboundMeterEvent(
+                external_event_id="ext-long-2",
+                meter_serial="MTR-L2",
+                hes_vendor=HesVendor.LANDIS_GYR.value,
+                detected_at_utc=_utc(4),
+                event_category=MeterEventCategory.OUTAGE,
+                severity=MeterEventSeverity.FEEDER,
+                feeder_id=long_feeder,
+            )
+        ).unwrap()
+        (await oms.publish_outages((o_long_1, o_long_2), idempotency_key="oms:long:1")).unwrap()
+        long_entry = await repo.get_by_idempotency_key("oms:long:1")
+        assert long_entry is not None
+        assert len(long_entry.source_ref_id) <= 128
+
+        # Explicit cluster_ref_id > 128 chars is bounded safely
+        (
+            await oms.publish_outages(
+                (o1, o2),
+                idempotency_key="oms:longcluster:1",
+                cluster_ref_id="C" * 160,
+            )
+        ).unwrap()
+        explicit_long = await repo.get_by_idempotency_key("oms:longcluster:1")
+        assert explicit_long is not None
+        assert len(explicit_long.source_ref_id) == 128

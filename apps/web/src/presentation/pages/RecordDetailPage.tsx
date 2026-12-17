@@ -121,7 +121,7 @@ export function RecordDetailPage(props: RecordDetailPageProps): React.JSX.Elemen
         key: col.key,
         label: col.label,
         badge: badgeNodes.length > 0 ? <span className="inline-flex items-center gap-1">{badgeNodes}</span> : undefined,
-        value: formatRecordValueNode(detail.data[col.key]),
+        value: formatRecordValueNode(detail.data[col.key], col.dataType),
       };
     });
     for (const [k, val] of Object.entries(detail.data)) {
@@ -206,7 +206,7 @@ export function RecordDetailPage(props: RecordDetailPageProps): React.JSX.Elemen
         label: 'Feeder',
         value: lin.feederId,
         onOpen: (val) =>
-          onNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.OUTAGES, q: val }),
+          onNavigate({ to: '/explorer', entityKey: KnownDataEntityKey.METER_EVENTS, q: val }),
       },
       { key: 'transformerId', label: 'Transformer', value: lin.transformerId },
     ];
@@ -288,8 +288,8 @@ export function RecordDetailPage(props: RecordDetailPageProps): React.JSX.Elemen
         : null;
 
   const externalRecordKey =
-    typeof detail?.data['external_outage_id'] === 'string'
-      ? detail.data['external_outage_id']
+    typeof detail?.data['external_event_id'] === 'string'
+      ? detail.data['external_event_id']
       : typeof detail?.data['external_order_id'] === 'string'
         ? detail.data['external_order_id']
         : typeof detail?.data['external_work_order_id'] === 'string'

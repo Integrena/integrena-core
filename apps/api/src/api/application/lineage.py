@@ -17,8 +17,9 @@ from energy_canonical import (
     ExtractionJobStatus,
     GridTopology,
     MeterAsset,
+    MeterEvent,
+    MeterEventStatus,
     MeterHesBinding,
-    OutageRecord,
     ServiceOrder,
     ServiceOrderStatus,
     ServicePoint,
@@ -56,7 +57,7 @@ class DiagnosisCardDto:
 
 @dataclass(frozen=True)
 class LineageSearchResultDto:
-    """Unified 4-stage lineage search result spanning Meter, Batch, Job, Delivery, Outage & Traces."""
+    """Unified 4-stage lineage search result spanning Meter, Batch, Job, Delivery, Events & Traces."""
 
     query: str
     diagnosis: DiagnosisCardDto
@@ -67,7 +68,7 @@ class LineageSearchResultDto:
     batches: tuple[BatchManifest, ...] = ()
     extraction_job: ExtractionJob | None = None
     deliveries: tuple[DeliveryLedgerEntry, ...] = ()
-    outages: tuple[OutageRecord, ...] = ()
+    meter_events: tuple[MeterEvent, ...] = ()
     service_order: ServiceOrder | None = None
     work_order: WorkOrder | None = None
     traces: tuple[TraceLineageItemDTO, ...] = ()
@@ -80,7 +81,7 @@ def _build_diagnosis(
     batches: tuple[BatchManifest, ...],
     extraction_job: ExtractionJob | None,
     deliveries: tuple[DeliveryLedgerEntry, ...],
-    outages: tuple[OutageRecord, ...],
+    meter_events: tuple[MeterEvent, ...],
     service_order: ServiceOrder | None,
     work_order: WorkOrder | None,
     traces: tuple[TraceLineageItemDTO, ...],
@@ -153,11 +154,15 @@ def _build_diagnosis(
                 "Open Quarantine Workbench for this batch, fix root cause, and trigger Quarantine Reprocess."
             ),
         )
-    if outages:
+    active_meter_events = [ev for ev in meter_events if ev.status is not MeterEventStatus.RESOLVED]
+    if active_meter_events:
         return DiagnosisCardDto(
             severity=DiagnosisSeverity.WARNING,
-            headline=f"Found {len(outages)} outage lifecycle record(s) matching '{query}'.",
-            remediation_hint="Inspect outage escalation status and OMS publication acknowledgments.",
+            headline=(
+                f"Found {len(active_meter_events)} active meter event lifecycle record(s) "
+                f"matching '{query}'."
+            ),
+            remediation_hint="Inspect meter event escalation status and downstream delivery acknowledgments.",
         )
     has_any = any(
         (
@@ -165,6 +170,7 @@ def _build_diagnosis(
             bool(batches),
             extraction_job is not None,
             bool(deliveries),
+            bool(meter_events),
             service_order is not None,
             work_order is not None,
             bool(traces),
@@ -175,7 +181,8 @@ def _build_diagnosis(
             severity=DiagnosisSeverity.INFO,
             headline=f"No lineage artifacts matched '{query}'.",
             remediation_hint=(
-                "Search by exact meter_serial, batch_id, correlation_id, work_order_id, service_point_id, or external_ack_id."
+                "Search by exact meter_serial, meter_event_id (ig_mev_*), external_event_id, "
+                "batch_id, correlation_id, work_order_id, service_point_id, or external_ack_id."
             ),
         )
     return DiagnosisCardDto(
@@ -211,7 +218,7 @@ class GlobalLineageSearchUseCase:
             batches=snapshot.batches,
             extraction_job=snapshot.extraction_job,
             deliveries=snapshot.deliveries,
-            outages=snapshot.outages,
+            meter_events=snapshot.meter_events,
             service_order=snapshot.service_order,
             work_order=snapshot.work_order,
             traces=snapshot.traces,
@@ -227,7 +234,7 @@ class GlobalLineageSearchUseCase:
                 batches=snapshot.batches,
                 extraction_job=snapshot.extraction_job,
                 deliveries=snapshot.deliveries,
-                outages=snapshot.outages,
+                meter_events=snapshot.meter_events,
                 service_order=snapshot.service_order,
                 work_order=snapshot.work_order,
                 traces=snapshot.traces,

@@ -168,7 +168,7 @@ async def test_quarantine_adapter_falls_back_per_row_to_raw_captured_at() -> Non
         ("/api/v1/batches", "usr_viewer"),
         ("/api/v1/extractions", "usr_viewer"),
         ("/api/v1/deliveries", "usr_viewer"),
-        ("/api/v1/outages", "usr_viewer"),
+        ("/api/v1/meter-events", "usr_viewer"),
         ("/api/v1/audit-log", "usr_auditor"),
     ],
 )

@@ -31,9 +31,10 @@ from delivery_ledger import (
 )
 from energy_canonical import (
     ConnectionCategory,
-    OutageRecord,
-    OutageSeverity,
-    OutageStatus,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
 )
 from energy_connectors.enterprise import (
     ConnectionBackedOmsPublisher,
@@ -338,18 +339,19 @@ class _PassThroughDeliveryExecutor:
         )
 
 
-def _sample_outage_record() -> OutageRecord:
+def _sample_outage_record() -> MeterEvent:
     now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
-    return OutageRecord(
-        id="ig_out_test_001",
-        external_outage_id="EXT-OUT-001",
+    return MeterEvent(
+        id="ig_mev_test_001",
+        external_event_id="EXT-OUT-001",
         meter_serial="MTR-0001",
         service_point_id="SP-0001",
         transformer_id="TX-001",
         feeder_id="FDR-01",
         hes_vendor="landis_gyr",
-        severity=OutageSeverity.FEEDER,
-        status=OutageStatus.OPEN,
+        event_category=MeterEventCategory.OUTAGE,
+        severity=MeterEventSeverity.FEEDER,
+        status=MeterEventStatus.OPEN,
         detected_at_utc=now,
     )
 
@@ -986,12 +988,12 @@ async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets
             delivery_executor=deps.delivery_executor,
         )
         escalation_acts = OutageEscalationActivities(
-            outage_repo=deps.outage_repo,
+            meter_event_repo=deps.meter_event_repo,
             oms_publisher=oms_pub,
         )
         outage_batch_acts = OutageBatchActivities(
             meter_asset_repo=deps.meter_asset_repo,
-            outage_repo=deps.outage_repo,
+            meter_event_repo=deps.meter_event_repo,
             oms_publisher=oms_pub,
         )
         combined_critical = collect_activities_for_tier(

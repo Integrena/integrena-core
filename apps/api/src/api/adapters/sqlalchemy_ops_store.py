@@ -19,6 +19,7 @@ from api.ports import (
     RecordDetailSnapshot,
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
+    derive_delivery_workflow_id,
 )
 from audit import (
     OperatorAuditEntry,
@@ -44,11 +45,13 @@ from energy_canonical import (
     GemEntityType,
     GridTopology,
     MeterAsset,
+    MeterEvent,
+    MeterEventCategory,
+    MeterEventSeverity,
+    MeterEventStatus,
     MeterHesBinding,
     OpsHealthMetricsSnapshot,
     OrphanCheckSummary,
-    OutageRecord,
-    OutageStatus,
     Premise,
     ServiceOrder,
     ServicePoint,
@@ -69,16 +72,16 @@ logger = structlog.get_logger(__name__)
 _MAX_WORKFLOW_BATCH_RECORDS = 200
 
 
-def _delivery_contains_outage(
+def _delivery_contains_meter_event(
     delivery: DeliveryLedgerEntry,
     *,
-    outage_id: str,
-    external_outage_id: str,
+    event_id: str,
+    external_event_id: str,
 ) -> bool:
-    """Return True if a delivery ledger entry explicitly delivered this specific outage (fail-closed)."""
-    if delivery.source_ref_type == DeliverySourceRefType.OUTAGE:
-        return delivery.source_ref_id in (outage_id, external_outage_id)
-    if delivery.source_ref_type != DeliverySourceRefType.OUTAGE_CLUSTER:
+    """Return True if a delivery ledger entry explicitly delivered this meter event (fail-closed)."""
+    if delivery.source_ref_type == DeliverySourceRefType.METER_EVENT:
+        return delivery.source_ref_id in (event_id, external_event_id)
+    if delivery.source_ref_type != DeliverySourceRefType.METER_EVENT_CLUSTER:
         return False
     payload = delivery.request_payload_json
     if not isinstance(payload, dict):
@@ -89,7 +92,7 @@ def _delivery_contains_outage(
     for item in outages_list:
         if not isinstance(item, dict):
             continue
-        if item.get("outageId") == outage_id or item.get("externalOutageId") == external_outage_id:
+        if item.get("outageId") == event_id or item.get("externalOutageId") == external_event_id:
             return True
     return False
 
@@ -173,7 +176,7 @@ def _extract_workflow_batch_records(
             summary_parts = [p for p in (sev, feeder, xfmr) if p]
             records.append(
                 WorkflowPipelineBatchRecord(
-                    entity_key=DataExplorerEntityKey.OUTAGES.value,
+                    entity_key=DataExplorerEntityKey.METER_EVENTS.value,
                     record_id=rec_id,
                     display_key=ext_id or rec_id,
                     meter_serial=meter,
@@ -191,7 +194,7 @@ def _extract_workflow_batch_records(
             for item in raw_events:
                 if not isinstance(item, dict):
                     continue
-                ext_id = str(item.get("externalOutageId") or "").strip()
+                ext_id = str(item.get("externalEventId") or "").strip()
                 if not ext_id or ext_id in seen_ids:
                     continue
                 seen_ids.add(ext_id)
@@ -201,7 +204,7 @@ def _extract_workflow_batch_records(
                 summary_parts = [p for p in (sev, feeder) if p]
                 records.append(
                     WorkflowPipelineBatchRecord(
-                        entity_key=DataExplorerEntityKey.OUTAGES.value,
+                        entity_key=DataExplorerEntityKey.METER_EVENTS.value,
                         record_id=ext_id,
                         display_key=ext_id,
                         meter_serial=meter,
@@ -399,11 +402,13 @@ class SqlAlchemyOpsStore(OpsStorePort):
         async with self._db_provider.session() as session:
             return await SqlAlchemyOpsReadRepository(session).get_delivery_by_id(delivery_id)
 
-    async def list_outages(
+    async def list_meter_events(
         self,
         *,
         query: str | None = None,
-        status: OutageStatus | str | None = None,
+        event_category: MeterEventCategory | str | None = None,
+        severity: MeterEventSeverity | str | None = None,
+        status: MeterEventStatus | str | None = None,
         hes_vendor: str | None = None,
         feeder_id: str | None = None,
         transformer_id: str | None = None,
@@ -412,11 +417,13 @@ class SqlAlchemyOpsStore(OpsStorePort):
         to_utc: datetime | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> OpsPage[OutageRecord]:
+    ) -> OpsPage[MeterEvent]:
         async with self._read_only_snapshot_session() as session:
             repo = SqlAlchemyOpsReadRepository(session)
-            items = await repo.list_outages(
+            items = await repo.list_meter_events(
                 query=query,
+                event_category=event_category,
+                severity=severity,
                 status=status,
                 hes_vendor=hes_vendor,
                 feeder_id=feeder_id,
@@ -427,8 +434,10 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 limit=limit,
                 offset=offset,
             )
-            total = await repo.count_outages(
+            total = await repo.count_meter_events(
                 query=query,
+                event_category=event_category,
+                severity=severity,
                 status=status,
                 hes_vendor=hes_vendor,
                 feeder_id=feeder_id,
@@ -484,9 +493,48 @@ class SqlAlchemyOpsStore(OpsStorePort):
             deliveries_map: dict[str, DeliveryLedgerEntry] = {
                 d.id: d for d in await ops_repo.find_deliveries_matching_query(clean, limit=25)
             }
-            outages_map: dict[str, OutageRecord] = {
-                o.id: o for o in await ops_repo.find_outages_matching(clean, limit=25)
+            meter_events_map: dict[str, MeterEvent] = {
+                ev.id: ev for ev in await ops_repo.find_meter_events_matching(clean, limit=25)
             }
+            if meter_asset is None and meter_events_map:
+                direct_event = next(
+                    (
+                        ev
+                        for ev in meter_events_map.values()
+                        if clean in (ev.id, ev.external_event_id)
+                    ),
+                    None,
+                )
+                distinct_serials = {ev.meter_serial for ev in meter_events_map.values()}
+                primary_event = (
+                    direct_event
+                    if direct_event is not None
+                    else (
+                        next(iter(meter_events_map.values()))
+                        if len(distinct_serials) == 1
+                        else None
+                    )
+                )
+                if primary_event is not None:
+                    meter_asset = await meter_repo.get_current_by_serial(primary_event.meter_serial)
+                    if hes_binding is None:
+                        hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
+                            primary_event.meter_serial
+                        )
+                    event_sp_code = (
+                        meter_asset.service_point_code
+                        if meter_asset is not None and meter_asset.service_point_code
+                        else primary_event.service_point_id
+                    )
+                    if event_sp_code:
+                        if service_point is None:
+                            service_point = await ops_repo.get_service_point_by_id_or_code(
+                                event_sp_code
+                            )
+                        if grid_topology is None:
+                            grid_topology = await ops_repo.get_grid_topology_by_id_or_sp_code(
+                                event_sp_code
+                            )
             service_orders = await ops_repo.find_service_orders_matching(clean, limit=5)
             work_orders = await ops_repo.find_work_orders_matching(clean, limit=5)
             service_order = service_orders[0] if service_orders else None
@@ -503,8 +551,14 @@ class SqlAlchemyOpsStore(OpsStorePort):
             elif work_order is not None and work_order.correlation_id:
                 discovered_corr = work_order.correlation_id
             elif deliveries_map:
-                first_dlv = next(iter(deliveries_map.values()))
-                discovered_corr = first_dlv.correlation_id
+                discovered_corr = next(
+                    (
+                        d.correlation_id
+                        for d in deliveries_map.values()
+                        if d.correlation_id and d.correlation_id.strip()
+                    ),
+                    None,
+                )
 
             if discovered_corr and discovered_corr != clean:
                 if extraction_job is None:
@@ -515,8 +569,10 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     deliveries_map[d.id] = d
 
             if meter_asset is not None and meter_asset.meter_serial != clean:
-                for o in await ops_repo.find_outages_matching(meter_asset.meter_serial, limit=25):
-                    outages_map[o.id] = o
+                for ev in await ops_repo.find_meter_events_matching(
+                    meter_asset.meter_serial, limit=25
+                ):
+                    meter_events_map[ev.id] = ev
                 if service_order is None:
                     so_by_meter = await ops_repo.find_service_orders_matching(
                         meter_asset.meter_serial, limit=1
@@ -528,29 +584,57 @@ class SqlAlchemyOpsStore(OpsStorePort):
                     )
                     work_order = wo_by_meter[0] if wo_by_meter else None
 
-            outage_delivery_refs = sorted(
+            event_delivery_refs = sorted(
                 {
                     ref
-                    for o in outages_map.values()
-                    for ref in (o.id, o.external_outage_id, o.feeder_id, o.transformer_id)
+                    for ev in meter_events_map.values()
+                    for ref in (
+                        ev.id,
+                        ev.external_event_id,
+                        ev.feeder_id,
+                        ev.transformer_id,
+                        ev.escalation_group_workflow_id,
+                    )
                     if ref and ref.strip() and ref != clean
                 }
             )
-            if outage_delivery_refs:
-                outage_candidates = await ops_repo.find_deliveries_matching_queries(
-                    outage_delivery_refs[:50], limit=100
+            if event_delivery_refs:
+                event_candidates = await ops_repo.find_deliveries_matching_queries(
+                    event_delivery_refs[:50], limit=100
                 )
-                for d in outage_candidates:
+                for d in event_candidates:
                     if any(
-                        _delivery_contains_outage(
-                            d, outage_id=o.id, external_outage_id=o.external_outage_id
+                        _delivery_contains_meter_event(
+                            d, event_id=ev.id, external_event_id=ev.external_event_id
                         )
-                        for o in outages_map.values()
+                        for ev in meter_events_map.values()
                     ):
                         deliveries_map[d.id] = d
+            for ev in list(meter_events_map.values())[:10]:
+                already_linked = any(
+                    _delivery_contains_meter_event(
+                        d, event_id=ev.id, external_event_id=ev.external_event_id
+                    )
+                    for d in deliveries_map.values()
+                )
+                if already_linked:
+                    continue
+                cluster_matches = await ops_repo.find_meter_event_cluster_deliveries(
+                    event_id=ev.id,
+                    external_event_id=ev.external_event_id,
+                    limit=10,
+                )
+                for d in cluster_matches:
+                    deliveries_map[d.id] = d
             if discovered_corr is None and deliveries_map:
-                first_dlv = next(iter(deliveries_map.values()))
-                discovered_corr = first_dlv.correlation_id
+                discovered_corr = next(
+                    (
+                        d.correlation_id
+                        for d in deliveries_map.values()
+                        if d.correlation_id and d.correlation_id.strip()
+                    ),
+                    None,
+                )
 
             trace_lookup_key = discovered_corr or clean
             traces: tuple[TraceLineageItemDTO, ...] = tuple(
@@ -567,7 +651,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 batches=tuple(batches_map.values()),
                 extraction_job=extraction_job,
                 deliveries=tuple(deliveries_map.values()),
-                outages=tuple(outages_map.values()),
+                meter_events=tuple(meter_events_map.values()),
                 service_order=service_order,
                 work_order=work_order,
                 traces=traces,
@@ -896,8 +980,8 @@ class SqlAlchemyOpsStore(OpsStorePort):
             DataExplorerEntityKey.SERVICE_ORDERS.value: DataExplorerEntityKey.SERVICE_ORDERS,
             "work_order": DataExplorerEntityKey.WORK_ORDERS,
             DataExplorerEntityKey.WORK_ORDERS.value: DataExplorerEntityKey.WORK_ORDERS,
-            "outage": DataExplorerEntityKey.OUTAGES,
-            DataExplorerEntityKey.OUTAGES.value: DataExplorerEntityKey.OUTAGES,
+            "meter_event": DataExplorerEntityKey.METER_EVENTS,
+            DataExplorerEntityKey.METER_EVENTS.value: DataExplorerEntityKey.METER_EVENTS,
             "device_command": DataExplorerEntityKey.DEVICE_COMMANDS,
             DataExplorerEntityKey.DEVICE_COMMANDS.value: DataExplorerEntityKey.DEVICE_COMMANDS,
         }
@@ -919,7 +1003,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
             grid_topology: GridTopology | None = None
             service_order: ServiceOrder | None = None
             work_order: WorkOrder | None = None
-            outage: OutageRecord | None = None
+            meter_event: MeterEvent | None = None
             device_command: DeviceCommand | None = None
             device_command_batch: DeviceCommandBatch | None = None
             raw_event: RawEventAudit | None = None
@@ -1069,16 +1153,16 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 ):
                     deliveries_map[d.id] = d
                 correlation_key = work_order.correlation_id or work_order.id
-            elif clean_type is DataExplorerEntityKey.OUTAGES:
-                outage = await ops_repo.get_outage_by_id_or_external(clean_id)
-                if outage is None:
+            elif clean_type is DataExplorerEntityKey.METER_EVENTS:
+                meter_event = await ops_repo.get_meter_event_by_id_or_external(clean_id)
+                if meter_event is None:
                     return None
-                resolved_id = outage.id
-                meter = await ops_repo.get_meter_asset_by_id_or_serial(outage.meter_serial)
+                resolved_id = meter_event.id
+                meter = await ops_repo.get_meter_asset_by_id_or_serial(meter_event.meter_serial)
                 hes_binding = await ops_repo.get_meter_hes_binding_by_id_or_serial(
-                    outage.meter_serial
+                    meter_event.meter_serial
                 )
-                sp_code = outage.service_point_id or (
+                sp_code = meter_event.service_point_id or (
                     meter.service_point_code if meter is not None else None
                 )
                 if sp_code:
@@ -1093,47 +1177,66 @@ class SqlAlchemyOpsStore(OpsStorePort):
                             consumer = await ops_repo.get_consumer_by_id_or_account(
                                 service_point.account_number
                             )
-                outage_delivery_refs = sorted(
+                event_delivery_refs = sorted(
                     {
                         ref
                         for ref in (
-                            outage.id,
-                            outage.external_outage_id,
-                            outage.feeder_id,
-                            outage.transformer_id,
+                            meter_event.id,
+                            meter_event.external_event_id,
+                            meter_event.feeder_id,
+                            meter_event.transformer_id,
+                            meter_event.escalation_group_workflow_id,
                         )
                         if ref and ref.strip()
                     }
                 )
-                candidate_deliveries = await ops_repo.find_deliveries_matching_queries(
-                    outage_delivery_refs, limit=100
-                )
+                candidate_by_id: dict[str, DeliveryLedgerEntry] = {
+                    d.id: d
+                    for d in await ops_repo.find_deliveries_matching_queries(
+                        event_delivery_refs, limit=100
+                    )
+                }
+                for d in await ops_repo.find_meter_event_cluster_deliveries(
+                    event_id=meter_event.id,
+                    external_event_id=meter_event.external_event_id,
+                    limit=25,
+                ):
+                    candidate_by_id[d.id] = d
                 matched_deliveries = sorted(
                     (
                         d
-                        for d in candidate_deliveries
-                        if _delivery_contains_outage(
-                            d, outage_id=outage.id, external_outage_id=outage.external_outage_id
+                        for d in candidate_by_id.values()
+                        if _delivery_contains_meter_event(
+                            d,
+                            event_id=meter_event.id,
+                            external_event_id=meter_event.external_event_id,
                         )
                     ),
                     key=lambda d: (d.created_at_utc, d.id),
                 )
                 for d in matched_deliveries:
                     deliveries_map[d.id] = d
-                first_dlv = matched_deliveries[0] if matched_deliveries else None
-                correlation_key = (
-                    first_dlv.correlation_id
-                    if first_dlv is not None and first_dlv.correlation_id
-                    else outage.id
+                first_corr_dlv = next(
+                    (
+                        d
+                        for d in matched_deliveries
+                        if d.correlation_id and d.correlation_id.strip()
+                    ),
+                    None,
                 )
-                if first_dlv is not None and first_dlv.correlation_id:
+                correlation_key = (
+                    first_corr_dlv.correlation_id
+                    if first_corr_dlv is not None and first_corr_dlv.correlation_id
+                    else meter_event.id
+                )
+                if first_corr_dlv is not None and first_corr_dlv.correlation_id:
                     raw_event = await ops_repo.get_raw_event_by_correlation_id(
-                        first_dlv.correlation_id
+                        first_corr_dlv.correlation_id
                     )
-                if outage.escalation_group_workflow_id:
-                    resolved_workflow_id = outage.escalation_group_workflow_id
-                elif first_dlv is not None and first_dlv.correlation_id:
-                    resolved_workflow_id = f"stream-outage_telemetry-{first_dlv.correlation_id}"
+                if meter_event.escalation_group_workflow_id:
+                    resolved_workflow_id = meter_event.escalation_group_workflow_id
+                elif first_corr_dlv is not None:
+                    resolved_workflow_id = derive_delivery_workflow_id(first_corr_dlv)
             elif clean_type is DataExplorerEntityKey.DEVICE_COMMANDS:
                 device_command = await ops_repo.get_device_command_by_id_or_external(clean_id)
                 if device_command is None:
@@ -1212,7 +1315,7 @@ class SqlAlchemyOpsStore(OpsStorePort):
                 grid_topology=grid_topology,
                 service_order=service_order,
                 work_order=work_order,
-                outage=outage,
+                meter_event=meter_event,
                 device_command=device_command,
                 device_command_batch=device_command_batch,
                 raw_event=raw_event,
