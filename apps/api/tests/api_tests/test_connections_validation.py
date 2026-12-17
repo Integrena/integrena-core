@@ -17,7 +17,7 @@ from api.application.connections import (
     TestConnectionUseCase,
 )
 from api.application.connections._validation import validate_cert_root_containment
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
 from connections import (
     ConnectionAuthType,
@@ -31,7 +31,7 @@ from connections import (
 )
 from seedwork import DomainError, Result
 
-from ._fakes import InMemoryOpsStore
+from ._fakes import InMemoryPlatformOpsStore
 
 
 def _admin_operator() -> AuthenticatedOperator:
@@ -134,7 +134,7 @@ async def test_reset_checkpoint_rejects_short_audit_reason() -> None:
 
     res = await ResetEntityCheckpointUseCase(
         connection_repo=cast("ConnectionRepositoryPort", _EntityRepo()),
-        ops_store=cast("OpsStorePort", InMemoryOpsStore()),
+        ops_store=cast("PlatformOpsStorePort", InMemoryPlatformOpsStore()),
         clock=lambda: now,
     ).execute(
         ResetEntityCheckpointCommand(

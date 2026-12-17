@@ -11,7 +11,7 @@ from config import CellSettings
 from http_api import RequireCapability
 from seedwork import DomainError, Result
 
-from ._fakes import InMemoryOpsStore, OidcTestHarness, build_test_runtime
+from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness, build_test_runtime
 
 
 class _CrashingAuthzRuntime:
@@ -39,7 +39,7 @@ def test_protected_endpoint_fails_closed_503_when_pdp_runtime_missing() -> None:
     assert readyz.status_code == 503
     assert readyz.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value
 
-    resp = client.get("/api/v1/health/overview")
+    resp = client.get("/api/v1/deliveries")
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == AuthzReasonCode.DENIED_PDP_UNAVAILABLE.value
 
@@ -47,8 +47,8 @@ def test_protected_endpoint_fails_closed_503_when_pdp_runtime_missing() -> None:
 @pytest.mark.unit
 def test_readyz_reflects_pdp_db_health() -> None:
     harness = OidcTestHarness()
-    store = InMemoryOpsStore(healthy_ping=True)
-    runtime = build_test_runtime(harness=harness, ops_store=store)
+    store = InMemoryPlatformOpsStore(healthy_ping=True)
+    runtime = build_test_runtime(harness=harness, platform_ops_store=store)
     client = TestClient(
         create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
@@ -63,18 +63,18 @@ def test_readyz_reflects_pdp_db_health() -> None:
 @pytest.mark.unit
 def test_protected_endpoint_rejects_missing_or_invalid_bearer_token_401() -> None:
     harness = OidcTestHarness()
-    runtime = build_test_runtime(harness=harness, ops_store=InMemoryOpsStore())
+    runtime = build_test_runtime(harness=harness, platform_ops_store=InMemoryPlatformOpsStore())
     client = TestClient(
         create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
 
-    missing = client.get("/api/v1/health/overview")
+    missing = client.get("/api/v1/deliveries")
     assert missing.status_code == 401
     assert missing.headers.get("www-authenticate") == "Bearer"
     assert missing.json()["detail"]["code"] == "DENIED_UNAUTHENTICATED"
 
     malformed = client.get(
-        "/api/v1/health/overview",
+        "/api/v1/deliveries",
         headers={"Authorization": "Bearer not-a-valid-jwt"},
     )
     assert malformed.status_code == 401
@@ -84,7 +84,7 @@ def test_protected_endpoint_rejects_missing_or_invalid_bearer_token_401() -> Non
 @pytest.mark.unit
 def test_local_pdp_enforces_role_capabilities_ring_fenced_division_403() -> None:
     harness = OidcTestHarness()
-    runtime = build_test_runtime(harness=harness, ops_store=InMemoryOpsStore())
+    runtime = build_test_runtime(harness=harness, platform_ops_store=InMemoryPlatformOpsStore())
     client = TestClient(
         create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
@@ -93,14 +93,14 @@ def test_local_pdp_enforces_role_capabilities_ring_fenced_division_403() -> None
 
     assert (
         client.get(
-            "/api/v1/health/overview",
+            "/api/v1/deliveries",
             headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_a"},
         ).status_code
         == 200
     )
 
     ring_resp = client.get(
-        "/api/v1/health/overview",
+        "/api/v1/deliveries",
         headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_ring"},
     )
     assert ring_resp.status_code == 403
@@ -128,7 +128,7 @@ def test_cell_root_org_unit_allows_child_division_blocks_foreign_root() -> None:
     harness = OidcTestHarness(required_root_org_unit_id="opco_root")
     runtime = build_test_runtime(
         harness=harness,
-        ops_store=InMemoryOpsStore(),
+        platform_ops_store=InMemoryPlatformOpsStore(),
         cell_org_unit_id="opco_root",
     )
     client = TestClient(
@@ -136,13 +136,13 @@ def test_cell_root_org_unit_allows_child_division_blocks_foreign_root() -> None:
     )
     viewer_token = harness.mint_token("usr_viewer")
     allowed_child = client.get(
-        "/api/v1/health/overview",
+        "/api/v1/deliveries",
         headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "div_a"},
     )
     assert allowed_child.status_code == 200
 
     denied_foreign = client.get(
-        "/api/v1/health/overview",
+        "/api/v1/deliveries",
         headers={"Authorization": f"Bearer {viewer_token}", "X-Org-Unit-Id": "opco_other"},
     )
     assert denied_foreign.status_code == 403
@@ -151,12 +151,15 @@ def test_cell_root_org_unit_allows_child_division_blocks_foreign_root() -> None:
 
 @pytest.mark.unit
 def test_unhandled_authz_runtime_crash_fails_closed_503() -> None:
-    runtime = ApiRuntime(authz_runtime=_CrashingAuthzRuntime(), ops_store=InMemoryOpsStore())
+    runtime = ApiRuntime(
+        authz_runtime=_CrashingAuthzRuntime(),
+        platform_ops_store=InMemoryPlatformOpsStore(),
+    )
     client = TestClient(
         create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
     resp = client.get(
-        "/api/v1/health/overview",
+        "/api/v1/deliveries",
         headers={"Authorization": "Bearer some-token"},
     )
     assert resp.status_code == 503

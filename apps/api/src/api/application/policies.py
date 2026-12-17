@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from api.application._validation import validate_operator_reason
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import OperatorAuditEntry, PlatformAuditAction
+from http_api import validate_operator_reason
 from policies import (
     Policy,
     PolicyRepositoryPort,
@@ -111,7 +111,7 @@ class CreatePolicyUseCase:
         *,
         policy_repo: PolicyRepositoryPort,
         policy_registry: PolicyTypeRegistry,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._repo = policy_repo
         self._registry = policy_registry
@@ -177,7 +177,7 @@ class UpdatePolicyUseCase:
         *,
         policy_repo: PolicyRepositoryPort,
         policy_registry: PolicyTypeRegistry,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._repo = policy_repo
         self._registry = policy_registry
@@ -259,7 +259,7 @@ class DeletePolicyUseCase:
         self,
         *,
         policy_repo: PolicyRepositoryPort,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
     ) -> None:
         self._repo = policy_repo
         self._ops = ops_store

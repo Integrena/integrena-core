@@ -1,4 +1,4 @@
-"""Concrete production adapters for the Operations Cockpit API."""
+"""Concrete Layer-1 production adapters for the Operations Cockpit API."""
 
 from api.adapters.cell_manifests import load_cell_authz_directory
 from api.adapters.cert_health import (
@@ -9,40 +9,19 @@ from api.adapters.cert_health import (
 )
 from api.adapters.object_storage_factory import build_object_storage_from_settings
 from api.adapters.pipeline_catalog import DeclarativePipelineCatalogAdapter
-from api.adapters.quarantine_query import (
-    ParquetQuarantineQueryAdapter,
-    remediation_hint_for_quarantine_code,
-)
-from api.adapters.replay_processors import (
-    BronzeReplayProcessor,
-    QuarantineReplayProcessor,
-    SilverEgressReplayProcessor,
-    SourceRefetchReplayProcessor,
-    build_default_stage_processors,
-)
-from api.adapters.silver_query import ParquetSilverQueryAdapter
-from api.adapters.sqlalchemy_ops_store import SqlAlchemyOpsStore
+from api.adapters.sqlalchemy_platform_ops_store import SqlAlchemyPlatformOpsStore
 from api.adapters.sqlalchemy_replay_ledger import DatabaseProviderReplayLedgerAdapter
-from api.adapters.temporal_ops import ReplayKind, TemporalOpsAdapter
+from api.adapters.temporal_ops import TemporalOpsAdapter
 
 __all__ = [
-    "BronzeReplayProcessor",
     "CertInspectionResult",
     "DatabaseProviderReplayLedgerAdapter",
     "DeclarativePipelineCatalogAdapter",
-    "ParquetQuarantineQueryAdapter",
-    "ParquetSilverQueryAdapter",
-    "QuarantineReplayProcessor",
-    "ReplayKind",
     "RepositoryConnectionHealthAdapter",
-    "SilverEgressReplayProcessor",
-    "SourceRefetchReplayProcessor",
-    "SqlAlchemyOpsStore",
+    "SqlAlchemyPlatformOpsStore",
     "TemporalOpsAdapter",
-    "build_default_stage_processors",
     "build_object_storage_from_settings",
     "inspect_pem_cert_bytes",
     "inspect_pem_cert_file",
     "load_cell_authz_directory",
-    "remediation_hint_for_quarantine_code",
 ]

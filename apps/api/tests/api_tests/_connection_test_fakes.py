@@ -1,9 +1,8 @@
-"""Shared in-memory fakes for Connections, Sync Runs, Webhooks, and OAuth2 API tests."""
+"""Shared Layer-1 in-memory fakes for Connections, Sync Runs, and Webhooks API tests."""
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
 
@@ -17,8 +16,6 @@ from connections import (
     SyncRun,
     SyncRunStatus,
 )
-from energy_canonical import CanonicalSyncEntityType
-from http_client import OAuth2TokenRecord, OAuth2TokenStorePort
 from seedwork import DomainError, NotFoundError, Result
 from webhooks import WebhookEndpoint, WebhookEndpointRepositoryPort, WebhookEventRoute
 
@@ -193,14 +190,14 @@ class FakeDiscoveryConnector:
             (
                 DiscoveredEntitySchema(
                     name="MeterAssets",
-                    canonical_entity_type=CanonicalSyncEntityType.METER_ASSET.value,
+                    canonical_entity_type="meter_asset",
                     primary_key="meter_serial",
                     description="Smart meter fleet",
                     fields=(DiscoveredEntityField("meter_serial", "string", False),),
                 ),
                 DiscoveredEntitySchema(
                     name="ServiceOrders",
-                    canonical_entity_type=CanonicalSyncEntityType.SERVICE_ORDER.value,
+                    canonical_entity_type="service_order",
                     primary_key="external_order_id",
                     description="CIS orders",
                     fields=(DiscoveredEntityField("external_order_id", "string", False),),
@@ -339,33 +336,3 @@ class InMemoryWebhookEndpointRepo(WebhookEndpointRepositoryPort):
             return Result.ok(False)
         del self.routes[route_id]
         return Result.ok(True)
-
-
-class InMemoryOAuth2TokenStore(OAuth2TokenStorePort):
-    def __init__(self, initial: OAuth2TokenRecord | None = None) -> None:
-        self._lock = asyncio.Lock()
-        self.tokens: dict[str, OAuth2TokenRecord] = {}
-        if initial is not None:
-            self.tokens[initial.connection_id] = initial
-        self.deleted_ids: list[str] = []
-
-    async def get_token(self, connection_id: str) -> OAuth2TokenRecord | None:
-        return self.tokens.get(connection_id)
-
-    async def refresh_under_lock(
-        self,
-        connection_id: str,
-        refresher: Callable[
-            [OAuth2TokenRecord | None],
-            Awaitable[Result[OAuth2TokenRecord, DomainError]],
-        ],
-    ) -> Result[OAuth2TokenRecord, DomainError]:
-        async with self._lock:
-            res = await refresher(self.tokens.get(connection_id))
-            if res.is_ok:
-                self.tokens[connection_id] = res.unwrap()
-            return res
-
-    async def delete_token(self, connection_id: str) -> Result[bool, DomainError]:
-        self.deleted_ids.append(connection_id)
-        return Result.ok(self.tokens.pop(connection_id, None) is not None)

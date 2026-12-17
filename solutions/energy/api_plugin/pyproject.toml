@@ -14,6 +14,7 @@ dependencies = [
     "connections",
     "database",
     "delivery-ledger",
+    "entity-map",
     "policies",
     "replay",
     "storage",
@@ -21,6 +22,7 @@ dependencies = [
     "temporal",
     "energy-canonical",
     "energy-store",
+    "energy-ami",
     "fastapi>=0.115.0",
     "structlog>=25.1.0",
 ]
@@ -39,6 +41,7 @@ audit = { workspace = true }
 connections = { workspace = true }
 database = { workspace = true }
 delivery-ledger = { workspace = true }
+entity-map = { workspace = true }
 policies = { workspace = true }
 replay = { workspace = true }
 storage = { workspace = true }
@@ -46,6 +49,7 @@ strace = { workspace = true }
 temporal = { workspace = true }
 energy-canonical = { workspace = true }
 energy-store = { workspace = true }
+energy-ami = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

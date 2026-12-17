@@ -1,13 +1,19 @@
-"""Typed in-memory fakes for workflow API, authz, and ops store unit tests."""
+"""Typed in-memory fakes for workflow API, authz, and platform ops store unit tests."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from api.ports import AuthenticatedOperator, WorkflowPipelineContext
+from api.ports import (
+    AuthenticatedOperator,
+    OpsPage,
+    PlatformOpsStorePort,
+    WorkflowPipelineContext,
+)
 from audit import OperatorAuditEntry
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode, PlatformCapability
+from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus
 from seedwork import AuthorizationError, DomainError, Result, TransientError
 from temporal import (
     WorkflowExecutionDetail,
@@ -68,8 +74,8 @@ class StubAuthzRuntime:
         )
 
 
-class StubOpsStore:
-    """In-memory OpsStore stub for audit logging and workflow pipeline context."""
+class StubOpsStore(PlatformOpsStorePort):
+    """In-memory PlatformOpsStorePort stub for audit logging and workflow pipeline context."""
 
     def __init__(
         self,
@@ -81,6 +87,37 @@ class StubOpsStore:
         self._fail_audit = fail_audit
         self._pipeline_context = pipeline_context or WorkflowPipelineContext()
 
+    async def ping(self) -> bool:
+        return True
+
+    async def list_deliveries(
+        self,
+        *,
+        target_system: str | None = None,
+        status: DeliveryStatus | str | None = None,
+        correlation_id: str | None = None,
+        external_ack_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> OpsPage[DeliveryLedgerEntry]:
+        _ = (
+            target_system,
+            status,
+            correlation_id,
+            external_ack_id,
+            from_utc,
+            to_utc,
+            limit,
+            offset,
+        )
+        return OpsPage(items=(), total_count=0)
+
+    async def get_delivery_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:
+        _ = delivery_id
+        return None
+
     async def append_audit_log(
         self, entry: OperatorAuditEntry
     ) -> Result[OperatorAuditEntry, DomainError]:
@@ -91,7 +128,22 @@ class StubOpsStore:
         self.audits.append(entry)
         return Result.ok(entry)
 
-    async def get_workflow_pipeline_context(
+    async def list_audit_log(
+        self,
+        *,
+        actor_subject: str | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> OpsPage[OperatorAuditEntry]:
+        _ = (actor_subject, action, resource_type, resource_id, from_utc, to_utc, limit, offset)
+        return OpsPage(items=tuple(self.audits), total_count=len(self.audits))
+
+    async def get_platform_workflow_context(
         self, *, workflow_id: str, workflow_type: str
     ) -> WorkflowPipelineContext:
         _ = (workflow_id, workflow_type)

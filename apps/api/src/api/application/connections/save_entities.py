@@ -16,7 +16,7 @@ from api.application.connections._shared import (
     store_unavailable,
     utc_now,
 )
-from api.ports import AuthenticatedOperator, ConnectionSyncOrchestratorPort, OpsStorePort
+from api.ports import AuthenticatedOperator, ConnectionSyncOrchestratorPort, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from connections import (
     ConnectionEntityConfig,
@@ -58,7 +58,7 @@ class SaveConnectionEntitiesUseCase:
         *,
         connection_repo: ConnectionRepositoryPort | None,
         sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         supported_entity_types: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] = utc_now,
     ) -> None:

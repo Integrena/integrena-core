@@ -1,5 +1,16 @@
 """Layer-1 Pure HTTP FastAPI server primitives, auth guards, host container, and plugin seams."""
 
+from http_api.audit_helpers import (
+    MAX_AUDIT_RESOURCE_ID_LENGTH,
+    MAX_OPERATOR_REASON_LENGTH,
+    MIN_OPERATOR_REASON_LENGTH,
+    append_operator_audit,
+    require_aware_now,
+    utc_now,
+    validate_audit_resource_id,
+    validate_operator_reason,
+    validate_optional_run_id,
+)
 from http_api.auth import (
     RequireCapability,
     extract_bearer_token,
@@ -23,7 +34,12 @@ from http_api.extension_ports import (
     WorkflowRunPresentation,
     WorkflowRunPresentationResolverPort,
 )
-from http_api.host import ApiHostServices, get_api_host, require_plugin_state
+from http_api.host import (
+    ApiHostServices,
+    get_api_host,
+    get_cell_settings,
+    require_plugin_state,
+)
 from http_api.pdp_runtime import LocalPdpAuthzRuntime
 from http_api.plugin import (
     ApiHttpPlugin,
@@ -59,8 +75,21 @@ from http_api.schemas import (
     serialize_delivery_lineage,
     serialize_raw_event_lineage,
 )
+from http_api.workflow_correlation import (
+    MAX_WORKFLOW_BATCH_RECORDS,
+    WORKFLOW_PREFIX_STREAM,
+    WORKFLOW_PREFIX_SYNC,
+    WorkflowRecordDeliveryStatus,
+    extract_workflow_correlation_id,
+)
 
 __all__ = [
+    "MAX_AUDIT_RESOURCE_ID_LENGTH",
+    "MAX_OPERATOR_REASON_LENGTH",
+    "MAX_WORKFLOW_BATCH_RECORDS",
+    "MIN_OPERATOR_REASON_LENGTH",
+    "WORKFLOW_PREFIX_STREAM",
+    "WORKFLOW_PREFIX_SYNC",
     "ApiHostServices",
     "ApiHttpPlugin",
     "ApiPluginRuntimeContext",
@@ -98,17 +127,26 @@ __all__ = [
     "WorkflowPipelineBatchRecord",
     "WorkflowPipelineContext",
     "WorkflowPipelineEnricherPort",
+    "WorkflowRecordDeliveryStatus",
     "WorkflowRunPresentation",
     "WorkflowRunPresentationResolverPort",
+    "append_operator_audit",
     "compose_api_plugin_extensions",
     "extract_bearer_token",
+    "extract_workflow_correlation_id",
     "get_api_host",
+    "get_cell_settings",
     "mount_plugin_routers",
     "raise_http_for_domain_error",
+    "require_aware_now",
     "require_platform_ops_store",
     "require_plugin_state",
     "resolve_client_ip",
     "resolve_resource_pii_visibility_mode",
     "serialize_delivery_lineage",
     "serialize_raw_event_lineage",
+    "utc_now",
+    "validate_audit_resource_id",
+    "validate_operator_reason",
+    "validate_optional_run_id",
 ]

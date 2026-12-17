@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +17,6 @@ from connections import (
     ConnectionSpec,
     SyncMode,
 )
-from energy_canonical import CanonicalSyncEntityType, ConnectionCategory, MeterAsset
 from security import HmacSha256Signer
 from webhooks import (
     PayloadSemantic,
@@ -36,13 +34,13 @@ from ._connection_test_fakes import (
     InMemorySyncRunRepo,
     InMemoryWebhookEndpointRepo,
 )
-from ._fakes import FakeObjectStorage, InMemoryOpsStore, OidcTestHarness
+from ._fakes import FakeObjectStorage, InMemoryPlatformOpsStore, OidcTestHarness
 
 
 @pytest.mark.unit
 def test_entity_sync_override_stop_clears_schedule() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
     orchestrator = FakeSyncOrchestrator()
@@ -50,7 +48,7 @@ def test_entity_sync_override_stop_clears_schedule() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,
@@ -135,7 +133,7 @@ def test_entity_sync_override_stop_clears_schedule() -> None:
 @pytest.mark.unit
 def test_entity_remove_endpoint_deletes_subscription() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
     orchestrator = FakeSyncOrchestrator()
@@ -143,7 +141,7 @@ def test_entity_remove_endpoint_deletes_subscription() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,
@@ -204,47 +202,9 @@ def test_entity_remove_endpoint_deletes_subscription() -> None:
 
 
 @pytest.mark.unit
-def test_data_endpoint_scopes_meter_assets_by_connection_id() -> None:
-    oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
-    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
-    m_sap = MeterAsset.create(
-        meter_serial="MTR-SAP-001",
-        iana_timezone="America/New_York",
-        effective_from_utc=now,
-        source_connection_id="ig_con_sap_1",
-    ).unwrap()
-    m_itron = MeterAsset.create(
-        meter_serial="MTR-ITR-002",
-        iana_timezone="America/Chicago",
-        effective_from_utc=now,
-        source_connection_id="ig_con_itron_2",
-    ).unwrap()
-    ops_store.meters[m_sap.meter_serial] = m_sap
-    ops_store.meters[m_itron.meter_serial] = m_itron
-
-    app = create_app(runtime=ApiRuntime(authz_runtime=oidc.authz_runtime, ops_store=ops_store))
-    client = TestClient(app)
-    viewer_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_viewer')}"}
-
-    all_resp = client.get("/api/v1/data/entities/meter_assets/records", headers=viewer_headers)
-    assert all_resp.status_code == 200
-    assert all_resp.json()["total_count"] == 2
-
-    scoped_resp = client.get(
-        "/api/v1/data/entities/meter_assets/records",
-        params={"connection_id": "ig_con_sap_1"},
-        headers=viewer_headers,
-    )
-    assert scoped_resp.status_code == 200
-    assert scoped_resp.json()["total_count"] == 1
-    assert scoped_resp.json()["rows"][0]["meter_serial"] == "MTR-SAP-001"
-
-
-@pytest.mark.unit
 def test_webhook_spills_large_payload_to_claim_check() -> None:
     oidc = OidcTestHarness()
-    ops_store = InMemoryOpsStore()
+    ops_store = InMemoryPlatformOpsStore()
     conn_repo = InMemoryConnectionRepo()
     run_repo = InMemorySyncRunRepo()
     raw_repo = InMemoryRawEventRepo()
@@ -254,7 +214,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
     conn = ConnectionSpec.create(
         slug="wh-large-conn",
         name="Large Webhook Conn",
-        category=ConnectionCategory.ERP,
+        category="ERP",
         vendor="sap_isu",
         protocol=ConnectionProtocol.WEBHOOK,
         endpoint_url="http://localhost:9100/enterprise",
@@ -264,7 +224,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
     entity = ConnectionEntityConfig.create(
         connection_id=conn.id,
         source_entity_name="Consumers",
-        canonical_entity_type=CanonicalSyncEntityType.CONSUMER,
+        canonical_entity_type="consumer",
         sync_mode=SyncMode.WEBHOOK,
     ).unwrap()
     conn_repo.entities[entity.id] = entity
@@ -289,7 +249,7 @@ def test_webhook_spills_large_payload_to_claim_check() -> None:
     app = create_app(
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
-            ops_store=ops_store,
+            platform_ops_store=ops_store,
             connection_repo=conn_repo,
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,

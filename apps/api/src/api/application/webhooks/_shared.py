@@ -8,14 +8,14 @@ from datetime import datetime
 
 import structlog
 
-from api.application._shared import append_operator_audit, require_aware_now, utc_now
-from api.ports import AuthenticatedOperator, OpsStorePort
+from api.ports import AuthenticatedOperator, PlatformOpsStorePort
 from audit import (
     PlatformAuditAction,
     RawEventAudit,
     RawEventAuditRepositoryPort,
     RawEventStatus,
 )
+from http_api import append_operator_audit, require_aware_now, utc_now
 from seedwork import DomainError, JsonDict, Result, TransientError
 
 logger = structlog.get_logger(__name__)
@@ -87,7 +87,7 @@ async def mark_raw_event_failed(
 
 
 async def append_webhook_audit(
-    ops_store: OpsStorePort | None,
+    ops_store: PlatformOpsStorePort | None,
     *,
     operator: AuthenticatedOperator,
     action: PlatformAuditAction,

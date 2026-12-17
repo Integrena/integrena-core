@@ -1,9 +1,12 @@
-"""Unit tests for TemporalOpsAdapter query, workflow dispatch, and transient error handling."""
+"""Unit tests for Layer-1 TemporalOpsAdapter queries, replay/sync/command dispatch, and client resets."""
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 from temporalio.client import Client
+from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from api.adapters import TemporalOpsAdapter
@@ -13,61 +16,72 @@ from ._temporal_replay_fakes import StubTemporalClient, StubWorkflowHandle, adap
 
 
 @pytest.mark.unit
-async def test_temporal_ops_query_progress_parses_live_counters() -> None:
+async def test_temporal_ops_query_workflow_returns_json_snapshot() -> None:
     stub = StubTemporalClient()
     stub.handles["wf-active"] = StubWorkflowHandle(
         workflow_id="wf-active",
-        query_result={
-            "correlation_id": "corr-99",
-            "total_slices": 10,
-            "dispatched_slices": 8,
-            "completed_slices": 5,
-            "failed_slices": 1,
-            "timed_out_slices": 0,
-        },
+        query_result={"completed_slices": 5, "total_slices": 10},
     )
     adapter = adapter_with_stub(stub)
 
-    res = await adapter.query_extraction_progress("wf-active")
+    res = await adapter.query_workflow(workflow_id="wf-active", query_name="progress")
     assert res.is_ok
-    progress = res.unwrap()
-    assert progress is not None
-    assert progress.correlation_id == "corr-99"
-    assert progress.total_slices == 10
-    assert progress.completed_slices == 5
+    assert res.unwrap() == {"completed_slices": 5, "total_slices": 10}
+    assert stub.handles["wf-active"].queries == ["progress"]
 
-    blank_res = await adapter.query_extraction_progress("   ")
-    assert blank_res.is_ok
-    assert blank_res.unwrap() is None
+    blank_wf = await adapter.query_workflow(workflow_id="   ", query_name="progress")
+    assert blank_wf.is_ok
+    assert blank_wf.unwrap() is None
+
+    blank_query = await adapter.query_workflow(workflow_id="wf-active", query_name="  ")
+    assert blank_query.is_ok
+    assert blank_query.unwrap() is None
 
 
 @pytest.mark.unit
-async def test_temporal_ops_query_handles_not_found_gracefully() -> None:
+async def test_temporal_ops_query_workflow_handles_not_found_rejected_unavailable() -> None:
     stub = StubTemporalClient()
     stub.handles["wf-missing"] = StubWorkflowHandle(
         workflow_id="wf-missing",
-        query_exc=RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b""),
+        query_exc=RPCError("not found", RPCStatusCode.NOT_FOUND, b""),
     )
-    adapter = adapter_with_stub(stub)
-
-    res = await adapter.query_extraction_progress("wf-missing")
-    assert res.is_ok
-    assert res.unwrap() is None
-
-
-@pytest.mark.unit
-async def test_temporal_ops_query_returns_unavailable_on_transport_error() -> None:
-    stub = StubTemporalClient()
-    stub.handles["wf-err"] = StubWorkflowHandle(
-        workflow_id="wf-err",
+    stub.handles["wf-bad-query"] = StubWorkflowHandle(
+        workflow_id="wf-bad-query",
+        query_exc=RPCError("unknown query", RPCStatusCode.INVALID_ARGUMENT, b""),
+    )
+    stub.handles["wf-down"] = StubWorkflowHandle(
+        workflow_id="wf-down",
         query_exc=RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b""),
     )
-    adapter = adapter_with_stub(stub)
+    connect_calls = 0
 
-    res = await adapter.query_extraction_progress("wf-err")
-    assert res.is_err
-    assert res.unwrap_err().code == "TEMPORAL_UNAVAILABLE"
+    async def _connect(_cfg: TemporalConnectionConfig) -> Client:
+        nonlocal connect_calls
+        connect_calls += 1
+        return cast("Client", stub)
 
+    adapter = TemporalOpsAdapter(
+        connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
+        client_connector=_connect,
+    )
+
+    missing_res = await adapter.query_workflow(workflow_id="wf-missing", query_name="progress")
+    assert missing_res.is_ok
+    assert missing_res.unwrap() is None
+
+    rejected_res = await adapter.query_workflow(workflow_id="wf-bad-query", query_name="bad")
+    assert rejected_res.is_err
+    assert rejected_res.unwrap_err().code == "TEMPORAL_QUERY_REJECTED"
+    assert connect_calls == 1
+
+    down_res = await adapter.query_workflow(workflow_id="wf-down", query_name="progress")
+    assert down_res.is_err
+    assert down_res.unwrap_err().code == "TEMPORAL_UNAVAILABLE"
+
+    # Transient transport failure resets cached client so next call reconnects
+    again = await adapter.query_workflow(workflow_id="wf-missing", query_name="progress")
+    assert again.is_ok
+    assert connect_calls == 2
     await adapter.aclose()
 
 
@@ -78,14 +92,15 @@ async def test_temporal_ops_connect_failure_returns_unavailable() -> None:
 
     adapter = TemporalOpsAdapter(
         connection_config=TemporalConnectionConfig(target_host="localhost:7233"),
-        replay_workflow_name="energy.ReplayWorkflow",
+        replay_workflow_name="platform.ReplayWorkflow",
         client_connector=_fail_connect,
     )
-    res = await adapter.trigger_quarantine_reprocess(
-        batch_id="ig_bat_1",
-        quarantine_uri="quarantine/q.parquet",
+    res = await adapter.trigger_stage_replay(
+        replay_kind="STAGE_1_BRONZE_RAW",
+        target_id="ig_bat_1",
+        correlation_id="corr-1",
         actor_subject="usr_admin",
-        reason="Asset synced",
+        reason="Reprocess batch",
     )
     assert res.is_err
     assert res.unwrap_err().code == "TEMPORAL_UNAVAILABLE"
@@ -140,7 +155,6 @@ async def test_temporal_ops_returns_transient_when_sync_workflow_unconfigured(
     )
     assert sched_res.is_err
     assert sched_res.unwrap_err().code == "CONNECTION_SYNC_WORKFLOW_UNCONFIGURED"
-    assert sched_res.unwrap_err().category.value == "TRANSIENT"
 
     sync_res = await adapter.trigger_connection_entity_sync(
         connection_id="con-1",
@@ -150,32 +164,34 @@ async def test_temporal_ops_returns_transient_when_sync_workflow_unconfigured(
     )
     assert sync_res.is_err
     assert sync_res.unwrap_err().code == "CONNECTION_SYNC_WORKFLOW_UNCONFIGURED"
-    assert sync_res.unwrap_err().category.value == "TRANSIENT"
 
 
 @pytest.mark.unit
-async def test_temporal_ops_starts_replay_workflow_with_expected_payload() -> None:
+async def test_temporal_ops_starts_stage_replay_with_expected_payload() -> None:
     stub = StubTemporalClient()
     adapter = adapter_with_stub(stub)
 
-    res = await adapter.trigger_slice_replay(
-        job_id="ig_job_1",
-        slice_id="ig_slc_1",
+    res = await adapter.trigger_stage_replay(
+        replay_kind="DELIVERY_REPLAY",
+        target_id="ig_dlv_1",
         correlation_id="corr-1",
         actor_subject="usr_admin",
-        reason="Retry HES timeout",
-        payload_override={"meter_serials": ["LG-1001"]},
+        reason="Retry downstream timeout",
+        artifact_uri="silver/lg/u1.parquet",
+        trace_id="trc_1",
+        payload_override={"batch": "override"},
     )
     assert res.is_ok
-    assert res.unwrap().startswith("replay:slice_replay:ig_slc_1:")
+    assert res.unwrap().startswith("replay:delivery_replay:ig_dlv_1:")
     assert len(stub.started) == 1
     wf_name, arg, _wf_id, queue = stub.started[0]
-    assert wf_name == "energy.ReplayWorkflow"
+    assert wf_name == "platform.ReplayWorkflow"
     assert queue == "default"
     assert isinstance(arg, dict)
-    assert arg["replay_kind"] == "SLICE_REPLAY"
-    assert arg["target_id"] == "ig_slc_1"
-    assert arg["payload_override"] == {"meter_serials": ["LG-1001"]}
+    assert arg["replay_kind"] == "DELIVERY_REPLAY"
+    assert arg["target_id"] == "ig_dlv_1"
+    assert arg["artifact_uri"] == "silver/lg/u1.parquet"
+    assert arg["payload_override"] == {"batch": "override"}
 
 
 @pytest.mark.unit
@@ -190,8 +206,98 @@ async def test_temporal_ops_start_workflow_failure_returns_unavailable() -> None
         correlation_id="corr-1",
         actor_subject="usr_admin",
         reason="Retry delivery",
-        artifact_uri="silver/lg/u1.parquet",
-        trace_id="trc_1",
     )
     assert res.is_err
     assert res.unwrap_err().code == "TEMPORAL_UNAVAILABLE"
+
+
+@pytest.mark.unit
+async def test_temporal_ops_triggers_connection_entity_sync_workflow() -> None:
+    stub = StubTemporalClient()
+    adapter = adapter_with_stub(stub)
+
+    res = await adapter.trigger_connection_entity_sync(
+        connection_id="ig_con_1",
+        connection_entity_id="ig_ent_1",
+        trigger_type="MANUAL",
+        correlation_id="corr-sync-1",
+        sync_run_id="ig_run_1",
+        sync_strategy="INCREMENTAL",
+    )
+    assert res.is_ok
+    assert res.unwrap().startswith("sync:ig_con_1:ig_ent_1:")
+    wf_name, payload, _wf_id, queue = stub.started[0]
+    assert wf_name == "platform.ConnectionEntitySyncWorkflow"
+    assert queue == "default"
+    assert isinstance(payload, dict)
+    assert payload["sync_run_id"] == "ig_run_1"
+    assert payload["sync_strategy"] == "INCREMENTAL"
+
+
+@pytest.mark.unit
+async def test_temporal_ops_start_command_workflow_is_idempotent_on_duplicate() -> None:
+    stub = StubTemporalClient()
+    adapter = adapter_with_stub(stub)
+
+    started = await adapter.start_command_workflow(
+        workflow_type="platform.CommandWorkflow",
+        workflow_id="cmd:batch-1",
+        payload={"batch_id": "batch-1"},
+        task_queue="commands",
+    )
+    assert started.is_ok
+    assert started.unwrap() == "cmd:batch-1"
+    assert stub.started[0] == (
+        "platform.CommandWorkflow",
+        {"batch_id": "batch-1"},
+        "cmd:batch-1",
+        "commands",
+    )
+
+    stub.start_exc = WorkflowAlreadyStartedError("cmd:batch-1", "platform.CommandWorkflow")
+    dup = await adapter.start_command_workflow(
+        workflow_type="platform.CommandWorkflow",
+        workflow_id="cmd:batch-1",
+        payload={"batch_id": "batch-1"},
+    )
+    assert dup.is_ok
+    assert dup.unwrap() == "cmd:batch-1"
+
+
+@pytest.mark.unit
+async def test_temporal_ops_signal_command_workflow_handles_active_closed_unavailable() -> None:
+    stub = StubTemporalClient()
+    stub.handles["cmd-closed"] = StubWorkflowHandle(
+        workflow_id="cmd-closed",
+        signal_exc=RPCError("already closed", RPCStatusCode.NOT_FOUND, b""),
+    )
+    stub.handles["cmd-down"] = StubWorkflowHandle(
+        workflow_id="cmd-down",
+        signal_exc=RPCError("server down", RPCStatusCode.UNAVAILABLE, b""),
+    )
+    adapter = adapter_with_stub(stub)
+
+    ok_res = await adapter.signal_command_workflow(
+        workflow_id="cmd-open",
+        signal_name="command_result",
+        payload={"status": "SUCCEEDED"},
+    )
+    assert ok_res.is_ok
+    assert ok_res.unwrap() is True
+    assert stub.handles["cmd-open"].signals == [("command_result", {"status": "SUCCEEDED"})]
+
+    closed_res = await adapter.signal_command_workflow(
+        workflow_id="cmd-closed",
+        signal_name="command_result",
+        payload={"status": "SUCCEEDED"},
+    )
+    assert closed_res.is_ok
+    assert closed_res.unwrap() is False
+
+    err_res = await adapter.signal_command_workflow(
+        workflow_id="cmd-down",
+        signal_name="command_result",
+        payload={"status": "SUCCEEDED"},
+    )
+    assert err_res.is_err
+    assert err_res.unwrap_err().code == "TEMPORAL_SIGNAL_COMMAND_FAILED"

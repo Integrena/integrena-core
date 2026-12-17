@@ -16,7 +16,6 @@ from connections import (
     ConnectionSpec,
     ConnectionStatus,
 )
-from energy_canonical import ConnectionCategory
 
 from ._temporal_replay_fakes import StubSingleConnectionRepo
 
@@ -60,7 +59,7 @@ async def test_connection_health_reports_missing_cert_when_mtls_file_absent(
         id="ig_con_cert_missing",
         slug="hes-lg",
         name="Landis+Gyr HES",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="landis_gyr",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://hes.utility.internal/api",
@@ -86,7 +85,7 @@ async def test_connection_health_fails_closed_when_cert_root_unconfigured() -> N
         id="ig_con_no_root",
         slug="hes-no-root",
         name="Landis+Gyr HES",
-        category=ConnectionCategory.HES,
+        category="HES",
         vendor="landis_gyr",
         protocol=ConnectionProtocol.REST,
         endpoint_url="https://hes.utility.internal/api",

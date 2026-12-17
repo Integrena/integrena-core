@@ -13,7 +13,7 @@ from api.application.connections._shared import (
     store_unavailable,
     utc_now,
 )
-from api.ports import AuthenticatedOperator, ConnectionSyncOrchestratorPort, OpsStorePort
+from api.ports import AuthenticatedOperator, ConnectionSyncOrchestratorPort, PlatformOpsStorePort
 from audit import PlatformAuditAction
 from connections import ConnectionRepositoryPort
 from seedwork import DomainError, NotFoundError, Result
@@ -33,7 +33,7 @@ class RemoveConnectionEntityUseCase:
         *,
         connection_repo: ConnectionRepositoryPort | None,
         sync_orchestrator: ConnectionSyncOrchestratorPort | None = None,
-        ops_store: OpsStorePort | None = None,
+        ops_store: PlatformOpsStorePort | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._repo = connection_repo

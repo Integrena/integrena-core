@@ -72,7 +72,7 @@ async def create_webhook_endpoint(
     runtime = get_api_runtime(request)
     res = await CreateWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         CreateWebhookEndpointCommand(
             endpoint_slug=body.endpoint_slug,
@@ -110,7 +110,7 @@ async def update_webhook_endpoint(
     fields_set = body.model_fields_set
     res = await UpdateWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         UpdateWebhookEndpointCommand(
             endpoint_id=endpoint_id,
@@ -157,7 +157,7 @@ async def rotate_webhook_secret(
     runtime = get_api_runtime(request)
     res = await RotateWebhookSecretUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         RotateWebhookSecretCommand(
             endpoint_id=endpoint_id,
@@ -189,7 +189,7 @@ async def delete_webhook_endpoint(
     runtime = get_api_runtime(request)
     res = await DeleteWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(endpoint_id, operator=operator)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
@@ -221,7 +221,7 @@ async def create_webhook_event_route(
     res = await CreateWebhookEventRouteUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         connection_repo=runtime.connection_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
         allowed_command_workflows=bundle.webhook_command_workflows,
     ).execute(
         CreateWebhookEventRouteCommand(
@@ -260,7 +260,7 @@ async def delete_webhook_event_route(
     runtime = get_api_runtime(request)
     res = await DeleteWebhookEventRouteUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(
         DeleteWebhookEventRouteCommand(
             endpoint_id=endpoint_id,

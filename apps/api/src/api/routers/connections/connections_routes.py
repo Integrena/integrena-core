@@ -132,7 +132,7 @@ async def create_connection(
     bundle = resolve_plugin_bundle(runtime)
     res = await CreateConnectionUseCase(
         connection_repo=runtime.connection_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
         allowed_cert_root=runtime.mtls_dir,
         ssrf_policy=runtime.ssrf_policy,
@@ -208,7 +208,7 @@ async def update_connection(
     runtime = get_api_runtime(request)
     res = await UpdateConnectionUseCase(
         connection_repo=runtime.connection_repo,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
         oauth2_token_store=runtime.oauth2_token_store,
         allow_http_endpoints=runtime.allow_http_endpoints,
         allowed_cert_root=runtime.mtls_dir,
@@ -252,7 +252,7 @@ async def delete_connection(
     res = await DeleteConnectionUseCase(
         connection_repo=runtime.connection_repo,
         sync_orchestrator=runtime.sync_orchestrator,
-        ops_store=runtime.ops_store,
+        ops_store=runtime.platform_ops_store,
     ).execute(connection_id, operator=operator)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())

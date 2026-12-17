@@ -106,18 +106,6 @@ _EXPECTED_CONNECTIONS_ROUTES: frozenset[tuple[str, str, tuple[str, ...], str]] =
             ("connections",),
             "reset_entity_checkpoint_api_v1_connections__connection_id__entities__entity_id__reset_checkpoint_post",
         ),
-        (
-            "GET",
-            "/api/v1/connections/{connection_id}/entities/{entity_id}/records",
-            ("connections",),
-            "list_connection_entity_records_api_v1_connections__connection_id__entities__entity_id__records_get",
-        ),
-        (
-            "GET",
-            "/api/v1/connections/{connection_id}/entities/{entity_id}/records/{record_id}",
-            ("connections",),
-            "get_connection_entity_record_detail_api_v1_connections__connection_id__entities__entity_id__records__record_id__get",
-        ),
     }
 )
 

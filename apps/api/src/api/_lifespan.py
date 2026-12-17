@@ -12,12 +12,9 @@ from fastapi import FastAPI
 from api.adapters import (
     DatabaseProviderReplayLedgerAdapter,
     DeclarativePipelineCatalogAdapter,
-    ParquetQuarantineQueryAdapter,
-    ParquetSilverQueryAdapter,
     RepositoryConnectionHealthAdapter,
-    SqlAlchemyOpsStore,
+    SqlAlchemyPlatformOpsStore,
     TemporalOpsAdapter,
-    build_default_stage_processors,
     build_object_storage_from_settings,
     load_cell_authz_directory,
 )
@@ -39,10 +36,6 @@ from connections import (
     GenericRestDiscoveryConnector,
 )
 from database import DatabaseProvider
-from energy_store import (
-    DatabaseProviderDeviceCommandRepository,
-    DatabaseProviderDisconnectPolicyRepository,
-)
 from http_api import (
     ApiHttpPlugin,
     ApiPluginRuntimeContext,
@@ -96,7 +89,7 @@ def build_production_lifespan(
         registered_plugin_closers: list[tuple[str, Callable[[], Awaitable[None]]]] = []
         try:
             db_provider = DatabaseProvider.from_url(resolved.database_url)
-            ops_store = SqlAlchemyOpsStore(db_provider=db_provider)
+            platform_ops_store = SqlAlchemyPlatformOpsStore(db_provider=db_provider)
             connection_repo = DatabaseProviderConnectionRepository(db_provider=db_provider)
             sync_run_repo = DatabaseProviderSyncRunRepository(db_provider=db_provider)
             raw_event_repo = DatabaseProviderRawEventRepository(db_provider=db_provider)
@@ -105,10 +98,6 @@ def build_production_lifespan(
             )
             policy_repo = DatabaseProviderPolicyRepository(db_provider=db_provider)
             policy_registry = plugin_bundle.policy_type_registry
-            disconnect_policy_repo = DatabaseProviderDisconnectPolicyRepository(
-                db_provider=db_provider
-            )
-            device_command_repo = DatabaseProviderDeviceCommandRepository(db_provider=db_provider)
             ssrf_policy = SsrfPolicy.from_cell_config(
                 allow_http=is_local,
                 allow_loopback=is_local,
@@ -142,8 +131,6 @@ def build_production_lifespan(
                     ssrf_policy=ssrf_policy,
                 )
             object_storage = build_object_storage_from_settings(resolved)
-            quarantine_query = ParquetQuarantineQueryAdapter(object_storage=object_storage)
-            silver_query = ParquetSilverQueryAdapter(object_storage=object_storage)
             temporal_ops = TemporalOpsAdapter(
                 connection_config=TemporalConnectionConfig(
                     target_host=resolved.temporal_address,
@@ -172,7 +159,7 @@ def build_production_lifespan(
             plugin_ctx = ApiPluginRuntimeContext(
                 settings=resolved,
                 db_provider=db_provider,
-                platform_ops_store=ops_store,
+                platform_ops_store=platform_ops_store,
                 object_storage=object_storage,
                 workflow_query=temporal_ops,
                 workflow_ops=temporal_ops,
@@ -194,13 +181,6 @@ def build_production_lifespan(
             replay_coordinator = UniversalReplayCoordinator(
                 DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
             )
-            for processor in build_default_stage_processors(
-                ops_store=ops_store,
-                object_storage=object_storage,
-                temporal_ops=temporal_ops,
-                workflow_dispatcher=temporal_ops,
-            ):
-                replay_coordinator.register_processor(processor)
             for plugin_processor in plugin_extensions.replay_processors:
                 replay_coordinator.register_processor(plugin_processor)
             pipeline_catalog = DeclarativePipelineCatalogAdapter(
@@ -258,13 +238,9 @@ def build_production_lifespan(
             )
             application.state.api_host = ApiRuntime(
                 authz_runtime=authz_runtime,
-                platform_ops_store=ops_store,
-                ops_store=ops_store,
+                platform_ops_store=platform_ops_store,
                 object_storage=object_storage,
-                quarantine_query=quarantine_query,
-                silver_query=silver_query,
                 replay_coordinator=replay_coordinator,
-                temporal_ops=temporal_ops,
                 workflow_query=temporal_ops,
                 workflow_ops=temporal_ops,
                 notification_inbox=notification_inbox,
@@ -278,8 +254,6 @@ def build_production_lifespan(
                 webhook_endpoint_repo=webhook_endpoint_repo,
                 policy_repo=policy_repo,
                 policy_registry=policy_registry,
-                disconnect_policy_repo=disconnect_policy_repo,
-                device_command_repo=device_command_repo,
                 discovery_connector=discovery_connector,
                 sync_orchestrator=temporal_ops,
                 ingress_dispatcher=temporal_ops,

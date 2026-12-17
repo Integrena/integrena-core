@@ -5,10 +5,9 @@ from __future__ import annotations
 import structlog
 from fastapi import HTTPException, Request
 
-from api.ports import ApiRuntime, OpsStorePort
+from api.ports import ApiRuntime
 from authz import AuthzReasonCode
-from http_api import get_api_host, raise_http_for_domain_error
-from seedwork import TransientError
+from http_api import PlatformOpsStorePort, get_api_host, require_platform_ops_store
 
 logger = structlog.get_logger(__name__)
 
@@ -29,15 +28,6 @@ def get_api_runtime(request: Request) -> ApiRuntime:
     return host
 
 
-def require_ops_store(runtime: ApiRuntime) -> OpsStorePort:
-    """Ensure OpsStorePort is attached to ApiRuntime or fail closed with HTTP 503."""
-    if runtime.ops_store is None:
-        logger.error("ops_store_unconfigured")
-        raise_http_for_domain_error(
-            TransientError(
-                code="OPS_STORE_UNAVAILABLE",
-                message="Operational database store is not configured on ApiRuntime.",
-                remediation_hint="Attach SqlAlchemyOpsStore to ApiRuntime at startup.",
-            )
-        )
-    return runtime.ops_store
+def require_ops_store(runtime: ApiRuntime) -> PlatformOpsStorePort:
+    """Ensure PlatformOpsStorePort is attached to ApiRuntime or fail closed with HTTP 503."""
+    return require_platform_ops_store(runtime)

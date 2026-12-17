@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from api.ports import OpsPage, OpsStorePort
+from api.ports import OpsPage, PlatformOpsStorePort
 from audit import (
     OperatorAuditEntry,
     PlatformAuditAction,
@@ -54,9 +54,9 @@ class ListDeliveriesQuery:
 
 
 class ListDeliveriesUseCase:
-    """Lists paginated Outbound Delivery Ledger entries through OpsStorePort."""
+    """Lists paginated Outbound Delivery Ledger entries through PlatformOpsStorePort."""
 
-    def __init__(self, *, ops_store: OpsStorePort) -> None:
+    def __init__(self, *, ops_store: PlatformOpsStorePort) -> None:
         self._ops_store = ops_store
 
     async def execute(
@@ -108,7 +108,7 @@ class GetDeliveryDetailUseCase:
     def __init__(
         self,
         *,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
         delivery_workflow_id_resolver: DeliveryWorkflowIdResolverPort | None = None,
     ) -> None:
         self._ops_store = ops_store
@@ -150,7 +150,7 @@ class GetDeliveryDetailUseCase:
 
 @dataclass(frozen=True)
 class ReplayDeliveryCommand:
-    """Co-located command to re-drive a failed outbound Silver -> MDM/SAP delivery."""
+    """Co-located command to re-drive a failed outbound delivery."""
 
     delivery_id: str
     actor_subject: str
@@ -176,7 +176,7 @@ class ReplayDeliveryUseCase:
     def __init__(
         self,
         *,
-        ops_store: OpsStorePort,
+        ops_store: PlatformOpsStorePort,
         replay_coordinator: ReplayCoordinatorPort | None,
     ) -> None:
         self._ops_store = ops_store

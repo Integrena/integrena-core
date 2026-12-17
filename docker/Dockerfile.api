@@ -49,7 +49,7 @@ COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
 COPY apps/worker/pyproject.toml ./apps/worker/pyproject.toml
 COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
-RUN uv sync --frozen --package api --no-dev --no-install-workspace --no-cache
+RUN uv sync --frozen --package api --package energy-api-plugin --no-dev --no-install-workspace --no-cache
 
 # Copy ONLY API-required Python source trees (zero pubsub, zero sftp, zero olap, zero platform/ui, zero energy/workflows, zero simulators)
 COPY platform/seedwork/ ./platform/seedwork/
@@ -79,7 +79,7 @@ COPY solutions/energy/ami/ ./solutions/energy/ami/
 COPY solutions/energy/api_plugin/ ./solutions/energy/api_plugin/
 COPY apps/api/ ./apps/api/
 
-RUN uv sync --frozen --package api --no-dev --no-cache \
+RUN uv sync --frozen --package api --package energy-api-plugin --no-dev --no-cache \
     && rm -f /app/apps/api/package.json \
     && rm -rf /app/platform/pubsub /app/platform/sftp /app/platform/olap /app/solutions/energy/connectors /app/solutions/energy/workflows /app/solutions/energy/worker_plugin \
     && chmod -R a-w /app/.venv /app/platform /app/solutions /app/apps/api
@@ -106,8 +106,8 @@ COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
 COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
 
 USER 10001:10001
-# Enforce strict API/Worker & test/prod isolation at image build time (packaging + entry points + runtime sys.modules).
-RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators', 'energy_connectors', 'energy_workflows', 'energy_worker_plugin', 'worker', 'pubsub', 'sftp', 'olap', 'alembic', 'duckdb', 'pyiceberg', 'confluent_kafka'); required = ('seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'temporal', 'strace', 'replay', 'notification', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'http_client', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_api_plugin', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/platform/ui', '/app/platform/pubsub', '/app/platform/sftp', '/app/platform/olap', '/app/solutions/energy/connectors', '/app/solutions/energy/workflows', '/app/solutions/energy/worker_plugin') if pathlib.Path(p).exists()]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; bad_eps = ('energy' not in api_eps) or bool(worker_eps); import api.main; leaked = [m for m in ('plugins.worker', 'energy_worker_plugin', 'energy_workflows', 'energy_connectors', 'pubsub', 'confluent_kafka', 'duckdb', 'pyiceberg') if m in sys.modules]; sys.exit(1 if bad or bad_dirs or bad_eps or leaked else 0)"
+# Enforce strict API/Worker, platform-only boot & test/prod isolation at image build time (packaging + entry points + runtime sys.modules).
+RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators', 'energy_connectors', 'energy_workflows', 'energy_worker_plugin', 'worker', 'pubsub', 'sftp', 'olap', 'alembic', 'duckdb', 'pyiceberg', 'confluent_kafka'); required = ('seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'temporal', 'strace', 'replay', 'notification', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'http_client', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_api_plugin', 'api'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/platform/ui', '/app/platform/pubsub', '/app/platform/sftp', '/app/platform/olap', '/app/solutions/energy/connectors', '/app/solutions/energy/workflows', '/app/solutions/energy/worker_plugin') if pathlib.Path(p).exists()]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; bad_eps = ('energy' not in api_eps) or bool(worker_eps); import api.main; from config import CellSettings; api.main.create_app(settings=CellSettings.from_env({'INTEGRENA_ENV': 'local', 'INTEGRENA_ENABLED_SOLUTIONS': ''})); leaked = [m for m in ('plugins.worker', 'energy_worker_plugin', 'energy_workflows', 'energy_connectors', 'pubsub', 'confluent_kafka', 'duckdb', 'pyiceberg') if m in sys.modules] + [m for m in sys.modules if m == 'energy' or m.startswith('energy_')]; sys.exit(1 if bad or bad_dirs or bad_eps or leaked else 0)"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

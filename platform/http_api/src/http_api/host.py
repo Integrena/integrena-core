@@ -8,6 +8,7 @@ import structlog
 from fastapi import HTTPException, Request
 
 from authz import AuthzReasonCode
+from config import CellSettings
 from http_api.plugin import ApiPluginRuntimeExtensions
 from http_api.ports import AuthzRuntimePort, PlatformOpsStorePort
 from plugins.api import ApiPluginBundle, compose_api_plugin_bundle
@@ -79,3 +80,22 @@ def require_plugin_state[T](
             },
         )
     return raw_state
+
+
+def get_cell_settings(request: Request) -> CellSettings:
+    """Resolve typed CellSettings from ``app.state.settings`` or fail closed with HTTP 503."""
+    try:
+        settings = request.app.state.settings
+    except AttributeError:
+        settings = None
+    if not isinstance(settings, CellSettings):
+        logger.error("api_cell_settings_missing_on_app_state")
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "CELL_SETTINGS_UNAVAILABLE",
+                "message": "Cell settings are not initialized on this API instance.",
+                "remediation_hint": "Attach CellSettings to app.state.settings at startup.",
+            },
+        )
+    return settings
