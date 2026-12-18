@@ -73,6 +73,7 @@ async def create_webhook_endpoint(
     res = await CreateWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         ops_store=runtime.platform_ops_store,
+        webhook_directory=runtime.webhook_directory,
     ).execute(
         CreateWebhookEndpointCommand(
             endpoint_slug=body.endpoint_slug,
@@ -111,6 +112,7 @@ async def update_webhook_endpoint(
     res = await UpdateWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         ops_store=runtime.platform_ops_store,
+        webhook_directory=runtime.webhook_directory,
     ).execute(
         UpdateWebhookEndpointCommand(
             endpoint_id=endpoint_id,
@@ -190,6 +192,7 @@ async def delete_webhook_endpoint(
     res = await DeleteWebhookEndpointUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         ops_store=runtime.platform_ops_store,
+        webhook_directory=runtime.webhook_directory,
     ).execute(endpoint_id, operator=operator)
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())

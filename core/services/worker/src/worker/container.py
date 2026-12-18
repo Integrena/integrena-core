@@ -11,6 +11,8 @@ from types import MappingProxyType
 import httpx
 import structlog
 from temporalio.client import Client
+from temporalio.client import Interceptor as ClientInterceptor
+from temporalio.worker import Interceptor as WorkerInterceptor
 
 from audit import DatabaseProviderRawEventRepository
 from config import RuntimeSettings
@@ -19,7 +21,7 @@ from connections import (
     DatabaseProviderOAuth2TokenRepository,
     DatabaseProviderSyncRunRepository,
 )
-from database import DatabaseProvider
+from database import SessionProviderPort
 from delivery_ledger import (
     DatabaseProviderDeliveryLedgerRepository,
     TwoPhaseDeliveryExecutor,
@@ -29,11 +31,16 @@ from http_client import DistributedOAuth2TokenManager, ResilientHttpClient, Soap
 from notification import NotificationActivities, NotificationRetentionService
 from pubsub import ConnectionBrokerPool
 from runtime import ModuleManifest, StreamTriggerSpec
-from runtime.worker import RuntimeContext, WorkerModuleBundle, WorkerModuleSpec
-from secret_store import MountedSecretsProvider
+from runtime.worker import (
+    RuntimeContext,
+    WorkerModuleBundle,
+    WorkerModuleSpec,
+    WorkerTenancyBundle,
+)
+from secret_store import SecretProviderPort
 from security import scrub_string_value
-from storage.adapters import ObstoreObjectStorage
 from storage.claim_check import ClaimCheckRouter
+from storage.ports import ObjectStoragePort
 from temporal import StreamCorrelationResolverPort, WorkflowCatalog, egress_task_queue
 from worker.pubsub_publisher import ConnectionBackedCommandMessagePublisher
 
@@ -74,15 +81,15 @@ class WorkerDependencies:
     """Lifecycle-managed Layer-1 worker dependencies + composed module bundles."""
 
     settings: RuntimeSettings
-    db_provider: DatabaseProvider
-    object_storage: ObstoreObjectStorage
+    db_provider: SessionProviderPort
+    object_storage: ObjectStoragePort
     http_client: ResilientHttpClient
     soap_client: SoapMtlsClient
     claim_check_router: ClaimCheckRouter
     gem_repo: DatabaseProviderGlobalEntityMapRepository
     delivery_ledger_repo: DatabaseProviderDeliveryLedgerRepository
     connection_repo: DatabaseProviderConnectionRepository
-    secret_provider: MountedSecretsProvider | None
+    secret_provider: SecretProviderPort | None
     sync_run_repo: DatabaseProviderSyncRunRepository
     raw_event_repo: DatabaseProviderRawEventRepository
     oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None
@@ -102,10 +109,12 @@ class WorkerDependencies:
     egress_rate_limits: Mapping[str, float]
     static_egress_slugs: tuple[str, ...] = field(default=())
     mtls_configured: bool = False
+    tenancy_bundle: WorkerTenancyBundle | None = None
+    db_closers: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
+    temporal_client_interceptors: tuple[ClientInterceptor, ...] = ()
+    temporal_worker_interceptors: tuple[WorkerInterceptor, ...] = ()
 
-    async def discover_egress_slugs(self) -> tuple[str, ...]:
-        """Collect validated outbound egress queue slugs across all enabled modules."""
-        slugs: set[str] = set(self.static_egress_slugs)
+    async def _collect_egress_slugs_in_active_scope(self, slugs: set[str]) -> None:
         for bundle in self.module_bundles:
             for slug in await bundle.discover_egress_slugs(self.connection_repo):
                 clean = slug.strip().lower()
@@ -122,6 +131,17 @@ class WorkerDependencies:
                     )
                     continue
                 slugs.add(clean)
+
+    async def discover_egress_slugs(self) -> tuple[str, ...]:
+        """Collect validated outbound egress queue slugs across all enabled modules."""
+        slugs: set[str] = set(self.static_egress_slugs)
+        if self.tenancy_bundle is None:
+            await self._collect_egress_slugs_in_active_scope(slugs)
+            return tuple(sorted(slugs))
+        tenant_ids = await self.tenancy_bundle.list_active_tenant_ids()
+        for tenant_id in tenant_ids:
+            with self.tenancy_bundle.bound_tenant_scope(tenant_id):
+                await self._collect_egress_slugs_in_active_scope(slugs)
         return tuple(sorted(slugs))
 
     def build_stream_correlation_resolvers(self) -> Mapping[str, StreamCorrelationResolverPort]:
@@ -169,7 +189,7 @@ class WorkerDependencies:
             (
                 ("notification_http_client", self.notification_http_client.aclose),
                 ("http_client", self.http_client.aclose),
-                ("db_provider", self.db_provider.close),
+                *self.db_closers,
             )
         )
         await _close_resources_safely(closers)

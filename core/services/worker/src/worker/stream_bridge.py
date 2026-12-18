@@ -9,16 +9,18 @@ Supports three declarative ``StreamDispatchMode`` strategies:
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 
 import structlog
 from temporalio.client import WorkflowFailureError
-from temporalio.exceptions import TemporalError
+from temporalio.exceptions import ApplicationError, TemporalError
 from temporalio.service import RPCError
 
 from audit import RawEventAuditRepositoryPort
 from pubsub import BatchDisposition, ConsumerVerdict, ReceivedMessage
 from runtime import StreamTriggerSpec
+from security import scrub_string_value
 from seedwork import JsonDict, ValidationError, generate_id
 from storage.ports import ObjectStoragePort
 from temporal import (
@@ -26,6 +28,7 @@ from temporal import (
     StreamCorrelationResolverPort,
     StreamDispatchMode,
     StreamMessageCoordinateDto,
+    WorkflowTenantScopePort,
 )
 from worker.stream_chunking import (
     StreamBatchChunkPlan,
@@ -53,6 +56,11 @@ from worker.stream_raw_events import (
     persist_stream_raw_event,
 )
 from worker.stream_signal_handler import handle_signal_workflow_batch
+from worker.stream_tenancy import (
+    merge_batch_dispositions,
+    partition_messages_by_tenant,
+    resolve_scoped_workflow_id,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -71,6 +79,8 @@ class TemporalStreamBridge:
         object_storage: ObjectStoragePort | None = None,
         correlation_resolver: StreamCorrelationResolverPort | None = None,
         source_transport: str = "KAFKA",
+        bound_tenant_scope: Callable[[str], AbstractContextManager[None]] | None = None,
+        workflow_scope: WorkflowTenantScopePort | None = None,
     ) -> None:
         if trigger.dispatch_mode is StreamDispatchMode.EXECUTE_SYNC and dispatch_workflow is None:
             raise ValueError("EXECUTE_SYNC stream bridge requires dispatch_workflow.")
@@ -95,20 +105,33 @@ class TemporalStreamBridge:
         self._object_storage = object_storage
         self._correlation_resolver = correlation_resolver
         self._source_transport = source_transport.strip().upper() or "KAFKA"
+        self._bound_tenant_scope = bound_tenant_scope
+        self._workflow_scope = workflow_scope
 
     @property
     def trigger(self) -> StreamTriggerSpec:
         return self._trigger
 
-    async def handle_batch(self, messages: Sequence[ReceivedMessage]) -> BatchDisposition:
-        """Forward one micro-batch according to ``trigger.dispatch_mode`` and map broker verdicts."""
-        if not messages:
-            return BatchDisposition.ack_all()
+    async def _dispatch_mode_batch(self, messages: Sequence[ReceivedMessage]) -> BatchDisposition:
         if self._trigger.dispatch_mode is StreamDispatchMode.EXECUTE_SYNC:
             return await self._handle_execute_sync(messages)
         if self._trigger.dispatch_mode is StreamDispatchMode.START_ASYNC:
             return await self._handle_start_async(messages)
         return await self._handle_signal_workflow(messages)
+
+    async def handle_batch(self, messages: Sequence[ReceivedMessage]) -> BatchDisposition:
+        """Forward one micro-batch according to ``trigger.dispatch_mode`` and map broker verdicts."""
+        if not messages:
+            return BatchDisposition.ack_all()
+        if self._bound_tenant_scope is None:
+            return await self._dispatch_mode_batch(messages)
+        groups, initial_verdicts = partition_messages_by_tenant(self._trigger, messages)
+        group_results: list[tuple[Sequence[ReceivedMessage], BatchDisposition]] = []
+        for tenant_id, tenant_msgs in groups.items():
+            with self._bound_tenant_scope(tenant_id):
+                disposition = await self._dispatch_mode_batch(tenant_msgs)
+            group_results.append((tenant_msgs, disposition))
+        return merge_batch_dispositions(messages, initial_verdicts, group_results)
 
     async def _handle_execute_sync(self, messages: Sequence[ReceivedMessage]) -> BatchDisposition:
         dispatch_fn = self._dispatch_workflow
@@ -120,14 +143,14 @@ class TemporalStreamBridge:
         for chunk_input in plan.chunks:
             try:
                 outcome = await dispatch_fn(chunk_input)
-            except WorkflowFailureError as exc:
-                if is_non_retryable_workflow_failure(exc):
+            except ApplicationError as exc:
+                if exc.non_retryable:
                     logger.error(
                         "stream_bridge_workflow_non_retryable_rejected",
                         trigger_name=self._trigger.trigger_name,
                         workflow_type=self._trigger.workflow_type_name,
                         batch_id=chunk_input.batch_id,
-                        error=str(exc),
+                        error=scrub_string_value(str(exc)),
                     )
                     rejected_coords.extend(
                         StreamMessageCoordinateDto(ack_token=m.ack_token)
@@ -139,7 +162,29 @@ class TemporalStreamBridge:
                     trigger_name=self._trigger.trigger_name,
                     workflow_type=self._trigger.workflow_type_name,
                     batch_id=chunk_input.batch_id,
-                    error=str(exc),
+                    error=scrub_string_value(str(exc)),
+                )
+                return BatchDisposition.nack_all()
+            except WorkflowFailureError as exc:
+                if is_non_retryable_workflow_failure(exc):
+                    logger.error(
+                        "stream_bridge_workflow_non_retryable_rejected",
+                        trigger_name=self._trigger.trigger_name,
+                        workflow_type=self._trigger.workflow_type_name,
+                        batch_id=chunk_input.batch_id,
+                        error=scrub_string_value(str(exc)),
+                    )
+                    rejected_coords.extend(
+                        StreamMessageCoordinateDto(ack_token=m.ack_token)
+                        for m in chunk_input.messages
+                    )
+                    continue
+                logger.exception(
+                    "stream_bridge_workflow_execution_failed",
+                    trigger_name=self._trigger.trigger_name,
+                    workflow_type=self._trigger.workflow_type_name,
+                    batch_id=chunk_input.batch_id,
+                    error=scrub_string_value(str(exc)),
                 )
                 return BatchDisposition.nack_all()
             except (TimeoutError, TemporalError, RPCError, ConnectionError, OSError) as exc:
@@ -148,7 +193,7 @@ class TemporalStreamBridge:
                     trigger_name=self._trigger.trigger_name,
                     workflow_type=self._trigger.workflow_type_name,
                     message_count=len(messages),
-                    error=str(exc),
+                    error=scrub_string_value(str(exc)),
                 )
                 return BatchDisposition.nack_all()
 
@@ -238,7 +283,14 @@ class TemporalStreamBridge:
                 or raw_event.payload_sha256
             )
             wf_hash = hashlib.sha256(f"{msg.topic}:{ext_key}".encode()).hexdigest()[:24]
-            workflow_id = f"cmd-{self._trigger.trigger_name}-{wf_hash}"
+            workflow_id = resolve_scoped_workflow_id(
+                f"cmd-{self._trigger.trigger_name}-{wf_hash}",
+                workflow_scope=self._workflow_scope,
+                trigger_name=self._trigger.trigger_name,
+            )
+            if workflow_id is None:
+                verdicts[ack_token] = ConsumerVerdict.REJECT
+                continue
             start_payload: JsonDict = {
                 "raw_event_id": raw_event.id,
                 "correlation_id": correlation_id,
@@ -257,16 +309,14 @@ class TemporalStreamBridge:
                     "stream_bridge_async_start_failed",
                     trigger_name=self._trigger.trigger_name,
                     workflow_id=workflow_id,
-                    error=str(exc),
+                    error=scrub_string_value(str(exc)),
                 )
                 return partial_nack_disposition(verdicts)
             verdicts[ack_token] = ConsumerVerdict.ACK
-
         return completed_batch_disposition(verdicts)
 
     async def _handle_signal_workflow(
-        self,
-        messages: Sequence[ReceivedMessage],
+        self, messages: Sequence[ReceivedMessage]
     ) -> BatchDisposition:
         signal_fn = self._signal_workflow
         resolver = self._correlation_resolver
@@ -280,6 +330,7 @@ class TemporalStreamBridge:
             resolver=resolver,
             raw_repo=raw_repo,
             object_storage=self._object_storage,
+            workflow_scope=self._workflow_scope,
         )
 
 

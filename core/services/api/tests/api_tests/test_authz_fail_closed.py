@@ -26,6 +26,7 @@ class _CrashingAuthzRuntime:
         client_ip: str | None = None,
         isolation_scope: str = "default",
         required_root_org_unit_id: str | None = None,
+        requested_tenant_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
         _ = (
             bearer_token,
@@ -36,6 +37,7 @@ class _CrashingAuthzRuntime:
             client_ip,
             isolation_scope,
             required_root_org_unit_id,
+            requested_tenant_id,
         )
         raise RuntimeError("unexpected PDP backend crash")
 

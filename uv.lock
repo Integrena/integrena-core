@@ -34,6 +34,7 @@ members = [
     "security",
     "seedwork",
     "sftp",
+    "sharding",
     "simulators",
     "storage",
     "strace",
@@ -117,6 +118,11 @@ dependencies = [
     { name = "webhooks" },
 ]
 
+[package.optional-dependencies]
+multi-tenant = [
+    { name = "sharding", extra = ["api"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "audit", editable = "core/platform/audit" },
@@ -138,11 +144,13 @@ requires-dist = [
     { name = "secret-store", editable = "core/platform/secret_store" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sharding", extras = ["api"], marker = "extra == 'multi-tenant'", editable = "core/platform/sharding" },
     { name = "storage", editable = "core/platform/storage" },
     { name = "temporal", editable = "core/platform/temporal" },
     { name = "uvicorn", specifier = ">=0.34.0" },
     { name = "webhooks", editable = "core/platform/webhooks" },
 ]
+provides-extras = ["multi-tenant"]
 
 [[package]]
 name = "ast-serialize"
@@ -1131,11 +1139,13 @@ dependencies = [
     { name = "pydantic" },
     { name = "replay" },
     { name = "runtime" },
+    { name = "secret-store" },
     { name = "security" },
     { name = "seedwork" },
     { name = "storage" },
     { name = "structlog" },
     { name = "temporal" },
+    { name = "webhooks" },
 ]
 
 [package.metadata]
@@ -1151,11 +1161,13 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "replay", editable = "core/platform/replay" },
     { name = "runtime", editable = "core/platform/runtime" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
     { name = "temporal", editable = "core/platform/temporal" },
+    { name = "webhooks", editable = "core/platform/webhooks" },
 ]
 
 [[package]]
@@ -2754,6 +2766,62 @@ requires-dist = [
 ]
 
 [[package]]
+name = "sharding"
+version = "0.1.0"
+source = { editable = "core/platform/sharding" }
+dependencies = [
+    { name = "authz" },
+    { name = "config" },
+    { name = "database" },
+    { name = "observability" },
+    { name = "runtime" },
+    { name = "security" },
+    { name = "seedwork" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "storage" },
+    { name = "structlog" },
+    { name = "temporal" },
+    { name = "temporalio" },
+]
+
+[package.optional-dependencies]
+api = [
+    { name = "runtime", extra = ["api"] },
+    { name = "secret-store" },
+    { name = "webhooks" },
+]
+migrations = [
+    { name = "alembic" },
+]
+worker = [
+    { name = "runtime", extra = ["worker"] },
+    { name = "secret-store" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", marker = "extra == 'migrations'", specifier = ">=1.14.0" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "observability", editable = "core/platform/observability" },
+    { name = "runtime", editable = "core/platform/runtime" },
+    { name = "runtime", extras = ["api"], marker = "extra == 'api'", editable = "core/platform/runtime" },
+    { name = "runtime", extras = ["worker"], marker = "extra == 'worker'", editable = "core/platform/runtime" },
+    { name = "secret-store", marker = "extra == 'api'", editable = "core/platform/secret_store" },
+    { name = "secret-store", marker = "extra == 'worker'", editable = "core/platform/secret_store" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
+    { name = "storage", editable = "core/platform/storage" },
+    { name = "structlog", specifier = ">=24.1.0" },
+    { name = "temporal", editable = "core/platform/temporal" },
+    { name = "temporalio", specifier = ">=1.9.0" },
+    { name = "webhooks", marker = "extra == 'api'", editable = "core/platform/webhooks" },
+]
+provides-extras = ["api", "worker", "migrations"]
+
+[[package]]
 name = "simulators"
 version = "0.1.0"
 source = { editable = "simulators" }
@@ -3185,6 +3253,11 @@ dependencies = [
     { name = "temporalio" },
 ]
 
+[package.optional-dependencies]
+multi-tenant = [
+    { name = "sharding", extra = ["migrations", "worker"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "audit", editable = "core/platform/audit" },
@@ -3204,12 +3277,14 @@ requires-dist = [
     { name = "secret-store", editable = "core/platform/secret_store" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sharding", extras = ["worker", "migrations"], marker = "extra == 'multi-tenant'", editable = "core/platform/sharding" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporal", editable = "core/platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]
+provides-extras = ["multi-tenant"]
 
 [[package]]
 name = "zstandard"

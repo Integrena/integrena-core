@@ -28,6 +28,11 @@ target_metadata = Base.metadata
 
 
 def _resolve_database_url() -> str:
+    configured = (config.get_main_option("sqlalchemy.url") or "").strip()
+    if configured:
+        if not is_postgres_dsn(configured):
+            raise ValueError("Configured sqlalchemy.url must be a valid PostgreSQL DSN.")
+        return normalize_to_asyncpg(configured)
     raw = os.environ.get("INTEGRENA_DATABASE_URL", "").strip()
     if not raw or not is_postgres_dsn(raw):
         raise ValueError("INTEGRENA_DATABASE_URL must be set to a valid PostgreSQL DSN.")
@@ -35,14 +40,11 @@ def _resolve_database_url() -> str:
 
 
 def run_migrations_offline() -> None:
+    configured = (config.get_main_option("sqlalchemy.url") or "").strip()
     raw = os.environ.get("INTEGRENA_DATABASE_URL", "").strip()
-    if raw:
-        url: str | None = _resolve_database_url()
-    else:
-        configured = (config.get_main_option("sqlalchemy.url") or "").strip()
-        url = (
-            normalize_to_asyncpg(configured) if configured and is_postgres_dsn(configured) else None
-        )
+    url: str | None = (
+        _resolve_database_url() if (configured and is_postgres_dsn(configured)) or raw else None
+    )
     if url is not None:
         context.configure(
             url=url,

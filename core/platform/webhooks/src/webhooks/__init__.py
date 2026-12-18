@@ -21,7 +21,11 @@ from webhooks.domain import (
     resolve_event_discriminator,
 )
 from webhooks.models import WebhookEndpointRecord, WebhookEventRouteRecord
-from webhooks.ports import WebhookEndpointRepositoryPort
+from webhooks.ports import (
+    WebhookEndpointRepositoryPort,
+    WebhookIngressDirectoryPort,
+    WebhookTenantBindingDto,
+)
 
 __all__ = [
     "BODY_EVENT_CANDIDATES",
@@ -38,6 +42,8 @@ __all__ = [
     "WebhookEventRoute",
     "WebhookEventRouteRecord",
     "WebhookIdPrefix",
+    "WebhookIngressDirectoryPort",
+    "WebhookTenantBindingDto",
     "resolve_event_discriminator",
     "webhook_endpoint_to_domain",
     "webhook_endpoint_to_record",

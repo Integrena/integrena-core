@@ -15,8 +15,10 @@ dependencies = [
     "policies",
     "runtime",
     "replay",
+    "secret-store",
     "storage",
     "temporal",
+    "webhooks",
     "fastapi>=0.115.0",
     "pydantic>=2.10.0",
     "structlog>=25.1.0",
@@ -34,8 +36,10 @@ delivery-ledger = { workspace = true }
 policies = { workspace = true }
 runtime = { workspace = true }
 replay = { workspace = true }
+secret-store = { workspace = true }
 storage = { workspace = true }
 temporal = { workspace = true }
+webhooks = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -256,8 +256,29 @@ class ModuleManifest:
         return frozenset(entity.canonical_type for entity in self.entities)
 
 
+@dataclass(frozen=True)
+class TenancyManifest:
+    """Declarative entry-point manifest registered via ``integrena.tenancy``."""
+
+    name: str
+    api_tenancy_factory: CallableRef | None = None
+    worker_tenancy_factory: CallableRef | None = None
+    control_migrations_dir: Path | None = None
+    tenant_rls_migrations_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        clean_name = self.name.strip().lower()
+        if not clean_name or _MODULE_NAME_RE.fullmatch(clean_name) is None:
+            raise ValueError(
+                f"Invalid TenancyManifest.name '{self.name}': "
+                "expected lowercase identifier matching ^[a-z][a-z0-9_-]{0,63}$."
+            )
+        object.__setattr__(self, "name", clean_name)
+
+
 __all__ = [
     "EntityDefinition",
     "ModuleManifest",
     "StreamTriggerSpec",
+    "TenancyManifest",
 ]

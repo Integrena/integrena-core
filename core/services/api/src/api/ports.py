@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -56,7 +57,10 @@ from secret_store import SecretProviderPort
 from security import SsrfPolicy
 from seedwork import DomainError, JsonDict, Result
 from storage import ObjectStoragePort
-from webhooks import WebhookEndpointRepositoryPort
+from webhooks import (
+    WebhookEndpointRepositoryPort,
+    WebhookIngressDirectoryPort,
+)
 
 
 class CircuitBreakerState(StrEnum):
@@ -189,6 +193,8 @@ class ApiRuntime(ApiHostServices):
     sync_run_repo: SyncRunRepositoryPort | None = None
     raw_event_repo: RawEventAuditRepositoryPort | None = None
     webhook_endpoint_repo: WebhookEndpointRepositoryPort | None = None
+    webhook_directory: WebhookIngressDirectoryPort | None = None
+    ingress_tenant_binder: Callable[[str, str], AbstractContextManager[None]] | None = None
     policy_repo: PolicyRepositoryPort | None = None
     policy_registry: PolicyTypeRegistry | None = None
     discovery_connector: EntityDiscoveryPort | None = None

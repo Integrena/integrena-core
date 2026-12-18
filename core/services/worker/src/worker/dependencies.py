@@ -8,7 +8,7 @@ from types import MappingProxyType
 import httpx
 
 from audit import DatabaseProviderRawEventRepository
-from config import RuntimeEnvironment, RuntimeSettings
+from config import RuntimeEnvironment, RuntimeSettings, TenancyMode
 from connections import (
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
@@ -16,7 +16,7 @@ from connections import (
 )
 from connectors import build_builtin_manifest_registry
 from connectors.runtime import ConnectorClientRegistry
-from database import DatabaseProvider
+from database import DatabaseProvider, SessionProviderPort
 from delivery_ledger import (
     DatabaseProviderDeliveryLedgerRepository,
     TwoPhaseDeliveryExecutor,
@@ -39,18 +39,22 @@ from notification import (
 )
 from policies import DatabaseProviderPolicyRepository
 from pubsub import ConnectionBrokerPool, KafkaBrokerPlugin
-from runtime import ModuleManifest, load_module_manifests
+from runtime import ModuleManifest, load_module_manifests, load_tenancy_manifest
 from runtime.worker import (
     RuntimeContext,
     WorkerModuleBundle,
     WorkerModuleSpec,
+    WorkerTenancyBundle,
+    WorkerTenancyContext,
     resolve_worker_modules,
+    resolve_worker_tenancy_bundle,
 )
-from secret_store import MountedSecretsProvider
+from secret_store import MountedSecretsProvider, SecretProviderPort
 from security import SsrfPolicy, resolve_token_cipher
 from security.http_ssrf import build_ssrf_pinned_http_client
 from storage.adapters import ObstoreObjectStorage
 from storage.claim_check import ClaimCheckRouter
+from storage.ports import ObjectStoragePort
 from worker._identity import unique_runtime_identity
 from worker.catalog import (
     build_cell_passthrough_modules,
@@ -97,10 +101,56 @@ async def build_worker_dependencies(
     stream_triggers = build_cell_stream_triggers(resolved_manifests, workflow_catalog)
     passthrough_modules = build_cell_passthrough_modules(resolved_manifests)
 
-    db_provider = DatabaseProvider.from_url(
-        settings.database_url,
-        statement_cache_size=settings.db_statement_cache_size,
+    base_object_storage: ObjectStoragePort = ObstoreObjectStorage.from_cell_config(
+        scheme=settings.object_store_scheme.value,
+        endpoint=settings.object_store_endpoint,
+        bucket=settings.object_store_bucket,
+        access_key=settings.object_store_access_key,
+        secret_key=settings.object_store_secret_key,
+        allow_http=settings.object_store_allow_http,
+        region=settings.object_store_region,
     )
+    base_secret_provider: SecretProviderPort | None = (
+        MountedSecretsProvider(settings.secrets_dir)
+        if settings.secrets_dir is not None and settings.secrets_dir.is_dir()
+        else None
+    )
+
+    tenancy_bundle: WorkerTenancyBundle | None = None
+    db_provider: SessionProviderPort
+    object_storage: ObjectStoragePort
+    secret_provider: SecretProviderPort | None
+    db_closers: tuple[tuple[str, Callable[[], Awaitable[None]]], ...]
+
+    if settings.tenancy_mode is TenancyMode.MULTI_TENANT:
+        tenancy_manifest = load_tenancy_manifest()
+        tenancy_bundle = resolve_worker_tenancy_bundle(
+            tenancy_manifest,
+            WorkerTenancyContext(
+                settings=settings,
+                base_object_storage=base_object_storage,
+                base_secret_provider=base_secret_provider,
+            ),
+        )
+        db_provider = tenancy_bundle.db_provider
+        object_storage = tenancy_bundle.object_storage
+        secret_provider = tenancy_bundle.secret_provider
+        db_closers = tenancy_bundle.closers
+        merged_passthrough = list(passthrough_modules)
+        for mod_path in tenancy_bundle.passthrough_modules:
+            if mod_path not in merged_passthrough:
+                merged_passthrough.append(mod_path)
+        passthrough_modules = tuple(merged_passthrough)
+    else:
+        raw_db_provider = DatabaseProvider.from_url(
+            settings.database_url,
+            statement_cache_size=settings.db_statement_cache_size,
+        )
+        db_provider = raw_db_provider
+        object_storage = base_object_storage
+        secret_provider = base_secret_provider
+        db_closers = (("db_provider", raw_db_provider.close),)
+
     http_client: ResilientHttpClient | None = None
     oauth2_token_manager: DistributedOAuth2TokenManager | None = None
     command_message_publisher: ConnectionBackedCommandMessagePublisher | None = None
@@ -108,15 +158,6 @@ async def build_worker_dependencies(
     module_bundles: list[WorkerModuleBundle] = []
     current_bundle: WorkerModuleBundle | None = None
     try:
-        object_storage = ObstoreObjectStorage.from_cell_config(
-            scheme=settings.object_store_scheme.value,
-            endpoint=settings.object_store_endpoint,
-            bucket=settings.object_store_bucket,
-            access_key=settings.object_store_access_key,
-            secret_key=settings.object_store_secret_key,
-            allow_http=settings.object_store_allow_http,
-            region=settings.object_store_region,
-        )
         ssrf_policy = SsrfPolicy.from_cell_config(
             allow_http=is_local,
             allow_loopback=is_local,
@@ -134,12 +175,7 @@ async def build_worker_dependencies(
         policy_repo = DatabaseProviderPolicyRepository(db_provider)
         sync_run_repo = DatabaseProviderSyncRunRepository(db_provider)
         raw_event_repo = DatabaseProviderRawEventRepository(db_provider)
-        secret_provider = (
-            MountedSecretsProvider(settings.secrets_dir)
-            if settings.secrets_dir is not None and settings.secrets_dir.is_dir()
-            else None
-        )
-        token_cipher = resolve_token_cipher(secret_lookup=secret_provider, environ=environ)
+        token_cipher = resolve_token_cipher(secret_lookup=base_secret_provider, environ=environ)
         oauth2_token_store: DatabaseProviderOAuth2TokenRepository | None = None
         if token_cipher is not None:
             oauth2_token_store = DatabaseProviderOAuth2TokenRepository(
@@ -250,7 +286,7 @@ async def build_worker_dependencies(
             teardown.append(("oauth2_token_manager", oauth2_token_manager.aclose))
         if http_client is not None:
             teardown.append(("http_client", http_client.aclose))
-        teardown.append(("db_provider", db_provider.close))
+        teardown.extend(db_closers)
         await _close_resources_safely(teardown)
         raise
 
@@ -284,6 +320,14 @@ async def build_worker_dependencies(
         egress_rate_limits=MappingProxyType(merged_rate_limits),
         static_egress_slugs=tuple(sorted(merged_static_egress)),
         mtls_configured=mtls_config is not None,
+        tenancy_bundle=tenancy_bundle,
+        db_closers=db_closers,
+        temporal_client_interceptors=(
+            tenancy_bundle.temporal_client_interceptors if tenancy_bundle is not None else ()
+        ),
+        temporal_worker_interceptors=(
+            tenancy_bundle.temporal_worker_interceptors if tenancy_bundle is not None else ()
+        ),
     )
 
 

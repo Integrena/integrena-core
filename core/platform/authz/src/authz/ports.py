@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from authz.domain import (
@@ -128,3 +129,26 @@ class AuthorizationEnginePort(Protocol):
     """Primary inbound port for evaluating authorization decisions via the 4-Layer Local PDP."""
 
     async def evaluate(self, request: AuthzRequest) -> AuthzDecision: ...
+
+
+@dataclass(frozen=True)
+class ResolvedTenantRequestScope:
+    """Verified multi-tenant authorization scope extracted from signed OIDC claims."""
+
+    tenant_id: str
+    app_slug: str
+    isolation_scope: str
+    required_root_org_unit_id: str
+    org_unit_id: str | None = None
+
+
+class TenantRequestScopeResolverPort(Protocol):
+    """Port resolving fail-closed tenant isolation scope after JWT signature verification."""
+
+    def resolve_from_claims(
+        self,
+        *,
+        claims: TokenClaims,
+        requested_org_unit_id: str | None,
+        requested_tenant_id: str | None,
+    ) -> Result[ResolvedTenantRequestScope, DomainError]: ...

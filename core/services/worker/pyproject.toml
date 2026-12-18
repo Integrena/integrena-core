@@ -47,6 +47,12 @@ http-client = { workspace = true }
 policies = { workspace = true }
 runtime = { workspace = true }
 storage = { workspace = true }
+sharding = { workspace = true }
+
+[project.optional-dependencies]
+multi-tenant = [
+    "sharding[worker,migrations]",
+]
 
 [build-system]
 requires = ["hatchling"]

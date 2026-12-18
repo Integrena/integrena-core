@@ -11,9 +11,10 @@ from temporalio.service import RPCError
 from audit import RawEventAuditRepositoryPort
 from pubsub import BatchDisposition, ConsumerVerdict, ReceivedMessage
 from runtime import StreamTriggerSpec
+from security import scrub_string_value
 from seedwork import JsonDict, ValidationError, generate_id
 from storage.ports import ObjectStoragePort
-from temporal import StreamCorrelationResolverPort
+from temporal import StreamCorrelationResolverPort, WorkflowTenantScopePort
 from worker.stream_chunking import WorkflowSignalDispatcher, _extract_json_path
 from worker.stream_raw_events import (
     build_claim_check_late_payload,
@@ -34,6 +35,7 @@ async def handle_signal_workflow_batch(
     resolver: StreamCorrelationResolverPort,
     raw_repo: RawEventAuditRepositoryPort,
     object_storage: ObjectStoragePort | None,
+    workflow_scope: WorkflowTenantScopePort | None = None,
 ) -> BatchDisposition:
     """Resolve correlated workflow targets, persist raw audit events, and send Temporal signals."""
     signal_name = trigger.signal_name
@@ -148,6 +150,20 @@ async def handle_signal_workflow_batch(
             verdicts[ack_token] = ConsumerVerdict.ACK
             continue
 
+        target_workflow_id = target.workflow_id
+        if workflow_scope is not None:
+            scoped_res = workflow_scope.format_workflow_id(target_workflow_id)
+            if scoped_res.is_err:
+                logger.error(
+                    "stream_bridge_signal_target_scope_rejected",
+                    trigger_name=trigger.trigger_name,
+                    workflow_id=target_workflow_id,
+                    error=scoped_res.unwrap_err().message,
+                )
+                verdicts[ack_token] = ConsumerVerdict.REJECT
+                continue
+            target_workflow_id = scoped_res.unwrap()
+
         signal_payload: JsonDict = {
             "raw_event_id": raw_event.id,
             "correlation_id": correlation_id,
@@ -157,14 +173,14 @@ async def handle_signal_workflow_batch(
             "bronze_uri": raw_event.bronze_uri,
         }
         try:
-            delivered = await signal_fn(target.workflow_id, signal_name, signal_payload)
+            delivered = await signal_fn(target_workflow_id, signal_name, signal_payload)
         except (TimeoutError, TemporalError, RPCError, ConnectionError, OSError) as exc:
             logger.exception(
                 "stream_bridge_signal_delivery_failed",
                 trigger_name=trigger.trigger_name,
                 workflow_id=target.workflow_id,
                 signal_name=signal_name,
-                error=str(exc),
+                error=scrub_string_value(str(exc)),
             )
             return partial_nack_disposition(verdicts)
 

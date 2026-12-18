@@ -24,6 +24,7 @@ from energy.workflows.gateways.enterprise import (
     ConnectionBackedOmsPublisher,
     resolve_oms_outages_endpoint,
 )
+from storage.adapters import ObstoreObjectStorage
 from worker.catalog import default_cell_stream_triggers
 from worker.dependencies import build_worker_dependencies
 from worker.runner import run_until_shutdown
@@ -50,6 +51,7 @@ async def test_build_worker_dependencies_constructs_valid_adapters() -> None:
     )
     deps = await build_worker_dependencies(settings)
     try:
+        assert isinstance(deps.object_storage, ObstoreObjectStorage)
         assert deps.object_storage.base_uri == "memory://worker-test"
         assert len(deps.module_bundles) == 1
         assert deps.module_bundles[0].module_name == "energy"

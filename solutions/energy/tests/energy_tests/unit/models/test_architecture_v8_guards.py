@@ -62,6 +62,7 @@ def test_solutions_contain_zero_tenancy_columns() -> None:
 def test_refactored_tests_forbid_mocks_and_monkeypatch() -> None:
     guarded_test_roots = (
         _REPO_ROOT / "core" / "platform" / "runtime" / "tests",
+        _REPO_ROOT / "core" / "platform" / "sharding" / "tests",
         _REPO_ROOT / "core" / "connectors" / "tests",
         _REPO_ROOT / "core" / "services" / "api" / "tests",
         _REPO_ROOT / "core" / "services" / "worker" / "tests",

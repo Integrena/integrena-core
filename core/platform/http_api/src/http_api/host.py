@@ -10,7 +10,12 @@ from fastapi import HTTPException, Request
 from authz import AuthzReasonCode
 from config import RuntimeSettings
 from http_api.module_extensions import ApiModuleExtensions
-from http_api.ports import AuthzRuntimePort, PlatformOpsStorePort
+from http_api.ports import (
+    AuthzRuntimePort,
+    PlatformOpsStorePort,
+    ReadinessProbePort,
+    TenantContextBinderFn,
+)
 from runtime.catalog import ApiModuleCatalog, empty_api_module_catalog
 
 logger = structlog.get_logger(__name__)
@@ -27,6 +32,8 @@ class ApiHostServices:
     trusted_proxy_cidrs: tuple[str, ...] = ()
     module_catalog: ApiModuleCatalog | None = None
     module_extensions: ApiModuleExtensions = field(default_factory=ApiModuleExtensions)
+    readiness_probe: ReadinessProbePort | None = None
+    tenant_context_binder: TenantContextBinderFn | None = None
 
     def resolved_module_catalog(self) -> ApiModuleCatalog:
         """Return active ApiModuleCatalog or a fail-closed platform-only catalog."""

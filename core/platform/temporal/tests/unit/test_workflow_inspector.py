@@ -222,11 +222,12 @@ class _FakeTemporalClient:
     async def list_schedules(
         self,
         *,
+        query: str | None = None,
         page_size: int = 25,
         next_page_token: bytes | None = None,
         rpc_timeout: timedelta | None = None,
     ) -> _FakePageIterator[_FakeScheduleListEntry]:
-        _ = (page_size, next_page_token, rpc_timeout)
+        _ = (query, page_size, next_page_token, rpc_timeout)
         return self._schedule_iterator
 
     def get_schedule_handle(self, schedule_id: str) -> _FakeScheduleHandle:

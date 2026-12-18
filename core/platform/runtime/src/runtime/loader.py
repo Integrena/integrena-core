@@ -6,10 +6,11 @@ from collections.abc import Callable, Sequence
 from importlib import metadata
 from typing import Protocol
 
-from runtime.manifest import ModuleManifest
+from runtime.manifest import ModuleManifest, TenancyManifest
 from seedwork import CallableRef, resolve_callable_ref
 
 MODULE_ENTRY_POINT_GROUP = "integrena.modules"
+TENANCY_ENTRY_POINT_GROUP = "integrena.tenancy"
 
 
 class EntryPointPort(Protocol):
@@ -115,11 +116,39 @@ def load_module_manifests(
     return tuple(manifests)
 
 
+def load_tenancy_manifest(
+    tenancy_provider: str = "default",
+    *,
+    entry_points_fn: Callable[[str], Sequence[EntryPointPort]] | None = None,
+) -> TenancyManifest:
+    """Instantiate and validate the ``TenancyManifest`` via ``integrena.tenancy`` entry points."""
+    factories = load_entry_point_factories(
+        TENANCY_ENTRY_POINT_GROUP,
+        (tenancy_provider,),
+        entry_points_fn=entry_points_fn,
+    )
+    requested_name, factory = factories[0]
+    manifest = factory()
+    if not isinstance(manifest, TenancyManifest):
+        raise TypeError(
+            f"Tenancy entry point '{requested_name}' returned {type(manifest).__name__}, "
+            "which is not a TenancyManifest."
+        )
+    if manifest.name != requested_name:
+        raise ValueError(
+            f"Tenancy entry point '{requested_name}' declared mismatched manifest name "
+            f"'{manifest.name}'."
+        )
+    return manifest
+
+
 __all__ = [
     "MODULE_ENTRY_POINT_GROUP",
+    "TENANCY_ENTRY_POINT_GROUP",
     "CallableRef",
     "EntryPointPort",
     "load_entry_point_factories",
     "load_module_manifests",
+    "load_tenancy_manifest",
     "resolve_callable_ref",
 ]

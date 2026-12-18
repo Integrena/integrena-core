@@ -10,6 +10,7 @@ from typing import Protocol
 
 import structlog
 from temporalio.client import Client
+from temporalio.worker import Interceptor as WorkerInterceptor
 from temporalio.worker import Worker
 
 from config import RuntimeSettings
@@ -48,6 +49,7 @@ class TierWorkerBuilderPort(Protocol):
         activity_handlers: Sequence[object],
         passthrough_modules: Sequence[str] = ...,
         identity: str | None = ...,
+        interceptors: Sequence[WorkerInterceptor] = ...,
         on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = ...,
     ) -> Worker: ...
 
@@ -64,6 +66,7 @@ class EgressWorkerBuilderPort(Protocol):
         passthrough_modules: Sequence[str] = ...,
         max_requests_per_second: float | None = ...,
         identity: str | None = ...,
+        interceptors: Sequence[WorkerInterceptor] = ...,
         on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = ...,
     ) -> Worker: ...
 
@@ -109,6 +112,7 @@ def _build_critical_tier_worker(
         activity_handlers=resolved_handlers,
         passthrough_modules=deps.passthrough_modules,
         identity=identity or unique_runtime_identity(f"{settings.instance_id}-critical-worker"),
+        interceptors=deps.temporal_worker_interceptors,
         on_fatal_error=on_fatal_error,
     )
 
@@ -127,6 +131,7 @@ def _build_temporal_workers(
     task_queues: list[str] = []
     handlers = deps.all_activity_handlers()
     passthrough_modules = deps.passthrough_modules
+    worker_interceptors = deps.temporal_worker_interceptors
 
     if options.egress_slug is not None:
         slug = options.egress_slug
@@ -142,6 +147,7 @@ def _build_temporal_workers(
                 passthrough_modules=passthrough_modules,
                 max_requests_per_second=rate_limit,
                 identity=unique_runtime_identity(f"{settings.instance_id}-{queue_name}-worker"),
+                interceptors=worker_interceptors,
                 on_fatal_error=on_fatal_error,
             )
         )
@@ -188,6 +194,7 @@ def _build_temporal_workers(
                     activity_handlers=handlers,
                     passthrough_modules=passthrough_modules,
                     identity=unique_runtime_identity(f"{settings.instance_id}-default-worker"),
+                    interceptors=worker_interceptors,
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -206,6 +213,7 @@ def _build_temporal_workers(
                     activity_handlers=handlers,
                     passthrough_modules=passthrough_modules,
                     identity=unique_runtime_identity(f"{settings.instance_id}-batch-worker"),
+                    interceptors=worker_interceptors,
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -228,6 +236,7 @@ def _build_temporal_workers(
                     passthrough_modules=passthrough_modules,
                     max_requests_per_second=deps.egress_rate_limits.get(slug),
                     identity=unique_runtime_identity(f"{settings.instance_id}-{queue_name}-worker"),
+                    interceptors=worker_interceptors,
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -250,7 +259,8 @@ async def run_temporal_worker(settings: RuntimeSettings, options: WorkerCliOptio
             build_temporal_connection_config(
                 settings,
                 identity=unique_runtime_identity(f"{settings.instance_id}-{role_name}-client"),
-            )
+            ),
+            interceptors=deps.temporal_client_interceptors,
         )
         fatal_errors: list[BaseException] = []
 

@@ -38,6 +38,7 @@ class TokenClaims:
     roles: tuple[str, ...] = ()
     bound_org_unit_id: str | None = None
     azp: str | None = None
+    tenant_id: str | None = None
 
 
 @dataclass(frozen=True)

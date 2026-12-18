@@ -5,17 +5,31 @@ from __future__ import annotations
 import argparse
 import os
 from collections.abc import Callable, Mapping, Sequence
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 
 from alembic import command
 from alembic.config import Config
 
-from config import RuntimeSettings
-from runtime.loader import EntryPointPort, load_module_manifests, resolve_callable_ref
+from config import RuntimeSettings, TenancyMode
+from runtime.loader import (
+    EntryPointPort,
+    load_module_manifests,
+    load_tenancy_manifest,
+    resolve_callable_ref,
+)
 from runtime.manifest import ModuleManifest
 
 _DEFAULT_ALEMBIC_INI = Path("migrations/alembic.ini")
+
+
+class MultiTenantMigrationScope(StrEnum):
+    """Target migration scope when ``tenancy_mode`` is ``TenancyMode.MULTI_TENANT``."""
+
+    ALL = "all"
+    CONTROL_PLANE = "control-plane"
+    DATA_PLANE = "data-plane"
 
 
 def load_module_tables(manifests: Sequence[ModuleManifest]) -> None:
@@ -38,6 +52,22 @@ def load_module_tables(manifests: Sequence[ModuleManifest]) -> None:
         loader()
 
 
+def _append_unique_dir(
+    locations: list[str],
+    seen_locs: set[str],
+    directory: Path,
+    *,
+    label: str,
+) -> None:
+    resolved = directory.resolve()
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"{label} migrations_dir does not exist: '{resolved}'.")
+    loc_str = str(resolved)
+    if loc_str not in seen_locs:
+        seen_locs.add(loc_str)
+        locations.append(loc_str)
+
+
 def build_alembic_config(
     *,
     alembic_ini: Path = _DEFAULT_ALEMBIC_INI,
@@ -45,43 +75,94 @@ def build_alembic_config(
     manifests: Sequence[ModuleManifest] | None = None,
     environ: Mapping[str, str] | None = None,
     entry_points_fn: Callable[[str], Sequence[EntryPointPort]] | None = None,
+    mt_scope: MultiTenantMigrationScope = MultiTenantMigrationScope.ALL,
 ) -> tuple[Config, tuple[ModuleManifest, ...]]:
-    """Compose an Alembic ``Config`` dynamically injecting enabled module migration directories."""
+    """Compose an Alembic ``Config`` dynamically injecting enabled module and tenancy migrations."""
     if not alembic_ini.is_file():
         raise FileNotFoundError(f"Alembic config not found at '{alembic_ini}'.")
 
+    env_map = os.environ if environ is None else environ
+    settings: RuntimeSettings | None = None
     if manifests is not None:
         resolved_manifests = tuple(manifests)
     else:
+        settings = RuntimeSettings.from_env(env_map)
         module_names = (
-            tuple(enabled_modules)
-            if enabled_modules is not None
-            else RuntimeSettings.from_env(
-                os.environ if environ is None else environ
-            ).enabled_modules
+            tuple(enabled_modules) if enabled_modules is not None else settings.enabled_modules
         )
         resolved_manifests = load_module_manifests(module_names, entry_points_fn=entry_points_fn)
+
+    tenancy_mode = (
+        settings.tenancy_mode
+        if settings is not None
+        else RuntimeSettings.from_env(env_map).tenancy_mode
+        if "INTEGRENA_TENANCY_MODE" in env_map
+        else TenancyMode.DEDICATED
+    )
+    if (
+        tenancy_mode is TenancyMode.MULTI_TENANT
+        and mt_scope is MultiTenantMigrationScope.CONTROL_PLANE
+    ):
+        cp_settings = settings if settings is not None else RuntimeSettings.from_env(env_map)
+        cp_url = cp_settings.control_plane_database_url or cp_settings.database_url
+        if not cp_url or not cp_url.strip():
+            raise ValueError(
+                "INTEGRENA_CONTROL_PLANE_DATABASE_URL (or INTEGRENA_DATABASE_URL) is required "
+                "for Multi-Tenant control-plane migrations."
+            )
+        cfg = Config(str(alembic_ini))
+        tenancy_manifest = load_tenancy_manifest(entry_points_fn=entry_points_fn)
+        locations: list[str] = []
+        seen_locs: set[str] = set()
+        if tenancy_manifest.control_migrations_dir is not None:
+            _append_unique_dir(
+                locations,
+                seen_locs,
+                tenancy_manifest.control_migrations_dir,
+                label=f"Tenancy '{tenancy_manifest.name}' control",
+            )
+        cfg.set_main_option("sqlalchemy.url", cp_url)
+        cfg.set_main_option("path_separator", "os")
+        cfg.set_main_option("version_locations", os.pathsep.join(locations))
+        return cfg, resolved_manifests
 
     load_module_tables(resolved_manifests)
 
     cfg = Config(str(alembic_ini))
     base_script_loc = cfg.get_main_option("script_location") or str(alembic_ini.parent)
     base_versions_dir = (Path(base_script_loc) / "versions").resolve()
-    locations: list[str] = [str(base_versions_dir)]
-    seen_locs: set[str] = {str(base_versions_dir)}
+    locations = [str(base_versions_dir)]
+    seen_locs = {str(base_versions_dir)}
 
     for manifest in resolved_manifests:
         if manifest.migrations_dir is None:
             continue
-        mod_dir = manifest.migrations_dir.resolve()
-        if not mod_dir.is_dir():
-            raise FileNotFoundError(
-                f"Module '{manifest.name}' migrations_dir does not exist: '{mod_dir}'."
+        _append_unique_dir(
+            locations,
+            seen_locs,
+            manifest.migrations_dir,
+            label=f"Module '{manifest.name}'",
+        )
+
+    if tenancy_mode is TenancyMode.MULTI_TENANT:
+        tenancy_manifest = load_tenancy_manifest(entry_points_fn=entry_points_fn)
+        if tenancy_manifest.tenant_rls_migrations_dir is not None:
+            _append_unique_dir(
+                locations,
+                seen_locs,
+                tenancy_manifest.tenant_rls_migrations_dir,
+                label=f"Tenancy '{tenancy_manifest.name}' RLS",
             )
-        loc_str = str(mod_dir)
-        if loc_str not in seen_locs:
-            seen_locs.add(loc_str)
-            locations.append(loc_str)
+        if (
+            mt_scope is MultiTenantMigrationScope.ALL
+            and tenancy_manifest.control_migrations_dir is not None
+        ):
+            _append_unique_dir(
+                locations,
+                seen_locs,
+                tenancy_manifest.control_migrations_dir,
+                label=f"Tenancy '{tenancy_manifest.name}' control",
+            )
 
     cfg.set_main_option("path_separator", "os")
     cfg.set_main_option("version_locations", os.pathsep.join(locations))
@@ -109,6 +190,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Path to Alembic configuration file (default: migrations/alembic.ini).",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
+    parser.add_argument(
+        "--mt-scope",
+        choices=[scope.value for scope in MultiTenantMigrationScope],
+        default=MultiTenantMigrationScope.ALL.value,
+        help="Target multi-tenant DB scope (all, control-plane, data-plane).",
+    )
     up = sub.add_parser("upgrade", help="Upgrade database to target revision(s).")
     up.add_argument("revision", nargs="?", default="heads")
     down = sub.add_parser("downgrade", help="Downgrade database to target revision.")
@@ -117,7 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("current", help="Display current applied revision(s).")
 
     args = parser.parse_args(list(argv) if argv is not None else None)
-    cfg, _ = build_alembic_config(alembic_ini=args.config)
+    cfg, _ = build_alembic_config(
+        alembic_ini=args.config,
+        mt_scope=MultiTenantMigrationScope(str(args.mt_scope)),
+    )
     handler = _MIGRATE_COMMANDS[str(args.cmd)]
     handler(cfg, args)
     return 0
