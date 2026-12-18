@@ -68,7 +68,8 @@ rules:
     severity: ERROR
     paths:
       include:
-        - "**/src/**/workflows/**"
+        - "**/src/**/workflows/definitions/**"
+        - "**/src/**/temporal/workflows/**"
       exclude:
         - "**/activities/**"
     message: "Temporal workflows must remain 100% deterministic. Use workflow.now(), workflow.sleep(), and workflow.uuid4() instead of wall-clock/random/uuid calls."

@@ -1,4 +1,4 @@
-"""Unit tests for ApiHostServices, RequireCapability, and require_plugin_state."""
+"""Unit tests for ApiHostServices, RequireCapability, and require_module_state."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from fastapi.testclient import TestClient
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode, PlatformCapability
 from http_api import (
     ApiHostServices,
-    ApiPluginRuntimeExtensions,
+    ApiModuleExtensions,
     AuthenticatedOperator,
     PiiVisibilityMode,
     RequireCapability,
     extract_bearer_token,
     get_api_host,
-    require_plugin_state,
+    require_module_state,
     resolve_resource_pii_visibility_mode,
 )
 from seedwork import AuthorizationError, DomainError, InternalError, Result
@@ -109,18 +109,18 @@ def test_get_api_host_fails_closed_when_missing() -> None:
 
 
 @pytest.mark.unit
-def test_require_plugin_state_resolves_typed_state() -> None:
+def test_require_module_state_resolves_typed_state() -> None:
     app = FastAPI()
     app.state.api_host = ApiHostServices(
         authz_runtime=None,
-        plugin_extensions=ApiPluginRuntimeExtensions(
-            plugin_state={"demo": _DemoPluginState(label="active")}
+        module_extensions=ApiModuleExtensions(
+            module_state={"demo": _DemoPluginState(label="active")}
         ),
     )
 
     @app.get("/state")
     async def _state(request: Request) -> dict[str, str]:
-        st = require_plugin_state(request, "demo", _DemoPluginState)
+        st = require_module_state(request, "demo", _DemoPluginState)
         return {"label": st.label}
 
     client = TestClient(app)
@@ -130,13 +130,13 @@ def test_require_plugin_state_resolves_typed_state() -> None:
 
 
 @pytest.mark.unit
-def test_require_plugin_state_fails_closed_when_plugin_missing() -> None:
+def test_require_module_state_fails_closed_when_module_missing() -> None:
     app = FastAPI()
     app.state.api_host = ApiHostServices(authz_runtime=None)
 
     @app.get("/state")
     async def _state(request: Request) -> dict[str, str]:
-        st = require_plugin_state(request, "missing", _DemoPluginState)
+        st = require_module_state(request, "missing", _DemoPluginState)
         return {"label": st.label}
 
     client = TestClient(app)

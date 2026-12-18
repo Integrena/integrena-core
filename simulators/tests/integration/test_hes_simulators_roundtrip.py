@@ -9,41 +9,41 @@ from pathlib import Path
 import pytest
 
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
-from energy_ami import BatchIngestContext
-from energy_ami.pipeline.process_bronze_batch import (
-    InMemoryMeterAssetSnapshot,
-    ProcessBronzeBatchCommand,
-    ProcessBronzeBatchCoordinator,
-)
-from energy_ami.vee.engine import PolarsPreVeeEngine
-from energy_ami.vee.policy import (
-    DstAmbiguousPolicy,
-    VeePolicy,
-)
-from energy_canonical import (
+from energy.entities.models import (
     BatchStatus,
     DeviceCommandType,
     HesVendor,
     MeterAssetVeeSnapshot,
 )
-from energy_connectors.hes import (
-    ItronOpenWayHesConnector,
-    LandisGyrHesConnector,
-    SiemensEnergyIpHesConnector,
-    ZonosHesConnector,
+from energy.logic.vee.engine_rules.engine import PolarsPreVeeEngine
+from energy.logic.vee.engine_rules.policy import (
+    DstAmbiguousPolicy,
+    VeePolicy,
 )
-from energy_connectors.parsers import (
+from energy.logic.vee.pipeline.process_bronze_batch import (
+    InMemoryMeterAssetSnapshot,
+    ProcessBronzeBatchCommand,
+    ProcessBronzeBatchCoordinator,
+)
+from energy.logic.vee.ports import BatchIngestContext
+from energy.logic.vee.sinks.parquet_sink import ParquetSilverSink
+from energy.normalizers.parsers import (
     ItronOpenWayParser,
     LandisGyrParser,
     SiemensEnergyIpParser,
     ZonosProfileParser,
     default_vendor_parser_registry,
 )
-from energy_connectors.ports.outbound import (
+from energy.workflows.gateways.hes import (
+    ItronOpenWayHesConnector,
+    LandisGyrHesConnector,
+    SiemensEnergyIpHesConnector,
+    ZonosHesConnector,
+)
+from energy.workflows.gateways.ports.outbound import (
     DeviceControlCommand,
     HesSliceDispatchSpec,
 )
-from energy_connectors.sinks.parquet_sink import ParquetSilverSink
 from http_client import SoapVersion
 from http_client.soap import (
     SoapMtlsClient,

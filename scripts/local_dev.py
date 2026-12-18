@@ -869,11 +869,11 @@ def run_infra_up(
         "--no-sync",
         "--env-file",
         str(env_path),
-        "alembic",
-        "-c",
-        "migrations/alembic.ini",
+        "python",
+        "-m",
+        "runtime.migrate",
         "upgrade",
-        "head",
+        "heads",
     ]
     if runner(migrate_cmd, False).returncode != 0:
         sys.stderr.write("Database migration failed (pnpm db:migrate).\n")

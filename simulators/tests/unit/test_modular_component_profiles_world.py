@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from energy_canonical import HesVendor
+from energy.entities.models import HesVendor
 from simulators.common import (
     BoundedRingBuffer,
     ComponentModeUpdate,

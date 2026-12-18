@@ -23,7 +23,7 @@ from api.application import (
     TriggerEntitySyncUseCase,
     UpsertConnectionEntityInput,
 )
-from api.ports import AuthenticatedOperator, resolve_plugin_bundle
+from api.ports import AuthenticatedOperator, resolve_module_catalog
 from api.routers.connections.schemas import (
     ConnectionEntitiesResponse,
     ConnectionEntityResponse,
@@ -112,7 +112,7 @@ async def save_connection_entities(
     ],
 ) -> ConnectionEntitiesResponse:
     runtime = get_api_runtime(request)
-    bundle = resolve_plugin_bundle(runtime)
+    bundle = resolve_module_catalog(runtime)
     res = await SaveConnectionEntitiesUseCase(
         connection_repo=runtime.connection_repo,
         sync_orchestrator=runtime.sync_orchestrator,

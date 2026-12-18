@@ -12,7 +12,10 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from energy_canonical import HesDispatchMode, HesVendor
+from energy.entities.models import (
+    HesDispatchMode,
+    HesVendor,
+)
 from seedwork import JsonDict
 from simulators.common.chaos import ChaosEngine
 from simulators.common.discovery_routes import BoundedRingBuffer

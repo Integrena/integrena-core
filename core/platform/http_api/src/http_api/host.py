@@ -1,4 +1,4 @@
-"""Single unified FastAPI host container (app.state.api_host) and typed plugin state lookup."""
+"""Single unified FastAPI host container (app.state.api_host) and typed module state lookup."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from fastapi import HTTPException, Request
 
 from authz import AuthzReasonCode
 from config import RuntimeSettings
-from http_api.plugin import ApiPluginRuntimeExtensions
+from http_api.module_extensions import ApiModuleExtensions
 from http_api.ports import AuthzRuntimePort, PlatformOpsStorePort
-from plugins.api import ApiPluginBundle, compose_api_plugin_bundle
+from runtime.catalog import ApiModuleCatalog, empty_api_module_catalog
 
 logger = structlog.get_logger(__name__)
 
-_EMPTY_API_PLUGIN_BUNDLE: ApiPluginBundle = compose_api_plugin_bundle(())
+_EMPTY_API_MODULE_CATALOG: ApiModuleCatalog = empty_api_module_catalog()
 
 
 @dataclass(frozen=True)
@@ -25,14 +25,12 @@ class ApiHostServices:
     authz_runtime: AuthzRuntimePort | None
     platform_ops_store: PlatformOpsStorePort | None = None
     trusted_proxy_cidrs: tuple[str, ...] = ()
-    plugin_bundle: ApiPluginBundle | None = None
-    plugin_extensions: ApiPluginRuntimeExtensions = field(
-        default_factory=ApiPluginRuntimeExtensions
-    )
+    module_catalog: ApiModuleCatalog | None = None
+    module_extensions: ApiModuleExtensions = field(default_factory=ApiModuleExtensions)
 
-    def resolved_plugin_bundle(self) -> ApiPluginBundle:
-        """Return active ApiPluginBundle or a fail-closed empty platform bundle."""
-        return self.plugin_bundle if self.plugin_bundle is not None else _EMPTY_API_PLUGIN_BUNDLE
+    def resolved_module_catalog(self) -> ApiModuleCatalog:
+        """Return active ApiModuleCatalog or a fail-closed platform-only catalog."""
+        return self.module_catalog if self.module_catalog is not None else _EMPTY_API_MODULE_CATALOG
 
 
 def get_api_host(request: Request) -> ApiHostServices:
@@ -54,28 +52,28 @@ def get_api_host(request: Request) -> ApiHostServices:
     return host
 
 
-def require_plugin_state[T](
+def require_module_state[T](
     request: Request,
-    plugin_name: str,
+    module_name: str,
     expected_type: type[T],
 ) -> T:
-    """Resolve strongly-typed plugin runtime state from ``app.state.api_host`` or fail closed 503."""
+    """Resolve strongly-typed module runtime state from ``app.state.api_host`` or fail closed 503."""
     host = get_api_host(request)
-    key = plugin_name.strip().lower()
-    raw_state = host.plugin_extensions.plugin_state.get(key)
+    key = module_name.strip().lower()
+    raw_state = host.module_extensions.module_state.get(key)
     if not isinstance(raw_state, expected_type):
         logger.error(
-            "api_plugin_state_unconfigured",
-            plugin_name=key,
+            "api_module_state_unconfigured",
+            module_name=key,
             expected_type=expected_type.__name__,
         )
         raise HTTPException(
             status_code=503,
             detail={
-                "code": "PLUGIN_RUNTIME_UNAVAILABLE",
-                "message": f"Solution plugin '{key}' runtime state is not initialized.",
+                "code": "MODULE_RUNTIME_UNAVAILABLE",
+                "message": f"Module '{key}' runtime state is not initialized.",
                 "remediation_hint": (
-                    f"Ensure plugin '{key}' is enabled and initialized in API lifespan."
+                    f"Ensure module '{key}' is enabled and initialized in API lifespan."
                 ),
             },
         )

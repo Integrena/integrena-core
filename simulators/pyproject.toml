@@ -14,10 +14,9 @@ dependencies = [
     "pubsub",
     "temporal",
     "notification",
-    "energy-canonical",
-    "energy-ami",
-    "energy-connectors",
-    "energy-workflows",
+    "connectors[clients,parsers]",
+    "runtime[worker]",
+    "energy[worker]",
     "fastapi>=0.115.0",
     "httpx>=0.28.0",
     "lxml>=5.3.0",
@@ -36,10 +35,9 @@ storage = { workspace = true }
 pubsub = { workspace = true }
 temporal = { workspace = true }
 notification = { workspace = true }
-energy-canonical = { workspace = true }
-energy-ami = { workspace = true }
-energy-connectors = { workspace = true }
-energy-workflows = { workspace = true }
+connectors = { workspace = true }
+runtime = { workspace = true }
+energy = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

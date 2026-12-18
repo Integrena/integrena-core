@@ -33,7 +33,7 @@ from config import RuntimeSettings
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
 
 from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
-from ._ingress_test_fakes import StubLayer1SolutionPlugin
+from ._ingress_test_fakes import build_stub_module_manifest
 
 
 def _build_delivery_pii_client() -> tuple[
@@ -87,8 +87,8 @@ def _build_delivery_pii_client() -> tuple[
     app = create_app(
         RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=oidc.authz_runtime, platform_ops_store=ops_store),
-        plugins=(
-            StubLayer1SolutionPlugin(non_pii_delivery_ref_types=frozenset({"TELEMETRY_EVENT"})),
+        manifests=(
+            build_stub_module_manifest(non_pii_delivery_ref_types=frozenset({"TELEMETRY_EVENT"})),
         ),
     )
     return TestClient(app), oidc, ops_store, service_order_dlv, outage_dlv

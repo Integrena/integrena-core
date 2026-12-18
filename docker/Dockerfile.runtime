@@ -31,64 +31,30 @@ COPY core/platform/delivery_ledger/pyproject.toml ./core/platform/delivery_ledge
 COPY core/platform/entity_map/pyproject.toml ./core/platform/entity_map/pyproject.toml
 COPY core/platform/webhooks/pyproject.toml ./core/platform/webhooks/pyproject.toml
 COPY core/platform/policies/pyproject.toml ./core/platform/policies/pyproject.toml
-COPY core/platform/plugins/pyproject.toml ./core/platform/plugins/pyproject.toml
+COPY core/platform/runtime/pyproject.toml ./core/platform/runtime/pyproject.toml
 COPY core/platform/http_api/pyproject.toml ./core/platform/http_api/pyproject.toml
 COPY core/platform/storage/pyproject.toml ./core/platform/storage/pyproject.toml
 COPY core/platform/sftp/pyproject.toml ./core/platform/sftp/pyproject.toml
 COPY core/platform/http_client/pyproject.toml ./core/platform/http_client/pyproject.toml
 COPY core/platform/olap/pyproject.toml ./core/platform/olap/pyproject.toml
 COPY core/connectors/pyproject.toml ./core/connectors/pyproject.toml
-COPY solutions/energy/canonical/pyproject.toml ./solutions/energy/canonical/pyproject.toml
-COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.toml
-COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
-COPY solutions/energy/connectors/pyproject.toml ./solutions/energy/connectors/pyproject.toml
-COPY solutions/energy/workflows/pyproject.toml ./solutions/energy/workflows/pyproject.toml
-COPY solutions/energy/api_plugin/pyproject.toml ./solutions/energy/api_plugin/pyproject.toml
-COPY solutions/energy/worker_plugin/pyproject.toml ./solutions/energy/worker_plugin/pyproject.toml
+COPY solutions/energy/pyproject.toml ./solutions/energy/pyproject.toml
+# Manifest-only copies for uv workspace lockfile resolution; api/http-api/fastapi/uvicorn/simulators are NEVER installed into runtime worker images.
 COPY core/services/api/pyproject.toml ./core/services/api/pyproject.toml
 COPY core/services/worker/pyproject.toml ./core/services/worker/pyproject.toml
-# Manifest-only copy for uv workspace lockfile resolution; simulators are NEVER installed into runtime images.
 COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
 RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
+    --extra worker \
     --extra clients \
     --extra parsers \
-    --package seedwork \
-    --package config \
-    --package observability \
-    --package secret-store \
-    --package security \
-    --package authz \
-    --package database \
-    --package pubsub \
-    --package temporal \
-    --package strace \
-    --package replay \
-    --package notification \
-    --package audit \
-    --package connections \
-    --package delivery-ledger \
-    --package entity-map \
-    --package webhooks \
-    --package policies \
-    --package plugins \
-    --package http-api \
-    --package storage \
-    --package sftp \
-    --package http-client \
-    --package olap \
+    --extra migrations \
+    --package runtime \
     --package connectors \
-    --package energy-canonical \
-    --package energy-store \
-    --package energy-ami \
-    --package energy-connectors \
-    --package energy-workflows \
-    --package energy-api-plugin \
-    --package energy-worker-plugin \
-    --package api \
+    --package energy \
     --package worker
 
-# Copy ONLY Python platform packages (explicitly excludes core/platform/ui) + solutions/energy + runtime apps
+# Copy ONLY Worker/Migrator Python source trees (explicitly excludes api, http_api, ui, web, simulators)
 COPY core/platform/seedwork/ ./core/platform/seedwork/
 COPY core/platform/config/ ./core/platform/config/
 COPY core/platform/observability/ ./core/platform/observability/
@@ -107,56 +73,27 @@ COPY core/platform/delivery_ledger/ ./core/platform/delivery_ledger/
 COPY core/platform/entity_map/ ./core/platform/entity_map/
 COPY core/platform/webhooks/ ./core/platform/webhooks/
 COPY core/platform/policies/ ./core/platform/policies/
-COPY core/platform/plugins/ ./core/platform/plugins/
-COPY core/platform/http_api/ ./core/platform/http_api/
+COPY core/platform/runtime/ ./core/platform/runtime/
 COPY core/platform/storage/ ./core/platform/storage/
 COPY core/platform/sftp/ ./core/platform/sftp/
 COPY core/platform/http_client/ ./core/platform/http_client/
 COPY core/platform/olap/ ./core/platform/olap/
 COPY core/connectors/ ./core/connectors/
 COPY solutions/energy/ ./solutions/energy/
-COPY core/services/api/ ./core/services/api/
 COPY core/services/worker/ ./core/services/worker/
 COPY migrations/ ./migrations/
 
 RUN uv sync --frozen --no-dev --no-cache \
+    --extra worker \
     --extra clients \
     --extra parsers \
-    --package seedwork \
-    --package config \
-    --package observability \
-    --package secret-store \
-    --package security \
-    --package authz \
-    --package database \
-    --package pubsub \
-    --package temporal \
-    --package strace \
-    --package replay \
-    --package notification \
-    --package audit \
-    --package connections \
-    --package delivery-ledger \
-    --package entity-map \
-    --package webhooks \
-    --package policies \
-    --package plugins \
-    --package http-api \
-    --package storage \
-    --package sftp \
-    --package http-client \
-    --package olap \
+    --extra migrations \
+    --package runtime \
     --package connectors \
-    --package energy-canonical \
-    --package energy-store \
-    --package energy-ami \
-    --package energy-connectors \
-    --package energy-workflows \
-    --package energy-api-plugin \
-    --package energy-worker-plugin \
-    --package api \
+    --package energy \
     --package worker \
-    && rm -f /app/core/services/api/package.json /app/core/services/worker/package.json \
+    && rm -f /app/core/services/worker/package.json \
+    && rm -rf /app/core/services/api /app/core/platform/http_api /app/simulators \
     && chmod -R a-w /app/.venv /app/core /app/solutions /app/migrations
 
 
@@ -181,6 +118,6 @@ COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
 COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
-# Enforce strict test/prod separation, runtime/migrator completeness, and plugin entry-point registration.
-RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'sftp', 'http_client', 'olap', 'connectors', 'connectors.runtime', 'lxml', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/core/platform/ui').exists() or pathlib.Path('/app/core/services/web').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+# Enforce strict Worker/API separation, test/prod isolation, migrator completeness, and module entry-point registration.
+RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; from alembic.script import ScriptDirectory; from runtime.migrate import build_alembic_config; forbidden = ('simulators', 'plugins', 'api', 'http_api', 'fastapi', 'uvicorn'); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'runtime', 'storage', 'sftp', 'http_client', 'olap', 'connectors', 'connectors.runtime', 'lxml', 'polars', 'duckdb', 'pyiceberg', 'notification', 'energy', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; bad_dirs = [p for p in ('/app/core/platform/ui', '/app/core/platform/plugins', '/app/core/platform/http_api', '/app/core/services/api', '/app/core/services/web') if pathlib.Path(p).exists()]; module_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.modules')}; legacy_eps = list(importlib.metadata.entry_points(group='integrena.api_plugins')) + list(importlib.metadata.entry_points(group='integrena.worker_plugins')); bad_eps = ('energy' not in module_eps) or bool(legacy_eps); cfg, _ = build_alembic_config(alembic_ini=pathlib.Path('/app/migrations/alembic.ini'), enabled_modules=('energy',)); heads = set(ScriptDirectory.from_config(cfg).get_heads()); bad_heads = not ({'platform_0001', 'energy_0001'} <= heads); import energy.manifest, energy.workflows.worker; energy.manifest.build_module(); leaked = [m for m in ('energy.api', 'runtime.api', 'http_api', 'fastapi', 'uvicorn', 'api') if m in sys.modules]; sys.exit(1 if bad or bad_dirs or bad_eps or bad_heads or leaked else 0)"
 ENTRYPOINT ["python", "-m"]

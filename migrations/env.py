@@ -1,4 +1,4 @@
-"""Async Alembic environment composing all Utility Cell ORM tables onto database.Base."""
+"""Async Alembic environment composing core platform + enabled module ORM tables onto database.Base."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import audit.models  # noqa: F401  # Registers audit_log & raw_event_audit on Base.metadata
 import connections.models  # noqa: F401  # Registers connections, entities, sync_runs & oauth tokens on Base.metadata
 import delivery_ledger.models  # noqa: F401  # Registers delivery_ledger on Base.metadata
-import energy_store.models  # noqa: F401  # Registers Energy vertical tables on Base.metadata
 import entity_map.models  # noqa: F401  # Registers global_entity_map on Base.metadata
 import notification.models  # noqa: F401  # Registers 7 platform Notification tables on Base.metadata
 import policies.models  # noqa: F401  # Registers generic platform policies table on Base.metadata

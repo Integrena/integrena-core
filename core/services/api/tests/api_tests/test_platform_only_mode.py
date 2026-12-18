@@ -26,7 +26,7 @@ from connections import (
     PlatformConnectionCategory,
 )
 from delivery_ledger import DeliveryLedgerEntry, DeliveryTransport
-from plugins.api import compose_api_plugin_bundle
+from runtime.api import compose_api_module_catalog
 from seedwork import DomainError, Result
 from temporal import WorkflowExecutionPage, WorkflowExecutionStatus
 from webhooks import (
@@ -57,7 +57,7 @@ def _make_operator(subject: str, roles: tuple[str, ...]) -> AuthenticatedOperato
 
 
 @pytest.mark.unit
-def test_create_app_platform_only_mode_exposes_platform_connectors_only() -> None:
+def test_create_app_platform_only_mode_exposes_common_connectors_without_module_routes() -> None:
     harness = OidcTestHarness()
     app = create_app(
         settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
@@ -65,36 +65,34 @@ def test_create_app_platform_only_mode_exposes_platform_connectors_only() -> Non
             authz_runtime=harness.authz_runtime,
             platform_ops_store=InMemoryPlatformOpsStore(),
         ),
-        plugins=(),
+        manifests=(),
     )
     resp = TestClient(app).get(
         "/api/v1/connections/catalog",
         headers={"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"},
     )
     assert resp.status_code == 200
-    assert {item["vendor"] for item in resp.json()["items"]} == {
-        "generic_rest",
-        "kafka",
-        "sftp",
-        "webhook",
-    }
+    vendors = {item["vendor"] for item in resp.json()["items"]}
+    assert {"generic_rest", "kafka", "sftp", "webhook", "sap_isu", "itron"}.issubset(vendors)
+    assert len(vendors) == 16
+    assert app.state.api_host.resolved_module_catalog().module_names == ()
 
 
 @pytest.mark.unit
-def test_create_app_rejects_duplicate_plugin_configuration() -> None:
-    with pytest.raises(ValueError, match="Cannot pass both 'plugins' and a 'runtime'"):
+def test_create_app_rejects_duplicate_module_configuration() -> None:
+    with pytest.raises(ValueError, match="Cannot pass both 'manifests' and a 'runtime'"):
         create_app(
             settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=ApiRuntime(
                 authz_runtime=None,
-                plugin_bundle=compose_api_plugin_bundle(()),
+                module_catalog=compose_api_module_catalog(()),
             ),
-            plugins=(),
+            manifests=(),
         )
 
 
 @pytest.mark.unit
-def test_platform_only_mode_rejects_energy_connection_category() -> None:
+def test_platform_only_mode_rejects_unregistered_connection_category() -> None:
     harness = OidcTestHarness()
     app = create_app(
         settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
@@ -104,16 +102,16 @@ def test_platform_only_mode_rejects_energy_connection_category() -> None:
             connection_repo=InMemoryConnectionRepo(),
             allow_http_endpoints=True,
         ),
-        plugins=(),
+        manifests=(),
     )
     resp = TestClient(app).post(
         "/api/v1/connections",
         headers={"Authorization": f"Bearer {harness.mint_token('usr_operator')}"},
         json={
-            "slug": "hes-blocked",
-            "name": "Blocked HES",
-            "category": "HES",
-            "vendor": "landis_gyr",
+            "slug": "unknown-cat-blocked",
+            "name": "Blocked Custom",
+            "category": "UNREGISTERED_VERTICAL",
+            "vendor": "custom_vendor",
             "protocol": "REST",
             "endpoint_url": "https://hes.example.com/api",
             "auth_type": "NONE",
@@ -143,7 +141,7 @@ def test_platform_only_mode_masks_delivery_payload_without_pii_viewer() -> None:
     app = create_app(
         settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=harness.authz_runtime, platform_ops_store=ops_store),
-        plugins=(),
+        manifests=(),
     )
     resp = TestClient(app).get(
         f"/api/v1/deliveries/{entry.id}",
@@ -191,7 +189,7 @@ def test_platform_only_mode_list_workflows_empty_category_returns_200_empty() ->
             authz_runtime=harness.authz_runtime,
             workflow_ops=wf_ops,
         ),
-        plugins=(),
+        manifests=(),
     )
     resp = TestClient(app).get(
         "/api/v1/workflows?category=BUSINESS",
@@ -288,7 +286,7 @@ def test_workflow_detail_platform_only_masks_pipeline_payload() -> None:
             platform_ops_store=ops_store,
             workflow_ops=StubWorkflowOps(detail_workflow_type="energy.OutageBatchWorkflow"),
         ),
-        plugins=(),
+        manifests=(),
     )
     resp = TestClient(app).get(
         "/api/v1/workflows/wf-outage-1",

@@ -14,8 +14,7 @@ from api import (
 )
 from audit import OperatorAuditEntry, RawEventAudit
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus
-from http_api import ApiPluginRuntimeExtensions, extract_workflow_correlation_id
-from plugins.api import ApiPluginBundle
+from http_api import ApiModuleExtensions, extract_workflow_correlation_id
 from replay import (
     ExecuteReplayCommandDTO,
     ReplayExecutionResultDTO,
@@ -24,6 +23,7 @@ from replay import (
     ReplayStatus,
     StageReplayProcessorPort,
 )
+from runtime.catalog import ApiModuleCatalog
 from seedwork import DomainError, Result
 
 from ._oidc_harness import OidcTestHarness, _PublicDnsResolver
@@ -218,8 +218,8 @@ def build_test_runtime(
     pipeline_catalog: FakePipelineCatalog | None = None,
     trusted_proxy_cidrs: tuple[str, ...] = (),
     cell_org_unit_id: str | None = None,
-    plugin_bundle: ApiPluginBundle | None = None,
-    plugin_extensions: ApiPluginRuntimeExtensions | None = None,
+    module_catalog: ApiModuleCatalog | None = None,
+    module_extensions: ApiModuleExtensions | None = None,
 ) -> ApiRuntime:
     return ApiRuntime(
         authz_runtime=harness.authz_runtime,
@@ -229,8 +229,8 @@ def build_test_runtime(
         pipeline_catalog=pipeline_catalog,
         trusted_proxy_cidrs=trusted_proxy_cidrs,
         cell_org_unit_id=cell_org_unit_id,
-        plugin_bundle=plugin_bundle,
-        plugin_extensions=plugin_extensions or ApiPluginRuntimeExtensions(),
+        module_catalog=module_catalog,
+        module_extensions=module_extensions or ApiModuleExtensions(),
     )
 
 

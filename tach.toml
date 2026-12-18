@@ -22,20 +22,14 @@ source_roots = [
     "core/platform/entity_map/src",
     "core/platform/webhooks/src",
     "core/platform/policies/src",
-    "core/platform/plugins/src",
+    "core/platform/runtime/src",
     "core/platform/http_api/src",
     "core/platform/storage/src",
     "core/platform/sftp/src",
     "core/platform/http_client/src",
     "core/platform/olap/src",
     "core/connectors/src",
-    "solutions/energy/canonical/src",
-    "solutions/energy/store/src",
-    "solutions/energy/ami/src",
-    "solutions/energy/connectors/src",
-    "solutions/energy/workflows/src",
-    "solutions/energy/api_plugin/src",
-    "solutions/energy/worker_plugin/src",
+    "solutions/energy/src",
     "core/services/api/src",
     "core/services/worker/src",
     "simulators/src",
@@ -704,38 +698,29 @@ depends_on = [
 ]
 
 [[modules]]
-path = "plugins.loader"
-depends_on = []
+path = "runtime.manifest"
+depends_on = [
+    "seedwork",
+    "authz",
+    "connections",
+    "policies",
+    "temporal",
+    "temporal.contracts",
+]
 
 [[modules]]
-path = "plugins.api"
+path = "runtime.loader"
+depends_on = ["seedwork", "runtime.manifest"]
+
+[[modules]]
+path = "runtime.catalog"
 depends_on = [
     "authz",
     "connections",
     "policies",
     "temporal.contracts",
-    "plugins.loader",
+    "runtime.manifest",
 ]
-
-[[modules]]
-path = "plugins.worker"
-depends_on = [
-    "audit",
-    "config",
-    "connections",
-    "database",
-    "delivery_ledger",
-    "entity_map",
-    "http_client",
-    "secret_store",
-    "storage",
-    "temporal",
-    "plugins.loader",
-]
-
-[[modules]]
-path = "plugins"
-depends_on = ["plugins.loader", "plugins.api", "plugins.worker"]
 
 [[modules]]
 path = "http_api"
@@ -749,10 +734,56 @@ depends_on = [
     "connections",
     "delivery_ledger",
     "policies",
-    "plugins.api",
+    "runtime.catalog",
     "replay",
     "storage",
     "temporal",
+]
+
+[[modules]]
+path = "runtime.api"
+depends_on = [
+    "connections",
+    "connectors",
+    "http_api",
+    "runtime.catalog",
+    "runtime.loader",
+    "runtime.manifest",
+]
+
+[[modules]]
+path = "runtime.worker"
+depends_on = [
+    "audit",
+    "config",
+    "connections",
+    "connectors.contracts",
+    "database",
+    "delivery_ledger",
+    "entity_map",
+    "http_client",
+    "policies",
+    "secret_store",
+    "sftp.ports",
+    "storage.ports",
+    "temporal",
+    "runtime.loader",
+    "runtime.manifest",
+]
+
+[[modules]]
+path = "runtime.migrate"
+depends_on = [
+    "config",
+    "runtime.loader",
+    "runtime.manifest",
+]
+
+[[modules]]
+path = "runtime"
+depends_on = [
+    "runtime.loader",
+    "runtime.manifest",
 ]
 
 # =============================================================================
@@ -1016,19 +1047,19 @@ path = "connectors"
 depends_on = ["connectors.contracts", "connectors.registry"]
 
 # =============================================================================
-# LAYER 2: Energy Vertical Solution (solutions/energy/*)
+# LAYER 2: Energy Vertical Solution (solutions/energy — single consolidated package)
 # =============================================================================
 
 [[modules]]
-path = "energy_canonical"
+path = "energy.entities.models"
 depends_on = ["seedwork"]
 
 [[modules]]
-path = "energy_store.policy_schemas"
-depends_on = ["seedwork", "policies", "policies.domain", "energy_canonical"]
+path = "energy.entities.policy_schemas"
+depends_on = ["seedwork", "policies", "policies.domain", "energy.entities.models"]
 
 [[modules]]
-path = "energy_store.models"
+path = "energy.entities.tables"
 depends_on = [
     "seedwork",
     "database",
@@ -1038,45 +1069,104 @@ depends_on = [
 ]
 
 [[modules]]
-path = "energy_store.repositories"
+path = "energy.entities.repositories"
 depends_on = [
     "seedwork",
     "database",
     "policies",
-    "energy_canonical",
-    "energy_store.models",
-    "energy_store.policy_schemas",
+    "energy.entities.models",
+    "energy.entities.tables",
+    "energy.entities.policy_schemas",
 ]
 
 [[modules]]
-path = "energy_store"
+path = "energy.entities.migrations"
+depends_on = []
+
+[[modules]]
+path = "energy.entities"
+depends_on = []
+
+[[modules]]
+path = "energy.logic.rules"
+depends_on = ["seedwork", "energy.entities.models"]
+
+[[modules]]
+path = "energy.logic.vee.ports"
 depends_on = [
     "seedwork",
-    "database",
-    "energy_canonical",
-    "energy_store.models",
-    "energy_store.policy_schemas",
-    "energy_store.repositories",
+    "storage.ports",
+    "energy.entities.models",
 ]
 
-# AMI Columnar Engine: source/sink agnostic (ONLY storage.ports & storage.codecs; ZERO storage.adapters/http_client/sftp/energy_connectors)
 [[modules]]
-path = "energy_ami"
-depends_on = ["seedwork", "storage", "storage.ports", "storage.codecs", "energy_canonical"]
+path = "energy.logic.vee.schemas"
+depends_on = [
+    "seedwork",
+    "energy.entities.models",
+]
 
-# Energy Connectors: HES parsers, Enterprise adapters, Silver sinks
-# Zero private cross-adapter imports (e.g. enterprise -> hes is FORBIDDEN).
 [[modules]]
-path = "energy_connectors.ports"
+path = "energy.logic.vee"
+depends_on = [
+    "seedwork",
+    "storage",
+    "storage.ports",
+    "storage.codecs",
+    "energy.entities.models",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+]
+
+[[modules]]
+path = "energy.logic"
+depends_on = []
+
+[[modules]]
+path = "energy.normalizers.ingestors"
+depends_on = ["seedwork", "connections", "entity_map", "energy.entities.models"]
+
+[[modules]]
+path = "energy.normalizers.parsers"
+depends_on = [
+    "seedwork",
+    "energy.entities.models",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+]
+
+[[modules]]
+path = "energy.normalizers"
+depends_on = []
+
+[[modules]]
+path = "energy.workflows.contracts"
+depends_on = ["seedwork", "connections.domain", "energy.entities.models"]
+
+[[modules]]
+path = "energy.workflows.definitions"
+depends_on = [
+    "energy.entities.models",
+    "energy.logic.rules",
+    "temporal.contracts",
+    "temporal.errors",
+    "temporal.registry",
+    "energy.workflows.contracts",
+]
+
+[[modules]]
+path = "energy.workflows.gateways.ports"
 depends_on = [
     "seedwork",
     "delivery_ledger.domain",
     "http_client.ports",
-    "energy_canonical",
+    "energy.entities.models",
+    "energy.logic.rules",
 ]
 
 [[modules]]
-path = "energy_connectors.hes"
+path = "energy.workflows.gateways.hes"
 depends_on = [
     "seedwork",
     "security",
@@ -1084,12 +1174,12 @@ depends_on = [
     "http_client",
     "http_client.response_parsing",
     "http_client.soap",
-    "energy_canonical",
-    "energy_connectors.ports",
+    "energy.entities.models",
+    "energy.workflows.gateways.ports",
 ]
 
 [[modules]]
-path = "energy_connectors.enterprise"
+path = "energy.workflows.gateways.enterprise"
 depends_on = [
     "seedwork",
     "security",
@@ -1101,50 +1191,17 @@ depends_on = [
     "http_client",
     "http_client.response_parsing",
     "http_client.soap",
-    "energy_canonical",
-    "energy_connectors.ports",
+    "energy.entities.models",
+    "energy.logic.rules",
+    "energy.workflows.gateways.ports",
 ]
 
 [[modules]]
-path = "energy_connectors"
-depends_on = [
-    "seedwork",
-    "security",
-    "connections",
-    "delivery_ledger",
-    "entity_map",
-    "storage",
-    "storage.ports",
-    "storage.codecs",
-    "http_client",
-    "energy_canonical",
-    "energy_ami",
-    "energy_connectors.ports",
-    "energy_connectors.hes",
-    "energy_connectors.enterprise",
-]
-
-# Energy Workflows: Temporal workflows MUST remain 100% deterministic (zero I/O imports).
-[[modules]]
-path = "energy_workflows.contracts"
-depends_on = ["seedwork", "connections.domain", "energy_canonical"]
+path = "energy.workflows.gateways"
+depends_on = []
 
 [[modules]]
-path = "energy_workflows.workflows"
-depends_on = [
-    "energy_canonical",
-    "temporal.contracts",
-    "temporal.errors",
-    "temporal.registry",
-    "energy_workflows.contracts",
-]
-
-[[modules]]
-path = "energy_workflows.activities.ingestors"
-depends_on = ["seedwork", "connections", "entity_map", "energy_canonical"]
-
-[[modules]]
-path = "energy_workflows.activities"
+path = "energy.workflows.activities"
 depends_on = [
     "seedwork",
     "secret_store",
@@ -1161,27 +1218,106 @@ depends_on = [
     "storage.codecs",
     "http_client",
     "replay",
-    "energy_canonical",
-    "energy_ami",
-    "energy_connectors",
-    "energy_connectors.enterprise",
-    "energy_connectors.hes",
-    "energy_connectors.ports",
-    "energy_workflows.contracts",
-    "energy_workflows.activities.ingestors",
+    "energy.entities.models",
+    "energy.logic.rules",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+    "energy.normalizers.ingestors",
+    "energy.normalizers.parsers",
+    "energy.workflows.gateways.ports",
+    "energy.workflows.gateways.hes",
+    "energy.workflows.gateways.enterprise",
+    "energy.workflows.contracts",
 ]
 
 [[modules]]
-path = "energy_workflows"
+path = "energy.workflows.correlation"
+depends_on = [
+    "seedwork",
+    "security",
+    "database",
+    "temporal",
+    "energy.entities.models",
+]
+
+[[modules]]
+path = "energy.workflows.manifest_loader"
+depends_on = [
+    "seedwork",
+    "connections",
+    "delivery_ledger",
+    "entity_map",
+    "http_client",
+    "storage",
+    "energy.entities.models",
+    "energy.workflows.gateways.ports",
+    "energy.workflows.gateways.hes",
+    "energy.workflows.gateways.enterprise",
+]
+
+[[modules]]
+path = "energy.workflows.worker"
+depends_on = [
+    "runtime",
+    "runtime.worker",
+    "config",
+    "connections",
+    "database",
+    "delivery_ledger",
+    "entity_map",
+    "http_client",
+    "notification",
+    "security",
+    "seedwork",
+    "storage",
+    "temporal",
+    "energy.manifest",
+    "energy.entities.models",
+    "energy.entities.policy_schemas",
+    "energy.entities.repositories",
+    "energy.entities.tables",
+    "energy.normalizers.ingestors",
+    "energy.workflows.gateways.enterprise",
+    "energy.workflows.gateways.hes",
+    "energy.workflows.gateways.ports",
+    "energy.workflows.contracts",
+    "energy.workflows.correlation",
+    "energy.workflows.definitions",
+    "energy.workflows.activities",
+    "energy.workflows.manifest_loader",
+]
+
+[[modules]]
+path = "energy.workflows"
 depends_on = []
 
 [[modules]]
-path = "energy_api_plugin"
+path = "energy.catalog"
+depends_on = [
+    "connections",
+    "temporal.contracts",
+]
+
+[[modules]]
+path = "energy.manifest"
+depends_on = [
+    "runtime",
+    "temporal.contracts",
+    "energy.catalog",
+    "energy.entities.models",
+    "energy.entities.policy_schemas",
+    "energy.workflows.contracts",
+]
+
+[[modules]]
+path = "energy.api"
 depends_on = [
     "seedwork",
     "config",
     "security",
-    "plugins.api",
+    "runtime",
+    "runtime.api",
     "http_api",
     "authz",
     "audit",
@@ -1196,38 +1332,22 @@ depends_on = [
     "strace",
     "temporal",
     "temporal.contracts",
-    "energy_canonical",
-    "energy_store",
-    "energy_ami",
+    "energy.catalog",
+    "energy.manifest",
+    "energy.entities.models",
+    "energy.entities.policy_schemas",
+    "energy.entities.repositories",
+    "energy.entities.tables",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
 ]
 
 [[modules]]
-path = "energy_worker_plugin"
-depends_on = [
-    "plugins.worker",
-    "config",
-    "connections",
-    "database",
-    "delivery_ledger",
-    "entity_map",
-    "http_client",
-    "notification",
-    "security",
-    "seedwork",
-    "storage",
-    "temporal",
-    "energy_canonical",
-    "energy_store",
-    "energy_connectors.enterprise",
-    "energy_connectors.hes",
-    "energy_connectors.ports",
-    "energy_workflows.contracts",
-    "energy_workflows.workflows",
-    "energy_workflows.activities",
-]
+path = "energy"
+depends_on = []
 
 # =============================================================================
-# DEPLOYABLE APPS (Strict API/Worker Separation)
+# DEPLOYABLE SERVICES (Strict API/Worker Separation)
 # =============================================================================
 
 [[modules]]
@@ -1245,10 +1365,13 @@ depends_on = [
     "notification",
     "audit",
     "connections",
+    "connectors",
     "delivery_ledger",
     "webhooks",
     "policies",
-    "plugins.api",
+    "runtime",
+    "runtime.api",
+    "runtime.catalog",
     "storage",
     "storage.adapters",
     "http_client",
@@ -1269,9 +1392,13 @@ depends_on = [
     "notification.temporal.workflows",
     "audit",
     "connections",
+    "connectors",
+    "connectors.runtime",
     "delivery_ledger",
     "entity_map",
-    "plugins.worker",
+    "policies",
+    "runtime",
+    "runtime.worker",
     "storage.ports",
     "storage.claim_check",
     "storage.adapters",
@@ -1289,8 +1416,8 @@ depends_on = [
     "security",
     "http_client",
     "http_client.retry",
-    "energy_canonical",
-    "energy_connectors.ports",
+    "energy.entities.models",
+    "energy.workflows.gateways.ports",
 ]
 
 [[modules]]
@@ -1301,15 +1428,17 @@ depends_on = [
     "storage.ports",
     "http_client",
     "http_client.soap",
-    "energy_canonical",
-    "energy_ami",
-    "energy_workflows.contracts",
+    "energy.entities.models",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+    "energy.workflows.contracts",
     "simulators.common",
 ]
 
 [[modules]]
 path = "simulators.cis"
-depends_on = ["seedwork", "energy_canonical", "simulators.common"]
+depends_on = ["seedwork", "energy.entities.models", "simulators.common"]
 
 [[modules]]
 path = "simulators.gis"
@@ -1326,15 +1455,17 @@ depends_on = [
     "storage",
     "storage.ports",
     "storage.codecs",
-    "energy_canonical",
-    "energy_ami",
-    "energy_connectors.ports",
+    "energy.entities.models",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+    "energy.workflows.gateways.ports",
     "simulators.common",
 ]
 
 [[modules]]
 path = "simulators.oms"
-depends_on = ["seedwork", "energy_canonical", "simulators.common"]
+depends_on = ["seedwork", "energy.entities.models", "simulators.common"]
 
 [[modules]]
 path = "simulators.control"
@@ -1343,7 +1474,9 @@ depends_on = [
     "storage",
     "storage.ports",
     "pubsub",
-    "energy_ami",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
     "simulators.common",
     "simulators.hes",
     "simulators.cis",
@@ -1358,7 +1491,8 @@ path = "simulators.replay_gate"
 depends_on = [
     "seedwork",
     "temporal",
-    "energy_workflows.workflows",
+    "energy.manifest",
+    "energy.workflows.definitions",
     "notification",
     "notification.temporal.workflows",
 ]
@@ -1375,14 +1509,16 @@ depends_on = [
     "storage.adapters",
     "pubsub",
     "temporal",
-    "energy_canonical",
-    "energy_ami",
-    "energy_connectors",
-    "energy_connectors.enterprise",
-    "energy_connectors.hes",
-    "energy_connectors.ports",
-    "energy_workflows.contracts",
-    "energy_workflows.activities",
+    "energy.entities.models",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+    "energy.normalizers.parsers",
+    "energy.workflows.gateways.enterprise",
+    "energy.workflows.gateways.hes",
+    "energy.workflows.gateways.ports",
+    "energy.workflows.contracts",
+    "energy.workflows.activities",
     "simulators.common",
     "simulators.hes",
     "simulators.oms",
@@ -1395,8 +1531,10 @@ depends_on = [
     "storage",
     "storage.ports",
     "storage.adapters",
-    "energy_ami",
-    "energy_connectors",
+    "energy.logic.vee",
+    "energy.logic.vee.ports",
+    "energy.logic.vee.schemas",
+    "energy.normalizers.parsers",
     "simulators.common",
     "simulators.hes",
     "simulators.cis",

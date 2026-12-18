@@ -7,12 +7,9 @@ import hmac
 from datetime import datetime
 
 from api.ports import IngressTemporalDispatcherPort
-from authz import CapabilityDescriptor, RoleDefinitionDTO
-from connections import ConnectorCatalogItemDto, PipelineGraphSpec
 from http_api import CommandCorrelationResolverPort, CommandSignalTarget
-from policies import PolicyTypeDescriptor
+from runtime import EntityDefinition, ModuleManifest
 from seedwork import DomainError, JsonDict, Result
-from temporal.contracts import WorkflowCatalogEntryDto
 
 
 class FakeIngressDispatcher(IngressTemporalDispatcherPort):
@@ -90,66 +87,30 @@ class InMemoryCommandCorrelationResolver(CommandCorrelationResolverPort):
         return Result.ok(True)
 
 
-class StubLayer1SolutionPlugin:
-    """Minimal Layer-1 ApiSolutionPlugin fake for testing plugin-contributed catalogs/allowlists."""
-
-    def __init__(
-        self,
-        *,
-        name: str = "sample_test_solution",
-        allowed_categories: frozenset[str] = frozenset(),
-        canonical_entities: frozenset[str] = frozenset(),
-        non_pii_delivery_ref_types: frozenset[str] = frozenset(),
-        webhook_workflows: frozenset[str] = frozenset(),
-    ) -> None:
-        self._name = name
-        self._allowed_categories = allowed_categories
-        self._canonical_entities = canonical_entities
-        self._non_pii_delivery_ref_types = non_pii_delivery_ref_types
-        self._webhook_workflows = webhook_workflows
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    def display_title(self) -> str | None:
-        return None
-
-    def connector_catalog(self) -> tuple[ConnectorCatalogItemDto, ...]:
-        return ()
-
-    def allowed_connection_categories(self) -> frozenset[str]:
-        return self._allowed_categories
-
-    def supported_canonical_entity_types(self) -> frozenset[str]:
-        return self._canonical_entities
-
-    def non_pii_delivery_source_ref_types(self) -> frozenset[str]:
-        return self._non_pii_delivery_ref_types
-
-    def workflow_catalog(self) -> tuple[WorkflowCatalogEntryDto, ...]:
-        return ()
-
-    def webhook_command_workflows(self) -> frozenset[str]:
-        return self._webhook_workflows
-
-    def pipeline_specs(self) -> tuple[PipelineGraphSpec, ...]:
-        return ()
-
-    def policy_type_descriptors(self) -> tuple[PolicyTypeDescriptor, ...]:
-        return ()
-
-    def capability_descriptors(self) -> tuple[CapabilityDescriptor, ...]:
-        return ()
-
-    def role_definitions(self) -> tuple[RoleDefinitionDTO, ...]:
-        return ()
-
-    def default_replay_workflow_name(self) -> str | None:
-        return None
-
-    def default_connection_sync_workflow_name(self) -> str | None:
-        return None
+def build_stub_module_manifest(
+    *,
+    name: str = "sample_test_module",
+    allowed_categories: frozenset[str] = frozenset(),
+    canonical_entities: frozenset[str] = frozenset(),
+    non_pii_delivery_ref_types: frozenset[str] = frozenset(),
+    webhook_workflows: frozenset[str] = frozenset(),
+) -> ModuleManifest:
+    """Build a minimal Layer-1 ModuleManifest for testing module-contributed catalogs/allowlists."""
+    return ModuleManifest(
+        name=name,
+        entities=tuple(
+            EntityDefinition(
+                entity_key=ent.lower(),
+                canonical_type=ent,
+                label=ent.replace("_", " ").title(),
+                table_name=f"stub_{ent.lower()}",
+            )
+            for ent in sorted(canonical_entities)
+        ),
+        allowed_connection_categories=allowed_categories,
+        non_pii_delivery_source_ref_types=non_pii_delivery_ref_types,
+        webhook_command_workflows=webhook_workflows,
+    )
 
 
 def sign_hmac(secret: str, raw_body: bytes, ts: int) -> str:

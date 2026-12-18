@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from energy_canonical import TargetSystem
+from energy.entities.models import TargetSystem
 from seedwork import DomainError, Result
 from simulators.common.chaos import ChaosEngine, ChaosPolicy
 from simulators.common.discovery_routes import (

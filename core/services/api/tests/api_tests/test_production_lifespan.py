@@ -41,6 +41,7 @@ def test_create_production_app_lifespan_wires_adapters_resets_on_shutdown(
     settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
+            "INTEGRENA_ENABLED_MODULES": "energy",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://integrena-prod-test",
             "INTEGRENA_AUTHZ_MANIFEST_PATH": str(manifest_path),
             "INTEGRENA_SECRETS_DIR": str(tmp_path),
@@ -57,10 +58,10 @@ def test_create_production_app_lifespan_wires_adapters_resets_on_shutdown(
         assert runtime.replay_coordinator is not None
         assert runtime.pipeline_catalog is not None
         assert runtime.connection_health is not None
-        assert runtime.plugin_bundle is not None
-        assert runtime.plugin_bundle.plugin_names == ("energy",)
-        assert "energy" in runtime.plugin_extensions.plugin_state
-        assert runtime.policy_registry is runtime.plugin_bundle.policy_type_registry
+        assert runtime.module_catalog is not None
+        assert runtime.module_catalog.module_names == ("energy",)
+        assert "energy" in runtime.module_extensions.module_state
+        assert runtime.policy_registry is runtime.module_catalog.policy_type_registry
         assert runtime.discovery_connector is not None
     assert app.state.api_host.authz_runtime is None
 
@@ -73,7 +74,7 @@ def test_create_production_app_platform_only_mode_wires_empty_bundle(
     settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
-            "INTEGRENA_ENABLED_SOLUTIONS": "",
+            "INTEGRENA_ENABLED_MODULES": "",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://integrena-prod-platform-only",
             "INTEGRENA_AUTHZ_MANIFEST_PATH": str(manifest_path),
             "INTEGRENA_SECRETS_DIR": str(tmp_path),
@@ -84,8 +85,8 @@ def test_create_production_app_platform_only_mode_wires_empty_bundle(
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
         runtime = app.state.api_host
-        assert runtime.plugin_bundle is not None
-        assert runtime.plugin_bundle.plugin_names == ()
-        assert runtime.plugin_bundle.workflow_catalog == ()
-        assert runtime.plugin_bundle.pipeline_specs == ()
+        assert runtime.module_catalog is not None
+        assert runtime.module_catalog.module_names == ()
+        assert runtime.module_catalog.workflow_catalog == ()
+        assert runtime.module_catalog.pipeline_specs == ()
     assert app.state.api_host.authz_runtime is None

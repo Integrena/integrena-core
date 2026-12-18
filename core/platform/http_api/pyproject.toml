@@ -1,7 +1,7 @@
 [project]
 name = "http-api"
 version = "0.1.0"
-description = "Layer-1 Pure HTTP FastAPI server primitives, OIDC/Local-PDP guards, host services, and ApiHttpPlugin contracts"
+description = "Layer-1 Pure HTTP FastAPI server primitives, OIDC/Local-PDP guards, host services, and ApiModuleExtensions contracts"
 requires-python = ">=3.13"
 dependencies = [
     "seedwork",
@@ -13,7 +13,7 @@ dependencies = [
     "connections",
     "delivery-ledger",
     "policies",
-    "plugins",
+    "runtime",
     "replay",
     "storage",
     "temporal",
@@ -32,7 +32,7 @@ audit = { workspace = true }
 connections = { workspace = true }
 delivery-ledger = { workspace = true }
 policies = { workspace = true }
-plugins = { workspace = true }
+runtime = { workspace = true }
 replay = { workspace = true }
 storage = { workspace = true }
 temporal = { workspace = true }

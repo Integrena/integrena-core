@@ -53,42 +53,40 @@ def _require_env(
     raise ValueError(f"Missing required environment variable '{key}' for non-local environment.")
 
 
-_SOLUTION_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_MODULE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 
 
 def _parse_csv_tuple(raw: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
-DEFAULT_ENABLED_SOLUTIONS: tuple[str, ...] = ("energy",)
+DEFAULT_ENABLED_MODULES: tuple[str, ...] = ()
 
 
-def _parse_enabled_solutions(environ: Mapping[str, str]) -> tuple[str, ...]:
-    if "INTEGRENA_ENABLED_SOLUTIONS" not in environ:
-        return DEFAULT_ENABLED_SOLUTIONS
-    raw = environ["INTEGRENA_ENABLED_SOLUTIONS"].strip()
+def _parse_enabled_modules(environ: Mapping[str, str]) -> tuple[str, ...]:
+    if "INTEGRENA_ENABLED_MODULES" not in environ:
+        return DEFAULT_ENABLED_MODULES
+    raw = environ["INTEGRENA_ENABLED_MODULES"].strip()
     if not raw:
         return ()
     seen: set[str] = set()
-    solutions: list[str] = []
+    modules: list[str] = []
     for token in raw.split(","):
         cleaned = token.strip().lower()
         if not cleaned:
             raise ValueError(
-                "INTEGRENA_ENABLED_SOLUTIONS must not contain empty comma-separated entries."
+                "INTEGRENA_ENABLED_MODULES must not contain empty comma-separated entries."
             )
-        if not _SOLUTION_NAME_RE.fullmatch(cleaned):
+        if not _MODULE_NAME_RE.fullmatch(cleaned):
             raise ValueError(
-                f"Invalid solution plugin name {token!r} in INTEGRENA_ENABLED_SOLUTIONS. "
+                f"Invalid module name {token!r} in INTEGRENA_ENABLED_MODULES. "
                 "Expected lowercase identifier matching ^[a-z][a-z0-9_-]{0,63}$."
             )
         if cleaned in seen:
-            raise ValueError(
-                f"Duplicate solution plugin name {cleaned!r} in INTEGRENA_ENABLED_SOLUTIONS."
-            )
+            raise ValueError(f"Duplicate module name {cleaned!r} in INTEGRENA_ENABLED_MODULES.")
         seen.add(cleaned)
-        solutions.append(cleaned)
-    return tuple(solutions)
+        modules.append(cleaned)
+    return tuple(modules)
 
 
 def _parse_tenancy_mode(environ: Mapping[str, str]) -> TenancyMode:
@@ -157,7 +155,7 @@ class RuntimeSettings:
     egress_allow_private_ips: bool = False
     egress_allowed_cidrs: tuple[str, ...] = ()
     egress_allowed_hosts: tuple[str, ...] = ()
-    enabled_solutions: tuple[str, ...] = DEFAULT_ENABLED_SOLUTIONS
+    enabled_modules: tuple[str, ...] = DEFAULT_ENABLED_MODULES
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> RuntimeSettings:
@@ -332,5 +330,5 @@ class RuntimeSettings:
             egress_allowed_hosts=_parse_csv_tuple(
                 env_map.get("INTEGRENA_EGRESS_ALLOWED_HOSTS", "")
             ),
-            enabled_solutions=_parse_enabled_solutions(env_map),
+            enabled_modules=_parse_enabled_modules(env_map),
         )

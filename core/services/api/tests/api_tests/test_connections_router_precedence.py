@@ -120,7 +120,7 @@ def test_connections_router_preserves_openapi_route_surface() -> None:
     app = create_app(
         settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=None),
-        plugins=(),
+        manifests=(),
     )
     schema = app.openapi()
     actual = {
@@ -143,7 +143,7 @@ def test_connections_router_static_paths_precede_parameterized_connection_id() -
             authz_runtime=harness.authz_runtime,
             connection_health=cast("ConnectionHealthPort", _EmptyConnectionHealth()),
         ),
-        plugins=(),
+        manifests=(),
     )
     client = TestClient(app)
     cat_resp = client.get(

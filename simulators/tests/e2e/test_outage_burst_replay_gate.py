@@ -14,7 +14,7 @@ from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryTransport,
 )
-from energy_canonical import (
+from energy.entities.models import (
     BatchManifest,
     BatchStatus,
     DeliverySourceRefType,

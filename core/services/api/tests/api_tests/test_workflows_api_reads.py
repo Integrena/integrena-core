@@ -210,7 +210,7 @@ def _build_rich_workflow_client() -> TestClient:
             )
 
     app = create_app(
-        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             platform_ops_store=StubOpsStore(),
@@ -225,7 +225,7 @@ def _build_rich_workflow_client() -> TestClient:
 def test_workflow_detail_returns_telemetry_pipeline_context() -> None:
     ctx = _build_pipeline_context()
     app = create_app(
-        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             platform_ops_store=StubOpsStore(pipeline_context=ctx),

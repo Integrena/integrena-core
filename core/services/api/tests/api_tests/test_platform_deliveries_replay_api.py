@@ -113,7 +113,7 @@ def _build_platform_client() -> tuple[
     app = create_app(
         settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=runtime,
-        plugins=(),
+        manifests=(),
     )
     return TestClient(app), harness, store, replay_coord
 

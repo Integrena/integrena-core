@@ -36,13 +36,7 @@ from connections import (
     GenericRestDiscoveryConnector,
 )
 from database import DatabaseProvider
-from http_api import (
-    ApiHttpPlugin,
-    ApiPluginRuntimeContext,
-    ApiPluginRuntimeExtensions,
-    LocalPdpAuthzRuntime,
-    compose_api_plugin_extensions,
-)
+from http_api import LocalPdpAuthzRuntime
 from http_client import (
     DistributedOAuth2TokenManager,
     ResilientHttpClient,
@@ -55,9 +49,15 @@ from notification import (
     SqlAlchemyNotificationUnitOfWork,
     TemporalNotificationDispatchTrigger,
 )
-from plugins.api import ApiPluginBundle, ApiSolutionPlugin
 from policies import DatabaseProviderPolicyRepository
 from replay import UniversalReplayCoordinator
+from runtime.api import (
+    ApiHostContext,
+    ApiModuleExtensions,
+    ApiModuleSpec,
+    compose_api_module_extensions,
+)
+from runtime.catalog import ApiModuleCatalog
 from secret_store import MountedSecretsProvider
 from security import SsrfPolicy, resolve_token_cipher
 from temporal import TemporalConnectionConfig
@@ -71,10 +71,10 @@ _RESOURCE_CLOSE_TIMEOUT_SECONDS = 10.0
 def build_production_lifespan(
     *,
     resolved: RuntimeSettings,
-    resolved_plugins: tuple[ApiSolutionPlugin, ...],
-    plugin_bundle: ApiPluginBundle,
+    resolved_api_modules: tuple[ApiModuleSpec, ...],
+    module_catalog: ApiModuleCatalog,
 ) -> Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]]:
-    """Build the FastAPI lifespan manager with LIFO plugin teardown and bounded timeouts."""
+    """Build the FastAPI lifespan manager with LIFO module teardown and bounded timeouts."""
 
     @contextlib.asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -100,7 +100,7 @@ def build_production_lifespan(
                 db_provider=db_provider
             )
             policy_repo = DatabaseProviderPolicyRepository(db_provider=db_provider)
-            policy_registry = plugin_bundle.policy_type_registry
+            policy_registry = module_catalog.policy_type_registry
             ssrf_policy = SsrfPolicy.from_cell_config(
                 allow_http=is_local,
                 allow_loopback=is_local,
@@ -116,7 +116,7 @@ def build_production_lifespan(
             )
             discovery_connector = GenericRestDiscoveryConnector(
                 discovery_http_client,
-                catalog=plugin_bundle.discovery_catalog,
+                catalog=module_catalog.discovery_catalog,
             )
             secret_provider = (
                 MountedSecretsProvider(resolved.secrets_dir)
@@ -140,9 +140,9 @@ def build_production_lifespan(
                     namespace=resolved.temporal_namespace,
                     identity=f"{resolved.instance_id}-ops-api",
                 ),
-                replay_workflow_name=plugin_bundle.default_replay_workflow_name,
+                replay_workflow_name=module_catalog.default_replay_workflow_name,
                 connection_entity_sync_workflow_name=(
-                    plugin_bundle.default_connection_sync_workflow_name
+                    module_catalog.default_connection_sync_workflow_name
                 ),
             )
             resolved_db = db_provider
@@ -159,7 +159,7 @@ def build_production_lifespan(
                 dispatcher=notification_trigger,
             )
             notification_prefs = NotificationPreferenceService(uow_factory=_make_notification_uow)
-            plugin_ctx = ApiPluginRuntimeContext(
+            module_ctx = ApiHostContext(
                 settings=resolved,
                 db_provider=db_provider,
                 platform_ops_store=platform_ops_store,
@@ -172,23 +172,23 @@ def build_production_lifespan(
                 raw_event_repo=raw_event_repo,
                 policy_repo=policy_repo,
             )
-            built_extensions: list[tuple[str, ApiPluginRuntimeExtensions]] = []
-            for plugin in resolved_plugins:
-                if not isinstance(plugin, ApiHttpPlugin):
+            built_extensions: list[tuple[str, ApiModuleExtensions]] = []
+            for module_spec in resolved_api_modules:
+                if module_spec.build_extensions is None:
                     continue
-                ext = plugin.build_runtime_extensions(plugin_ctx)
+                ext = module_spec.build_extensions(module_ctx)
                 registered_plugin_closers.extend(ext.closers)
-                built_extensions.append((plugin.name, ext))
-            plugin_extensions = compose_api_plugin_extensions(built_extensions)
+                built_extensions.append((module_spec.name, ext))
+            module_extensions = compose_api_module_extensions(built_extensions)
 
             replay_coordinator = UniversalReplayCoordinator(
                 DatabaseProviderReplayLedgerAdapter(db_provider=db_provider)
             )
-            for plugin_processor in plugin_extensions.replay_processors:
-                replay_coordinator.register_processor(plugin_processor)
+            for mod_processor in module_extensions.replay_processors:
+                replay_coordinator.register_processor(mod_processor)
             pipeline_catalog = DeclarativePipelineCatalogAdapter(
-                specs=plugin_bundle.pipeline_specs,
-                metrics_provider=plugin_extensions.pipeline_metrics_provider,
+                specs=module_catalog.pipeline_specs,
+                metrics_provider=module_extensions.pipeline_metrics_provider,
             )
             connection_health = RepositoryConnectionHealthAdapter(
                 connection_repo=connection_repo,
@@ -218,8 +218,8 @@ def build_production_lifespan(
                         allowed_audiences=resolved.oidc_allowed_audiences,
                     ),
                 ),
-                capabilities=plugin_bundle.capability_catalog,
-                system_roles=plugin_bundle.role_definitions,
+                capabilities=module_catalog.capability_catalog,
+                system_roles=module_catalog.role_definitions,
                 policy_rules=policy_rules,
             )
             token_verifier = OidcJwksTokenVerifierAdapter(
@@ -272,8 +272,8 @@ def build_production_lifespan(
                 ssrf_policy=ssrf_policy,
                 trusted_proxy_cidrs=resolved.trusted_proxy_cidrs,
                 cell_org_unit_id=cell_org_unit_id,
-                plugin_bundle=plugin_bundle,
-                plugin_extensions=plugin_extensions,
+                module_catalog=module_catalog,
+                module_extensions=module_extensions,
             )
             logger.info(
                 "ops_api_production_runtime_initialized",

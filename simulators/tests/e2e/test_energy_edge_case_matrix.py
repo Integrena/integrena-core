@@ -16,18 +16,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
-from energy_ami import BatchIngestContext
-from energy_ami.pipeline.process_bronze_batch import (
-    InMemoryMeterAssetSnapshot,
-    ProcessBronzeBatchCommand,
-    ProcessBronzeBatchCoordinator,
-)
-from energy_ami.vee.engine import PolarsPreVeeEngine
-from energy_ami.vee.policy import (
-    DstAmbiguousPolicy,
-    VeePolicy,
-)
-from energy_canonical import (
+from energy.entities.models import (
     HesVendor,
     InboundMeterEvent,
     MeterAsset,
@@ -41,17 +30,28 @@ from energy_canonical import (
     ServiceOrder,
     ServiceOrderType,
 )
-from energy_connectors.enterprise import (
-    OmsHttpPublisher,
-    SapIsuErpConnector,
+from energy.logic.vee.engine_rules.engine import PolarsPreVeeEngine
+from energy.logic.vee.engine_rules.policy import (
+    DstAmbiguousPolicy,
+    VeePolicy,
 )
-from energy_connectors.parsers import default_vendor_parser_registry
-from energy_connectors.sinks.parquet_sink import ParquetSilverSink
-from energy_workflows.activities import OutageEscalationActivities
-from energy_workflows.contracts import OutageEscalationSweepInput
-from energy_workflows.workflows import (
+from energy.logic.vee.pipeline.process_bronze_batch import (
+    InMemoryMeterAssetSnapshot,
+    ProcessBronzeBatchCommand,
+    ProcessBronzeBatchCoordinator,
+)
+from energy.logic.vee.ports import BatchIngestContext
+from energy.logic.vee.sinks.parquet_sink import ParquetSilverSink
+from energy.normalizers.parsers import default_vendor_parser_registry
+from energy.workflows.activities import OutageEscalationActivities
+from energy.workflows.contracts import OutageEscalationSweepInput
+from energy.workflows.definitions import (
     ENERGY_PASSTHROUGH_MODULES,
     OutageEscalationSweepWorkflow,
+)
+from energy.workflows.gateways.enterprise import (
+    OmsHttpPublisher,
+    SapIsuErpConnector,
 )
 from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import (

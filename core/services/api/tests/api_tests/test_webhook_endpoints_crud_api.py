@@ -14,7 +14,7 @@ from connections import (
     PlatformConnectionCategory,
     SyncMode,
 )
-from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
+from http_api import ApiModuleExtensions, CommandSignalTarget
 
 from ._connection_test_fakes import (
     FakeSecretProvider,
@@ -27,7 +27,7 @@ from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 from ._ingress_test_fakes import (
     FakeIngressDispatcher,
     InMemoryCommandCorrelationResolver,
-    StubLayer1SolutionPlugin,
+    build_stub_module_manifest,
 )
 
 
@@ -97,8 +97,8 @@ async def test_webhook_endpoints_crud_auth_strategies_account_signal_fanout() ->
             trusted_proxy_cidrs=("10.0.0.0/8", "127.0.0.1/32"),
             allow_http_endpoints=True,
         ),
-        plugins=(StubLayer1SolutionPlugin(canonical_entities=frozenset({"SAMPLE_ORDER"})),),
-        plugin_extensions=ApiPluginRuntimeExtensions(
+        manifests=(build_stub_module_manifest(canonical_entities=frozenset({"SAMPLE_ORDER"})),),
+        module_extensions=ApiModuleExtensions(
             command_correlation_resolver=resolver,
         ),
     )

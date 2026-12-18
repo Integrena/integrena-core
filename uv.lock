@@ -18,13 +18,7 @@ members = [
     "connectors",
     "database",
     "delivery-ledger",
-    "energy-ami",
-    "energy-api-plugin",
-    "energy-canonical",
-    "energy-connectors",
-    "energy-store",
-    "energy-worker-plugin",
-    "energy-workflows",
+    "energy",
     "entity-map",
     "http-api",
     "http-client",
@@ -32,10 +26,10 @@ members = [
     "notification",
     "observability",
     "olap",
-    "plugins",
     "policies",
     "pubsub",
     "replay",
+    "runtime",
     "secret-store",
     "security",
     "seedwork",
@@ -102,6 +96,7 @@ dependencies = [
     { name = "authz" },
     { name = "config" },
     { name = "connections" },
+    { name = "connectors" },
     { name = "cryptography" },
     { name = "database" },
     { name = "delivery-ledger" },
@@ -110,9 +105,9 @@ dependencies = [
     { name = "http-client" },
     { name = "notification" },
     { name = "observability" },
-    { name = "plugins" },
     { name = "policies" },
     { name = "replay" },
+    { name = "runtime", extra = ["api"] },
     { name = "secret-store" },
     { name = "security" },
     { name = "seedwork" },
@@ -128,6 +123,7 @@ requires-dist = [
     { name = "authz", editable = "core/platform/authz" },
     { name = "config", editable = "core/platform/config" },
     { name = "connections", editable = "core/platform/connections" },
+    { name = "connectors", editable = "core/connectors" },
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
     { name = "database", editable = "core/platform/database" },
     { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
@@ -136,9 +132,9 @@ requires-dist = [
     { name = "http-client", editable = "core/platform/http_client" },
     { name = "notification", editable = "core/platform/notification" },
     { name = "observability", editable = "core/platform/observability" },
-    { name = "plugins", editable = "core/platform/plugins" },
     { name = "policies", editable = "core/platform/policies" },
     { name = "replay", editable = "core/platform/replay" },
+    { name = "runtime", extras = ["api"], editable = "core/platform/runtime" },
     { name = "secret-store", editable = "core/platform/secret_store" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
@@ -847,32 +843,9 @@ wheels = [
 ]
 
 [[package]]
-name = "energy-ami"
+name = "energy"
 version = "0.1.0"
-source = { editable = "solutions/energy/ami" }
-dependencies = [
-    { name = "energy-canonical" },
-    { name = "polars" },
-    { name = "pyarrow" },
-    { name = "seedwork" },
-    { name = "storage" },
-    { name = "structlog" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "polars", specifier = ">=1.24.0" },
-    { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "seedwork", editable = "core/platform/seedwork" },
-    { name = "storage", editable = "core/platform/storage" },
-    { name = "structlog", specifier = ">=25.1.0" },
-]
-
-[[package]]
-name = "energy-api-plugin"
-version = "0.1.0"
-source = { editable = "solutions/energy/api_plugin" }
+source = { editable = "solutions/energy" }
 dependencies = [
     { name = "audit" },
     { name = "authz" },
@@ -880,21 +853,40 @@ dependencies = [
     { name = "connections" },
     { name = "database" },
     { name = "delivery-ledger" },
-    { name = "energy-ami" },
-    { name = "energy-canonical" },
-    { name = "energy-store" },
     { name = "entity-map" },
-    { name = "fastapi" },
-    { name = "http-api" },
-    { name = "plugins" },
     { name = "policies" },
-    { name = "replay" },
-    { name = "security" },
+    { name = "runtime" },
     { name = "seedwork" },
     { name = "storage" },
-    { name = "strace" },
     { name = "structlog" },
     { name = "temporal" },
+]
+
+[package.optional-dependencies]
+api = [
+    { name = "fastapi" },
+    { name = "http-api" },
+    { name = "pyarrow" },
+    { name = "pydantic" },
+    { name = "replay" },
+    { name = "runtime", extra = ["api"] },
+    { name = "strace" },
+]
+worker = [
+    { name = "connectors", extra = ["clients", "parsers"] },
+    { name = "duckdb" },
+    { name = "http-client" },
+    { name = "lxml" },
+    { name = "notification" },
+    { name = "olap" },
+    { name = "polars" },
+    { name = "pyarrow" },
+    { name = "pyiceberg" },
+    { name = "replay" },
+    { name = "runtime", extra = ["worker"] },
+    { name = "secret-store" },
+    { name = "security" },
+    { name = "sftp" },
 ]
 
 [package.metadata]
@@ -903,193 +895,38 @@ requires-dist = [
     { name = "authz", editable = "core/platform/authz" },
     { name = "config", editable = "core/platform/config" },
     { name = "connections", editable = "core/platform/connections" },
+    { name = "connectors", extras = ["clients", "parsers"], marker = "extra == 'worker'", editable = "core/connectors" },
     { name = "database", editable = "core/platform/database" },
     { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "energy-ami", editable = "solutions/energy/ami" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "energy-store", editable = "solutions/energy/store" },
+    { name = "duckdb", marker = "extra == 'worker'", specifier = ">=1.1.0" },
     { name = "entity-map", editable = "core/platform/entity_map" },
-    { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "http-api", editable = "core/platform/http_api" },
-    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115.0" },
+    { name = "http-api", marker = "extra == 'api'", editable = "core/platform/http_api" },
+    { name = "http-client", marker = "extra == 'worker'", editable = "core/platform/http_client" },
+    { name = "lxml", marker = "extra == 'worker'", specifier = ">=5.3.0" },
+    { name = "notification", marker = "extra == 'worker'", editable = "core/platform/notification" },
+    { name = "olap", marker = "extra == 'worker'", editable = "core/platform/olap" },
+    { name = "polars", marker = "extra == 'worker'", specifier = ">=1.20.0" },
     { name = "policies", editable = "core/platform/policies" },
-    { name = "replay", editable = "core/platform/replay" },
-    { name = "security", editable = "core/platform/security" },
+    { name = "pyarrow", marker = "extra == 'api'", specifier = ">=18.0.0" },
+    { name = "pyarrow", marker = "extra == 'worker'", specifier = ">=18.0.0" },
+    { name = "pydantic", marker = "extra == 'api'", specifier = ">=2.10.0" },
+    { name = "pyiceberg", marker = "extra == 'worker'", specifier = ">=0.8.0" },
+    { name = "replay", marker = "extra == 'api'", editable = "core/platform/replay" },
+    { name = "replay", marker = "extra == 'worker'", editable = "core/platform/replay" },
+    { name = "runtime", editable = "core/platform/runtime" },
+    { name = "runtime", extras = ["api"], marker = "extra == 'api'", editable = "core/platform/runtime" },
+    { name = "runtime", extras = ["worker"], marker = "extra == 'worker'", editable = "core/platform/runtime" },
+    { name = "secret-store", marker = "extra == 'worker'", editable = "core/platform/secret_store" },
+    { name = "security", marker = "extra == 'worker'", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sftp", marker = "extra == 'worker'", editable = "core/platform/sftp" },
     { name = "storage", editable = "core/platform/storage" },
-    { name = "strace", editable = "core/platform/strace" },
+    { name = "strace", marker = "extra == 'api'", editable = "core/platform/strace" },
     { name = "structlog", specifier = ">=25.1.0" },
     { name = "temporal", editable = "core/platform/temporal" },
 ]
-
-[[package]]
-name = "energy-canonical"
-version = "0.1.0"
-source = { editable = "solutions/energy/canonical" }
-dependencies = [
-    { name = "seedwork" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "seedwork", editable = "core/platform/seedwork" }]
-
-[[package]]
-name = "energy-connectors"
-version = "0.1.0"
-source = { editable = "solutions/energy/connectors" }
-dependencies = [
-    { name = "connections" },
-    { name = "delivery-ledger" },
-    { name = "duckdb" },
-    { name = "energy-ami" },
-    { name = "energy-canonical" },
-    { name = "entity-map" },
-    { name = "http-client" },
-    { name = "lxml" },
-    { name = "pyiceberg" },
-    { name = "security" },
-    { name = "seedwork" },
-    { name = "storage" },
-    { name = "structlog" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "connections", editable = "core/platform/connections" },
-    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "duckdb", specifier = ">=1.2.0" },
-    { name = "energy-ami", editable = "solutions/energy/ami" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "entity-map", editable = "core/platform/entity_map" },
-    { name = "http-client", editable = "core/platform/http_client" },
-    { name = "lxml", specifier = ">=5.3.0" },
-    { name = "pyiceberg", specifier = ">=0.9.0" },
-    { name = "security", editable = "core/platform/security" },
-    { name = "seedwork", editable = "core/platform/seedwork" },
-    { name = "storage", editable = "core/platform/storage" },
-    { name = "structlog", specifier = ">=25.1.0" },
-]
-
-[[package]]
-name = "energy-store"
-version = "0.1.0"
-source = { editable = "solutions/energy/store" }
-dependencies = [
-    { name = "audit" },
-    { name = "connections" },
-    { name = "database" },
-    { name = "delivery-ledger" },
-    { name = "energy-canonical" },
-    { name = "policies" },
-    { name = "seedwork" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "audit", editable = "core/platform/audit" },
-    { name = "connections", editable = "core/platform/connections" },
-    { name = "database", editable = "core/platform/database" },
-    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "policies", editable = "core/platform/policies" },
-    { name = "seedwork", editable = "core/platform/seedwork" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-]
-
-[[package]]
-name = "energy-worker-plugin"
-version = "0.1.0"
-source = { editable = "solutions/energy/worker_plugin" }
-dependencies = [
-    { name = "config" },
-    { name = "connections" },
-    { name = "database" },
-    { name = "delivery-ledger" },
-    { name = "energy-canonical" },
-    { name = "energy-connectors" },
-    { name = "energy-store" },
-    { name = "energy-workflows" },
-    { name = "entity-map" },
-    { name = "http-client" },
-    { name = "notification" },
-    { name = "plugins" },
-    { name = "security" },
-    { name = "seedwork" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "storage" },
-    { name = "structlog" },
-    { name = "temporal" },
-    { name = "temporalio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "config", editable = "core/platform/config" },
-    { name = "connections", editable = "core/platform/connections" },
-    { name = "database", editable = "core/platform/database" },
-    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "energy-connectors", editable = "solutions/energy/connectors" },
-    { name = "energy-store", editable = "solutions/energy/store" },
-    { name = "energy-workflows", editable = "solutions/energy/workflows" },
-    { name = "entity-map", editable = "core/platform/entity_map" },
-    { name = "http-client", editable = "core/platform/http_client" },
-    { name = "notification", editable = "core/platform/notification" },
-    { name = "plugins", editable = "core/platform/plugins" },
-    { name = "security", editable = "core/platform/security" },
-    { name = "seedwork", editable = "core/platform/seedwork" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "storage", editable = "core/platform/storage" },
-    { name = "structlog", specifier = ">=25.1.0" },
-    { name = "temporal", editable = "core/platform/temporal" },
-    { name = "temporalio", specifier = ">=1.9.0" },
-]
-
-[[package]]
-name = "energy-workflows"
-version = "0.1.0"
-source = { editable = "solutions/energy/workflows" }
-dependencies = [
-    { name = "audit" },
-    { name = "connections" },
-    { name = "delivery-ledger" },
-    { name = "energy-ami" },
-    { name = "energy-canonical" },
-    { name = "energy-connectors" },
-    { name = "entity-map" },
-    { name = "http-client" },
-    { name = "notification" },
-    { name = "replay" },
-    { name = "secret-store" },
-    { name = "security" },
-    { name = "seedwork" },
-    { name = "storage" },
-    { name = "structlog" },
-    { name = "temporal" },
-    { name = "temporalio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "audit", editable = "core/platform/audit" },
-    { name = "connections", editable = "core/platform/connections" },
-    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "energy-ami", editable = "solutions/energy/ami" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "energy-connectors", editable = "solutions/energy/connectors" },
-    { name = "entity-map", editable = "core/platform/entity_map" },
-    { name = "http-client", editable = "core/platform/http_client" },
-    { name = "notification", editable = "core/platform/notification" },
-    { name = "replay", editable = "core/platform/replay" },
-    { name = "secret-store", editable = "core/platform/secret_store" },
-    { name = "security", editable = "core/platform/security" },
-    { name = "seedwork", editable = "core/platform/seedwork" },
-    { name = "storage", editable = "core/platform/storage" },
-    { name = "structlog", specifier = ">=24.4.0" },
-    { name = "temporal", editable = "core/platform/temporal" },
-    { name = "temporalio", specifier = ">=1.9.0" },
-]
+provides-extras = ["api", "worker"]
 
 [[package]]
 name = "entity-map"
@@ -1290,10 +1127,10 @@ dependencies = [
     { name = "database" },
     { name = "delivery-ledger" },
     { name = "fastapi" },
-    { name = "plugins" },
     { name = "policies" },
     { name = "pydantic" },
     { name = "replay" },
+    { name = "runtime" },
     { name = "security" },
     { name = "seedwork" },
     { name = "storage" },
@@ -1310,10 +1147,10 @@ requires-dist = [
     { name = "database", editable = "core/platform/database" },
     { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "plugins", editable = "core/platform/plugins" },
     { name = "policies", editable = "core/platform/policies" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "replay", editable = "core/platform/replay" },
+    { name = "runtime", editable = "core/platform/runtime" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "storage", editable = "core/platform/storage" },
@@ -2180,41 +2017,6 @@ wheels = [
 ]
 
 [[package]]
-name = "plugins"
-version = "0.1.0"
-source = { editable = "core/platform/plugins" }
-dependencies = [
-    { name = "audit" },
-    { name = "authz" },
-    { name = "config" },
-    { name = "connections" },
-    { name = "database" },
-    { name = "delivery-ledger" },
-    { name = "entity-map" },
-    { name = "http-client" },
-    { name = "policies" },
-    { name = "secret-store" },
-    { name = "storage" },
-    { name = "temporal" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "audit", editable = "core/platform/audit" },
-    { name = "authz", editable = "core/platform/authz" },
-    { name = "config", editable = "core/platform/config" },
-    { name = "connections", editable = "core/platform/connections" },
-    { name = "database", editable = "core/platform/database" },
-    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "entity-map", editable = "core/platform/entity_map" },
-    { name = "http-client", editable = "core/platform/http_client" },
-    { name = "policies", editable = "core/platform/policies" },
-    { name = "secret-store", editable = "core/platform/secret_store" },
-    { name = "storage", editable = "core/platform/storage" },
-    { name = "temporal", editable = "core/platform/temporal" },
-]
-
-[[package]]
 name = "polars"
 version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2798,6 +2600,102 @@ wheels = [
 ]
 
 [[package]]
+name = "runtime"
+version = "0.1.0"
+source = { editable = "core/platform/runtime" }
+dependencies = [
+    { name = "authz" },
+    { name = "connections" },
+    { name = "policies" },
+    { name = "seedwork" },
+    { name = "temporal" },
+]
+
+[package.optional-dependencies]
+api = [
+    { name = "audit" },
+    { name = "config" },
+    { name = "connectors" },
+    { name = "database" },
+    { name = "fastapi" },
+    { name = "http-api" },
+    { name = "replay" },
+    { name = "storage" },
+    { name = "structlog" },
+]
+migrations = [
+    { name = "alembic" },
+    { name = "audit" },
+    { name = "config" },
+    { name = "connections" },
+    { name = "database" },
+    { name = "delivery-ledger" },
+    { name = "entity-map" },
+    { name = "notification" },
+    { name = "policies" },
+    { name = "replay" },
+    { name = "strace" },
+    { name = "structlog" },
+    { name = "webhooks" },
+]
+worker = [
+    { name = "audit" },
+    { name = "config" },
+    { name = "connectors" },
+    { name = "database" },
+    { name = "delivery-ledger" },
+    { name = "entity-map" },
+    { name = "http-client" },
+    { name = "secret-store" },
+    { name = "sftp" },
+    { name = "storage" },
+    { name = "structlog" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", marker = "extra == 'migrations'", specifier = ">=1.14.0" },
+    { name = "audit", marker = "extra == 'api'", editable = "core/platform/audit" },
+    { name = "audit", marker = "extra == 'migrations'", editable = "core/platform/audit" },
+    { name = "audit", marker = "extra == 'worker'", editable = "core/platform/audit" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", marker = "extra == 'api'", editable = "core/platform/config" },
+    { name = "config", marker = "extra == 'migrations'", editable = "core/platform/config" },
+    { name = "config", marker = "extra == 'worker'", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "connections", marker = "extra == 'migrations'", editable = "core/platform/connections" },
+    { name = "connectors", marker = "extra == 'api'", editable = "core/connectors" },
+    { name = "connectors", marker = "extra == 'worker'", editable = "core/connectors" },
+    { name = "database", marker = "extra == 'api'", editable = "core/platform/database" },
+    { name = "database", marker = "extra == 'migrations'", editable = "core/platform/database" },
+    { name = "database", marker = "extra == 'worker'", editable = "core/platform/database" },
+    { name = "delivery-ledger", marker = "extra == 'migrations'", editable = "core/platform/delivery_ledger" },
+    { name = "delivery-ledger", marker = "extra == 'worker'", editable = "core/platform/delivery_ledger" },
+    { name = "entity-map", marker = "extra == 'migrations'", editable = "core/platform/entity_map" },
+    { name = "entity-map", marker = "extra == 'worker'", editable = "core/platform/entity_map" },
+    { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115.0" },
+    { name = "http-api", marker = "extra == 'api'", editable = "core/platform/http_api" },
+    { name = "http-client", marker = "extra == 'worker'", editable = "core/platform/http_client" },
+    { name = "notification", marker = "extra == 'migrations'", editable = "core/platform/notification" },
+    { name = "policies", editable = "core/platform/policies" },
+    { name = "policies", marker = "extra == 'migrations'", editable = "core/platform/policies" },
+    { name = "replay", marker = "extra == 'api'", editable = "core/platform/replay" },
+    { name = "replay", marker = "extra == 'migrations'", editable = "core/platform/replay" },
+    { name = "secret-store", marker = "extra == 'worker'", editable = "core/platform/secret_store" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sftp", marker = "extra == 'worker'", editable = "core/platform/sftp" },
+    { name = "storage", marker = "extra == 'api'", editable = "core/platform/storage" },
+    { name = "storage", marker = "extra == 'worker'", editable = "core/platform/storage" },
+    { name = "strace", marker = "extra == 'migrations'", editable = "core/platform/strace" },
+    { name = "structlog", marker = "extra == 'api'", specifier = ">=25.1.0" },
+    { name = "structlog", marker = "extra == 'migrations'", specifier = ">=25.1.0" },
+    { name = "structlog", marker = "extra == 'worker'", specifier = ">=25.1.0" },
+    { name = "temporal", editable = "core/platform/temporal" },
+    { name = "webhooks", marker = "extra == 'migrations'", editable = "core/platform/webhooks" },
+]
+provides-extras = ["api", "worker", "migrations"]
+
+[[package]]
 name = "secret-store"
 version = "0.1.0"
 source = { editable = "core/platform/secret_store" }
@@ -2861,11 +2759,9 @@ version = "0.1.0"
 source = { editable = "simulators" }
 dependencies = [
     { name = "config" },
+    { name = "connectors", extra = ["clients", "parsers"] },
     { name = "delivery-ledger" },
-    { name = "energy-ami" },
-    { name = "energy-canonical" },
-    { name = "energy-connectors" },
-    { name = "energy-workflows" },
+    { name = "energy", extra = ["worker"] },
     { name = "entity-map" },
     { name = "fastapi" },
     { name = "http-client" },
@@ -2874,6 +2770,7 @@ dependencies = [
     { name = "notification" },
     { name = "pubsub" },
     { name = "pyarrow" },
+    { name = "runtime", extra = ["worker"] },
     { name = "security" },
     { name = "seedwork" },
     { name = "storage" },
@@ -2884,11 +2781,9 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "config", editable = "core/platform/config" },
+    { name = "connectors", extras = ["clients", "parsers"], editable = "core/connectors" },
     { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
-    { name = "energy-ami", editable = "solutions/energy/ami" },
-    { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "energy-connectors", editable = "solutions/energy/connectors" },
-    { name = "energy-workflows", editable = "solutions/energy/workflows" },
+    { name = "energy", extras = ["worker"], editable = "solutions/energy" },
     { name = "entity-map", editable = "core/platform/entity_map" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "http-client", editable = "core/platform/http_client" },
@@ -2897,6 +2792,7 @@ requires-dist = [
     { name = "notification", editable = "core/platform/notification" },
     { name = "pubsub", editable = "core/platform/pubsub" },
     { name = "pyarrow", specifier = ">=18.1.0" },
+    { name = "runtime", extras = ["worker"], editable = "core/platform/runtime" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "storage", editable = "core/platform/storage" },
@@ -3268,6 +3164,7 @@ dependencies = [
     { name = "audit" },
     { name = "config" },
     { name = "connections" },
+    { name = "connectors", extra = ["clients", "parsers"] },
     { name = "database", extra = ["migrations"] },
     { name = "delivery-ledger" },
     { name = "entity-map" },
@@ -3275,8 +3172,9 @@ dependencies = [
     { name = "httpx" },
     { name = "notification" },
     { name = "observability" },
-    { name = "plugins" },
+    { name = "policies" },
     { name = "pubsub" },
+    { name = "runtime", extra = ["migrations", "worker"] },
     { name = "secret-store" },
     { name = "security" },
     { name = "seedwork" },
@@ -3292,6 +3190,7 @@ requires-dist = [
     { name = "audit", editable = "core/platform/audit" },
     { name = "config", editable = "core/platform/config" },
     { name = "connections", editable = "core/platform/connections" },
+    { name = "connectors", extras = ["clients", "parsers"], editable = "core/connectors" },
     { name = "database", extras = ["migrations"], editable = "core/platform/database" },
     { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "entity-map", editable = "core/platform/entity_map" },
@@ -3299,8 +3198,9 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "notification", editable = "core/platform/notification" },
     { name = "observability", editable = "core/platform/observability" },
-    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "policies", editable = "core/platform/policies" },
     { name = "pubsub", editable = "core/platform/pubsub" },
+    { name = "runtime", extras = ["worker", "migrations"], editable = "core/platform/runtime" },
     { name = "secret-store", editable = "core/platform/secret_store" },
     { name = "security", editable = "core/platform/security" },
     { name = "seedwork", editable = "core/platform/seedwork" },
