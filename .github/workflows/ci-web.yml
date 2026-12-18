@@ -5,7 +5,7 @@ on:
   push:
     branches: [main, development]
     paths:
-      - 'core/platform/ui/**'
+      - 'core/ui/**'
       - 'core/services/web/**'
       - 'docker/Dockerfile.web'
       - 'docker/nginx.web.conf'
@@ -23,7 +23,7 @@ on:
   pull_request:
     branches: [main, development]
     paths:
-      - 'core/platform/ui/**'
+      - 'core/ui/**'
       - 'core/services/web/**'
       - 'docker/Dockerfile.web'
       - 'docker/nginx.web.conf'
@@ -74,7 +74,7 @@ jobs:
 
       - name: Hygiene check (zero legacy brand, multi-tenant, or forbidden UI kit leaks)
         run: |
-          if grep -rniE "soopa|tenant_id|tenantId|@base-ui|axios" core/platform/ui/src core/platform/ui/package.json core/services/web/src core/services/web/package.json; then
+          if grep -rniE "soopa|tenant_id|tenantId|@base-ui|axios" core/ui/src core/ui/package.json core/services/web/src core/services/web/package.json; then
             echo "ERROR: Forbidden legacy brand, multi-tenant identifier, or banned library found!"
             exit 1
           fi

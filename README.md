@@ -36,7 +36,7 @@ Every directory under `core/platform/` owns **one industry-agnostic capability**
 * `core/platform/sftp` (`sftp`) — Hardened `SftpTransferPort` and atomic temp-upload + rename `SftpOutboundClient`
 * `core/platform/http_client` (`http-client`) — Hardened IP-pinned SSRF `ResilientHttpClient` (mTLS, circuit breaker, retry/rate-limit, single-flight & distributed OAuth2) and XXE-safe `SoapMtlsClient`
 * `core/platform/olap` (`olap`) — Cloud-agnostic OLAP ArrowStream client port (`OlapClientPort`) and hardened ClickHouse HTTP adapter
-* `core/platform/ui` (`@integrena/ui`) — Shared React 19 + Radix UI + Tailwind v4 UI primitive kit
+* `core/ui` (`@integrena/ui`) — Shared React 19 + Radix UI + Tailwind v4 UI primitive kit
 
 ### Root 2 — `core/connectors/` & `solutions/energy/`
 * `core/connectors/` (`connectors`) — Common multi-protocol 16-connector catalog (manifest registry, runtime client registry, REST/SOAP dispatch, streaming HES parsers) shared across platform & solutions
@@ -45,7 +45,7 @@ Every directory under `core/platform/` owns **one industry-agnostic capability**
 ### Deployable Services, Migrations, Simulators & Packaging (`core/services/`)
 * `core/services/api` (`api`) — Pure HTTP FastAPI API (Composition Root, OIDC + 4-Layer Local PDP; zero background loops, zero `energy.workflows`, zero `pubsub`)
 * `core/services/worker` (`worker`) — Dedicated Temporal workload-tier workers (`critical`, `default`, `batch`, per-connection egress) and generic Pub/Sub stream bridge runner
-* `apps/web` (`@integrena/web`) — React 19 + TypeScript + TanStack Operations Cockpit UI
+* `core/services/web` (`@integrena/web`) — React 19 + TypeScript + TanStack Operations Cockpit UI
 * `migrations/` — Repo-root Alembic Composition Root (`migrations/alembic.ini` with `platform_0001` + `solutions/energy/.../migrations/` `energy_0001`)
 * `simulators/` — Landis, Itron, ZONOS, Siemens, CIS/GIS/EAM/MDM/SAP/OMS & 500K-event Outage Burst simulators (strictly excluded from production Docker images)
 * `docker/` — Local compose (`docker-compose.local.yml`) and multi-stage OCI Dockerfiles (`Dockerfile.runtime`, `Dockerfile.api`, `Dockerfile.web`)

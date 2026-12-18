@@ -1,7 +1,7 @@
 # 06 — Energy Operations Cockpit UI (`web`) & FastAPI Control API (`api`)
 
 **Parent Plan:** [00_master_architecture_plan.md](./00_master_architecture_plan.md)  
-**Apps:** `apps/api` (FastAPI, Python 3.13) + `apps/web` (React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, Radix UI + shadcn)
+**Apps:** `core/services/api` (FastAPI, Python 3.13) + `core/services/web` (React 19, TypeScript, TanStack Router/Query/Table, Tailwind CSS v4, Radix UI + shadcn)
 
 ---
 
@@ -14,7 +14,7 @@ In Integrena, integrations are **engineered in Git**, while the Web UI is a **pu
 
 ---
 
-## 2. Core Operator Screens (`apps/web`)
+## 2. Core Operator Screens (`core/services/web`)
 
 | Screen | Primary Utility Persona | Key Capabilities |
 | :--- | :--- | :--- |
@@ -69,6 +69,6 @@ Integrena cleanly separates **Authentication (Login)** from **Authorization (Per
      * **`ops:replay_admin`:** Operator permissions + execute 4-Stage Surgical Replays (requires non-empty `reason` recorded in immutable audit log).
      * **`security:auditor`:** Read-only access to lineage, Bronze `sha256` proofs, and operator audit logs (zero mutation rights).
    * **Fail-Closed Guarantee:** Any IdP JWKS outage or Local PDP unavailability returns `503 AUTHZ_UNAVAILABLE` — never silently degrading to open access.
-3. **Frontend Engineering Standards (`apps/web`):**
+3. **Frontend Engineering Standards (`core/services/web`):**
    * Strict Hexagonal layering: `domain/` → `ports/` → `adapters/http/` (Zod schema validation on all API responses) → `application/` (TanStack Query hooks) → `presentation/` (React 19 + Radix UI + shadcn).
    * Verified on every PR via `tsc --noEmit`, `oxlint`, `vitest run`, and `pnpm build`.

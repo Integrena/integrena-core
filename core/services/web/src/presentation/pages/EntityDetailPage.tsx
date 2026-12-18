@@ -109,7 +109,7 @@ export function EntityDetailPage({
       />
 
       {detailQuery.data && !entity ? (
-        <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/15 p-8 text-center">
+        <div className="flex min-h-56 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/15 p-8 text-center">
           <h3 className="text-sm font-semibold text-foreground">Entity Not Found</h3>
           <Button
             type="button"

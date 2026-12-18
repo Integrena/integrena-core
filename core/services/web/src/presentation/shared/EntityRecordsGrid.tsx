@@ -127,7 +127,7 @@ function renderCellBySchema(
     const raw = JSON.stringify(value);
     return (
       <span
-        className="block max-w-[220px] truncate font-mono text-xs text-muted-foreground"
+        className="block max-w-56 truncate font-mono text-xs text-muted-foreground"
         title={raw}
       >
         {raw}

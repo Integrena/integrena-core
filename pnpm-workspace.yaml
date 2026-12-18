@@ -1,5 +1,5 @@
 packages:
-  - "core/platform/ui"
+  - "core/ui"
   - "core/services/web"
   - "core/services/api"
   - "core/services/worker"

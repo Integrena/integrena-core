@@ -37,7 +37,7 @@ export function buildWorkflowScheduleColumns({
         const sched = row.original;
         const primaryName = sched.displayName ?? sched.workflowType;
         return (
-          <div className="min-w-0 max-w-[320px] space-y-0.5">
+          <div className="min-w-0 max-w-80 space-y-0.5">
             <div
               title={`${primaryName} (${sched.scheduleId})`}
               className="truncate text-xs font-semibold text-foreground"

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@source "../../../platform/ui/src";
+@source "../../../ui/src";
 
 @custom-variant dark (&:is(.dark *));
 

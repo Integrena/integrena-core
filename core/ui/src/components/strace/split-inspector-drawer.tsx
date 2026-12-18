@@ -39,11 +39,11 @@ export function SplitInspectorDrawer({
             <Button
               type="button"
               variant="ghost"
-              size="iconSm"
+              size="icon-sm"
               onClick={onClose}
               aria-label="Close inspector"
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="h-4 w-4" />
             </Button>
           ) : null}
         </div>

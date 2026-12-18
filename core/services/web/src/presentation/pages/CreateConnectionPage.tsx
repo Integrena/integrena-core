@@ -27,6 +27,7 @@ import {
   type ConnectorCatalogItem,
   getProtocolEndpointMeta,
   PlatformCapability,
+  validateConnectionSpecFields,
 } from '../../domain';
 import {
   AccessRestrictedCard,
@@ -99,16 +100,18 @@ export function CreateConnectionPage({
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     setValidationError(null);
-    if (!slug.trim() || !name.trim() || !endpointUrl.trim()) {
-      setValidationError(`Connection name, slug, and ${endpointMeta.label.toLowerCase()} are required.`);
-      return;
-    }
-    if (requiresSecretRef && !secretRef.trim()) {
-      setValidationError(`Auth type ${authType} requires a logical secret_ref key.`);
-      return;
-    }
-    if (requiresMtlsCert && !mtlsCertPath.trim()) {
-      setValidationError('Auth type MTLS requires a relative mTLS certificate path.');
+    const error = validateConnectionSpecFields({
+      protocol,
+      name,
+      slug,
+      requireSlug: true,
+      endpointUrl,
+      authType,
+      secretRef,
+      mtlsCertPath,
+    });
+    if (error) {
+      setValidationError(error);
       return;
     }
     const result = await createMutation.mutateAsync({

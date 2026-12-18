@@ -56,7 +56,7 @@ export function TraceEventTimeline({
             <span
               aria-hidden="true"
               className={cn(
-                'absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-background',
+                'absolute -left-5 top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-background',
                 DOT_TONE_CLASSES[tone],
               )}
             />
@@ -91,7 +91,7 @@ export function TraceEventTimeline({
                     className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                   >
                     <span className="font-semibold text-foreground/80">{entry.key}:</span>
-                    <span className="max-w-[320px] truncate">{entry.value}</span>
+                    <span className="max-w-80 truncate">{entry.value}</span>
                   </span>
                 ))}
               </div>

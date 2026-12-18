@@ -187,7 +187,7 @@ export function TimeSeriesBarChart<TMode extends string = string>({
       <Card className="flex flex-col">
         <CardContent className="flex flex-col gap-3.5 pt-5">
           {totalInWindow === 0 ? (
-            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+            <div className="flex min-h-56 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
               <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                 <BarChart3 aria-hidden="true" className="h-5 w-5" />
               </div>
@@ -319,7 +319,7 @@ export function TimeSeriesBarChart<TMode extends string = string>({
                         const barVisual =
                           plottedTotal > 0 ? (
                             <div
-                              className="mx-auto flex w-2.5 max-w-full flex-col-reverse overflow-hidden rounded-t-[3px] transition-all sm:w-3.5"
+                              className="mx-auto flex w-2.5 max-w-full flex-col-reverse overflow-hidden rounded-t-xs transition-all sm:w-3.5"
                               style={{ height: `${Math.max(heightPct, 3)}%` }}
                             >
                               {bucket.segments.map((seg) => {
@@ -411,7 +411,7 @@ export function TimeSeriesBarChart<TMode extends string = string>({
                           {item.label}
                         </span>
                         {item.secondaryLabel ? (
-                          <span className="max-w-[140px] truncate text-muted-foreground">
+                          <span className="max-w-36 truncate text-muted-foreground">
                             {item.secondaryLabel}
                           </span>
                         ) : null}

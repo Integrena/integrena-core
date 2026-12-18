@@ -93,7 +93,7 @@ export function WorkflowCatalogTab({
               {item.latestRunStartedAtUtc ? (
                 <span
                   title={formatUtcTimestamp(item.latestRunStartedAtUtc)}
-                  className="font-mono text-[11px] tabular-nums text-muted-foreground"
+                  className="font-mono text-xs tabular-nums text-muted-foreground"
                 >
                   {formatLocalTimestamp(item.latestRunStartedAtUtc)}
                 </span>

@@ -80,7 +80,7 @@ function StepNodeCircle({
       return (
         <span
           className={cn(
-            'flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-[11px] font-medium text-muted-foreground transition-transform group-hover:scale-105',
+            'flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-xs font-medium text-muted-foreground transition-transform group-hover:scale-105',
             activeRingClass,
           )}
         >
@@ -203,7 +203,7 @@ export function PipelineProgressStepper<TId extends string>({
               >
                 {step.label}
               </span>
-              <span className="max-w-full truncate font-mono text-[11px] text-muted-foreground">
+              <span className="max-w-full truncate font-mono text-xs text-muted-foreground">
                 {step.subtitle}
               </span>
             </button>
@@ -244,7 +244,7 @@ export function PayloadBodyBlock({
   badge,
   headerExtra,
   emptyText = 'No payload captured for this stage.',
-  maxHeightClass = 'max-h-[380px]',
+  maxHeightClass = 'max-h-96',
 }: PayloadBodyBlockProps): React.JSX.Element {
   const formattedJson = payload ? JSON.stringify(payload, null, 2) : null;
 

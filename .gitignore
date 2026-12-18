@@ -18,7 +18,7 @@ node_modules/
 .pnpm-store/
 .turbo/
 core/services/web/dist/
-core/platform/ui/dist/
+core/ui/dist/
 *.tsbuildinfo
 
 # Local secrets & environment overrides

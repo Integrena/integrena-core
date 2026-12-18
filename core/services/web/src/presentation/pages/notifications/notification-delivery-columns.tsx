@@ -61,7 +61,7 @@ export function buildNotificationDeliveryColumns({
       cell: ({ row }) => (
         <span
           title={row.original.errorMessage ?? row.original.errorCode ?? undefined}
-          className="block max-w-[280px] truncate text-xs text-muted-foreground"
+          className="block max-w-72 truncate text-xs text-muted-foreground"
         >
           {row.original.errorMessage ?? row.original.errorCode ?? '—'}
         </span>

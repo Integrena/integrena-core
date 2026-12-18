@@ -20,7 +20,7 @@
 Owned by Core Application Engineering. Publishes versioned SemVer Python wheels (Private PyPI / OCI registry) and signed container images (`integrena-runtime` base worker image, `api`, `integrena-web`). **Contains zero cloud-vendor SDKs, zero cloud IaC, and zero live customer infra.** *(For `integrena-infra`, see [11_cloud_agnostic_and_onprem_deployment_architecture.md](./11_cloud_agnostic_and_onprem_deployment_architecture.md).)*
 
 Directory names, distribution names in `pyproject.toml`, and Python import namespaces follow a **strict 2-layer capability architecture** (`platform/` + `solutions/`) with zero `packages/` middle layer and no redundant `integrena-` / `integrena_` prefix:
-* **Layer 1 (`platform/*`)**: 100% industry-agnostic single-capability packages (`seedwork`, `config`, `observability`, `secret_store`, `security`, `authz`, `database`, `pubsub`, `temporal`, `strace`, `replay`, `notification`, `audit`, `connections`, `delivery_ledger`, `entity_map`, `webhooks`, `storage`, `sftp`, `http_client`, `olap`, and `@integrena/ui` under `platform/ui`).
+* **Layer 1 (`platform/*`)**: 100% industry-agnostic single-capability packages (`seedwork`, `config`, `observability`, `secret_store`, `security`, `authz`, `database`, `pubsub`, `temporal`, `strace`, `replay`, `notification`, `audit`, `connections`, `delivery_ledger`, `entity_map`, `webhooks`, `storage`, `sftp`, `http_client`, `olap`), with `@integrena/ui` under `core/ui` so Python platform packages stay 100% Python.
 * **Layer 2 (`solutions/energy/*`)**: All Energy vertical packages (`energy_canonical`, `energy_store`, `energy_ami`, `energy_connectors`, `energy_workflows`).
 
 ```text
@@ -46,8 +46,9 @@ integrena-core/
 │   ├── storage/                     # Distribution: storage (Pure ObjectStoragePort, PyArrow StorageCodec, ClaimCheckRouter, storage.adapters obstore/POSIX)
 │   ├── sftp/                        # Distribution: sftp (Hardened SftpTransferPort & atomic temp+rename SftpOutboundClient)
 │   ├── http_client/                 # Distribution: http-client (IP-pinned SSRF ResilientHttpClient, OAuth2/mTLS/circuit breaker & XXE-safe SoapMtlsClient)
-│   ├── olap/                        # Distribution: olap (OlapClientPort & ClickHouse HTTP ArrowStream adapter)
-│   └── ui/                          # @integrena/ui — React 19 + Radix UI + Tailwind v4 primitives
+│   └── olap/                        # Distribution: olap (OlapClientPort & ClickHouse HTTP ArrowStream adapter)
+│
+├── core/ui/                         # @integrena/ui — React 19 + Radix UI + Tailwind v4 primitives
 │
 ├── solutions/                       # LAYER 2: Vertical Solution Packages (Strict 1-Way Dependency on platform/*)
 │   └── energy/                      # Energy Utility Vertical Solution
@@ -60,7 +61,7 @@ integrena-core/
 ├── apps/
 │   ├── api/                         # Pure HTTP FastAPI Operations Cockpit API (Composition Root — zero workflows/pubsub/sftp)
 │   ├── worker/                      # Dedicated Temporal workload-tier workers & generic Pub/Sub stream bridge runner
-│   └── web/                         # React 19 + TS + TanStack + Tailwind v4 Cockpit UI
+│   └── web/                         # React 19 + TS + TanStack + Tailwind v4 Cockpit UI (core/services/web)
 ├── migrations/                      # Repo-root Utility Cell Alembic Composition Root
 ├── scripts/
 │   └── check_coverage.py            # Per-package branch+statement coverage gate (>=90% domain, >=80% all others)
@@ -71,7 +72,7 @@ integrena-core/
 │   ├── Dockerfile.web               # Pre-built Nginx/Static Energy Ops UI image
 │   └── docker-compose.local.yml     # Postgres 16 + Temporal + Redpanda + RustFS + Polaris + ClickHouse + OpenObserve
 ├── pyproject.toml                   # uv workspace root (29 Python members) + ruff + mypy --strict + pytest
-├── pnpm-workspace.yaml              # pnpm workspace for apps/web + platform/ui
+├── pnpm-workspace.yaml              # pnpm workspace for core/services/web + core/ui
 └── tach.toml                        # Strict acyclic 2-layer import-boundary enforcement across all Python packages
 ```
 

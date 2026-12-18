@@ -61,7 +61,7 @@ Included inside `integrena-core` so engineers and CI never depend on live utilit
    * **Utility Customer Repos (`utility-<customer>`):** **≥ 85%**
 6. **OCI Docker Build + Trivy CRITICAL CVE Scan** (`Dockerfile.runtime`, `Dockerfile.api`, `utility-<customer>/Dockerfile`) + **Trivy K8s Misconfiguration Scan** (`integrena-infra`).
 
-### TypeScript (`apps/web` & `platform/ui`)
+### TypeScript (`core/services/web` & `core/ui`)
 1. `pnpm run typecheck:web` (`tsc --noEmit`)
 2. `pnpm run lint:web` (`oxlint`)
 3. `pnpm run test:web` (`vitest run`)

@@ -59,7 +59,7 @@ export function buildPolicyColumns({
         return (
           <div className="flex flex-wrap gap-1">
             {entries.map(([k, v]) => (
-              <Badge key={k} variant="secondary" className="font-mono text-[11px]">
+              <Badge key={k} variant="secondary" className="font-mono text-xs">
                 {k}={String(v)}
               </Badge>
             ))}

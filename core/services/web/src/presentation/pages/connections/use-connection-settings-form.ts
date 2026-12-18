@@ -6,6 +6,7 @@ import {
   type ConnectionAuthTypeValue,
   type ConnectionSpec,
   ConnectionStatus,
+  validateConnectionSpecFields,
 } from '../../../domain';
 import type { CockpitNavigateFn } from '../../shared';
 
@@ -20,6 +21,7 @@ export function useConnectionSettingsForm(conn: ConnectionSpec, onNavigate: Cock
   const [draftMtlsCertPath, setDraftMtlsCertPath] = useState(conn.mtlsCertPath ?? '');
   const [isConnectionFormDirty, setIsConnectionFormDirty] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const connVersion = `${conn.id}|${conn.updatedAtUtc}|${conn.name}|${conn.endpointUrl}|${conn.authType}|${conn.secretRef ?? ''}|${conn.mtlsCertPath ?? ''}`;
   const hydratedConnectionIdRef = useRef<string | null>(conn.id);
@@ -62,8 +64,21 @@ export function useConnectionSettingsForm(conn: ConnectionSpec, onNavigate: Cock
 
   const handleSaveConnection = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    setValidationError(null);
     updateMutation.reset();
     deleteMutation.reset();
+    const error = validateConnectionSpecFields({
+      protocol: conn.protocol,
+      name: draftName,
+      endpointUrl: draftEndpointUrl,
+      authType: draftAuthType,
+      secretRef: draftSecretRef,
+      mtlsCertPath: draftMtlsCertPath,
+    });
+    if (error) {
+      setValidationError(error);
+      return;
+    }
     const res = await updateMutation.mutateAsync({
       connectionId: conn.id,
       name: draftName.trim(),
@@ -102,31 +117,37 @@ export function useConnectionSettingsForm(conn: ConnectionSpec, onNavigate: Cock
     draftName,
     setDraftName: (value: string) => {
       setDraftName(value);
+      setValidationError(null);
       setIsConnectionFormDirty(true);
     },
     draftEndpointUrl,
     setDraftEndpointUrl: (value: string) => {
       setDraftEndpointUrl(value);
+      setValidationError(null);
       setIsConnectionFormDirty(true);
     },
     draftAuthType,
     setDraftAuthType: (value: ConnectionAuthTypeValue) => {
       setDraftAuthType(value);
+      setValidationError(null);
       setIsConnectionFormDirty(true);
     },
     draftSecretRef,
     setDraftSecretRef: (value: string) => {
       setDraftSecretRef(value);
+      setValidationError(null);
       setIsConnectionFormDirty(true);
     },
     draftMtlsCertPath,
     setDraftMtlsCertPath: (value: string) => {
       setDraftMtlsCertPath(value);
+      setValidationError(null);
       setIsConnectionFormDirty(true);
     },
     requiresSecretRef,
     requiresMtlsCert,
     connectionDirty,
+    validationError,
     problem,
     deleteDialogOpen,
     setDeleteDialogOpen,
