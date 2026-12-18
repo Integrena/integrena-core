@@ -21,7 +21,7 @@ from ._temporal_replay_fakes import StubSingleConnectionRepo
 
 
 def _local_authz_manifest_path() -> Path:
-    return Path(__file__).resolve().parents[4] / "config" / "local" / "authz-manifest.json"
+    return Path(__file__).resolve().parents[5] / "config" / "local" / "authz-manifest.json"
 
 
 @pytest.mark.unit

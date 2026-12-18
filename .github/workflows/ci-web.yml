@@ -5,8 +5,8 @@ on:
   push:
     branches: [main, development]
     paths:
-      - 'platform/ui/**'
-      - 'apps/web/**'
+      - 'core/platform/ui/**'
+      - 'core/services/web/**'
       - 'docker/Dockerfile.web'
       - 'docker/nginx.web.conf'
       - 'docker/nginx-security-headers.conf'
@@ -16,15 +16,15 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
-      - 'apps/api/package.json'
-      - 'apps/worker/package.json'
+      - 'core/services/api/package.json'
+      - 'core/services/worker/package.json'
       - 'simulators/package.json'
       - '.github/workflows/ci-web.yml'
   pull_request:
     branches: [main, development]
     paths:
-      - 'platform/ui/**'
-      - 'apps/web/**'
+      - 'core/platform/ui/**'
+      - 'core/services/web/**'
       - 'docker/Dockerfile.web'
       - 'docker/nginx.web.conf'
       - 'docker/nginx-security-headers.conf'
@@ -34,8 +34,8 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
-      - 'apps/api/package.json'
-      - 'apps/worker/package.json'
+      - 'core/services/api/package.json'
+      - 'core/services/worker/package.json'
       - 'simulators/package.json'
       - '.github/workflows/ci-web.yml'
 
@@ -74,7 +74,7 @@ jobs:
 
       - name: Hygiene check (zero legacy brand, multi-tenant, or forbidden UI kit leaks)
         run: |
-          if grep -rniE "soopa|tenant_id|tenantId|@base-ui|axios" platform/ui/src platform/ui/package.json apps/web/src apps/web/package.json; then
+          if grep -rniE "soopa|tenant_id|tenantId|@base-ui|axios" core/platform/ui/src core/platform/ui/package.json core/services/web/src core/services/web/package.json; then
             echo "ERROR: Forbidden legacy brand, multi-tenant identifier, or banned library found!"
             exit 1
           fi
