@@ -34,6 +34,7 @@ class ConnectionsIdPrefix(StrEnum):
     CONNECTION = "ig_con"
     CONNECTION_ENTITY = "ig_ent"
     SYNC_RUN = "ig_run"
+    OAUTH_TOKEN = "ig_tok"
 
 
 class ConnectionProtocol(StrEnum):
@@ -992,3 +993,10 @@ class PlatformConnectionCategory(StrEnum):
     GENERIC = "GENERIC"
     MESSAGING = "MESSAGING"
     GATEWAY = "GATEWAY"
+    REST_API = "REST_API"
+    WEBHOOK = "WEBHOOK"
+    OBJECT_STORAGE = "OBJECT_STORAGE"
+    SFTP = "SFTP"
+    ERP = "ERP"
+    CRM = "CRM"
+    WMS = "WMS"

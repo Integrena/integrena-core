@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import create_production_app
-from config import CellSettings
+from config import RuntimeSettings
 
 
 def _write_manifest(tmp_path: Path, *, name: str = "Platform Root") -> Path:
@@ -38,7 +38,7 @@ def test_create_production_app_lifespan_wires_adapters_resets_on_shutdown(
     tmp_path: Path,
 ) -> None:
     manifest_path = _write_manifest(tmp_path, name="Acme Power")
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://integrena-prod-test",
@@ -70,7 +70,7 @@ def test_create_production_app_platform_only_mode_wires_empty_bundle(
     tmp_path: Path,
 ) -> None:
     manifest_path = _write_manifest(tmp_path)
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_ENABLED_SOLUTIONS": "",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Index, String, text
+from sqlalchemy import CheckConstraint, DateTime, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database.base import Base, utc_now
@@ -16,19 +16,17 @@ class GlobalEntityMapRecord(Base):
     __tablename__ = "global_entity_map"
     __table_args__ = (
         CheckConstraint("btrim(entity_type) <> ''", name="ck_gem_entity_type"),
-        Index(
-            "uq_gem_external_lookup",
+        UniqueConstraint(
             "entity_type",
             "external_system",
             "external_id",
-            unique=True,
+            name="uq_gem_external_lookup",
         ),
-        Index(
-            "uq_gem_canonical_lookup",
+        UniqueConstraint(
             "entity_type",
             "canonical_id",
             "external_system",
-            unique=True,
+            name="uq_gem_canonical_lookup",
         ),
     )
 

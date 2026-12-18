@@ -121,27 +121,31 @@ class HybridLocalAuthorizationEngine:
         self._required_root_org_unit_id: str | None = clean_root or None
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
 
-    async def _load_org_unit_chain(self, org_unit_id: str) -> tuple[OrgUnitNodeDTO, ...]:
-        cached = self._cache.get_org_unit_chain(org_unit_id)
+    async def _load_org_unit_chain(
+        self, org_unit_id: str, *, isolation_scope: str
+    ) -> tuple[OrgUnitNodeDTO, ...]:
+        cached = self._cache.get_org_unit_chain(org_unit_id, isolation_scope=isolation_scope)
         if cached is not None:
             return cached
         chain = await self._directory.get_org_unit_ancestor_chain(org_unit_id)
         if chain and chain[-1].org_unit_id == org_unit_id:
-            self._cache.set_org_unit_chain(org_unit_id, chain)
+            self._cache.set_org_unit_chain(org_unit_id, chain, isolation_scope=isolation_scope)
             return chain
         return ()
 
-    async def _load_principal_snapshot(self, user_id: str) -> PrincipalSnapshotDTO | None:
-        cached = self._cache.get_principal(user_id)
+    async def _load_principal_snapshot(
+        self, user_id: str, *, isolation_scope: str
+    ) -> PrincipalSnapshotDTO | None:
+        cached = self._cache.get_principal(user_id, isolation_scope=isolation_scope)
         if cached is not None:
             return cached
         snapshot = await self._directory.get_principal_snapshot(user_id)
         if snapshot is not None:
-            self._cache.set_principal(user_id, snapshot)
+            self._cache.set_principal(user_id, snapshot, isolation_scope=isolation_scope)
         return snapshot
 
     async def _load_role_definitions(
-        self, role_ids: frozenset[str]
+        self, role_ids: frozenset[str], *, isolation_scope: str
     ) -> tuple[RoleDefinitionDTO, ...]:
         resolved: list[RoleDefinitionDTO] = []
         missing: list[str] = []
@@ -150,7 +154,7 @@ class HybridLocalAuthorizationEngine:
             if sys_role is not None:
                 resolved.append(sys_role)
                 continue
-            cached = self._cache.get_role(role_id)
+            cached = self._cache.get_role(role_id, isolation_scope=isolation_scope)
             if cached is not None:
                 resolved.append(cached)
                 continue
@@ -158,7 +162,7 @@ class HybridLocalAuthorizationEngine:
         if missing:
             fetched = await self._directory.get_roles_by_ids(missing)
             for role_id, role_def in fetched.items():
-                self._cache.set_role(role_id, role_def)
+                self._cache.set_role(role_id, role_def, isolation_scope=isolation_scope)
                 resolved.append(role_def)
         return tuple(resolved)
 
@@ -320,7 +324,9 @@ class HybridLocalAuthorizationEngine:
         effective_role_ids: frozenset[str] = frozenset()
         principal = request.principal
         if principal.actor_type is ActorType.SERVICE_ACCOUNT:
-            snapshot = await self._load_principal_snapshot(principal.user_id)
+            snapshot = await self._load_principal_snapshot(
+                principal.user_id, isolation_scope=request.isolation_scope
+            )
             if snapshot is None:
                 return AuthzDecision(
                     effect=AuthzEffect.DENY,
@@ -347,7 +353,9 @@ class HybridLocalAuthorizationEngine:
                 role_assignments=snapshot.role_assignments,
                 now_utc=now_utc,
             )
-            role_defs = await self._load_role_definitions(effective_role_ids)
+            role_defs = await self._load_role_definitions(
+                effective_role_ids, isolation_scope=request.isolation_scope
+            )
             rbac_decision = self._evaluate_role_capabilities(role_defs, request.action)
             if rbac_decision is not None and not rbac_decision.is_allowed:
                 return AuthzDecision(
@@ -397,24 +405,30 @@ class HybridLocalAuthorizationEngine:
         now_utc = to_aware_utc(self._clock())
         principal = request.principal
 
-        # Layer 1.1: JTI revocation (fail-closed on cache overflow)
-        if principal.jti and self._cache.is_jti_revoked(principal.jti):
+        # Layer 1.1: JTI revocation (fail-closed on cache overflow per isolation scope)
+        if principal.jti and self._cache.is_jti_revoked(
+            principal.jti, isolation_scope=request.isolation_scope
+        ):
             return AuthzDecision(
                 effect=AuthzEffect.DENY,
                 reason_code=AuthzReasonCode.DENIED_TOKEN_REVOKED,
             )
 
         # Layer 1.2: Org-unit ltree ancestor chain health, leaf integrity & global revocation
-        org_chain = await self._load_org_unit_chain(request.target_org_unit_id)
+        org_chain = await self._load_org_unit_chain(
+            request.target_org_unit_id, isolation_scope=request.isolation_scope
+        )
         if not org_chain or org_chain[-1].org_unit_id != request.target_org_unit_id:
             return AuthzDecision(
                 effect=AuthzEffect.DENY,
                 reason_code=AuthzReasonCode.DENIED_ORG_UNIT_NOT_FOUND,
             )
-        if (
-            self._required_root_org_unit_id is not None
-            and org_chain[0].org_unit_id != self._required_root_org_unit_id
-        ):
+        effective_root = (
+            request.required_root_org_unit_id.strip()
+            if request.required_root_org_unit_id and request.required_root_org_unit_id.strip()
+            else self._required_root_org_unit_id
+        )
+        if effective_root is not None and org_chain[0].org_unit_id != effective_root:
             return AuthzDecision(
                 effect=AuthzEffect.DENY,
                 reason_code=AuthzReasonCode.DENIED_NOT_ORG_UNIT_MEMBER,
@@ -447,7 +461,9 @@ class HybridLocalAuthorizationEngine:
             )
 
         # Layer 1.4: Principal directory health (MUST run before step-up MFA)
-        snapshot = await self._load_principal_snapshot(principal.user_id)
+        snapshot = await self._load_principal_snapshot(
+            principal.user_id, isolation_scope=request.isolation_scope
+        )
         if snapshot is None:
             return AuthzDecision(
                 effect=AuthzEffect.DENY,
@@ -489,7 +505,9 @@ class HybridLocalAuthorizationEngine:
             role_assignments=snapshot.role_assignments,
             now_utc=now_utc,
         )
-        role_defs = await self._load_role_definitions(effective_role_ids)
+        role_defs = await self._load_role_definitions(
+            effective_role_ids, isolation_scope=request.isolation_scope
+        )
         rbac_decision = self._evaluate_role_capabilities(role_defs, request.action)
 
         # Layer 3: Pure ABAC rules (chain-wide Explicit DENY) + non-sensitive ownership

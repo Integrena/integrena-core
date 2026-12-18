@@ -1,9 +1,10 @@
-"""Typed Single-Tenant Utility Cell settings loaded strictly from environment."""
+"""Typed Integrena runtime settings loaded strictly from environment."""
 
-from config.settings import CellEnvironment, CellSettings, ObjectStoreScheme
+from config.settings import ObjectStoreScheme, RuntimeEnvironment, RuntimeSettings, TenancyMode
 
 __all__ = [
-    "CellEnvironment",
-    "CellSettings",
     "ObjectStoreScheme",
+    "RuntimeEnvironment",
+    "RuntimeSettings",
+    "TenancyMode",
 ]

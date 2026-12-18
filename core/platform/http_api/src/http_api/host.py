@@ -8,7 +8,7 @@ import structlog
 from fastapi import HTTPException, Request
 
 from authz import AuthzReasonCode
-from config import CellSettings
+from config import RuntimeSettings
 from http_api.plugin import ApiPluginRuntimeExtensions
 from http_api.ports import AuthzRuntimePort, PlatformOpsStorePort
 from plugins.api import ApiPluginBundle, compose_api_plugin_bundle
@@ -82,20 +82,20 @@ def require_plugin_state[T](
     return raw_state
 
 
-def get_cell_settings(request: Request) -> CellSettings:
-    """Resolve typed CellSettings from ``app.state.settings`` or fail closed with HTTP 503."""
+def get_runtime_settings(request: Request) -> RuntimeSettings:
+    """Resolve typed RuntimeSettings from ``app.state.settings`` or fail closed with HTTP 503."""
     try:
         settings = request.app.state.settings
     except AttributeError:
         settings = None
-    if not isinstance(settings, CellSettings):
-        logger.error("api_cell_settings_missing_on_app_state")
+    if not isinstance(settings, RuntimeSettings):
+        logger.error("api_runtime_settings_missing_on_app_state")
         raise HTTPException(
             status_code=503,
             detail={
-                "code": "CELL_SETTINGS_UNAVAILABLE",
-                "message": "Cell settings are not initialized on this API instance.",
-                "remediation_hint": "Attach CellSettings to app.state.settings at startup.",
+                "code": "RUNTIME_SETTINGS_UNAVAILABLE",
+                "message": "Runtime settings are not initialized on this API instance.",
+                "remediation_hint": "Attach RuntimeSettings to app.state.settings at startup.",
             },
         )
     return settings

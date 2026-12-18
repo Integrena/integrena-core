@@ -98,6 +98,8 @@ class AuthzRuntimePort(Protocol):
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
+        isolation_scope: str = "default",
+        required_root_org_unit_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]: ...
 
 

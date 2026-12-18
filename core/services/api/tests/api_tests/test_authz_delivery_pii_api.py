@@ -29,7 +29,7 @@ from authz import (
     RoleDefinitionDTO,
     UserStatus,
 )
-from config import CellSettings
+from config import RuntimeSettings
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
 
 from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
@@ -85,7 +85,7 @@ def _build_delivery_pii_client() -> tuple[
     ops_store.deliveries[service_order_dlv.id] = service_order_dlv
     ops_store.deliveries[outage_dlv.id] = outage_dlv
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=oidc.authz_runtime, platform_ops_store=ops_store),
         plugins=(
             StubLayer1SolutionPlugin(non_pii_delivery_ref_types=frozenset({"TELEMETRY_EVENT"})),

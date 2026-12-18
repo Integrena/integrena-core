@@ -25,9 +25,11 @@ class _StubVerifier:
         *,
         result: Result[TokenClaims, DomainError] | None = None,
         crash: bool = False,
+        bound_org_unit_id: str | None = "opco_root",
     ) -> None:
         self._result = result
         self._crash = crash
+        self._bound_org_unit_id = bound_org_unit_id
 
     async def verify(self, raw_token: str) -> Result[TokenClaims, DomainError]:
         _ = raw_token
@@ -47,7 +49,7 @@ class _StubVerifier:
                 expires_at=datetime(2026, 12, 17, 13, 0, tzinfo=UTC),
                 mfa_verified=True,
                 token_scopes=("openid",),
-                bound_org_unit_id="opco_root",
+                bound_org_unit_id=self._bound_org_unit_id,
             )
         )
 
@@ -56,9 +58,10 @@ class _StubPdpEngine:
     def __init__(self, *, allow: bool = True, crash: bool = False) -> None:
         self._allow = allow
         self._crash = crash
+        self.last_request: AuthzRequest | None = None
 
     async def evaluate(self, request: AuthzRequest) -> AuthzDecision:
-        _ = request
+        self.last_request = request
         if self._crash:
             raise RuntimeError("pdp crash")
         if self._allow:
@@ -131,3 +134,111 @@ async def test_local_pdp_authz_runtime_returns_authenticated_operator_on_allow()
     assert op.subject == "usr-1"
     assert op.org_unit_id == "opco_root"
     assert op.roles == ("role_viewer",)
+
+
+@pytest.mark.unit
+async def test_local_pdp_authz_runtime_fails_closed_when_default_org_unit_is_none() -> None:
+    pdp = _StubPdpEngine()
+    rt = LocalPdpAuthzRuntime(
+        token_verifier=_StubVerifier(bound_org_unit_id=None),
+        pdp_engine=pdp,
+        default_org_unit_id=None,
+    )
+    res = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        isolation_scope="tenant_acme",
+        required_root_org_unit_id="org_acme",
+    )
+    assert res.is_err
+    assert res.unwrap_err().category is ErrorCategory.AUTHORIZATION
+    assert res.unwrap_err().code == AuthzReasonCode.DENIED_NOT_ORG_UNIT_MEMBER.value
+    assert pdp.last_request is None
+
+
+@pytest.mark.unit
+async def test_local_pdp_authz_runtime_forwards_isolation_scope_to_pdp_request() -> None:
+    pdp = _StubPdpEngine()
+    rt = LocalPdpAuthzRuntime(
+        token_verifier=_StubVerifier(bound_org_unit_id="org_acme"),
+        pdp_engine=pdp,
+        default_org_unit_id=None,
+    )
+    res = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        isolation_scope="tenant_acme",
+        required_root_org_unit_id="org_acme",
+    )
+    assert res.is_ok
+    assert pdp.last_request is not None
+    assert pdp.last_request.isolation_scope == "tenant_acme"
+    assert pdp.last_request.required_root_org_unit_id == "org_acme"
+
+
+@pytest.mark.unit
+async def test_local_pdp_authz_runtime_rejects_whitespace_bound_org_unit_claim() -> None:
+    pdp = _StubPdpEngine()
+    rt = LocalPdpAuthzRuntime(
+        token_verifier=_StubVerifier(bound_org_unit_id="   "),
+        pdp_engine=pdp,
+        default_org_unit_id=None,
+    )
+    res = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        isolation_scope="tenant_acme",
+        required_root_org_unit_id="org_acme",
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == AuthzReasonCode.DENIED_NOT_ORG_UNIT_MEMBER.value
+    assert pdp.last_request is None
+
+
+@pytest.mark.unit
+async def test_local_pdp_authz_runtime_rejects_blank_isolation_scope() -> None:
+    pdp = _StubPdpEngine()
+    rt = LocalPdpAuthzRuntime(
+        token_verifier=_StubVerifier(bound_org_unit_id="org_acme"),
+        pdp_engine=pdp,
+    )
+    res = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        isolation_scope="   ",
+    )
+    assert res.is_err
+    assert res.unwrap_err().category is ErrorCategory.AUTHORIZATION
+    assert pdp.last_request is None
+
+
+@pytest.mark.unit
+async def test_local_pdp_authz_runtime_fails_closed_when_multi_tenant_omits_scope_or_root() -> None:
+    pdp = _StubPdpEngine()
+    rt = LocalPdpAuthzRuntime(
+        token_verifier=_StubVerifier(bound_org_unit_id="org_acme"),
+        pdp_engine=pdp,
+        default_org_unit_id=None,
+    )
+    missing_root = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        isolation_scope="tenant_acme",
+    )
+    assert missing_root.is_err
+    assert missing_root.unwrap_err().code == AuthzReasonCode.DENIED_NOT_ORG_UNIT_MEMBER.value
+
+    default_scope = await rt.authorize_request(
+        bearer_token="tok",
+        required_capability=PlatformCapability.OPS_VIEWER,
+        resource_type="workflows",
+        required_root_org_unit_id="org_acme",
+    )
+    assert default_scope.is_err
+    assert default_scope.unwrap_err().code == AuthzReasonCode.DENIED_NOT_ORG_UNIT_MEMBER.value
+    assert pdp.last_request is None

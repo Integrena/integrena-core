@@ -1,6 +1,6 @@
 """Concrete Layer-1 production adapters for the Operations Cockpit API."""
 
-from api.adapters.cell_manifests import load_cell_authz_directory
+from api.adapters.cell_manifests import load_authz_directory_manifest
 from api.adapters.cert_health import (
     CertInspectionResult,
     RepositoryConnectionHealthAdapter,
@@ -23,5 +23,5 @@ __all__ = [
     "build_object_storage_from_settings",
     "inspect_pem_cert_bytes",
     "inspect_pem_cert_file",
-    "load_cell_authz_directory",
+    "load_authz_directory_manifest",
 ]

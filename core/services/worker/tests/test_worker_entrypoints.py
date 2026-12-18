@@ -15,7 +15,7 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionProtocol,
@@ -190,7 +190,7 @@ def test_parse_temporal_cli_args_rejects_non_positive_max_rps() -> None:
 
 @pytest.mark.unit
 def test_build_temporal_connection_config_defaults_without_tls() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     plain = build_temporal_connection_config(settings, identity="test-worker", environ={})
     assert plain.target_host == settings.temporal_address
     assert plain.namespace == settings.temporal_namespace
@@ -200,7 +200,7 @@ def test_build_temporal_connection_config_defaults_without_tls() -> None:
 
 @pytest.mark.unit
 def test_build_temporal_connection_config_loads_mtls_env_paths() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     mtls = build_temporal_connection_config(
         settings,
         identity="mtls-worker",
@@ -220,10 +220,10 @@ def test_build_temporal_connection_config_loads_mtls_env_paths() -> None:
 
 @pytest.mark.unit
 def test_build_kafka_security_config_defaults_to_ssl_in_non_local_env() -> None:
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "prod",
-            "INTEGRENA_UTILITY_ID": "acme-power",
+            "INTEGRENA_INSTANCE_ID": "acme-power",
             "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@pg.internal:5432/integrena",
             "INTEGRENA_TEMPORAL_ADDRESS": "temporal.internal:7233",
             "INTEGRENA_KAFKA_BOOTSTRAP_SERVERS": "kafka.internal:9094",
@@ -242,7 +242,7 @@ def test_build_kafka_security_config_defaults_to_ssl_in_non_local_env() -> None:
 
 @pytest.mark.unit
 def test_build_kafka_security_config_parses_sasl_ssl_env() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     sec = build_kafka_security_config(
         settings,
         environ={
@@ -403,7 +403,7 @@ async def test_connection_backed_oms_publisher_resolves_active_connection_and_ap
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_build_worker_dependencies_constructs_valid_adapters() -> None:
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://worker-test",
@@ -427,7 +427,7 @@ async def test_build_worker_dependencies_constructs_valid_adapters() -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_run_until_shutdown_exits_when_runner_completes() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     ran = False
 
     async def _runner(shutdown_event: asyncio.Event) -> None:
@@ -523,7 +523,7 @@ async def test_build_worker_dependencies_reads_manifest_from_cell_settings(
         ),
         encoding="utf-8",
     )
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://settings-manifest-test",
@@ -545,7 +545,7 @@ async def test_worker_platform_only_mode_skips_empty_batch_tier(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recorded = _install_recording_worker_builders(monkeypatch)
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_ENABLED_SOLUTIONS": "",
@@ -623,7 +623,7 @@ async def test_build_temporal_workers_all_tier_registers_all_queues(
         ),
         encoding="utf-8",
     )
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://tier-all-test",
@@ -668,7 +668,7 @@ async def test_build_temporal_workers_single_tier_isolates_queue(
     tier_arg: str,
     expected_queue: str,
 ) -> None:
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://single-tier-test",
@@ -711,7 +711,7 @@ async def test_build_temporal_workers_egress_cli_max_rps_overrides_manifest(
         ),
         encoding="utf-8",
     )
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://egress-override-test",
@@ -904,7 +904,7 @@ async def test_temporal_stream_bridge_rejects_non_retryable_workflow_failure() -
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_collect_activities_for_cell_handlers_isolates_all_4_queue_targets() -> None:
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://tier-activity-collect-test",
@@ -1133,7 +1133,7 @@ def test_worker_runner_identity_role_and_stream_spec_resolution() -> None:
 
 @pytest.mark.unit
 def test_build_kafka_security_config_parses_sasl_and_ssl_fields() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     cfg = build_kafka_security_config(
         settings,
         environ={
@@ -1152,7 +1152,7 @@ def test_build_kafka_security_config_parses_sasl_and_ssl_fields() -> None:
 @pytest.mark.asyncio
 async def test_worker_dependencies_discover_egress_slugs_returns_valid_active_hes_only() -> None:
     now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://egress-discover-test",
@@ -1213,7 +1213,7 @@ async def test_worker_dependencies_discover_egress_slugs_returns_valid_active_he
 
 @pytest.mark.unit
 def test_validate_worker_startup_config_rejects_invalid_kafka_security_protocol() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     with pytest.raises(ValueError, match="BOGUS_PROTO"):
         validate_worker_startup_config(
             settings,
@@ -1245,7 +1245,7 @@ class _StubWorkerPlugin(WorkerSolutionPlugin):
 
     def validate_startup_config(
         self,
-        settings: CellSettings,
+        settings: RuntimeSettings,
         *,
         environ: Mapping[str, str] | None = None,
     ) -> None:
@@ -1306,7 +1306,7 @@ async def test_build_temporal_workers_all_tier_includes_no_max_rps_hes_excludes_
         ),
         encoding="utf-8",
     )
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://hes-no-rps-test",
@@ -1337,7 +1337,7 @@ async def test_build_temporal_workers_all_tier_includes_no_max_rps_hes_excludes_
 @pytest.mark.asyncio
 async def test_build_worker_dependencies_closes_prior_bundles_on_partial_init_error() -> None:
     closed: list[str] = []
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://partial-init-test",
@@ -1354,7 +1354,7 @@ async def test_build_worker_dependencies_closes_prior_bundles_on_partial_init_er
 @pytest.mark.asyncio
 async def test_build_worker_dependencies_rejects_invalid_plugin_egress_rate_limit() -> None:
     closed: list[str] = []
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://invalid-rps-test",
@@ -1374,7 +1374,7 @@ async def test_build_worker_dependencies_rejects_invalid_plugin_egress_rate_limi
 @pytest.mark.asyncio
 async def test_worker_dependencies_aclose_completes_platform_cleanup_on_cancelled_bundle() -> None:
     closed: list[str] = []
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://cancel-close-test",
@@ -1434,7 +1434,7 @@ async def test_build_temporal_workers_all_tier_builds_critical_handlers_once(
                 build_critical_handlers=_build_critical,
             )
 
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://critical-once-test",
@@ -1470,7 +1470,7 @@ async def test_discover_egress_slugs_skips_invalid_dynamic_slug_from_plugin() ->
                 discover_egress_slugs_fn=_discover,
             )
 
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://dynamic-slug-skip",
@@ -1487,7 +1487,7 @@ async def test_discover_egress_slugs_skips_invalid_dynamic_slug_from_plugin() ->
 @pytest.mark.asyncio
 async def test_worker_dependencies_aclose_completes_lifo_cleanup_on_keyboard_interrupt() -> None:
     closed: list[str] = []
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_OBJECT_STORE_ENDPOINT": "memory://kb-interrupt-close",

@@ -50,8 +50,17 @@ class StubAuthzRuntime:
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
+        isolation_scope: str = "default",
+        required_root_org_unit_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
-        _ = (bearer_token, resource_type, resource_id, client_ip)
+        _ = (
+            bearer_token,
+            resource_type,
+            resource_id,
+            client_ip,
+            isolation_scope,
+            required_root_org_unit_id,
+        )
         if str(required_capability) not in {str(c) for c in self._allowed}:
             return Result.fail(
                 AuthorizationError(

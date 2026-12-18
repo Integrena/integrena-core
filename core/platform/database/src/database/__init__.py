@@ -23,6 +23,7 @@ from database.interceptors import (
     extract_postgres_error_metadata,
     intercept_db_errors,
 )
+from database.ports import SessionProviderPort
 from database.provider import DatabaseProvider, get_async_engine
 from database.runners import run_db_read, run_db_write_result
 from database.uow import BaseSqlAlchemyUnitOfWork
@@ -50,6 +51,7 @@ __all__ = [
     "PartitionCadence",
     "PartitionDetachStatus",
     "PostgresErrorCodes",
+    "SessionProviderPort",
     "SqlAlchemyBulkRecordIngestor",
     "build_maintenance_dsn",
     "extract_database_name",

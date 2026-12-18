@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import Insert as PgInsert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from delivery_ledger.domain import (
@@ -291,7 +291,7 @@ def build_delivery_insert_stmt(entry: DeliveryLedgerEntry) -> PgInsert:
             updated_at_utc=entry.updated_at_utc,
             delivered_at_utc=entry.delivered_at_utc,
         )
-        .on_conflict_do_nothing(index_elements=["idempotency_key"])
+        .on_conflict_do_nothing(constraint="uq_delivery_ledger_idempotency_key")
     )
 
 
@@ -711,9 +711,9 @@ class SqlAlchemyDeliveryLedgerRepository(DeliveryLedgerRepositoryPort, DeliveryL
 class DatabaseProviderDeliveryLedgerRepository(
     DeliveryLedgerRepositoryPort, DeliveryLedgerQueryPort
 ):
-    """Session-per-operation DeliveryLedgerRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation DeliveryLedgerRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, delivery_id: str) -> DeliveryLedgerEntry | None:

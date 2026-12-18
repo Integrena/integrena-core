@@ -9,7 +9,7 @@ import pytest
 
 import plugins as plugins_pkg
 from authz import CapabilityDescriptor, PlatformCapability, RoleDefinitionDTO
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     PLATFORM_CONNECTOR_CATALOG,
     ConnectionAuthType,
@@ -199,7 +199,7 @@ class _StubWorkerPlugin:
 
     def validate_startup_config(
         self,
-        settings: CellSettings,
+        settings: RuntimeSettings,
         *,
         environ: object = None,
     ) -> None:
@@ -368,6 +368,7 @@ def test_compose_api_plugin_bundle_platform_only_defaults_fail_closed() -> None:
     platform_only = compose_api_plugin_bundle(())
     assert platform_only.api_title == "Integrena Operations Cockpit API"
     assert "GENERIC" in platform_only.allowed_connection_categories
+    assert "ERP" in platform_only.allowed_connection_categories
     assert "HES" not in platform_only.allowed_connection_categories
     assert platform_only.supported_canonical_entity_types == frozenset()
     assert platform_only.non_pii_delivery_source_ref_types == frozenset()
@@ -411,6 +412,18 @@ def test_compose_api_plugin_bundle_multi_plugin_uses_neutral_platform_title() ->
 @pytest.mark.unit
 def test_compose_api_plugin_bundle_rejects_undeclared_connector_category() -> None:
     class _BadCategoryPlugin(_StubApiPlugin):
+        def connector_catalog(self) -> tuple[ConnectorCatalogItemDto, ...]:
+            return (
+                ConnectorCatalogItemDto(
+                    vendor=self._vendor,
+                    name="Acme Custom",
+                    category="UNDECLARED_CUSTOM",
+                    protocol=ConnectionProtocol.REST,
+                    description="Undeclared category connector",
+                    default_auth_type=ConnectionAuthType.API_KEY,
+                ),
+            )
+
         def allowed_connection_categories(self) -> frozenset[str]:
             return frozenset({"OTHER"})
 

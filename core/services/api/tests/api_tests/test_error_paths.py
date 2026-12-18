@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from api import ApiRuntime, create_app
-from config import CellSettings
+from config import RuntimeSettings
 from http_api import raise_http_for_domain_error
 from seedwork import (
     AuthenticationError,
@@ -129,7 +129,7 @@ def test_platform_endpoints_fail_closed_503_when_adapters_unconfigured() -> None
     )
     client = TestClient(
         create_app(
-            settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+            settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
             plugins=(),
         )

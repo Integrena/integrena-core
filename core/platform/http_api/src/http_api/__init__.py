@@ -37,7 +37,7 @@ from http_api.extension_ports import (
 from http_api.host import (
     ApiHostServices,
     get_api_host,
-    get_cell_settings,
+    get_runtime_settings,
     require_plugin_state,
 )
 from http_api.pdp_runtime import LocalPdpAuthzRuntime
@@ -135,7 +135,7 @@ __all__ = [
     "extract_bearer_token",
     "extract_workflow_correlation_id",
     "get_api_host",
-    "get_cell_settings",
+    "get_runtime_settings",
     "mount_plugin_routers",
     "raise_http_for_domain_error",
     "require_aware_now",

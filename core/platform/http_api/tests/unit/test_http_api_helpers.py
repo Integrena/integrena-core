@@ -1,4 +1,4 @@
-"""Unit tests for Layer-1 http_api workflow_correlation, audit_helpers, and get_cell_settings."""
+"""Unit tests for Layer-1 http_api workflow_correlation, audit_helpers, and get_runtime_settings."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 
 from audit import OperatorAuditEntry, PlatformAuditAction
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
-from config import CellSettings
+from config import RuntimeSettings
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus
 from http_api import (
     AuthenticatedOperator,
@@ -18,7 +18,7 @@ from http_api import (
     WorkflowPipelineContext,
     append_operator_audit,
     extract_workflow_correlation_id,
-    get_cell_settings,
+    get_runtime_settings,
     require_aware_now,
     validate_audit_resource_id,
     validate_operator_reason,
@@ -199,13 +199,13 @@ async def test_append_operator_audit_fails_closed_when_unwired_or_failing() -> N
 
 
 @pytest.mark.unit
-def test_get_cell_settings_returns_configured_settings_or_503() -> None:
+def test_get_runtime_settings_returns_configured_settings_or_503() -> None:
     app = FastAPI()
     req = Request({"type": "http", "app": app, "headers": []})
     with pytest.raises(HTTPException) as exc:
-        get_cell_settings(req)
+        get_runtime_settings(req)
     assert exc.value.status_code == 503
 
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     app.state.settings = settings
-    assert get_cell_settings(req) is settings
+    assert get_runtime_settings(req) is settings

@@ -1,4 +1,4 @@
-"""Declarative JSON manifest loader for Utility Cell AuthZ hierarchy and policies."""
+"""Declarative JSON manifest loader for AuthZ org hierarchy and ABAC policies."""
 
 from __future__ import annotations
 
@@ -66,21 +66,21 @@ def _str_tuple(raw: object, *, label: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def load_cell_authz_directory(
+def load_authz_directory_manifest(
     *,
     manifest_path: Path | None,
-    cell_org_unit_id: str,
-    utility_id: str,
+    root_org_unit_id: str,
+    instance_id: str,
 ) -> tuple[InMemoryAuthzDirectory, tuple[PolicyRuleDTO, ...]]:
-    """Load cell-local AuthZ org units, principals, roles, and ABAC rules from a JSON manifest.
+    """Load AuthZ org units, principals, roles, and ABAC rules from a JSON manifest.
 
-    Always guarantees the cell root ``OrgUnitNodeDTO`` exists so the Local PDP hierarchy is rooted.
+    Always guarantees the root ``OrgUnitNodeDTO`` exists so the Local PDP hierarchy is rooted.
     """
     default_root = OrgUnitNodeDTO(
-        org_unit_id=cell_org_unit_id,
-        name=utility_id,
+        org_unit_id=root_org_unit_id,
+        name=instance_id,
         level=OrgUnitLevel.OPERATING_COMPANY,
-        hierarchy_path=cell_org_unit_id,
+        hierarchy_path=root_org_unit_id,
     )
     if manifest_path is None:
         return (InMemoryAuthzDirectory(org_units=(default_root,)), ())
@@ -104,7 +104,7 @@ def load_cell_authz_directory(
             )
         )
         seen_org_ids.add(org_id)
-    if cell_org_unit_id not in seen_org_ids:
+    if root_org_unit_id not in seen_org_ids:
         org_units.insert(0, default_root)
 
     roles: list[RoleDefinitionDTO] = []

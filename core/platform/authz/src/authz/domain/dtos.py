@@ -208,6 +208,19 @@ class AuthzRequest:
     target_org_unit_id: str
     action: str
     resource: ResourceContext
+    isolation_scope: str = "default"
+    required_root_org_unit_id: str | None = None
+
+    def __post_init__(self) -> None:
+        clean_scope = self.isolation_scope.strip()
+        if not clean_scope:
+            raise ValueError("isolation_scope must be non-empty")
+        object.__setattr__(self, "isolation_scope", clean_scope)
+        if self.required_root_org_unit_id is not None:
+            clean_root = self.required_root_org_unit_id.strip()
+            if not clean_root:
+                raise ValueError("required_root_org_unit_id must be non-empty when provided")
+            object.__setattr__(self, "required_root_org_unit_id", clean_root)
 
 
 @dataclass(frozen=True)

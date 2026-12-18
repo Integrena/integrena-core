@@ -243,7 +243,7 @@ def upgrade() -> None:
     op.create_table(
         "delivery_ledger",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("idempotency_key", sa.String(length=256), nullable=False, unique=True),
+        sa.Column("idempotency_key", sa.String(length=256), nullable=False),
         sa.Column("target_system", sa.String(length=64), nullable=False),
         sa.Column("transport", sa.String(length=32), nullable=False),
         sa.Column("source_ref_type", sa.String(length=32), nullable=False),
@@ -306,6 +306,7 @@ def upgrade() -> None:
             "OR (status <> 'DELIVERED' AND delivered_at_utc IS NULL)",
             name="ck_delivery_ledger_completion",
         ),
+        sa.UniqueConstraint("idempotency_key", name="uq_delivery_ledger_idempotency_key"),
     )
     op.create_index("ix_delivery_ledger_target_system", "delivery_ledger", ["target_system"])
     op.create_index(
@@ -566,7 +567,7 @@ def upgrade() -> None:
     op.create_table(
         "replay_ledger",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("idempotency_key", sa.String(length=256), nullable=False, unique=True),
+        sa.Column("idempotency_key", sa.String(length=256), nullable=False),
         sa.Column("target_type", sa.String(length=32), nullable=False),
         sa.Column("target_id", sa.String(length=128), nullable=False),
         sa.Column("target_stage", sa.String(length=64), nullable=False),
@@ -588,6 +589,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
         ),
         sa.Column("completed_at_utc", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("idempotency_key", name="uq_replay_ledger_idempotency_key"),
     )
     op.create_index("ix_replay_ledger_target_id", "replay_ledger", ["target_id"])
     op.create_index("ix_replay_ledger_trace_id", "replay_ledger", ["trace_id"])
@@ -677,18 +679,18 @@ def upgrade() -> None:
             "btrim(entity_type) <> ''",
             name="ck_gem_entity_type",
         ),
-    )
-    op.create_index(
-        "uq_gem_external_lookup",
-        "global_entity_map",
-        ["entity_type", "external_system", "external_id"],
-        unique=True,
-    )
-    op.create_index(
-        "uq_gem_canonical_lookup",
-        "global_entity_map",
-        ["entity_type", "canonical_id", "external_system"],
-        unique=True,
+        sa.UniqueConstraint(
+            "entity_type",
+            "external_system",
+            "external_id",
+            name="uq_gem_external_lookup",
+        ),
+        sa.UniqueConstraint(
+            "entity_type",
+            "canonical_id",
+            "external_system",
+            name="uq_gem_canonical_lookup",
+        ),
     )
     op.create_index("ix_global_entity_map_canonical_id", "global_entity_map", ["canonical_id"])
     op.create_index(
@@ -807,7 +809,7 @@ def upgrade() -> None:
     op.create_table(
         "connections",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("slug", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("slug", sa.String(length=64), nullable=False),
         sa.Column("name", sa.String(length=128), nullable=False),
         sa.Column("category", sa.String(length=32), nullable=False),
         sa.Column("vendor", sa.String(length=64), nullable=False),
@@ -857,6 +859,7 @@ def upgrade() -> None:
             "last_test_status IS NULL OR last_test_status IN ('HEALTHY', 'UNREACHABLE', 'CERT_ERROR')",
             name="ck_connections_test_status",
         ),
+        sa.UniqueConstraint("slug", name="uq_connections_slug"),
     )
     op.create_index("ix_connections_category", "connections", ["category"])
     op.create_index("ix_connections_vendor", "connections", ["vendor"])
@@ -925,15 +928,14 @@ def upgrade() -> None:
             "total_records_synced >= 0",
             name="ck_connection_entities_total_synced",
         ),
+        sa.UniqueConstraint(
+            "connection_id",
+            "source_entity_name",
+            name="uq_connection_entities_source",
+        ),
     )
     op.create_index(
         "ix_connection_entities_connection_id", "connection_entities", ["connection_id"]
-    )
-    op.create_index(
-        "uq_connection_entities_source",
-        "connection_entities",
-        ["connection_id", "source_entity_name"],
-        unique=True,
     )
 
     op.create_table(
@@ -993,11 +995,12 @@ def upgrade() -> None:
 
     op.create_table(
         "connection_oauth_tokens",
+        sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column(
             "connection_id",
             sa.String(length=64),
             sa.ForeignKey("connections.id", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         ),
         sa.Column("access_token_ciphertext", sa.Text(), nullable=False),
         sa.Column("refresh_token_ciphertext", sa.Text(), nullable=True),
@@ -1009,6 +1012,7 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.UniqueConstraint("connection_id", name="uq_connection_oauth_tokens_connection_id"),
     )
     op.create_index(
         "ix_connection_oauth_tokens_expires_at_utc",
@@ -1018,7 +1022,7 @@ def upgrade() -> None:
 
     op.create_table(
         "notification_routes",
-        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("id", sa.String(length=64), nullable=False),
         sa.Column("name", sa.String(length=160), nullable=False),
         sa.Column("event_type", sa.String(length=128), nullable=False),
         sa.Column("channel", sa.String(length=32), nullable=False),
@@ -1054,6 +1058,7 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.PrimaryKeyConstraint("id", name="pk_notification_routes"),
         sa.CheckConstraint(
             "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
             name="ck_notification_routes_channel",
@@ -1099,14 +1104,15 @@ def upgrade() -> None:
 
     op.create_table(
         "notification_cooldown_buckets",
+        sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column(
             "route_id",
             sa.String(length=64),
             sa.ForeignKey("notification_routes.id", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         ),
-        sa.Column("dedup_key", sa.String(length=256), primary_key=True),
-        sa.Column("bucket_epoch", sa.BigInteger(), primary_key=True),
+        sa.Column("dedup_key", sa.String(length=256), nullable=False),
+        sa.Column("bucket_epoch", sa.BigInteger(), nullable=False),
         sa.Column("first_notification_id", sa.String(length=64), nullable=False),
         sa.Column("suppressed_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column(
@@ -1118,6 +1124,12 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "suppressed_count >= 0",
             name="ck_notification_cooldown_buckets_suppressed_non_negative",
+        ),
+        sa.UniqueConstraint(
+            "route_id",
+            "dedup_key",
+            "bucket_epoch",
+            name="uq_notification_cooldown_buckets_key",
         ),
     )
     op.create_index(
@@ -1135,7 +1147,7 @@ def upgrade() -> None:
         sa.Column("title", sa.String(length=256), nullable=False),
         sa.Column("body", sa.Text(), nullable=False),
         sa.Column("dedup_key", sa.String(length=256), nullable=False),
-        sa.Column("idempotency_key", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("idempotency_key", sa.String(length=128), nullable=False),
         sa.Column("source_service", sa.String(length=128), nullable=False),
         sa.Column("correlation_id", sa.String(length=128), nullable=True),
         sa.Column("deep_link_path", sa.String(length=512), nullable=True),
@@ -1174,6 +1186,7 @@ def upgrade() -> None:
             "suppressed_count >= 0",
             name="ck_notification_records_suppressed_non_negative",
         ),
+        sa.UniqueConstraint("idempotency_key", name="uq_notification_records_idempotency_key"),
     )
     op.create_index("ix_notification_records_event_type", "notification_records", ["event_type"])
     op.create_index("ix_notification_records_category", "notification_records", ["category"])
@@ -1260,22 +1273,34 @@ def upgrade() -> None:
     op.create_table(
         "notification_inbox_states",
         sa.Column(
+            "id",
+            sa.String(length=64),
+            primary_key=True,
+            server_default=sa.text("'nis_' || replace(gen_random_uuid()::text, '-', '')"),
+        ),
+        sa.Column(
             "notification_id",
             sa.String(length=64),
             sa.ForeignKey("notification_records.id", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         ),
-        sa.Column("user_subject", sa.String(length=256), primary_key=True),
+        sa.Column("user_subject", sa.String(length=256), nullable=False),
         sa.Column("read_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("acknowledged_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("dismissed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint(
+            "notification_id",
+            "user_subject",
+            name="uq_notification_inbox_states_key",
+        ),
     )
 
     op.create_table(
         "notification_user_preferences",
-        sa.Column("user_subject", sa.String(length=256), primary_key=True),
-        sa.Column("event_type", sa.String(length=128), primary_key=True),
-        sa.Column("channel", sa.String(length=32), primary_key=True),
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("user_subject", sa.String(length=256), nullable=False),
+        sa.Column("event_type", sa.String(length=128), nullable=False),
+        sa.Column("channel", sa.String(length=32), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column(
             "updated_at",
@@ -1286,6 +1311,12 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "channel IN ('IN_APP','EMAIL','WEBHOOK','SLACK','TEAMS','PAGERDUTY','LOCAL_SINK')",
             name="ck_notification_user_prefs_channel",
+        ),
+        sa.UniqueConstraint(
+            "user_subject",
+            "event_type",
+            "channel",
+            name="uq_notification_user_prefs_key",
         ),
     )
 
@@ -1510,7 +1541,7 @@ def _create_unified_ingress_and_command_tables() -> None:
     op.create_table(
         "webhook_endpoints",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("endpoint_slug", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("endpoint_slug", sa.String(length=64), nullable=False),
         sa.Column("name", sa.String(length=128), nullable=False),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
         sa.Column(
@@ -1552,6 +1583,7 @@ def _create_unified_ingress_and_command_tables() -> None:
             "AND primary_secret_ref IS NOT NULL AND btrim(primary_secret_ref) <> '')",
             name="ck_webhook_endpoints_auth_credentials",
         ),
+        sa.UniqueConstraint("endpoint_slug", name="uq_webhook_endpoints_slug"),
     )
     op.create_index(
         "ix_webhook_endpoints_bound_connection_id",
@@ -1607,23 +1639,22 @@ def _create_unified_ingress_and_command_tables() -> None:
         sa.CheckConstraint(
             "priority >= 0 AND priority <= 10000", name="ck_webhook_routes_priority"
         ),
+        sa.UniqueConstraint(
+            "endpoint_id",
+            "event_pattern",
+            name="uq_webhook_routes_endpoint_pattern",
+        ),
     )
     op.create_index(
         "ix_webhook_event_routes_endpoint_id",
         "webhook_event_routes",
         ["endpoint_id"],
     )
-    op.create_index(
-        "uq_webhook_routes_endpoint_pattern",
-        "webhook_event_routes",
-        ["endpoint_id", "event_pattern"],
-        unique=True,
-    )
 
     op.create_table(
         "policies",
         sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("policy_key", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("policy_key", sa.String(length=64), nullable=False),
         sa.Column("name", sa.String(length=160), nullable=False),
         sa.Column("policy_type", sa.String(length=96), nullable=False),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
@@ -1661,6 +1692,7 @@ def _create_unified_ingress_and_command_tables() -> None:
             "jsonb_typeof(config_json) = 'object'",
             name="ck_policies_config_object",
         ),
+        sa.UniqueConstraint("policy_key", name="uq_policies_policy_key"),
     )
     op.create_index("ix_policies_type_active", "policies", ["policy_type", "is_active"])
 

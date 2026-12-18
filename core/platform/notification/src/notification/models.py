@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -40,6 +41,7 @@ class NotificationRouteRecord(Base):
 
     __tablename__ = "notification_routes"
     __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_notification_routes"),
         CheckConstraint(_CHANNEL_CHECK, name="ck_notification_routes_channel"),
         CheckConstraint(_MIN_SEVERITY_CHECK, name="ck_notification_routes_min_severity"),
         CheckConstraint(
@@ -52,7 +54,7 @@ class NotificationRouteRecord(Base):
         ),
     )
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     event_type: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -117,15 +119,22 @@ class NotificationCooldownBucketRecord(Base):
             "suppressed_count >= 0",
             name="ck_notification_cooldown_buckets_suppressed_non_negative",
         ),
+        UniqueConstraint(
+            "route_id",
+            "dedup_key",
+            "bucket_epoch",
+            name="uq_notification_cooldown_buckets_key",
+        ),
     )
 
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     route_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("notification_routes.id", ondelete="CASCADE"),
-        primary_key=True,
+        nullable=False,
     )
-    dedup_key: Mapped[str] = mapped_column(String(256), primary_key=True)
-    bucket_epoch: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    dedup_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    bucket_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     first_notification_id: Mapped[str] = mapped_column(String(64), nullable=False)
     suppressed_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
@@ -152,6 +161,7 @@ class NotificationRecordOrm(Base):
             "suppressed_count >= 0",
             name="ck_notification_records_suppressed_non_negative",
         ),
+        UniqueConstraint("idempotency_key", name="uq_notification_records_idempotency_key"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -161,7 +171,7 @@ class NotificationRecordOrm(Base):
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     dedup_key: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
-    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     source_service: Mapped[str] = mapped_column(String(128), nullable=False)
     correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     deep_link_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -233,13 +243,25 @@ class NotificationInboxStateRecord(Base):
     """Per-user read/acknowledge/dismiss state for role-broadcast and targeted inbox alerts."""
 
     __tablename__ = "notification_inbox_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "notification_id",
+            "user_subject",
+            name="uq_notification_inbox_states_key",
+        ),
+    )
 
+    id: Mapped[str] = mapped_column(
+        String(64),
+        primary_key=True,
+        server_default=text("'nis_' || replace(gen_random_uuid()::text, '-', '')"),
+    )
     notification_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("notification_records.id", ondelete="CASCADE"),
-        primary_key=True,
+        nullable=False,
     )
-    user_subject: Mapped[str] = mapped_column(String(256), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(256), nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -249,11 +271,20 @@ class NotificationUserPreferenceRecord(Base):
     """Per-user notification channel opt-in/opt-out preferences."""
 
     __tablename__ = "notification_user_preferences"
-    __table_args__ = (CheckConstraint(_CHANNEL_CHECK, name="ck_notification_user_prefs_channel"),)
+    __table_args__ = (
+        CheckConstraint(_CHANNEL_CHECK, name="ck_notification_user_prefs_channel"),
+        UniqueConstraint(
+            "user_subject",
+            "event_type",
+            "channel",
+            name="uq_notification_user_prefs_key",
+        ),
+    )
 
-    user_subject: Mapped[str] = mapped_column(String(256), primary_key=True)
-    event_type: Mapped[str] = mapped_column(String(128), primary_key=True)
-    channel: Mapped[str] = mapped_column(String(32), primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(256), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

@@ -10,7 +10,7 @@ from typing import cast
 
 import pytest
 
-from config import CellSettings
+from config import RuntimeSettings
 from delivery_ledger import DeliveryExecutorPort
 from energy_canonical import (
     CommandResponseMode,
@@ -137,7 +137,7 @@ def test_validate_energy_connector_manifest_parses_valid_manifest(tmp_path: Path
     assert limits == {"landis_gyr": 15.0, "sap_isu": 5.5}
 
     plugin = build_energy_worker_plugin()
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {"INTEGRENA_ENV": "local", "INTEGRENA_CONNECTORS_MANIFEST_PATH": str(manifest_file)}
     )
     plugin.validate_startup_config(settings)

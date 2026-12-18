@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from energy_canonical import (
     BatchManifest,
     BatchManifestRepositoryPort,
@@ -63,7 +63,7 @@ from seedwork import DomainError, Result
 class DatabaseProviderMeterAssetRepository(MeterAssetRepositoryPort):
     """Session-per-operation MeterAssetRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_current_by_serial(self, meter_serial: str) -> MeterAsset | None:
@@ -115,7 +115,7 @@ class DatabaseProviderMeterAssetRepository(MeterAssetRepositoryPort):
 class DatabaseProviderMeterEventRepository(MeterEventRepositoryPort):
     """Session-per-operation MeterEventRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_external_id(self, external_event_id: str) -> MeterEvent | None:
@@ -214,7 +214,7 @@ class DatabaseProviderMeterEventRepository(MeterEventRepositoryPort):
 class DatabaseProviderExtractionJobRepository(ExtractionJobRepositoryPort):
     """Session-per-operation ExtractionJobRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def save_job(self, job: ExtractionJob) -> Result[ExtractionJob, DomainError]:
@@ -298,7 +298,7 @@ class DatabaseProviderExtractionJobRepository(ExtractionJobRepositoryPort):
 class DatabaseProviderServiceOrderRepository(ServiceOrderRepositoryPort):
     """Session-per-operation ServiceOrderRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, order_id: str) -> ServiceOrder | None:
@@ -321,7 +321,7 @@ class DatabaseProviderServiceOrderRepository(ServiceOrderRepositoryPort):
 class DatabaseProviderWorkOrderRepository(WorkOrderRepositoryPort):
     """Session-per-operation WorkOrderRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, work_order_id: str) -> WorkOrder | None:
@@ -344,7 +344,7 @@ class DatabaseProviderWorkOrderRepository(WorkOrderRepositoryPort):
 class DatabaseProviderBatchManifestRepository(BatchManifestRepositoryPort):
     """Session-per-operation BatchManifestRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, batch_id: str) -> BatchManifest | None:
@@ -367,7 +367,7 @@ class DatabaseProviderBatchManifestRepository(BatchManifestRepositoryPort):
 class DatabaseProviderConsumerRepository(ConsumerRepositoryPort):
     """Session-per-operation ConsumerRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, consumer_id: str) -> Consumer | None:
@@ -398,7 +398,7 @@ class DatabaseProviderConsumerRepository(ConsumerRepositoryPort):
 class DatabaseProviderPremiseRepository(PremiseRepositoryPort):
     """Session-per-operation PremiseRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, premise_id: str) -> Premise | None:
@@ -420,7 +420,7 @@ class DatabaseProviderPremiseRepository(PremiseRepositoryPort):
 class DatabaseProviderServicePointRepository(ServicePointRepositoryPort):
     """Session-per-operation ServicePointRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, service_point_id: str) -> ServicePoint | None:
@@ -448,7 +448,7 @@ class DatabaseProviderServicePointRepository(ServicePointRepositoryPort):
 class DatabaseProviderMeterHesBindingRepository(MeterHesBindingRepositoryPort):
     """Session-per-operation MeterHesBindingRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_serial(self, meter_serial: str) -> MeterHesBinding | None:
@@ -487,7 +487,7 @@ class DatabaseProviderMeterHesBindingRepository(MeterHesBindingRepositoryPort):
 class DatabaseProviderGridTopologyRepository(GridTopologyRepositoryPort):
     """Session-per-operation GridTopologyRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_service_point_code(self, service_point_code: str) -> GridTopology | None:
@@ -507,7 +507,7 @@ class DatabaseProviderGridTopologyRepository(GridTopologyRepositoryPort):
 class DatabaseProviderDisconnectPolicyRepository(DisconnectPolicyRepositoryPort):
     """Session-per-operation DisconnectPolicyRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_policy(
@@ -553,7 +553,7 @@ class DatabaseProviderDisconnectPolicyRepository(DisconnectPolicyRepositoryPort)
 class DatabaseProviderDeviceCommandRepository(DeviceCommandRepositoryPort):
     """Session-per-operation DeviceCommandRepositoryPort backed by DatabaseProvider."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_batch_by_id(self, batch_id: str) -> DeviceCommandBatch | None:

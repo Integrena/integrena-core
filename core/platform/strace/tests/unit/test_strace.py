@@ -351,6 +351,11 @@ class _StubRetentionDbProvider(DatabaseProvider):
     async def session(self) -> AsyncIterator[AsyncSession]:
         yield cast(AsyncSession, self._session)
 
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncSession]:
+        yield cast(AsyncSession, self._session)
+        await self._session.commit()
+
 
 @pytest.mark.unit
 async def test_sqlalchemy_trace_retention_repository_deletes_in_bounded_chunks() -> None:
@@ -362,3 +367,15 @@ async def test_sqlalchemy_trace_retention_repository_deletes_in_bounded_chunks()
 
     with pytest.raises(ValueError, match="negative"):
         await repo.cleanup_trace_events(retention_days=-1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_batch_size", [0, -5, True])
+def test_sqlalchemy_trace_retention_repository_rejects_non_positive_batch_size(
+    bad_batch_size: int,
+) -> None:
+    session = _ChunkedRetentionSession([])
+    with pytest.raises(ValueError, match="positive integer"):
+        SqlAlchemyTraceRetentionRepository(
+            _StubRetentionDbProvider(session), batch_size=bad_batch_size
+        )

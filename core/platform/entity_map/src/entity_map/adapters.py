@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import Insert as PgInsert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError
 from database.interceptors import intercept_db_errors
 from entity_map.domain import GlobalEntityMapEntry
@@ -99,7 +99,7 @@ def build_gem_insert_stmt(entry: GlobalEntityMapEntry) -> PgInsert:
             created_at_utc=entry.created_at_utc,
             updated_at_utc=entry.updated_at_utc,
         )
-        .on_conflict_do_nothing(index_elements=["entity_type", "canonical_id", "external_system"])
+        .on_conflict_do_nothing(constraint="uq_gem_canonical_lookup")
     )
 
 
@@ -333,9 +333,9 @@ class SqlAlchemyGlobalEntityMapRepository(GlobalEntityMapRepositoryPort):
 
 
 class DatabaseProviderGlobalEntityMapRepository(GlobalEntityMapRepositoryPort):
-    """Session-per-operation GlobalEntityMapRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation GlobalEntityMapRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def resolve_canonical_id(

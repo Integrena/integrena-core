@@ -14,6 +14,7 @@ from connections.domain import (
     ConnectionAuthType,
     ConnectionEntityConfig,
     ConnectionProtocol,
+    ConnectionsIdPrefix,
     ConnectionSpec,
     ConnectionStatus,
     ConnectionTestStatus,
@@ -35,7 +36,7 @@ from connections.ports import (
     SyncRunQueryPort,
     SyncRunRepositoryPort,
 )
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError, ForeignKeyViolationError
 from database.interceptors import intercept_db_errors
 from http_client.oauth2 import OAuth2TokenRecord, OAuth2TokenStorePort
@@ -46,6 +47,7 @@ from seedwork import (
     NotFoundError,
     Result,
     ValidationError,
+    generate_id,
     require_aware_utc,
 )
 
@@ -607,11 +609,12 @@ class SqlAlchemyOAuth2TokenRepository(OAuth2TokenStorePort):
         clean_id = connection_id.strip()
         if not clean_id:
             return None
-        row = await self._session.get(
-            ConnectionOAuthTokenRecord,
-            clean_id,
-            populate_existing=True,
+        stmt = (
+            select(ConnectionOAuthTokenRecord)
+            .where(ConnectionOAuthTokenRecord.connection_id == clean_id)
+            .execution_options(populate_existing=True)
         )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
         mapped = oauth2_token_to_domain(row, cipher=self._cipher)
@@ -700,6 +703,7 @@ class SqlAlchemyOAuth2TokenRepository(OAuth2TokenStorePort):
         upsert_stmt = (
             pg_insert(ConnectionOAuthTokenRecord)
             .values(
+                id=generate_id(ConnectionsIdPrefix.OAUTH_TOKEN),
                 connection_id=clean_id,
                 access_token_ciphertext=access_ct,
                 refresh_token_ciphertext=refresh_ct,
@@ -708,7 +712,7 @@ class SqlAlchemyOAuth2TokenRepository(OAuth2TokenStorePort):
                 updated_at_utc=new_token.updated_at_utc.astimezone(UTC),
             )
             .on_conflict_do_update(
-                index_elements=[ConnectionOAuthTokenRecord.connection_id],
+                constraint="uq_connection_oauth_tokens_connection_id",
                 set_={
                     "access_token_ciphertext": access_ct,
                     "refresh_token_ciphertext": refresh_ct,
@@ -762,9 +766,9 @@ class SqlAlchemyOAuth2TokenRepository(OAuth2TokenStorePort):
 
 
 class DatabaseProviderConnectionRepository(ConnectionRepositoryPort):
-    """Session-per-operation ConnectionRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation ConnectionRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def list_connections(self) -> tuple[ConnectionSpec, ...]:
@@ -839,9 +843,9 @@ class DatabaseProviderConnectionRepository(ConnectionRepositoryPort):
 
 
 class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort, SyncRunQueryPort):
-    """Session-per-operation SyncRunRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation SyncRunRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_run_by_id(self, run_id: str) -> SyncRun | None:
@@ -909,9 +913,9 @@ class DatabaseProviderSyncRunRepository(SyncRunRepositoryPort, SyncRunQueryPort)
 
 
 class DatabaseProviderOAuth2TokenRepository(OAuth2TokenStorePort):
-    """Session-per-operation OAuth2TokenStorePort backed by DatabaseProvider."""
+    """Session-per-operation OAuth2TokenStorePort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider, *, cipher: TokenCipherPort) -> None:
+    def __init__(self, db_provider: SessionProviderPort, *, cipher: TokenCipherPort) -> None:
         self._db = db_provider
         self._cipher = cipher
 

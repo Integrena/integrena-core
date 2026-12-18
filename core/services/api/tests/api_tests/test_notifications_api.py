@@ -9,7 +9,7 @@ from api.main import create_app
 from api.ports import ApiRuntime
 from audit import PlatformAuditAction
 from authz import PlatformCapability
-from config import CellSettings
+from config import RuntimeSettings
 
 from ._notification_test_fakes import StubAdminPort, StubInboxPort, StubPrefsPort
 from ._workflow_test_fakes import StubAuthzRuntime, StubOpsStore
@@ -19,7 +19,7 @@ from ._workflow_test_fakes import StubAuthzRuntime, StubOpsStore
 def test_notifications_mark_read_enforces_audience_isolation() -> None:
     inbox = StubInboxPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime(
                 {PlatformCapability.OPS_VIEWER}, roles=("role_ops_viewer",)
@@ -41,7 +41,7 @@ def test_notifications_preference_enforces_non_suppressible_lock() -> None:
     ops_store = StubOpsStore()
     prefs = StubPrefsPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             platform_ops_store=ops_store,
@@ -64,7 +64,7 @@ def test_notifications_preference_audits_before_mutating_within_128_chars() -> N
     ops_store = StubOpsStore()
     prefs = StubPrefsPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             platform_ops_store=ops_store,
@@ -90,7 +90,7 @@ def test_notification_route_create_fails_closed_when_audit_fails() -> None:
     ops_store = StubOpsStore(fail_audit=True)
     admin = StubAdminPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             platform_ops_store=ops_store,
@@ -117,7 +117,7 @@ def test_notification_route_delete_returns_404_without_audit_when_missing() -> N
     ops_store = StubOpsStore()
     admin = StubAdminPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             platform_ops_store=ops_store,
@@ -137,7 +137,7 @@ def test_notification_route_delete_returns_404_without_audit_when_missing() -> N
 def test_notifications_update_unknown_route_returns_404() -> None:
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             platform_ops_store=ops_store,
@@ -164,7 +164,7 @@ def test_notification_delivery_retry_returns_202_with_audit() -> None:
     ops_store = StubOpsStore()
     admin = StubAdminPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -187,7 +187,7 @@ def test_notification_test_send_returns_202_with_audit() -> None:
     ops_store = StubOpsStore()
     admin = StubAdminPort()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_REPLAY_ADMIN}),
             platform_ops_store=ops_store,
@@ -213,7 +213,7 @@ def test_notification_test_send_returns_202_with_audit() -> None:
 @pytest.mark.unit
 def test_notifications_endpoints_fail_closed_when_unconfigured() -> None:
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
         ),

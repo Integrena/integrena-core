@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from api.adapters import RepositoryConnectionHealthAdapter, load_cell_authz_directory
+from api.adapters import RepositoryConnectionHealthAdapter, load_authz_directory_manifest
 from api.ports import CertExpiryStatus
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionProtocol,
@@ -28,7 +28,7 @@ def _local_authz_manifest_path() -> Path:
 async def test_local_authz_manifest_loads_cleanly(tmp_path: Path) -> None:
     authz_manifest = _local_authz_manifest_path()
 
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
             "INTEGRENA_ENV": "local",
             "INTEGRENA_AUTHZ_MANIFEST_PATH": str(authz_manifest),
@@ -38,10 +38,10 @@ async def test_local_authz_manifest_loads_cleanly(tmp_path: Path) -> None:
     assert settings.authz_manifest_path == authz_manifest
     assert settings.mtls_dir == tmp_path
 
-    directory, rules = load_cell_authz_directory(
+    directory, rules = load_authz_directory_manifest(
         manifest_path=settings.authz_manifest_path,
-        cell_org_unit_id=settings.cell_org_unit_id,
-        utility_id=settings.utility_id,
+        root_org_unit_id=settings.cell_org_unit_id,
+        instance_id=settings.instance_id,
     )
     assert rules == ()
     assert await directory.get_org_unit_ancestor_chain("opco_root")

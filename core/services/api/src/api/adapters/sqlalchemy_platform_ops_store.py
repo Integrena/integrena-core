@@ -10,13 +10,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from audit import (
-    DatabaseProviderAuditLogRepository,
     OperatorAuditEntry,
     SqlAlchemyAuditLogRepository,
     SqlAlchemyRawEventAuditRepository,
 )
 from connections import SqlAlchemySyncRunRepository
-from database import DatabaseProvider
+from database import SessionProviderPort, run_db_write_result
 from delivery_ledger import (
     DeliveryLedgerEntry,
     DeliveryStatus,
@@ -39,7 +38,7 @@ _PING_TIMEOUT_SECONDS = 5.0
 class SqlAlchemyPlatformOpsStore(PlatformOpsStorePort):
     """Production Layer-1 PostgreSQL operational store using REPEATABLE READ snapshot reads."""
 
-    def __init__(self, *, db_provider: DatabaseProvider) -> None:
+    def __init__(self, *, db_provider: SessionProviderPort) -> None:
         self._db_provider = db_provider
 
     async def ping(self) -> bool:
@@ -95,7 +94,10 @@ class SqlAlchemyPlatformOpsStore(PlatformOpsStorePort):
     async def append_audit_log(
         self, entry: OperatorAuditEntry
     ) -> Result[OperatorAuditEntry, DomainError]:
-        res = await DatabaseProviderAuditLogRepository(self._db_provider).append(entry)
+        res = await run_db_write_result(
+            self._db_provider,
+            lambda s: SqlAlchemyAuditLogRepository(s).append(entry),
+        )
         if res.is_err:
             err = res.unwrap_err()
             logger.error(

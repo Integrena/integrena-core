@@ -21,7 +21,7 @@ from audit.ports import (
     RawEventAuditQueryPort,
     RawEventAuditRepositoryPort,
 )
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError
 from database.interceptors import (
     PostgresErrorCodes,
@@ -351,9 +351,9 @@ class SqlAlchemyAuditLogRepository(AuditLogRepositoryPort):
 
 
 class DatabaseProviderAuditLogRepository(AuditLogRepositoryPort):
-    """Session-per-operation AuditLogRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation AuditLogRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def append(self, entry: OperatorAuditEntry) -> Result[OperatorAuditEntry, DomainError]:
@@ -520,9 +520,9 @@ class SqlAlchemyRawEventAuditRepository(RawEventAuditRepositoryPort, RawEventAud
 
 
 class DatabaseProviderRawEventRepository(RawEventAuditRepositoryPort, RawEventAuditQueryPort):
-    """Session-per-operation RawEventAuditRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation RawEventAuditRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def get_by_id(self, event_id: str) -> RawEventAudit | None:

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from api import ApiRuntime, AuthenticatedOperator, create_app
 from authz import AuthzReasonCode, PlatformCapability
-from config import CellSettings
+from config import RuntimeSettings
 from http_api import RequireCapability
 from seedwork import DomainError, Result
 
@@ -24,14 +24,25 @@ class _CrashingAuthzRuntime:
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
+        isolation_scope: str = "default",
+        required_root_org_unit_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
-        _ = (bearer_token, required_capability, resource_type, resource_id, org_unit_id, client_ip)
+        _ = (
+            bearer_token,
+            required_capability,
+            resource_type,
+            resource_id,
+            org_unit_id,
+            client_ip,
+            isolation_scope,
+            required_root_org_unit_id,
+        )
         raise RuntimeError("unexpected PDP backend crash")
 
 
 @pytest.mark.unit
 def test_protected_endpoint_fails_closed_503_when_pdp_runtime_missing() -> None:
-    settings = CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    settings = RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     client = TestClient(create_app(settings=settings))
 
     assert client.get("/healthz").status_code == 200
@@ -50,7 +61,7 @@ def test_readyz_reflects_pdp_db_health() -> None:
     store = InMemoryPlatformOpsStore(healthy_ping=True)
     runtime = build_test_runtime(harness=harness, platform_ops_store=store)
     client = TestClient(
-        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+        create_app(settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
     assert client.get("/readyz").status_code == 200
 
@@ -65,7 +76,7 @@ def test_protected_endpoint_rejects_missing_or_invalid_bearer_token_401() -> Non
     harness = OidcTestHarness()
     runtime = build_test_runtime(harness=harness, platform_ops_store=InMemoryPlatformOpsStore())
     client = TestClient(
-        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+        create_app(settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
 
     missing = client.get("/api/v1/deliveries")
@@ -86,7 +97,7 @@ def test_local_pdp_enforces_role_capabilities_ring_fenced_division_403() -> None
     harness = OidcTestHarness()
     runtime = build_test_runtime(harness=harness, platform_ops_store=InMemoryPlatformOpsStore())
     client = TestClient(
-        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+        create_app(settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
     viewer_token = harness.mint_token("usr_viewer")
     auditor_token = harness.mint_token("usr_auditor")
@@ -132,7 +143,7 @@ def test_cell_root_org_unit_allows_child_division_blocks_foreign_root() -> None:
         cell_org_unit_id="opco_root",
     )
     client = TestClient(
-        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+        create_app(settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
     viewer_token = harness.mint_token("usr_viewer")
     allowed_child = client.get(
@@ -156,7 +167,7 @@ def test_unhandled_authz_runtime_crash_fails_closed_503() -> None:
         platform_ops_store=InMemoryPlatformOpsStore(),
     )
     client = TestClient(
-        create_app(settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
+        create_app(settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}), runtime=runtime)
     )
     resp = client.get(
         "/api/v1/deliveries",

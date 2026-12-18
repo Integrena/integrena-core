@@ -160,6 +160,7 @@ def _normalize_with_catalog(
 def _parse_discovered_entities(
     raw_payload: object,
     *,
+    vendor: str,
     catalog: EntityDiscoveryCatalogPort,
 ) -> tuple[DiscoveredEntitySchema, ...] | None:
     if not isinstance(raw_payload, dict):
@@ -199,14 +200,27 @@ def _parse_discovered_entities(
                             nullable=bool(f_nullable) if isinstance(f_nullable, bool) else True,
                         )
                     )
+        resolved_canonical = _normalize_with_catalog(
+            item.get("canonical_entity_type"),
+            entity_name=clean_name,
+            catalog=catalog,
+        )
+        if resolved_canonical is None:
+            overlay_candidate = catalog.resolve_source_entity_mapping(vendor, clean_name)
+            if overlay_candidate is not None:
+                clean_overlay = overlay_candidate.strip().upper()
+                if _CANONICAL_ENTITY_TOKEN_RE.fullmatch(clean_overlay):
+                    resolved_canonical = clean_overlay
+                else:
+                    logger.error(
+                        "discovery_catalog_overlay_malformed_canonical_type",
+                        entity_name=clean_name,
+                        returned_type=overlay_candidate,
+                    )
         parsed.append(
             DiscoveredEntitySchema(
                 name=clean_name,
-                canonical_entity_type=_normalize_with_catalog(
-                    item.get("canonical_entity_type"),
-                    entity_name=clean_name,
-                    catalog=catalog,
-                ),
+                canonical_entity_type=resolved_canonical,
                 primary_key=pk_val.strip() if isinstance(pk_val, str) and pk_val.strip() else "id",
                 description=desc_val.strip() if isinstance(desc_val, str) else "",
                 fields=tuple(fields_list),
@@ -298,7 +312,7 @@ class GenericRestDiscoveryConnector:
                 decoded = json.loads(snap.text)
             except ValueError:
                 decoded = None
-            parsed = _parse_discovered_entities(decoded, catalog=self._catalog)
+            parsed = _parse_discovered_entities(decoded, vendor=vendor, catalog=self._catalog)
             if parsed is not None:
                 return Result.ok(parsed)
             return Result.fail(

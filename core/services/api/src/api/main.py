@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from api._lifespan import build_production_lifespan
 from api.ports import ApiRuntime
 from api.routers import ALL_ROUTERS
-from config import CellSettings
+from config import RuntimeSettings
 from database import DatabaseError
 from http_api import ApiPluginRuntimeExtensions, mount_plugin_routers
 from plugins.api import ApiSolutionPlugin, compose_api_plugin_bundle, load_api_plugins
@@ -79,7 +79,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
 
 def create_app(
-    settings: CellSettings | None = None,
+    settings: RuntimeSettings | None = None,
     *,
     runtime: ApiRuntime | None = None,
     plugins: Sequence[ApiSolutionPlugin] | None = None,
@@ -91,7 +91,7 @@ def create_app(
     worker loops are ever started in FastAPI lifespan. Protected /api/v1/* endpoints fail
     closed with HTTP 503 when ``runtime`` or ``runtime.authz_runtime`` is not wired.
     """
-    resolved = settings or CellSettings.from_env()
+    resolved = settings or RuntimeSettings.from_env()
     if runtime is not None and runtime.plugin_bundle is not None:
         if plugins is not None:
             raise ValueError(
@@ -134,12 +134,12 @@ def create_app(
 
 
 def create_production_app(
-    settings: CellSettings | None = None,
+    settings: RuntimeSettings | None = None,
     *,
     plugins: Sequence[ApiSolutionPlugin] | None = None,
 ) -> FastAPI:
     """Production Composition Root wiring pure HTTP clients, DB pool, and Local PDP via lifespan."""
-    resolved = settings or CellSettings.from_env()
+    resolved = settings or RuntimeSettings.from_env()
     resolved_plugins = (
         tuple(plugins) if plugins is not None else load_api_plugins(resolved.enabled_solutions)
     )

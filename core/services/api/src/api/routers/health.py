@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from api.runtime import get_api_runtime
 from authz import AuthzReasonCode
-from http_api import get_cell_settings
+from http_api import get_runtime_settings
 
 router = APIRouter(tags=["health"])
 
@@ -16,17 +16,17 @@ class HealthzResponse(BaseModel):
     """Unauthenticated Kubernetes liveness/readiness response."""
 
     status: str
-    utility_id: str
+    instance_id: str
     env: str
 
 
 @router.get("/healthz", response_model=HealthzResponse)
 async def healthz(request: Request) -> HealthzResponse:
     """Lightweight process liveness probe (never checks external dependencies)."""
-    settings = get_cell_settings(request)
+    settings = get_runtime_settings(request)
     return HealthzResponse(
         status="ok",
-        utility_id=settings.utility_id,
+        instance_id=settings.instance_id,
         env=settings.env.value,
     )
 
@@ -34,7 +34,7 @@ async def healthz(request: Request) -> HealthzResponse:
 @router.get("/readyz", response_model=HealthzResponse)
 async def readyz(request: Request) -> HealthzResponse:
     """Strict Kubernetes readiness probe: fails closed (503) until Local PDP + DB are ready."""
-    settings = get_cell_settings(request)
+    settings = get_runtime_settings(request)
     runtime = get_api_runtime(request)
     if runtime.authz_runtime is None:
         raise HTTPException(
@@ -56,6 +56,6 @@ async def readyz(request: Request) -> HealthzResponse:
         )
     return HealthzResponse(
         status="ready",
-        utility_id=settings.utility_id,
+        instance_id=settings.instance_id,
         env=settings.env.value,
     )

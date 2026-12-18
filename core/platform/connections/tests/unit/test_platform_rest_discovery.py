@@ -74,6 +74,14 @@ class _CustomCatalog:
             )
         return ()
 
+    def resolve_source_entity_mapping(
+        self,
+        vendor: str,
+        source_entity_name: str,
+    ) -> str | None:
+        _ = (vendor, source_entity_name)
+        return None
+
 
 def _json_snap(url: str, payload: object, status_code: int = 200) -> HttpResponseSnapshot:
     return HttpResponseSnapshot(
@@ -354,6 +362,14 @@ async def test_discover_entities_sanitizes_malformed_fallback_schema_token() -> 
                     primary_key="id",
                 ),
             )
+
+        def resolve_source_entity_mapping(
+            self,
+            vendor: str,
+            source_entity_name: str,
+        ) -> str | None:
+            _ = (vendor, source_entity_name)
+            return None
 
     connector = GenericRestDiscoveryConnector(_StubHttpClient({}), catalog=_BadFallbackCatalog())
     res = await connector.discover_entities("https://acme.example.com/api", vendor="acme")

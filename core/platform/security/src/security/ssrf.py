@@ -146,9 +146,9 @@ def _extract_unique_ips(
 
 @dataclass(frozen=True)
 class SsrfPolicy:
-    """Immutable outbound HTTP egress SSRF policy for utility endpoints.
+    """Immutable outbound HTTP egress SSRF policy for external endpoints.
 
-    On-prem and private-VPC utility cells commonly reach HES/SAP over RFC-1918 or ULA
+    On-prem and private-VPC deployments commonly reach internal ERP/system endpoints over RFC-1918 or ULA
     private networks (``allow_private_ips=True``), while ALWAYS blocking cloud IMDS
     endpoints (``169.254.0.0/16``, ``100.100.100.200/32``, ``192.0.0.192/32``,
     ``fd00:ec2::254/128``, ``fe80::/10``), ``0.0.0.0/8``, IPv6 transition/compatible
@@ -177,7 +177,7 @@ class SsrfPolicy:
         allowed_hosts: Sequence[str] = (),
         allowed_cidrs: Sequence[str] = (),
     ) -> SsrfPolicy:
-        """Build a validated SsrfPolicy from typed CellSettings egress fields."""
+        """Build a validated SsrfPolicy from typed RuntimeSettings egress fields."""
         parsed_cidrs = tuple(
             ipaddress.ip_network(raw.strip(), strict=False) for raw in allowed_cidrs if raw.strip()
         )
@@ -321,7 +321,7 @@ def _validate_url_syntax_and_extract_host(
                     f"URL scheme '{parsed.scheme}' is not permitted "
                     f"(allowed: {', '.join(allowed_schemes)})."
                 ),
-                remediation_hint="Use HTTPS for outbound utility endpoints.",
+                remediation_hint="Use HTTPS for outbound external endpoints.",
             )
         )
     if parsed.username is not None or parsed.password is not None:
@@ -349,7 +349,7 @@ def _validate_url_syntax_and_extract_host(
                 ValidationError(
                     code="SSRF_BLOCKED",
                     message=f"Hostname '{hostname}' is not in the configured outbound allowlist.",
-                    remediation_hint="Register the utility endpoint hostname in the cell allowlist.",
+                    remediation_hint="Register the external endpoint hostname in the egress allowlist.",
                 )
             )
 
@@ -423,7 +423,7 @@ def validate_target_url(
                 ValidationError(
                     code="SSRF_UNRESOLVABLE_HOST",
                     message=f"DNS resolution failed for '{hostname}': {exc}",
-                    remediation_hint="Verify private DNS / PrivateLink resolution inside the Utility Cell.",
+                    remediation_hint="Verify private DNS / PrivateLink resolution inside the deployment VPC.",
                 )
             )
     return _evaluate_resolved_ips(hostname, ips, effective_policy)
@@ -472,7 +472,7 @@ async def validate_target_url_async(
                 ValidationError(
                     code="SSRF_UNRESOLVABLE_HOST",
                     message=f"DNS resolution failed for '{hostname}': {exc}",
-                    remediation_hint="Verify private DNS / PrivateLink resolution inside the Utility Cell.",
+                    remediation_hint="Verify private DNS / PrivateLink resolution inside the deployment VPC.",
                 )
             )
     return _evaluate_resolved_ips(hostname, ips, effective_policy)

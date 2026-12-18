@@ -14,7 +14,7 @@ from energy_api_plugin.state import require_energy_ops_store, require_energy_sta
 from http_api import (
     AuthenticatedOperator,
     RequireCapability,
-    get_cell_settings,
+    get_runtime_settings,
     raise_http_for_domain_error,
 )
 
@@ -48,10 +48,10 @@ async def get_health_overview(
 ) -> HealthOverviewResponse:
     state = require_energy_state(request)
     ops_store = require_energy_ops_store(state)
-    settings = get_cell_settings(request)
+    settings = get_runtime_settings(request)
     res = await GetHealthOverviewUseCase(
         ops_store=ops_store,
-        utility_id=settings.utility_id,
+        utility_id=settings.instance_id,
         env=settings.env.value,
     ).execute()
     if res.is_err:

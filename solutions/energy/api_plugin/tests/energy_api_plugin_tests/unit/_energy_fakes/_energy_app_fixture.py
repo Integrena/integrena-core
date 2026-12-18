@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
-from config import CellSettings
+from config import RuntimeSettings
 from connections import ConnectionRepositoryPort
 from database import DatabaseError
 from energy_ami import SilverReadingsQueryPort
@@ -113,7 +113,7 @@ def build_energy_test_app(
     connection_repo: ConnectionRepositoryPort | None = None,
     disconnect_policy_repo: DisconnectPolicyRepositoryPort | None = None,
     device_command_repo: DeviceCommandRepositoryPort | None = None,
-    settings: CellSettings | None = None,
+    settings: RuntimeSettings | None = None,
 ) -> FastAPI:
     """Mount EnergyApiPlugin routers onto a standalone FastAPI instance."""
     plugin = EnergyApiPlugin()
@@ -129,7 +129,7 @@ def build_energy_test_app(
         device_command_repo=device_command_repo,
     )
     app = FastAPI(title=plugin.display_title() or "Energy API Plugin Test", version="0.1.0")
-    app.state.settings = settings or CellSettings.from_env({"INTEGRENA_ENV": "local"})
+    app.state.settings = settings or RuntimeSettings.from_env({"INTEGRENA_ENV": "local"})
     app.state.api_host = ApiHostServices(
         authz_runtime=authz_runtime,
         platform_ops_store=platform_ops_store,

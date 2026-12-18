@@ -18,7 +18,7 @@ from api.application import (
 )
 from api.ports import AuthenticatedOperator
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionProtocol,
@@ -60,7 +60,7 @@ def _make_operator(subject: str, roles: tuple[str, ...]) -> AuthenticatedOperato
 def test_create_app_platform_only_mode_exposes_platform_connectors_only() -> None:
     harness = OidcTestHarness()
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             platform_ops_store=InMemoryPlatformOpsStore(),
@@ -84,7 +84,7 @@ def test_create_app_platform_only_mode_exposes_platform_connectors_only() -> Non
 def test_create_app_rejects_duplicate_plugin_configuration() -> None:
     with pytest.raises(ValueError, match="Cannot pass both 'plugins' and a 'runtime'"):
         create_app(
-            settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+            settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=ApiRuntime(
                 authz_runtime=None,
                 plugin_bundle=compose_api_plugin_bundle(()),
@@ -97,7 +97,7 @@ def test_create_app_rejects_duplicate_plugin_configuration() -> None:
 def test_platform_only_mode_rejects_energy_connection_category() -> None:
     harness = OidcTestHarness()
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             platform_ops_store=InMemoryPlatformOpsStore(),
@@ -141,7 +141,7 @@ def test_platform_only_mode_masks_delivery_payload_without_pii_viewer() -> None:
     ).unwrap()
     ops_store.deliveries[entry.id] = entry
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=harness.authz_runtime, platform_ops_store=ops_store),
         plugins=(),
     )
@@ -186,7 +186,7 @@ def test_platform_only_mode_list_workflows_empty_category_returns_200_empty() ->
     harness = OidcTestHarness()
     wf_ops = _StrictWorkflowOps()
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             workflow_ops=wf_ops,
@@ -282,7 +282,7 @@ def test_workflow_detail_platform_only_masks_pipeline_payload() -> None:
     ).unwrap()
     ops_store.deliveries[entry.id] = entry
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             platform_ops_store=ops_store,

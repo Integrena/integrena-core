@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import DatabaseProvider, run_db_read, run_db_write_result
+from database import SessionProviderPort, run_db_read, run_db_write_result
 from database.exceptions import DatabaseError, DuplicateEntityError, ForeignKeyViolationError
 from database.interceptors import intercept_db_errors
 from seedwork import ConflictError, DomainError, NotFoundError, Result, ValidationError
@@ -331,9 +331,9 @@ class SqlAlchemyWebhookEndpointRepository(WebhookEndpointRepositoryPort):
 
 
 class DatabaseProviderWebhookEndpointRepository(WebhookEndpointRepositoryPort):
-    """Session-per-operation WebhookEndpointRepositoryPort backed by DatabaseProvider."""
+    """Session-per-operation WebhookEndpointRepositoryPort backed by SessionProviderPort."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db = db_provider
 
     async def list_endpoints(
