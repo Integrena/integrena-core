@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import MappingProxyType
 
 import pytest
 
+from config import RuntimeSettings
 from pubsub import BatchDisposition, ConsumerVerdict, ReceivedMessage
 from runtime import StreamTriggerSpec
+from seedwork import JsonDict
 from sharding.application.workflow_scope import PrefixTenantWorkflowScope
 from sharding.domain.context import TenantContext, bound_tenant_context, require_tenant_context
 from temporal import (
@@ -18,9 +21,17 @@ from temporal import (
     StreamBatchWorkflowOutcome,
     StreamDispatchMode,
     StreamMessageCoordinateDto,
+    StreamSignalTarget,
     WorkflowTaskQueue,
 )
 from worker.stream_bridge import TemporalStreamBridge
+from worker.stream_tenancy import (
+    build_standalone_stream_tenancy_bundle,
+    merge_batch_dispositions,
+    resolve_scoped_workflow_id,
+)
+
+from ._stream_bridge_fakes import _FakeCorrelationResolver, _InMemoryRawEventRepo, _signal_spec
 
 
 def _make_message(
@@ -138,3 +149,121 @@ async def test_stream_bridge_isolates_nack_to_failing_tenant_group() -> None:
     disp = await bridge.handle_batch(msgs)
     assert disp.verdict_for(msgs[0]) is ConsumerVerdict.ACK
     assert disp.verdict_for(msgs[1]) is ConsumerVerdict.NACK
+
+
+@pytest.mark.unit
+def test_stream_tenancy_merge_dispositions_and_scope_helpers() -> None:
+    msg = _make_message(ack_token="t1", tenant_id="tenant-a")
+    empty_disp = merge_batch_dispositions((), {}, ())
+    assert empty_disp.default_verdict is ConsumerVerdict.ACK
+    all_ack = merge_batch_dispositions((msg,), {}, (((msg,), BatchDisposition.ack_all()),))
+    assert all_ack.verdict_for(msg) is ConsumerVerdict.ACK
+    all_nack = merge_batch_dispositions((msg,), {}, (((msg,), BatchDisposition.nack_all()),))
+    assert all_nack.verdict_for(msg) is ConsumerVerdict.NACK
+    all_reject = merge_batch_dispositions((msg,), {"t1": ConsumerVerdict.REJECT}, ())
+    assert all_reject.verdict_for(msg) is ConsumerVerdict.REJECT
+
+    assert resolve_scoped_workflow_id("cmd-1", workflow_scope=None, trigger_name="t") == "cmd-1"
+    scope = PrefixTenantWorkflowScope()
+    with bound_tenant_context(TenantContext(tenant_id="tenant-a", app_slug="platform")):
+        assert (
+            resolve_scoped_workflow_id("cmd-1", workflow_scope=scope, trigger_name="t")
+            == "tenant-a:cmd-1"
+        )
+        assert (
+            resolve_scoped_workflow_id("tenant-b:cmd-1", workflow_scope=scope, trigger_name="t")
+            is None
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_build_standalone_stream_tenancy_bundle_wires_and_closes_cleanly() -> None:
+    bundle = build_standalone_stream_tenancy_bundle(
+        RuntimeSettings.from_env(
+            {
+                "INTEGRENA_ENV": "local",
+                "INTEGRENA_TENANCY_MODE": "multi_tenant",
+                "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db",
+                "INTEGRENA_CONTROL_PLANE_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/cp",
+            }
+        )
+    )
+    try:
+        assert bundle.workflow_scope is not None
+        assert bundle.bound_tenant_scope is not None
+        assert len(bundle.temporal_client_interceptors) == 1
+    finally:
+        for _, close_fn in reversed(bundle.closers):
+            await close_fn()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_bridge_signal_and_start_async_enforce_workflow_scope() -> None:
+    raw_repo = _InMemoryRawEventRepo()
+    resolver = _FakeCorrelationResolver(
+        {
+            "cmd-ok": StreamSignalTarget(workflow_id="wf-target-1", record_id="rec-1"),
+            "cmd-cross": StreamSignalTarget(workflow_id="other:wf-2", record_id="rec-2"),
+        }
+    )
+    signalled: list[str] = []
+
+    async def _signal(wf_id: str, sig_name: str, payload: JsonDict) -> bool:
+        _ = (sig_name, payload)
+        signalled.append(wf_id)
+        return True
+
+    signal_bridge = TemporalStreamBridge(
+        trigger=_signal_spec(),
+        signal_workflow=_signal,
+        raw_event_repo=raw_repo,
+        correlation_resolver=resolver,
+        bound_tenant_scope=_bind_scope,
+        workflow_scope=PrefixTenantWorkflowScope(),
+    )
+    m_ok = _make_message(
+        ack_token="sig-ok",
+        tenant_id="tenant-a",
+        payload_bytes=json.dumps({"command_id": "cmd-ok"}).encode(),
+    )
+    m_cross = _make_message(
+        ack_token="sig-cross",
+        tenant_id="tenant-a",
+        payload_bytes=json.dumps({"command_id": "cmd-cross"}).encode(),
+    )
+    sig_disp = await signal_bridge.handle_batch((m_ok, m_cross))
+    assert signalled == ["tenant-a:wf-target-1"]
+    assert sig_disp.verdict_for(m_ok) is ConsumerVerdict.ACK
+    assert sig_disp.verdict_for(m_cross) is ConsumerVerdict.REJECT
+
+    started: list[str] = []
+
+    async def _start(wf_id: str, payload: JsonDict) -> None:
+        _ = payload
+        started.append(wf_id)
+
+    async_trigger = StreamTriggerSpec(
+        trigger_name="cmd_async",
+        topic="cmd.events",
+        consumer_group="cg-async",
+        workflow_type_name="energy.CmdWorkflow",
+        task_queue=WorkflowTaskQueue.DEFAULT,
+        dispatch_mode=StreamDispatchMode.START_ASYNC,
+    )
+    start_bridge = TemporalStreamBridge(
+        trigger=async_trigger,
+        start_workflow=_start,
+        raw_event_repo=raw_repo,
+        bound_tenant_scope=_bind_scope,
+        workflow_scope=PrefixTenantWorkflowScope(),
+    )
+    m_start = _make_message(
+        ack_token="st-1",
+        tenant_id="tenant-a",
+        payload_bytes=json.dumps({"event_id": "evt-1", "policy_key": "fast"}).encode(),
+    )
+    start_disp = await start_bridge.handle_batch((m_start,))
+    assert start_disp.verdict_for(m_start) is ConsumerVerdict.ACK
+    assert len(started) == 1 and started[0].startswith("tenant-a:cmd-cmd_async-")
