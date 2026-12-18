@@ -261,7 +261,7 @@ def build_sample_silver_parquet_bytes(
     hes_vendor: str,
     rows: list[tuple[str, str, str, str, str, datetime, Decimal]],
 ) -> bytes:
-    """Build valid 29-column SILVER_READINGS_SCHEMA Parquet sample matching seed batches."""
+    """Build valid 30-column SILVER_READINGS_SCHEMA Parquet sample matching seed batches."""
     records: list[dict[str, object]] = []
     for idx, (serial, sp_code, premise_code, feeder_id, transformer_id, ts_utc, val) in enumerate(
         rows

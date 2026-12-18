@@ -45,6 +45,7 @@ from energy.entities.models import (
 from energy.entities.repositories.batch_manifest_repository import (
     SqlAlchemyBatchManifestRepository,
 )
+from energy.entities.repositories.consumer_repository import SqlAlchemyConsumerRepository
 from energy.entities.repositories.device_command_repository import (
     SqlAlchemyDeviceCommandRepository,
 )
@@ -54,15 +55,14 @@ from energy.entities.repositories.disconnect_policy_repository import (
 from energy.entities.repositories.extraction_job_repository import (
     SqlAlchemyExtractionJobRepository,
 )
-from energy.entities.repositories.master_data_repositories import (
-    SqlAlchemyConsumerRepository,
-    SqlAlchemyGridTopologyRepository,
-    SqlAlchemyMeterHesBindingRepository,
-    SqlAlchemyPremiseRepository,
-    SqlAlchemyServicePointRepository,
-)
+from energy.entities.repositories.grid_topology_repository import SqlAlchemyGridTopologyRepository
 from energy.entities.repositories.meter_asset_repository import SqlAlchemyMeterAssetRepository
 from energy.entities.repositories.meter_event_repository import SqlAlchemyMeterEventRepository
+from energy.entities.repositories.meter_hes_binding_repository import (
+    SqlAlchemyMeterHesBindingRepository,
+)
+from energy.entities.repositories.premise_repository import SqlAlchemyPremiseRepository
+from energy.entities.repositories.service_point_repository import SqlAlchemyServicePointRepository
 from energy.entities.repositories.transactional_repositories import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,

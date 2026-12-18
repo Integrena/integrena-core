@@ -5,6 +5,10 @@ from energy.entities.repositories.batch_manifest_repository import (
     batch_manifest_to_domain,
     batch_manifest_to_record,
 )
+from energy.entities.repositories.consumer_repository import (
+    SqlAlchemyConsumerRepository,
+    consumer_to_domain,
+)
 from energy.entities.repositories.db_provider import (
     DatabaseProviderBatchManifestRepository,
     DatabaseProviderConsumerRepository,
@@ -39,17 +43,9 @@ from energy.entities.repositories.extraction_job_repository import (
     extraction_slice_to_domain,
     extraction_slice_to_record,
 )
-from energy.entities.repositories.master_data_repositories import (
-    SqlAlchemyConsumerRepository,
+from energy.entities.repositories.grid_topology_repository import (
     SqlAlchemyGridTopologyRepository,
-    SqlAlchemyMeterHesBindingRepository,
-    SqlAlchemyPremiseRepository,
-    SqlAlchemyServicePointRepository,
-    consumer_to_domain,
     grid_topology_to_domain,
-    meter_hes_binding_to_domain,
-    premise_to_domain,
-    service_point_to_domain,
 )
 from energy.entities.repositories.meter_asset_repository import (
     SqlAlchemyMeterAssetRepository,
@@ -61,7 +57,19 @@ from energy.entities.repositories.meter_event_repository import (
     meter_event_to_domain,
     meter_event_to_record,
 )
+from energy.entities.repositories.meter_hes_binding_repository import (
+    SqlAlchemyMeterHesBindingRepository,
+    meter_hes_binding_to_domain,
+)
 from energy.entities.repositories.ops_read import SqlAlchemyOpsReadRepository
+from energy.entities.repositories.premise_repository import (
+    SqlAlchemyPremiseRepository,
+    premise_to_domain,
+)
+from energy.entities.repositories.service_point_repository import (
+    SqlAlchemyServicePointRepository,
+    service_point_to_domain,
+)
 from energy.entities.repositories.transactional_repositories import (
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWorkOrderRepository,

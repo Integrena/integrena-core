@@ -9,16 +9,14 @@ from energy.entities.models import (
     Premise,
     ServicePoint,
 )
-from energy.entities.repositories.master_data_repositories import (
-    consumer_to_domain,
-    premise_to_domain,
-    service_point_to_domain,
-)
+from energy.entities.repositories.consumer_repository import consumer_to_domain
 from energy.entities.repositories.ops_read._common import (
     _OpsReadBase,
     escape_ilike,
     validate_pagination,
 )
+from energy.entities.repositories.premise_repository import premise_to_domain
+from energy.entities.repositories.service_point_repository import service_point_to_domain
 from energy.entities.tables import ConsumerRecord, PremiseRecord, ServicePointRecord
 
 

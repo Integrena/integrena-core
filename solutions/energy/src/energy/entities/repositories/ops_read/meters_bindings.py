@@ -10,8 +10,8 @@ from energy.entities.models import (
     MeterAsset,
     MeterHesBinding,
 )
-from energy.entities.repositories.master_data_repositories import meter_hes_binding_to_domain
 from energy.entities.repositories.meter_asset_repository import meter_asset_to_domain
+from energy.entities.repositories.meter_hes_binding_repository import meter_hes_binding_to_domain
 from energy.entities.repositories.ops_read._common import (
     SERIAL_CHUNK_SIZE,
     _OpsReadBase,

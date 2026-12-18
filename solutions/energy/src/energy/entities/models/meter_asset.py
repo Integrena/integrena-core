@@ -219,6 +219,40 @@ class MeterAssetVeeSnapshot:
     register_digits: int = 5
     is_solar_bidirectional: bool = False
 
+    def __post_init__(self) -> None:
+        clean_serial = self.meter_serial.strip()
+        clean_tz = self.iana_timezone.strip()
+        if not clean_serial:
+            raise ValueError("MeterAssetVeeSnapshot.meter_serial must be non-empty.")
+        if not clean_tz:
+            raise ValueError("MeterAssetVeeSnapshot.iana_timezone must be non-empty.")
+        try:
+            ZoneInfo(clean_tz)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(
+                f"MeterAssetVeeSnapshot.iana_timezone is unknown: '{self.iana_timezone}'."
+            ) from exc
+        if self.effective_from_utc.tzinfo is None or self.effective_from_utc.utcoffset() is None:
+            raise ValueError("MeterAssetVeeSnapshot.effective_from_utc must be timezone-aware.")
+        if self.effective_to_utc is not None:
+            if self.effective_to_utc.tzinfo is None or self.effective_to_utc.utcoffset() is None:
+                raise ValueError(
+                    "MeterAssetVeeSnapshot.effective_to_utc must be timezone-aware when set."
+                )
+            if self.effective_to_utc.astimezone(UTC) <= self.effective_from_utc.astimezone(UTC):
+                raise ValueError(
+                    "MeterAssetVeeSnapshot.effective_to_utc must be strictly after effective_from_utc."
+                )
+        if not self.multiplier.is_finite() or self.multiplier <= Decimal("0"):
+            raise ValueError("MeterAssetVeeSnapshot.multiplier must be finite and positive.")
+        if self.register_digits < 4:
+            raise ValueError("MeterAssetVeeSnapshot.register_digits must be >= 4.")
+        object.__setattr__(self, "meter_serial", clean_serial)
+        object.__setattr__(self, "iana_timezone", clean_tz)
+        object.__setattr__(self, "effective_from_utc", self.effective_from_utc.astimezone(UTC))
+        if self.effective_to_utc is not None:
+            object.__setattr__(self, "effective_to_utc", self.effective_to_utc.astimezone(UTC))
+
 
 @dataclass(frozen=True)
 class MeterTopologySnapshot:

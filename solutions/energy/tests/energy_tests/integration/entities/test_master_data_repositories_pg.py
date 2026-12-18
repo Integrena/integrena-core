@@ -15,6 +15,7 @@ from energy.entities.models import (
     ConsumerType,
     EnergyIdPrefix,
     GridTopology,
+    HesProtocol,
     MeterHesBinding,
     PhaseConfiguration,
     Premise,
@@ -217,7 +218,7 @@ async def test_meter_hes_binding_repository_upserts_and_queries_by_hes(
         hes_vendor="landis_gyr",
         hes_endpoint_key=ep_key,
         hes_device_id="LG-DEV-01",
-        protocol="REST",
+        protocol=HesProtocol.REST,
         updated_at_utc=_NOW,
     )
     assert (await repo.upsert(binding)).is_ok
@@ -239,7 +240,7 @@ async def test_meter_hes_binding_repository_upserts_and_queries_by_hes(
         hes_vendor="itron",
         hes_endpoint_key=ep_key,
         hes_device_id="ITR-DEV-99",
-        protocol="SOAP",
+        protocol=HesProtocol.SOAP,
         updated_at_utc=_NOW,
     )
     upd = await repo.upsert(revised)
