@@ -272,5 +272,55 @@ async def test_pg16_rls_isolation_composite_fk_lifecycle(
                 )
         finally:
             await raw_conn.close()
+
+        # 5. Per-tenant binding WRITE_FENCED / EXPORTING / SUSPENDED rules
+        ep_a = await topology_repo.get_tenant_shard_endpoint(
+            tenant_id="tenant-a", app_slug="platform"
+        )
+        assert ep_a is not None and ep_a.status is DatabaseShardStatus.ACTIVE
+
+        async with router.control_plane_provider.transaction() as cp:
+            await cp.execute(
+                text(
+                    """
+                    INSERT INTO control_tenant_shards (tenant_id, app_slug, shard_id, status, created_at_utc, updated_at_utc)
+                    VALUES ('tenant-a', 'platform', 'shard-primary', :status, now(), now())
+                    """
+                ),
+                {"status": DatabaseShardStatus.WRITE_FENCED.value},
+            )
+            await cp.execute(
+                text(
+                    """
+                    UPDATE control_tenants SET status = :status
+                    WHERE tenant_id = 'tenant-b' AND app_slug = 'platform'
+                    """
+                ),
+                {"status": TenantDirectoryStatus.EXPORTING.value},
+            )
+
+        fenced_a = await topology_repo.get_tenant_shard_endpoint(
+            tenant_id="tenant-a", app_slug="platform"
+        )
+        assert fenced_a is not None and fenced_a.status is DatabaseShardStatus.WRITE_FENCED
+        exporting_b = await topology_repo.get_tenant_shard_endpoint(
+            tenant_id="tenant-b", app_slug="platform"
+        )
+        assert exporting_b is not None and exporting_b.status is DatabaseShardStatus.WRITE_FENCED
+
+        async with router.control_plane_provider.transaction() as cp:
+            await cp.execute(
+                text(
+                    """
+                    UPDATE control_tenants SET status = :status
+                    WHERE tenant_id = 'tenant-b' AND app_slug = 'platform'
+                    """
+                ),
+                {"status": TenantDirectoryStatus.SUSPENDED.value},
+            )
+        assert (
+            await topology_repo.get_tenant_shard_endpoint(tenant_id="tenant-b", app_slug="platform")
+            is None
+        )
     finally:
         await router.close_all()

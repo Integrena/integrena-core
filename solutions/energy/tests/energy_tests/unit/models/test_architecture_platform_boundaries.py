@@ -27,7 +27,7 @@ from ._arch_guard_helpers import (
 def test_all_platform_packages_are_strictly_domain_agnostic() -> None:
     solution_pkgs = _discover_solution_packages()
     assert "energy" in solution_pkgs
-    forbidden = solution_pkgs | {"api", "worker", "simulators"}
+    forbidden = solution_pkgs | {"api", "worker", "simulators", "control_plane", "sample_saas"}
     platform_root = _REPO_ROOT / "core" / "platform"
     platform_pkgs = sorted(
         p.name
@@ -103,6 +103,8 @@ def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
         "strace",
         "replay",
         "authz",
+        "identity",
+        "sharding",
         "pubsub",
         "notification",
         "audit",

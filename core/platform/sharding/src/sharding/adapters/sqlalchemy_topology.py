@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import SessionProviderPort
+from database import SessionProviderPort, run_db_read
 from sharding.adapters.models import (
     ControlDatabaseShardRecord,
     ControlTenantRecord,
@@ -31,6 +32,36 @@ def _shard_to_dto(record: ControlDatabaseShardRecord) -> ShardEndpointDTO:
         writer_dsn=record.writer_dsn,
         reader_dsn=record.reader_dsn,
         status=DatabaseShardStatus(record.status),
+        routing_strategy=ShardRoutingStrategy(record.routing_strategy),
+    )
+
+
+def _effective_endpoint(
+    record: ControlDatabaseShardRecord,
+    *,
+    binding_status: DatabaseShardStatus | None,
+    tenant_status: TenantDirectoryStatus,
+) -> ShardEndpointDTO | None:
+    shard_status = DatabaseShardStatus(record.status)
+    if (
+        shard_status is DatabaseShardStatus.INACTIVE
+        or binding_status is DatabaseShardStatus.INACTIVE
+        or tenant_status is TenantDirectoryStatus.SUSPENDED
+    ):
+        return None
+    effective_status = shard_status
+    if (
+        shard_status is DatabaseShardStatus.WRITE_FENCED
+        or binding_status is DatabaseShardStatus.WRITE_FENCED
+        or tenant_status is TenantDirectoryStatus.EXPORTING
+    ):
+        effective_status = DatabaseShardStatus.WRITE_FENCED
+    return ShardEndpointDTO(
+        shard_id=record.id,
+        shard_name=record.name,
+        writer_dsn=record.writer_dsn,
+        reader_dsn=record.reader_dsn,
+        status=effective_status,
         routing_strategy=ShardRoutingStrategy(record.routing_strategy),
     )
 
@@ -68,7 +99,8 @@ class SqlAlchemyShardTopologyRepository(ShardTopologyRepositoryPort):
         shard_id: str | None = None,
     ) -> tuple[TenantDirectoryEntryDTO, ...]:
         clean_app = app_slug.strip().lower()
-        async with self._db.session() as session:
+
+        async def _op(session: AsyncSession) -> tuple[TenantDirectoryEntryDTO, ...]:
             stmt = select(ControlTenantRecord).where(
                 ControlTenantRecord.app_slug == clean_app,
                 ControlTenantRecord.status == TenantDirectoryStatus.ACTIVE.value,
@@ -79,8 +111,10 @@ class SqlAlchemyShardTopologyRepository(ShardTopologyRepositoryPort):
             rows = (await session.execute(stmt)).scalars().all()
             return tuple(_tenant_to_dto(r) for r in rows)
 
+        return await run_db_read(self._db, _op)
+
     async def list_active_shards(self) -> tuple[ShardEndpointDTO, ...]:
-        async with self._db.session() as session:
+        async def _op(session: AsyncSession) -> tuple[ShardEndpointDTO, ...]:
             stmt = select(ControlDatabaseShardRecord).where(
                 ControlDatabaseShardRecord.status.in_(
                     (
@@ -92,6 +126,8 @@ class SqlAlchemyShardTopologyRepository(ShardTopologyRepositoryPort):
             rows = (await session.execute(stmt)).scalars().all()
             return tuple(_shard_to_dto(r) for r in rows)
 
+        return await run_db_read(self._db, _op)
+
     async def get_tenant_shard_endpoint(
         self,
         tenant_id: str,
@@ -99,44 +135,74 @@ class SqlAlchemyShardTopologyRepository(ShardTopologyRepositoryPort):
     ) -> ShardEndpointDTO | None:
         clean_tid = tenant_id.strip()
         clean_app = app_slug.strip().lower()
-        async with self._db.session() as session:
+
+        async def _op(session: AsyncSession) -> ShardEndpointDTO | None:
+            tenant_row = (
+                await session.execute(
+                    select(ControlTenantRecord).where(
+                        ControlTenantRecord.tenant_id == clean_tid,
+                        ControlTenantRecord.app_slug == clean_app,
+                    )
+                )
+            ).scalar_one_or_none()
+            if (
+                tenant_row is not None
+                and tenant_row.status == TenantDirectoryStatus.SUSPENDED.value
+            ):
+                return None
+
             binding_stmt = (
-                select(ControlDatabaseShardRecord)
+                select(ControlTenantShardBindingRecord, ControlDatabaseShardRecord)
                 .join(
-                    ControlTenantShardBindingRecord,
+                    ControlDatabaseShardRecord,
                     ControlDatabaseShardRecord.id == ControlTenantShardBindingRecord.shard_id,
                 )
                 .where(
                     ControlTenantShardBindingRecord.tenant_id == clean_tid,
                     ControlTenantShardBindingRecord.app_slug == clean_app,
-                    ControlTenantShardBindingRecord.status != DatabaseShardStatus.INACTIVE.value,
                 )
             )
-            shard = (await session.execute(binding_stmt)).scalar_one_or_none()
-            if shard is not None:
-                return _shard_to_dto(shard)
+            bound_pair = (await session.execute(binding_stmt)).one_or_none()
+            if bound_pair is not None:
+                binding_rec, shard_rec = bound_pair
+                return _effective_endpoint(
+                    shard_rec,
+                    binding_status=DatabaseShardStatus(binding_rec.status),
+                    tenant_status=(
+                        TenantDirectoryStatus(tenant_row.status)
+                        if tenant_row is not None
+                        else TenantDirectoryStatus.ACTIVE
+                    ),
+                )
 
-            dir_stmt = (
-                select(ControlDatabaseShardRecord)
-                .join(
-                    ControlTenantRecord,
-                    ControlDatabaseShardRecord.id == ControlTenantRecord.shard_id,
+            if tenant_row is None:
+                return None
+            shard = (
+                await session.execute(
+                    select(ControlDatabaseShardRecord).where(
+                        ControlDatabaseShardRecord.id == tenant_row.shard_id
+                    )
                 )
-                .where(
-                    ControlTenantRecord.tenant_id == clean_tid,
-                    ControlTenantRecord.app_slug == clean_app,
-                    ControlTenantRecord.status == TenantDirectoryStatus.ACTIVE.value,
-                )
+            ).scalar_one_or_none()
+            if shard is None:
+                return None
+            return _effective_endpoint(
+                shard,
+                binding_status=None,
+                tenant_status=TenantDirectoryStatus(tenant_row.status),
             )
-            fallback = (await session.execute(dir_stmt)).scalar_one_or_none()
-            return _shard_to_dto(fallback) if fallback is not None else None
+
+        return await run_db_read(self._db, _op)
 
     async def list_virtual_bucket_assignments_for_app(
         self,
         app_slug: str,
     ) -> tuple[tuple[VirtualBucketAssignmentDTO, ShardEndpointDTO], ...]:
         clean_app = app_slug.strip().lower()
-        async with self._db.session() as session:
+
+        async def _op(
+            session: AsyncSession,
+        ) -> tuple[tuple[VirtualBucketAssignmentDTO, ShardEndpointDTO], ...]:
             stmt = (
                 select(ControlVirtualBucketAssignmentRecord, ControlDatabaseShardRecord)
                 .join(
@@ -148,3 +214,5 @@ class SqlAlchemyShardTopologyRepository(ShardTopologyRepositoryPort):
             )
             rows = (await session.execute(stmt)).all()
             return tuple((_bucket_to_dto(bucket), _shard_to_dto(shard)) for bucket, shard in rows)
+
+        return await run_db_read(self._db, _op)

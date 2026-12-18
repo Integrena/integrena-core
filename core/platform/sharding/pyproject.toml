@@ -35,6 +35,9 @@ migrations = [
 [project.entry-points."integrena.tenancy"]
 default = "sharding.manifest:build_tenancy_manifest"
 
+[project.entry-points."integrena.control_migrations"]
+sharding = "sharding.manifest:build_control_migrations_manifest"
+
 [tool.uv.sources]
 seedwork = { workspace = true }
 config = { workspace = true }

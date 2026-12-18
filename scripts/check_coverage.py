@@ -27,7 +27,11 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("security", "core/platform/security/src/", 80.0),
     PackageCoverageTarget("authz-domain", "core/platform/authz/src/authz/domain/", 90.0),
     PackageCoverageTarget("authz", "core/platform/authz/src/", 80.0),
+    PackageCoverageTarget("identity-domain", "core/platform/identity/src/identity/domain/", 90.0),
+    PackageCoverageTarget("identity", "core/platform/identity/src/", 80.0),
     PackageCoverageTarget("database", "core/platform/database/src/", 80.0),
+    PackageCoverageTarget("sharding-domain", "core/platform/sharding/src/sharding/domain/", 90.0),
+    PackageCoverageTarget("sharding", "core/platform/sharding/src/", 80.0),
     PackageCoverageTarget("pubsub", "core/platform/pubsub/src/", 80.0),
     PackageCoverageTarget("temporal", "core/platform/temporal/src/", 80.0),
     PackageCoverageTarget("strace", "core/platform/strace/src/", 80.0),
@@ -56,6 +60,12 @@ _TARGETS: tuple[PackageCoverageTarget, ...] = (
     PackageCoverageTarget("energy", "solutions/energy/src/energy/", 80.0),
     PackageCoverageTarget("api", "core/services/api/src/", 80.0),
     PackageCoverageTarget("worker", "core/services/worker/src/", 80.0),
+    PackageCoverageTarget(
+        "control-plane-domain", "core/control-plane/src/control_plane/domain/", 90.0
+    ),
+    PackageCoverageTarget("control-plane", "core/control-plane/src/", 80.0),
+    PackageCoverageTarget("sample-saas-domain", "apps/sample_saas/src/sample_saas/domain.py", 90.0),
+    PackageCoverageTarget("sample-saas", "apps/sample_saas/src/", 80.0),
     PackageCoverageTarget("simulators", "simulators/src/", 80.0),
 )
 
