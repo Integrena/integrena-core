@@ -11,6 +11,7 @@ source_roots = [
     "core/platform/security/src",
     "core/platform/authz/src",
     "core/platform/database/src",
+    "core/platform/sharding/src",
     "core/platform/pubsub/src",
     "core/platform/temporal/src",
     "core/platform/strace/src",
@@ -62,6 +63,91 @@ depends_on = ["seedwork"]
 [[modules]]
 path = "database"
 depends_on = ["seedwork"]
+
+# Intra-package hexagonal boundaries inside sharding:
+[[modules]]
+path = "sharding.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "sharding.temporal_sandbox"
+depends_on = []
+
+[[modules]]
+path = "sharding.ports"
+depends_on = ["seedwork", "sharding.domain"]
+
+[[modules]]
+path = "sharding.application"
+depends_on = [
+    "authz",
+    "observability",
+    "seedwork",
+    "sharding.domain",
+    "sharding.ports",
+    "temporal.contracts",
+    "temporal.tenancy_contracts",
+]
+
+[[modules]]
+path = "sharding.adapters"
+depends_on = [
+    "config",
+    "database",
+    "observability",
+    "secret_store",
+    "security",
+    "seedwork",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.ports",
+    "storage.codecs",
+    "storage.ports",
+    "webhooks",
+]
+
+[[modules]]
+path = "sharding.api_bundle"
+depends_on = [
+    "authz",
+    "runtime.api",
+    "seedwork",
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+]
+
+[[modules]]
+path = "sharding.worker_bundle"
+depends_on = [
+    "runtime.worker",
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.temporal_sandbox",
+]
+
+[[modules]]
+path = "sharding.migrations"
+depends_on = ["database", "sharding.domain"]
+
+[[modules]]
+path = "sharding.manifest"
+depends_on = ["runtime.manifest", "seedwork"]
+
+[[modules]]
+path = "sharding.testing"
+depends_on = ["seedwork", "sharding.domain", "sharding.ports", "webhooks"]
+
+[[modules]]
+path = "sharding"
+depends_on = [
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.manifest",
+    "sharding.ports",
+]
 
 # Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
 [[modules]]
@@ -177,6 +263,10 @@ path = "temporal.contracts"
 depends_on = ["seedwork"]
 
 [[modules]]
+path = "temporal.tenancy_contracts"
+depends_on = ["seedwork"]
+
+[[modules]]
 path = "temporal.errors"
 depends_on = ["seedwork", "security"]
 
@@ -186,7 +276,7 @@ depends_on = ["temporal.contracts"]
 
 [[modules]]
 path = "temporal.runtime"
-depends_on = ["temporal.contracts"]
+depends_on = ["temporal.contracts", "temporal.tenancy_contracts"]
 
 [[modules]]
 path = "temporal.discovery"
@@ -219,6 +309,7 @@ depends_on = [
     "seedwork",
     "security",
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "temporal.discovery",
@@ -337,6 +428,7 @@ depends_on = ["seedwork", "notification.domain"]
 path = "notification.temporal.workflows"
 depends_on = [
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "notification.domain",
@@ -736,8 +828,10 @@ depends_on = [
     "policies",
     "runtime.catalog",
     "replay",
+    "secret_store",
     "storage",
     "temporal",
+    "webhooks",
 ]
 
 [[modules]]
@@ -767,6 +861,7 @@ depends_on = [
     "sftp.ports",
     "storage.ports",
     "temporal",
+    "temporal.contracts",
     "runtime.loader",
     "runtime.manifest",
 ]
@@ -1150,6 +1245,7 @@ depends_on = [
     "energy.entities.models",
     "energy.logic.rules",
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "energy.workflows.contracts",

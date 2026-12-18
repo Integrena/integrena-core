@@ -19,6 +19,7 @@ from http_api import (
     RecordLineageDeliveryResponse,
     RecordRawEventLineageResponse,
     raise_http_for_domain_error,
+    strip_tenant_workflow_prefix,
 )
 from seedwork import TransientError
 from temporal import (
@@ -198,7 +199,8 @@ def needs_sync_lookup_for_workflows(
     sync_workflow_types_set: frozenset[str] = frozenset(),
 ) -> bool:
     return any(
-        item.workflow_id.startswith("sync:") or item.workflow_type in sync_workflow_types_set
+        strip_tenant_workflow_prefix(item.workflow_id).startswith("sync:")
+        or item.workflow_type in sync_workflow_types_set
         for item in items
     )
 
@@ -209,6 +211,7 @@ def needs_sync_lookup_for_schedules(
     sync_workflow_types_set: frozenset[str] = frozenset(),
 ) -> bool:
     return any(
-        item.schedule_id.startswith("sync-sched-") or item.workflow_type in sync_workflow_types_set
+        strip_tenant_workflow_prefix(item.schedule_id).startswith("sync-sched-")
+        or item.workflow_type in sync_workflow_types_set
         for item in items
     )

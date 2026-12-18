@@ -27,6 +27,7 @@ from temporal import (
     StreamBatchWorkflowInput,
     StreamBatchWorkflowOutcome,
     StreamMessageCoordinateDto,
+    WorkflowTenantScopePort,
     validate_temporal_payload_size,
 )
 
@@ -225,11 +226,18 @@ def build_temporal_client_dispatcher(
     trigger: StreamTriggerSpec,
     *,
     execution_timeout_seconds: float = _DEFAULT_EXECUTION_TIMEOUT_SECONDS,
+    workflow_scope: WorkflowTenantScopePort | None = None,
 ) -> WorkflowBatchDispatcher:
     """Create a synchronous dispatcher executing ``trigger.workflow_type_name`` via Temporal."""
 
     async def _dispatch(batch_input: StreamBatchWorkflowInput) -> StreamBatchWorkflowOutcome:
-        workflow_id = f"stream-{trigger.trigger_name}-{batch_input.batch_id}"
+        raw_workflow_id = f"stream-{trigger.trigger_name}-{batch_input.batch_id}"
+        workflow_id = raw_workflow_id
+        if workflow_scope is not None:
+            scoped_res = workflow_scope.format_workflow_id(raw_workflow_id)
+            if scoped_res.is_err:
+                raise ApplicationError(scoped_res.unwrap_err().message, non_retryable=True)
+            workflow_id = scoped_res.unwrap()
         try:
             result: StreamBatchWorkflowOutcome = await client.execute_workflow(
                 trigger.workflow_type_name,
@@ -261,15 +269,23 @@ def build_temporal_client_dispatcher(
 def build_temporal_async_start_dispatcher(
     client: Client,
     trigger: StreamTriggerSpec,
+    *,
+    workflow_scope: WorkflowTenantScopePort | None = None,
 ) -> WorkflowAsyncStartDispatcher:
     """Create an idempotent asynchronous ``start_workflow`` dispatcher for ``START_ASYNC`` triggers."""
 
     async def _start(workflow_id: str, start_payload: JsonDict) -> None:
+        resolved_id = workflow_id
+        if workflow_scope is not None:
+            scoped_res = workflow_scope.format_workflow_id(workflow_id)
+            if scoped_res.is_err:
+                raise ApplicationError(scoped_res.unwrap_err().message, non_retryable=True)
+            resolved_id = scoped_res.unwrap()
         try:
             await client.start_workflow(
                 trigger.workflow_type_name,
                 start_payload,
-                id=workflow_id,
+                id=resolved_id,
                 task_queue=trigger.task_queue.value,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
             )
@@ -277,7 +293,7 @@ def build_temporal_async_start_dispatcher(
             logger.info(
                 "stream_bridge_async_workflow_already_started",
                 trigger_name=trigger.trigger_name,
-                workflow_id=workflow_id,
+                workflow_id=resolved_id,
             )
 
     return _start

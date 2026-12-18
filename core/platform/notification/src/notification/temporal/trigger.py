@@ -18,7 +18,7 @@ from notification.temporal.contracts import (
     NotificationDispatchWorkflowInput,
 )
 from seedwork import DomainError, JsonDict, Result, TransientError, generate_id
-from temporal import WorkflowTaskQueue
+from temporal import WorkflowTaskQueue, WorkflowTenantScopePort
 
 logger = structlog.get_logger(__name__)
 
@@ -28,8 +28,19 @@ type ClientResolverFn = Callable[[], Awaitable[Result[Client, DomainError]]]
 class TemporalNotificationDispatchTrigger:
     """Starts durable notification dispatch workflows with severity-aware bulkhead routing."""
 
-    def __init__(self, *, client_resolver: ClientResolverFn) -> None:
+    def __init__(
+        self,
+        *,
+        client_resolver: ClientResolverFn,
+        workflow_scope: WorkflowTenantScopePort | None = None,
+    ) -> None:
         self._resolve_client = client_resolver
+        self._workflow_scope = workflow_scope
+
+    def _scope_workflow_id(self, raw_id: str) -> Result[str, DomainError]:
+        if self._workflow_scope is None:
+            return Result.ok(raw_id)
+        return self._workflow_scope.format_workflow_id(raw_id)
 
     async def dispatch(
         self,
@@ -56,7 +67,11 @@ class TemporalNotificationDispatchTrigger:
         task_queue = (
             WorkflowTaskQueue.CRITICAL.value if is_critical else WorkflowTaskQueue.DEFAULT.value
         )
-        workflow_id = f"ntf-{idempotency_key[:48]}"
+        raw_workflow_id = f"ntf-{idempotency_key[:48]}"
+        wf_id_res = self._scope_workflow_id(raw_workflow_id)
+        if wf_id_res.is_err:
+            return Result.fail(wf_id_res.unwrap_err())
+        workflow_id = wf_id_res.unwrap()
         scalar_payload: dict[str, str | int | float | bool | None] = {}
         if payload:
             for k, v in payload.items():
@@ -101,7 +116,11 @@ class TemporalNotificationDispatchTrigger:
         task_queue = (
             WorkflowTaskQueue.CRITICAL.value if is_critical else WorkflowTaskQueue.DEFAULT.value
         )
-        workflow_id = f"ntf-retry-{delivery_id}-{generate_id('rtry')}"
+        raw_workflow_id = f"ntf-retry-{delivery_id}-{generate_id('rtry')}"
+        wf_id_res = self._scope_workflow_id(raw_workflow_id)
+        if wf_id_res.is_err:
+            return Result.fail(wf_id_res.unwrap_err())
+        workflow_id = wf_id_res.unwrap()
         wf_input = NotificationDispatchWorkflowInput(
             severity=severity.value,
             retry_delivery_id=delivery_id,

@@ -178,6 +178,7 @@ class SaveConnectionEntitiesUseCase:
                 and persisted.schedule_interval is not None
             ):
                 desired_sched_id = schedule_id or schedule_id_for(conn.id, persisted.id)
+                persisted_sched_id = desired_sched_id
                 if self._orchestrator is not None:
                     sched_res = await self._orchestrator.upsert_sync_schedule(
                         schedule_id=desired_sched_id,
@@ -196,9 +197,10 @@ class SaveConnectionEntitiesUseCase:
                             error_message=scrub_string_value(sched_err.message),
                         )
                         return Result.fail(sched_err)
-                if persisted.temporal_schedule_id != desired_sched_id:
+                    persisted_sched_id = sched_res.unwrap()
+                if persisted.temporal_schedule_id != persisted_sched_id:
                     bound_res = await self._repo.save_entity(
-                        replace(persisted, temporal_schedule_id=desired_sched_id)
+                        replace(persisted, temporal_schedule_id=persisted_sched_id)
                     )
                     if bound_res.is_err:
                         return Result.fail(bound_res.unwrap_err())

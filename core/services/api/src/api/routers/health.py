@@ -45,7 +45,13 @@ async def readyz(request: Request) -> HealthzResponse:
                 "remediation_hint": "Verify OIDC and Local PDP startup wiring.",
             },
         )
-    if runtime.platform_ops_store is None or not await runtime.platform_ops_store.ping():
+    if runtime.readiness_probe is not None:
+        is_ready = await runtime.readiness_probe.ping()
+    elif runtime.platform_ops_store is not None:
+        is_ready = await runtime.platform_ops_store.ping()
+    else:
+        is_ready = False
+    if not is_ready:
         raise HTTPException(
             status_code=503,
             detail={

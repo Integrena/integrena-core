@@ -10,7 +10,7 @@ import pytest
 from alembic.script import ScriptDirectory
 
 from runtime import CallableRef, ModuleManifest
-from runtime.migrate import build_alembic_config, load_module_tables
+from runtime.migrate import MultiTenantMigrationScope, build_alembic_config, load_module_tables
 
 _REPO_ROOT = Path(__file__).resolve().parents[6]
 
@@ -150,3 +150,23 @@ def test_build_alembic_config_parses_real_multi_branch_script_directory() -> Non
         "platform_0001",
         "energy_0001",
     }
+
+
+@pytest.mark.unit
+def test_build_alembic_config_control_plane_scope_uses_control_plane_db_url() -> None:
+    alembic_ini = _REPO_ROOT / "migrations" / "alembic.ini"
+    cfg_cp, _ = build_alembic_config(
+        alembic_ini=alembic_ini,
+        enabled_modules=(),
+        mt_scope=MultiTenantMigrationScope.CONTROL_PLANE,
+        environ={
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_TENANCY_MODE": "multi_tenant",
+            "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/shard_data",
+            "INTEGRENA_CONTROL_PLANE_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/cp_global",
+        },
+    )
+    assert cfg_cp.get_main_option("sqlalchemy.url") == (
+        "postgresql+asyncpg://u:p@localhost:5432/cp_global"
+    )
+    assert ScriptDirectory.from_config(cfg_cp).get_heads() == ["sharding_cp_0001"]

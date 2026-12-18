@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -71,6 +72,8 @@ class AuthenticatedOperator:
     mfa_verified: bool = False
     client_ip: str | None = None
     roles: tuple[str, ...] = ()
+    tenant_id: str | None = None
+    app_slug: str | None = None
 
     def audit_context_metadata(self) -> dict[str, str]:
         """Build structured operator context fields recorded on every immutable audit_log row."""
@@ -79,11 +82,22 @@ class AuthenticatedOperator:
             "actor_type": self.actor_type.value,
             "mfa_verified": "true" if self.mfa_verified else "false",
         }
+        if self.tenant_id:
+            ctx["tenant_id"] = self.tenant_id
         if self.email:
             ctx["email"] = self.email
         if self.client_ip:
             ctx["client_ip"] = self.client_ip
         return ctx
+
+
+type TenantContextBinderFn = Callable[[AuthenticatedOperator], AbstractContextManager[None]]
+
+
+class ReadinessProbePort(Protocol):
+    """Tenant-free readiness probe checking infrastructure database/pool reachability."""
+
+    async def ping(self) -> bool: ...
 
 
 class AuthzRuntimePort(Protocol):
@@ -100,6 +114,7 @@ class AuthzRuntimePort(Protocol):
         client_ip: str | None = None,
         isolation_scope: str = "default",
         required_root_org_unit_id: str | None = None,
+        requested_tenant_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]: ...
 
 

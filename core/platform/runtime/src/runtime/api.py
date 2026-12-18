@@ -17,6 +17,8 @@ from http_api.module_extensions import (
     ApiModuleExtensions,
     compose_api_module_extensions,
 )
+from http_api.ports import AuthenticatedOperator, ReadinessProbePort
+from http_api.tenancy_ports import ApiTenancyBundle, ApiTenancyContext
 from runtime.catalog import (
     DEFAULT_API_TITLE,
     ApiModuleCatalog,
@@ -26,7 +28,7 @@ from runtime.catalog import (
     compose_api_module_catalog as _compose_base_catalog,
 )
 from runtime.loader import resolve_callable_ref
-from runtime.manifest import ModuleManifest
+from runtime.manifest import ModuleManifest, TenancyManifest
 
 _PATH_PARAM_RE = re.compile(r"\{[^}:]+(?::([^}]+))?\}")
 
@@ -161,15 +163,50 @@ def compose_api_module_catalog(
     return _compose_base_catalog(manifests, connector_items=resolved_connectors)
 
 
+def resolve_api_tenancy_bundle(
+    manifest: TenancyManifest,
+    context: ApiTenancyContext,
+) -> ApiTenancyBundle:
+    """Resolve and invoke ``TenancyManifest.api_tenancy_factory`` (fail-closed)."""
+    if manifest.api_tenancy_factory is None:
+        raise ValueError(
+            f"TenancyManifest '{manifest.name}' does not define an api_tenancy_factory."
+        )
+    factory_res = resolve_callable_ref(manifest.api_tenancy_factory)
+    if factory_res.is_err:
+        err = factory_res.unwrap_err()
+        raise RuntimeError(
+            f"Failed to load API tenancy factory for '{manifest.name}': {err.message}"
+        )
+    factory = factory_res.unwrap()
+    if not callable(factory):
+        raise TypeError(
+            f"API tenancy factory for '{manifest.name}' is not callable "
+            f"(got {type(factory).__name__})."
+        )
+    bundle = factory(context)
+    if not isinstance(bundle, ApiTenancyBundle):
+        raise TypeError(
+            f"API tenancy factory for '{manifest.name}' returned {type(bundle).__name__}, "
+            "expected ApiTenancyBundle."
+        )
+    return bundle
+
+
 __all__ = [
     "DEFAULT_API_TITLE",
     "ApiHostContext",
     "ApiModuleCatalog",
     "ApiModuleExtensions",
     "ApiModuleSpec",
+    "ApiTenancyBundle",
+    "ApiTenancyContext",
+    "AuthenticatedOperator",
+    "ReadinessProbePort",
     "compose_api_module_catalog",
     "compose_api_module_extensions",
     "empty_api_module_catalog",
     "mount_module_routers",
     "resolve_api_modules",
+    "resolve_api_tenancy_bundle",
 ]

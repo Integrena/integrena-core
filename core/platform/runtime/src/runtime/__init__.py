@@ -9,26 +9,32 @@ from __future__ import annotations
 
 from runtime.loader import (
     MODULE_ENTRY_POINT_GROUP,
+    TENANCY_ENTRY_POINT_GROUP,
     CallableRef,
     EntryPointPort,
     load_entry_point_factories,
     load_module_manifests,
+    load_tenancy_manifest,
     resolve_callable_ref,
 )
 from runtime.manifest import (
     EntityDefinition,
     ModuleManifest,
     StreamTriggerSpec,
+    TenancyManifest,
 )
 
 __all__ = [
     "MODULE_ENTRY_POINT_GROUP",
+    "TENANCY_ENTRY_POINT_GROUP",
     "CallableRef",
     "EntityDefinition",
     "EntryPointPort",
     "ModuleManifest",
     "StreamTriggerSpec",
+    "TenancyManifest",
     "load_entry_point_factories",
     "load_module_manifests",
+    "load_tenancy_manifest",
     "resolve_callable_ref",
 ]

@@ -50,6 +50,12 @@ runtime = { workspace = true }
 http-api = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }
+sharding = { workspace = true }
+
+[project.optional-dependencies]
+multi-tenant = [
+    "sharding[api]",
+]
 
 [build-system]
 requires = ["hatchling"]

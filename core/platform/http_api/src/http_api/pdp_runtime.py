@@ -12,6 +12,7 @@ from authz import (
     PlatformCapability,
     PrincipalContext,
     ResourceContext,
+    TenantRequestScopeResolverPort,
     TokenClaims,
     TokenVerifierPort,
 )
@@ -146,6 +147,7 @@ class LocalPdpAuthzRuntime:
         token_verifier: TokenVerifierPort,
         pdp_engine: AuthorizationEnginePort,
         default_org_unit_id: str | None = "opco_root",
+        tenant_scope_resolver: TenantRequestScopeResolverPort | None = None,
     ) -> None:
         if default_org_unit_id is not None and not default_org_unit_id.strip():
             raise ValueError("default_org_unit_id must be non-empty when provided")
@@ -154,6 +156,7 @@ class LocalPdpAuthzRuntime:
         self._default_org_unit_id: str | None = (
             default_org_unit_id.strip() if default_org_unit_id is not None else None
         )
+        self._tenant_scope_resolver = tenant_scope_resolver
 
     async def authorize_request(
         self,
@@ -166,6 +169,7 @@ class LocalPdpAuthzRuntime:
         client_ip: str | None = None,
         isolation_scope: str = _DEFAULT_ISOLATION_SCOPE,
         required_root_org_unit_id: str | None = None,
+        requested_tenant_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
         cap_code = str(required_capability).strip()
         if not cap_code or "*" in cap_code:
@@ -184,14 +188,14 @@ class LocalPdpAuthzRuntime:
                     remediation_hint="Authenticate via OIDC SSO and pass Authorization: Bearer <jwt>.",
                 )
             )
-        scope_res = _resolve_scope_and_root_org(
-            default_org_unit_id=self._default_org_unit_id,
-            isolation_scope=isolation_scope,
-            required_root_org_unit_id=required_root_org_unit_id,
-        )
-        if scope_res.is_err:
-            return Result.fail(scope_res.unwrap_err())
-        clean_scope, clean_root = scope_res.unwrap()
+        if self._tenant_scope_resolver is None:
+            early_scope_res = _resolve_scope_and_root_org(
+                default_org_unit_id=self._default_org_unit_id,
+                isolation_scope=isolation_scope,
+                required_root_org_unit_id=required_root_org_unit_id,
+            )
+            if early_scope_res.is_err:
+                return Result.fail(early_scope_res.unwrap_err())
 
         try:
             claims_res = await self._token_verifier.verify(bearer_token)
@@ -208,8 +212,38 @@ class LocalPdpAuthzRuntime:
             return Result.fail(claims_res.unwrap_err())
         claims = claims_res.unwrap()
 
+        resolved_tenant_id: str | None = None
+        resolved_app_slug: str | None = None
+        effective_org_unit_id = org_unit_id
+        effective_isolation_scope = isolation_scope
+        effective_root_org = required_root_org_unit_id
+        if self._tenant_scope_resolver is not None:
+            mt_scope_res = self._tenant_scope_resolver.resolve_from_claims(
+                claims=claims,
+                requested_org_unit_id=org_unit_id,
+                requested_tenant_id=requested_tenant_id,
+            )
+            if mt_scope_res.is_err:
+                return Result.fail(mt_scope_res.unwrap_err())
+            mt_scope = mt_scope_res.unwrap()
+            resolved_tenant_id = mt_scope.tenant_id
+            resolved_app_slug = mt_scope.app_slug
+            effective_isolation_scope = mt_scope.isolation_scope
+            effective_root_org = mt_scope.required_root_org_unit_id
+            if mt_scope.org_unit_id is not None:
+                effective_org_unit_id = mt_scope.org_unit_id
+
+        scope_res = _resolve_scope_and_root_org(
+            default_org_unit_id=self._default_org_unit_id,
+            isolation_scope=effective_isolation_scope,
+            required_root_org_unit_id=effective_root_org,
+        )
+        if scope_res.is_err:
+            return Result.fail(scope_res.unwrap_err())
+        clean_scope, clean_root = scope_res.unwrap()
+
         target_org_res = _resolve_target_org(
-            org_unit_id=org_unit_id,
+            org_unit_id=effective_org_unit_id,
             claims=claims,
             default_org_unit_id=self._default_org_unit_id,
         )
@@ -274,5 +308,7 @@ class LocalPdpAuthzRuntime:
                 mfa_verified=claims.mfa_verified,
                 client_ip=client_ip,
                 roles=decision.effective_role_ids,
+                tenant_id=resolved_tenant_id,
+                app_slug=resolved_app_slug,
             )
         )

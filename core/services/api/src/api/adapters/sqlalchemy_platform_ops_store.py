@@ -27,6 +27,7 @@ from http_api import (
     PlatformOpsStorePort,
     WorkflowPipelineContext,
     extract_workflow_correlation_id,
+    strip_tenant_workflow_prefix,
 )
 from seedwork import DomainError, Result
 
@@ -152,6 +153,7 @@ class SqlAlchemyPlatformOpsStore(PlatformOpsStorePort):
         clean_wf = workflow_id.strip()
         if not clean_wf:
             return WorkflowPipelineContext()
+        unprefixed_wf = strip_tenant_workflow_prefix(clean_wf)
         corr_id = extract_workflow_correlation_id(clean_wf)
 
         async with self._db_provider.read_only_snapshot_session() as session:
@@ -159,8 +161,10 @@ class SqlAlchemyPlatformOpsStore(PlatformOpsStorePort):
             raw_repo = SqlAlchemyRawEventAuditRepository(session)
             sync_repo = SqlAlchemySyncRunRepository(session)
 
-            if clean_wf.startswith(WORKFLOW_PREFIX_SYNC):
+            if unprefixed_wf.startswith(WORKFLOW_PREFIX_SYNC):
                 sync_corr = await sync_repo.get_correlation_id_by_workflow_id(clean_wf)
+                if not sync_corr and unprefixed_wf != clean_wf:
+                    sync_corr = await sync_repo.get_correlation_id_by_workflow_id(unprefixed_wf)
                 if sync_corr and sync_corr.strip():
                     corr_id = sync_corr.strip()
             raw_event = await raw_repo.get_by_correlation_id(corr_id)

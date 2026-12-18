@@ -2,18 +2,32 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 
-import structlog
 from temporalio.client import Client
-from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
-from temporalio.service import RPCError, RPCStatusCode
+from temporalio.client import Interceptor as ClientInterceptor
 
-from connections import (
-    ConnectionsIdPrefix,
-    SyncTriggerType,
+from api.adapters._temporal_ops_commands import (
+    delete_entity_sync_schedule,
+    dispatch_entity_sync_workflow,
+    dispatch_replay_workflow,
+    signal_command_execution,
+    start_command_execution,
+    upsert_entity_sync_schedule,
+)
+from api.adapters._temporal_ops_queries import (
+    cancel_workflow_scoped,
+    control_schedule_scoped,
+    get_workflow_detail_scoped,
+    list_schedules_page,
+    list_workflows_page,
+    query_workflow_state,
+    terminate_workflow_scoped,
+)
+from api.adapters._temporal_ops_support import (
+    DEFAULT_WORKFLOW_TASK_QUEUE,
+    TemporalClientConnector,
+    TemporalOpsRuntime,
 )
 from http_api import (
     ConnectionSyncOrchestratorPort,
@@ -22,18 +36,7 @@ from http_api import (
     TemporalWorkflowQueryPort,
     WorkflowOperationsPort,
 )
-from replay import REPLAY_ID_PREFIX
-from security import scrub_string_value
-from seedwork import (
-    DomainError,
-    ErrorCategory,
-    JsonDict,
-    JsonValue,
-    Result,
-    TransientError,
-    ValidationError,
-    generate_id,
-)
+from seedwork import DomainError, JsonDict, JsonValue, Result
 from temporal import (
     TemporalConnectionConfig,
     TemporalScheduleManager,
@@ -42,15 +45,14 @@ from temporal import (
     WorkflowExecutionPage,
     WorkflowExecutionStatus,
     WorkflowSchedulePage,
-    WorkflowTaskQueue,
-    connect_temporal_client,
+    WorkflowTenantScopePort,
 )
 
-logger = structlog.get_logger(__name__)
-
-DEFAULT_WORKFLOW_TASK_QUEUE = WorkflowTaskQueue.DEFAULT.value
-
-type TemporalClientConnector = Callable[[TemporalConnectionConfig], Awaitable[Client]]
+__all__ = [
+    "DEFAULT_WORKFLOW_TASK_QUEUE",
+    "TemporalClientConnector",
+    "TemporalOpsAdapter",
+]
 
 
 class TemporalOpsAdapter(
@@ -72,8 +74,9 @@ class TemporalOpsAdapter(
         client_connector: TemporalClientConnector | None = None,
         schedule_manager: TemporalScheduleManager | None = None,
         workflow_inspector: TemporalWorkflowInspector | None = None,
+        workflow_scope: WorkflowTenantScopePort | None = None,
+        client_interceptors: Sequence[ClientInterceptor] = (),
     ) -> None:
-        self._config = connection_config
         self._task_queue = task_queue
         self._replay_workflow_name = (
             replay_workflow_name.strip() or None if replay_workflow_name is not None else None
@@ -83,196 +86,30 @@ class TemporalOpsAdapter(
             if connection_entity_sync_workflow_name is not None
             else None
         )
-        self._connect: TemporalClientConnector = client_connector or connect_temporal_client
         self._schedules = schedule_manager or TemporalScheduleManager()
         self._inspector = workflow_inspector or TemporalWorkflowInspector()
-        self._client: Client | None = None
-        self._connect_lock = asyncio.Lock()
+        self._runtime = TemporalOpsRuntime(
+            connection_config=connection_config,
+            client_connector=client_connector,
+            workflow_scope=workflow_scope,
+            client_interceptors=client_interceptors,
+        )
 
     async def resolve_client(self) -> Result[Client, DomainError]:
         """Expose lazy, fail-closed Temporal Client resolution for platform triggers."""
-        return await self._ensure_client()
-
-    async def _ensure_client(self) -> Result[Client, DomainError]:
-        if self._client is not None:
-            return Result.ok(self._client)
-        async with self._connect_lock:
-            if self._client is not None:
-                return Result.ok(self._client)
-            try:
-                client = await self._connect(self._config)
-            except (RPCError, TimeoutError, OSError, RuntimeError, ValueError) as exc:
-                logger.exception(
-                    "temporal_client_connect_unavailable",
-                    target_host=self._config.target_host,
-                    namespace=self._config.namespace,
-                    error=scrub_string_value(str(exc)),
-                )
-                return Result.fail(
-                    TransientError(
-                        code="TEMPORAL_UNAVAILABLE",
-                        message=f"Temporal Server at '{self._config.target_host}' is unavailable.",
-                        remediation_hint=(
-                            "Verify Temporal Server health and Temporal address configuration."
-                        ),
-                    )
-                )
-            self._client = client
-            return Result.ok(client)
-
-    async def _reset_client(self) -> None:
-        async with self._connect_lock:
-            self._client = None
+        return await self._runtime.ensure_client()
 
     async def aclose(self) -> None:
         """Reset cached Temporal client reference during API shutdown."""
-        await self._reset_client()
+        await self._runtime.reset_client()
 
     async def query_workflow(
-        self,
-        *,
-        workflow_id: str,
-        query_name: str,
+        self, *, workflow_id: str, query_name: str
     ) -> Result[JsonValue | None, DomainError]:
         """Execute a generic Temporal @workflow.query returning a JSON-serializable value."""
-        cleaned_wf_id = workflow_id.strip()
-        cleaned_query = query_name.strip()
-        if not cleaned_wf_id or not cleaned_query:
-            return Result.ok(None)
-
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        client = client_res.unwrap()
-
-        try:
-            handle = client.get_workflow_handle(cleaned_wf_id)
-            raw_result: JsonValue | None = await handle.query(cleaned_query)
-        except RPCError as exc:
-            if exc.status is RPCStatusCode.NOT_FOUND:
-                return Result.ok(None)
-            if exc.status in (RPCStatusCode.INVALID_ARGUMENT, RPCStatusCode.FAILED_PRECONDITION):
-                logger.error(
-                    "temporal_workflow_query_rejected",
-                    workflow_id=cleaned_wf_id,
-                    query_name=cleaned_query,
-                    rpc_status=exc.status.name,
-                    error=scrub_string_value(str(exc)),
-                )
-                return Result.fail(
-                    ValidationError(
-                        code="TEMPORAL_QUERY_REJECTED",
-                        message=(
-                            f"Temporal rejected query '{cleaned_query}' on workflow "
-                            f"'{cleaned_wf_id}' ({exc.status.name})."
-                        ),
-                        remediation_hint="Verify the workflow query name and execution state.",
-                    )
-                )
-            await self._reset_client()
-            logger.exception(
-                "temporal_workflow_query_failed",
-                workflow_id=cleaned_wf_id,
-                query_name=cleaned_query,
-                rpc_status=exc.status.name,
-                error=scrub_string_value(str(exc)),
-            )
-            return Result.fail(
-                TransientError(
-                    code="TEMPORAL_UNAVAILABLE",
-                    message=f"Failed to query Temporal workflow '{cleaned_wf_id}'.",
-                    remediation_hint="Verify Temporal Server connectivity and workflow status.",
-                )
-            )
-        except (TimeoutError, OSError, RuntimeError) as exc:
-            await self._reset_client()
-            logger.exception(
-                "temporal_workflow_query_error",
-                workflow_id=cleaned_wf_id,
-                query_name=cleaned_query,
-                error=scrub_string_value(str(exc)),
-            )
-            return Result.fail(
-                TransientError(
-                    code="TEMPORAL_UNAVAILABLE",
-                    message=f"Temporal Server unreachable querying '{cleaned_wf_id}'.",
-                    remediation_hint="Verify Temporal Server connectivity and retry.",
-                )
-            )
-
-        return Result.ok(raw_result)
-
-    async def _start_replay_workflow(
-        self,
-        *,
-        replay_kind: str,
-        target_id: str,
-        correlation_id: str,
-        actor_subject: str,
-        reason: str,
-        artifact_uri: str | None = None,
-        trace_id: str | None = None,
-        payload_override: JsonDict | None = None,
-    ) -> Result[str, DomainError]:
-        if not self._replay_workflow_name:
-            return Result.fail(
-                TransientError(
-                    code="REPLAY_WORKFLOW_UNCONFIGURED",
-                    message="No replay workflow is registered by any enabled solution plugin.",
-                    remediation_hint="Enable a solution plugin providing a replay workflow.",
-                )
-            )
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        client = client_res.unwrap()
-
-        wf_id = f"replay:{replay_kind.lower()}:{target_id}:{generate_id(REPLAY_ID_PREFIX)}"
-        payload: dict[str, object] = {
-            "replay_kind": replay_kind,
-            "target_id": target_id,
-            "correlation_id": correlation_id,
-            "actor_subject": actor_subject,
-            "reason": reason,
-            "artifact_uri": artifact_uri,
-            "trace_id": trace_id,
-            "payload_override": payload_override,
-        }
-        try:
-            await client.start_workflow(
-                self._replay_workflow_name,
-                payload,
-                id=wf_id,
-                task_queue=self._task_queue,
-            )
-        except (RPCError, TimeoutError, OSError, RuntimeError) as exc:
-            await self._reset_client()
-            logger.exception(
-                "temporal_replay_workflow_start_failed",
-                replay_kind=replay_kind,
-                target_id=target_id,
-                workflow_id=wf_id,
-                error=scrub_string_value(str(exc)),
-            )
-            return Result.fail(
-                TransientError(
-                    code="TEMPORAL_UNAVAILABLE",
-                    message=f"Unable to dispatch Temporal replay workflow '{wf_id}'.",
-                    remediation_hint=(
-                        "Verify Temporal Server and default-tier worker health, then retry."
-                    ),
-                )
-            )
-
-        logger.info(
-            "temporal_replay_workflow_started",
-            replay_kind=replay_kind,
-            target_id=target_id,
-            workflow_id=wf_id,
-            task_queue=self._task_queue,
-            actor_subject=actor_subject,
+        return await query_workflow_state(
+            self._runtime, workflow_id=workflow_id, query_name=query_name
         )
-        return Result.ok(wf_id)
 
     async def trigger_stage_replay(
         self,
@@ -286,7 +123,10 @@ class TemporalOpsAdapter(
         trace_id: str | None = None,
         payload_override: JsonDict | None = None,
     ) -> Result[str, DomainError]:
-        return await self._start_replay_workflow(
+        return await dispatch_replay_workflow(
+            self._runtime,
+            workflow_name=self._replay_workflow_name,
+            task_queue=self._task_queue,
             replay_kind=replay_kind,
             target_id=target_id,
             correlation_id=correlation_id,
@@ -305,49 +145,20 @@ class TemporalOpsAdapter(
         connection_entity_id: str,
         schedule_interval: str,
     ) -> Result[str, DomainError]:
-        if not self._connection_entity_sync_workflow_name:
-            return Result.fail(
-                TransientError(
-                    code="CONNECTION_SYNC_WORKFLOW_UNCONFIGURED",
-                    message=(
-                        "No connection entity sync workflow is registered by any enabled "
-                        "solution plugin."
-                    ),
-                    remediation_hint="Enable a solution plugin providing a connection sync workflow.",
-                )
-            )
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        payload: dict[str, object] = {
-            "connection_id": connection_id,
-            "connection_entity_id": connection_entity_id,
-            "trigger_type": SyncTriggerType.SCHEDULED.value,
-            "correlation_id": f"sched:{schedule_id}",
-            "sync_run_id": None,
-            "raw_event_audit_id": None,
-        }
-        return await self._invalidate_client_if_transient(
-            await self._schedules.upsert_schedule(
-                client_res.unwrap(),
-                schedule_id=schedule_id,
-                workflow_name=self._connection_entity_sync_workflow_name,
-                workflow_id_prefix=f"sync:{connection_id}:{connection_entity_id}",
-                workflow_arg=payload,
-                task_queue=self._task_queue,
-                schedule_interval=schedule_interval,
-            )
+        return await upsert_entity_sync_schedule(
+            self._runtime,
+            self._schedules,
+            workflow_name=self._connection_entity_sync_workflow_name,
+            task_queue=self._task_queue,
+            schedule_id=schedule_id,
+            connection_id=connection_id,
+            connection_entity_id=connection_entity_id,
+            schedule_interval=schedule_interval,
         )
 
     async def delete_sync_schedule(self, *, schedule_id: str) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        return await self._invalidate_client_if_transient(
-            await self._schedules.delete_schedule(
-                client_res.unwrap(),
-                schedule_id=schedule_id,
-            )
+        return await delete_entity_sync_schedule(
+            self._runtime, self._schedules, schedule_id=schedule_id
         )
 
     async def trigger_connection_entity_sync(
@@ -361,83 +172,26 @@ class TemporalOpsAdapter(
         raw_event_audit_id: str | None = None,
         sync_strategy: str | None = None,
     ) -> Result[str, DomainError]:
-        if not self._connection_entity_sync_workflow_name:
-            return Result.fail(
-                TransientError(
-                    code="CONNECTION_SYNC_WORKFLOW_UNCONFIGURED",
-                    message=(
-                        "No connection entity sync workflow is registered by any enabled "
-                        "solution plugin."
-                    ),
-                    remediation_hint="Enable a solution plugin providing a connection sync workflow.",
-                )
-            )
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        client = client_res.unwrap()
-        wf_id = f"sync:{connection_id}:{connection_entity_id}:{generate_id(ConnectionsIdPrefix.SYNC_RUN)}"
-        payload: dict[str, object] = {
-            "connection_id": connection_id,
-            "connection_entity_id": connection_entity_id,
-            "trigger_type": trigger_type,
-            "correlation_id": correlation_id,
-            "sync_run_id": sync_run_id,
-            "raw_event_audit_id": raw_event_audit_id,
-            "sync_strategy": sync_strategy,
-        }
-        try:
-            await client.start_workflow(
-                self._connection_entity_sync_workflow_name,
-                payload,
-                id=wf_id,
-                task_queue=self._task_queue,
-            )
-        except (RPCError, TimeoutError, OSError, RuntimeError) as exc:
-            await self._reset_client()
-            logger.exception(
-                "temporal_connection_entity_sync_start_failed",
-                connection_id=connection_id,
-                connection_entity_id=connection_entity_id,
-                workflow_id=wf_id,
-                error=scrub_string_value(str(exc)),
-            )
-            return Result.fail(
-                TransientError(
-                    code="TEMPORAL_UNAVAILABLE",
-                    message=f"Unable to dispatch Connection Entity Sync workflow '{wf_id}'.",
-                    remediation_hint=(
-                        "Verify Temporal Server and default-tier worker health, then retry."
-                    ),
-                )
-            )
-        logger.info(
-            "temporal_connection_entity_sync_started",
+        return await dispatch_entity_sync_workflow(
+            self._runtime,
+            workflow_name=self._connection_entity_sync_workflow_name,
+            task_queue=self._task_queue,
             connection_id=connection_id,
             connection_entity_id=connection_entity_id,
-            workflow_id=wf_id,
             trigger_type=trigger_type,
+            correlation_id=correlation_id,
+            sync_run_id=sync_run_id,
+            raw_event_audit_id=raw_event_audit_id,
+            sync_strategy=sync_strategy,
         )
-        return Result.ok(wf_id)
 
     async def cancel_entity_sync(self, *, workflow_id: str) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.cancel_workflow(
-            client_res.unwrap(),
+        return await cancel_workflow_scoped(
+            self._runtime,
+            self._inspector,
             workflow_id=workflow_id,
             reason="Stopped by operator",
         )
-        return await self._invalidate_client_if_transient(res)
-
-    async def _invalidate_client_if_transient[T](
-        self, result: Result[T, DomainError]
-    ) -> Result[T, DomainError]:
-        if result.is_err and result.unwrap_err().category is ErrorCategory.TRANSIENT:
-            async with self._connect_lock:
-                self._client = None
-        return result
 
     async def list_workflows(
         self,
@@ -450,11 +204,9 @@ class TemporalOpsAdapter(
         page_size: int = 25,
         next_page_token: str | None = None,
     ) -> Result[WorkflowExecutionPage, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.list_workflows(
-            client_res.unwrap(),
+        return await list_workflows_page(
+            self._runtime,
+            self._inspector,
             status=status,
             workflow_type=workflow_type,
             workflow_types=workflow_types,
@@ -463,107 +215,49 @@ class TemporalOpsAdapter(
             page_size=page_size,
             next_page_token=next_page_token,
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def get_workflow_detail(
-        self,
-        *,
-        workflow_id: str,
-        run_id: str | None = None,
+        self, *, workflow_id: str, run_id: str | None = None
     ) -> Result[WorkflowExecutionDetail, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.get_workflow_detail(
-            client_res.unwrap(),
-            workflow_id=workflow_id,
-            run_id=run_id,
+        return await get_workflow_detail_scoped(
+            self._runtime, self._inspector, workflow_id=workflow_id, run_id=run_id
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def cancel_workflow(
-        self,
-        *,
-        workflow_id: str,
-        reason: str = "",
-        run_id: str | None = None,
+        self, *, workflow_id: str, reason: str = "", run_id: str | None = None
     ) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.cancel_workflow(
-            client_res.unwrap(),
-            workflow_id=workflow_id,
-            reason=reason,
-            run_id=run_id,
+        return await cancel_workflow_scoped(
+            self._runtime, self._inspector, workflow_id=workflow_id, reason=reason, run_id=run_id
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def terminate_workflow(
-        self,
-        *,
-        workflow_id: str,
-        reason: str,
-        run_id: str | None = None,
+        self, *, workflow_id: str, reason: str, run_id: str | None = None
     ) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.terminate_workflow(
-            client_res.unwrap(),
-            workflow_id=workflow_id,
-            reason=reason,
-            run_id=run_id,
+        return await terminate_workflow_scoped(
+            self._runtime, self._inspector, workflow_id=workflow_id, reason=reason, run_id=run_id
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def list_schedules(
-        self,
-        *,
-        page_size: int = 25,
-        next_page_token: str | None = None,
+        self, *, page_size: int = 25, next_page_token: str | None = None
     ) -> Result[WorkflowSchedulePage, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.list_schedules(
-            client_res.unwrap(),
-            page_size=page_size,
-            next_page_token=next_page_token,
+        return await list_schedules_page(
+            self._runtime, self._inspector, page_size=page_size, next_page_token=next_page_token
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def pause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.pause_schedule(
-            client_res.unwrap(),
-            schedule_id=schedule_id,
-            note=note,
+        return await control_schedule_scoped(
+            self._runtime, self._inspector, schedule_id=schedule_id, action="pause", note=note
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def unpause_schedule(self, *, schedule_id: str, note: str) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.unpause_schedule(
-            client_res.unwrap(),
-            schedule_id=schedule_id,
-            note=note,
+        return await control_schedule_scoped(
+            self._runtime, self._inspector, schedule_id=schedule_id, action="unpause", note=note
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def trigger_schedule(self, *, schedule_id: str) -> Result[None, DomainError]:
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        res = await self._inspector.trigger_schedule(
-            client_res.unwrap(),
-            schedule_id=schedule_id,
+        return await control_schedule_scoped(
+            self._runtime, self._inspector, schedule_id=schedule_id, action="trigger"
         )
-        return await self._invalidate_client_if_transient(res)
 
     async def start_command_workflow(
         self,
@@ -574,79 +268,19 @@ class TemporalOpsAdapter(
         task_queue: str | None = None,
     ) -> Result[str, DomainError]:
         """Start a domain-agnostic Temporal COMMAND workflow idempotently by workflow_type."""
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        client = client_res.unwrap()
-        queue = (task_queue or self._task_queue).strip()
-        try:
-            await client.start_workflow(
-                workflow_type.strip(),
-                payload,
-                id=workflow_id.strip(),
-                task_queue=queue,
-                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-            )
-            return Result.ok(workflow_id.strip())
-        except WorkflowAlreadyStartedError:
-            return Result.ok(workflow_id.strip())
-        except (RPCError, TimeoutError, OSError, RuntimeError) as exc:
-            logger.exception(
-                "temporal_start_command_workflow_failed",
-                workflow_type=workflow_type,
-                workflow_id=workflow_id,
-                task_queue=queue,
-                error=scrub_string_value(str(exc)),
-            )
-            err = TransientError(
-                code="TEMPORAL_START_COMMAND_FAILED",
-                message=f"Failed to start command workflow '{workflow_type}': {scrub_string_value(str(exc))}",
-                remediation_hint="Verify Temporal Server connectivity and target workflow registration.",
-            )
-            return await self._invalidate_client_if_transient(Result.fail(err))
+        return await start_command_execution(
+            self._runtime,
+            default_task_queue=self._task_queue,
+            workflow_type=workflow_type,
+            workflow_id=workflow_id,
+            payload=payload,
+            task_queue=task_queue,
+        )
 
     async def signal_command_workflow(
-        self,
-        *,
-        workflow_id: str,
-        signal_name: str,
-        payload: JsonDict,
+        self, *, workflow_id: str, signal_name: str, payload: JsonDict
     ) -> Result[bool, DomainError]:
         """Send a Temporal signal; returns ok(False) cleanly when the target workflow is already closed."""
-        client_res = await self._ensure_client()
-        if client_res.is_err:
-            return Result.fail(client_res.unwrap_err())
-        client = client_res.unwrap()
-        try:
-            handle = client.get_workflow_handle(workflow_id.strip())
-            await handle.signal(signal_name.strip(), payload)
-            return Result.ok(True)
-        except RPCError as exc:
-            if exc.status in (RPCStatusCode.NOT_FOUND, RPCStatusCode.FAILED_PRECONDITION):
-                return Result.ok(False)
-            logger.exception(
-                "temporal_signal_command_workflow_failed",
-                workflow_id=workflow_id,
-                signal_name=signal_name,
-                rpc_status=exc.status.name,
-                error=scrub_string_value(str(exc)),
-            )
-            err = TransientError(
-                code="TEMPORAL_SIGNAL_COMMAND_FAILED",
-                message=f"Failed to signal workflow '{workflow_id}': {scrub_string_value(str(exc))}",
-                remediation_hint="Retry the callback signal once Temporal connectivity recovers.",
-            )
-            return await self._invalidate_client_if_transient(Result.fail(err))
-        except (TimeoutError, OSError, RuntimeError) as exc:
-            logger.exception(
-                "temporal_signal_command_workflow_error",
-                workflow_id=workflow_id,
-                signal_name=signal_name,
-                error=scrub_string_value(str(exc)),
-            )
-            err = TransientError(
-                code="TEMPORAL_SIGNAL_COMMAND_FAILED",
-                message=f"Failed to signal workflow '{workflow_id}': {scrub_string_value(str(exc))}",
-                remediation_hint="Retry the callback signal once Temporal connectivity recovers.",
-            )
-            return await self._invalidate_client_if_transient(Result.fail(err))
+        return await signal_command_execution(
+            self._runtime, workflow_id=workflow_id, signal_name=signal_name, payload=payload
+        )

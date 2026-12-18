@@ -55,6 +55,11 @@ from temporal.registry import (
     resolve_workflow_type_name,
     workflow_tier,
 )
+from temporal.tenancy_contracts import (
+    TEMPORAL_UNPREFIXED_SYSTEM_PREFIXES,
+    WorkflowTenantScopePort,
+    strip_tenant_workflow_prefix,
+)
 
 if TYPE_CHECKING:
     from temporal.discovery import collect_activities_for_tier, discover_workflow_catalog
@@ -146,6 +151,7 @@ __all__ = [
     "EGRESS_TASK_QUEUE_PREFIX",
     "HARD_TEMPORAL_GRPC_PAYLOAD_BYTES",
     "MAX_TEMPORAL_PAYLOAD_BYTES",
+    "TEMPORAL_UNPREFIXED_SYSTEM_PREFIXES",
     "ActivityQueueTarget",
     "ParsedScheduleCadence",
     "StreamBatchMessageDto",
@@ -172,6 +178,7 @@ __all__ = [
     "WorkflowSchedulePage",
     "WorkflowScheduleSummary",
     "WorkflowTaskQueue",
+    "WorkflowTenantScopePort",
     "WorkflowTimelineStep",
     "WorkflowTimelineStepKind",
     "WorkflowTimelineStepStatus",
@@ -206,6 +213,7 @@ __all__ = [
     "replay_workflow_history_json",
     "resolve_activity_name",
     "resolve_workflow_type_name",
+    "strip_tenant_workflow_prefix",
     "validate_temporal_payload_size",
     "workflow_tier",
 ]

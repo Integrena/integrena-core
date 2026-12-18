@@ -38,6 +38,7 @@ class _RecordingAuthzRuntime(AuthzRuntimePort):
         client_ip: str | None = None,
         isolation_scope: str = "default",
         required_root_org_unit_id: str | None = None,
+        requested_tenant_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
         cap = (
             required_capability.value
@@ -54,6 +55,7 @@ class _RecordingAuthzRuntime(AuthzRuntimePort):
             client_ip=client_ip,
             isolation_scope=isolation_scope,
             required_root_org_unit_id=required_root_org_unit_id,
+            requested_tenant_id=requested_tenant_id,
         )
 
 
