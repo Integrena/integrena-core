@@ -15,6 +15,7 @@ members = [
     "authz",
     "config",
     "connections",
+    "connectors",
     "database",
     "delivery-ledger",
     "energy-ami",
@@ -595,6 +596,42 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
+
+[[package]]
+name = "connectors"
+version = "0.1.0"
+source = { editable = "core/connectors" }
+dependencies = [
+    { name = "connections" },
+    { name = "seedwork" },
+]
+
+[package.optional-dependencies]
+clients = [
+    { name = "delivery-ledger" },
+    { name = "entity-map" },
+    { name = "http-client" },
+    { name = "security" },
+    { name = "sftp" },
+    { name = "storage" },
+]
+parsers = [
+    { name = "lxml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "delivery-ledger", marker = "extra == 'clients'", editable = "core/platform/delivery_ledger" },
+    { name = "entity-map", marker = "extra == 'clients'", editable = "core/platform/entity_map" },
+    { name = "http-client", marker = "extra == 'clients'", editable = "core/platform/http_client" },
+    { name = "lxml", marker = "extra == 'parsers'", specifier = ">=5.3.0" },
+    { name = "security", marker = "extra == 'clients'", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "sftp", marker = "extra == 'clients'", editable = "core/platform/sftp" },
+    { name = "storage", marker = "extra == 'clients'", editable = "core/platform/storage" },
+]
+provides-extras = ["clients", "parsers"]
 
 [[package]]
 name = "coverage"
