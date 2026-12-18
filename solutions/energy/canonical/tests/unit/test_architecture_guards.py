@@ -63,8 +63,9 @@ _STDLIB_NAMES: frozenset[str] = frozenset(sys.stdlib_module_names) | {"__future_
 def _iter_src_python_files() -> list[Path]:
     files: list[Path] = []
     for base in (
-        _REPO_ROOT / "platform",
+        _REPO_ROOT / "core",
         _REPO_ROOT / "solutions",
+        _REPO_ROOT / "cells",
         _REPO_ROOT / "apps",
     ):
         if not base.exists():
@@ -202,17 +203,24 @@ def _resolve_tach_owner(module_name: str, declared_modules: set[str]) -> str | N
 
 @pytest.mark.unit
 def test_strict_two_layer_layout_has_no_packages_directory() -> None:
-    packages_dir = _REPO_ROOT / "packages"
-    if packages_dir.exists():
-        non_cache_files = [
-            p
-            for p in packages_dir.rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-        ]
-        assert not non_cache_files, (
-            "Legacy 3-layer packages/ directory must not contain files; "
-            f"use platform/ or solutions/<vertical>/ (found: {non_cache_files[:5]})."
-        )
+    forbidden_legacy_dirs = (
+        (_REPO_ROOT / "packages", "core/platform/, core/services/, or solutions/<vertical>/"),
+        (_REPO_ROOT / "platform", "core/platform/"),
+        (_REPO_ROOT / "apps" / "api", "core/services/api/"),
+        (_REPO_ROOT / "apps" / "worker", "core/services/worker/"),
+        (_REPO_ROOT / "apps" / "web", "core/services/web/"),
+    )
+    for legacy_dir, replacement in forbidden_legacy_dirs:
+        if legacy_dir.exists():
+            non_cache_files = [
+                p
+                for p in legacy_dir.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+            ]
+            assert not non_cache_files, (
+                f"Legacy directory '{legacy_dir.relative_to(_REPO_ROOT)}' must not contain files; "
+                f"use {replacement} (found: {non_cache_files[:5]})."
+            )
 
 
 @pytest.mark.unit
@@ -259,7 +267,7 @@ def test_tach_cross_package_dependency_graph_is_strictly_enforced() -> None:
 
 @pytest.mark.unit
 def test_seedwork_package_has_zero_external_or_domain_imports() -> None:
-    seedwork_src = _REPO_ROOT / "platform" / "seedwork" / "src"
+    seedwork_src = _REPO_ROOT / "core" / "platform" / "seedwork" / "src"
     py_files = sorted(seedwork_src.rglob("*.py"))
     assert py_files, f"Expected seedwork source files under {seedwork_src}"
     allowed = _STDLIB_NAMES | {"seedwork"}
@@ -286,7 +294,7 @@ def test_all_platform_packages_are_strictly_domain_agnostic() -> None:
     solution_pkgs = _discover_solution_packages()
     assert "energy_canonical" in solution_pkgs
     forbidden = solution_pkgs | {"api", "worker", "simulators"}
-    platform_root = _REPO_ROOT / "platform"
+    platform_root = _REPO_ROOT / "core" / "platform"
     platform_pkgs = sorted(
         p.name
         for p in platform_root.iterdir()
@@ -313,13 +321,15 @@ def test_all_platform_packages_are_strictly_domain_agnostic() -> None:
 
 @pytest.mark.unit
 def test_apps_api_enforces_worker_and_test_isolation() -> None:
-    api_src = _REPO_ROOT / "apps" / "api" / "src"
+    api_src = _REPO_ROOT / "core" / "services" / "api" / "src"
     py_files = sorted(api_src.rglob("*.py"))
     assert py_files
     for py_file in py_files:
         imported = _extract_top_level_imports(py_file)
         violations = sorted(imported & _FORBIDDEN_API_TOP_LEVEL_IMPORTS)
-        assert not violations, f"apps/api ({py_file}) imports forbidden modules: {violations}"
+        assert not violations, (
+            f"core/services/api ({py_file}) imports forbidden modules: {violations}"
+        )
 
 
 @pytest.mark.unit
@@ -331,7 +341,7 @@ def test_production_code_never_imports_simulators() -> None:
 
 @pytest.mark.unit
 def test_platform_database_defines_zero_orm_tables() -> None:
-    db_src = _REPO_ROOT / "platform" / "database" / "src"
+    db_src = _REPO_ROOT / "core" / "platform" / "database" / "src"
     py_files = sorted(db_src.rglob("*.py"))
     assert py_files
     for py_file in py_files:
@@ -341,7 +351,7 @@ def test_platform_database_defines_zero_orm_tables() -> None:
                 for target in node.targets:
                     if isinstance(target, ast.Name) and target.id == "__tablename__":
                         raise AssertionError(
-                            f"platform/database ({py_file}) must not define ORM tables (__tablename__)."
+                            f"core/platform/database ({py_file}) must not define ORM tables (__tablename__)."
                         )
             elif (
                 isinstance(node, ast.AnnAssign)
@@ -349,7 +359,7 @@ def test_platform_database_defines_zero_orm_tables() -> None:
                 and node.target.id == "__tablename__"
             ) or (isinstance(node, ast.FunctionDef) and node.name == "__tablename__"):
                 raise AssertionError(
-                    f"platform/database ({py_file}) must not define ORM tables (__tablename__)."
+                    f"core/platform/database ({py_file}) must not define ORM tables (__tablename__)."
                 )
 
 
@@ -369,7 +379,7 @@ def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
         "policies",
     )
     for pkg in pure_domain_pkgs:
-        pkg_root = _REPO_ROOT / "platform" / pkg / "src" / pkg
+        pkg_root = _REPO_ROOT / "core" / "platform" / pkg / "src" / pkg
         domain_dir = pkg_root / "domain"
         domain_file = pkg_root / "domain.py"
         if domain_dir.is_dir():
@@ -397,7 +407,7 @@ def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
         "http_client": {"security"},
     }
     for pkg in ("storage", "sftp", "http_client", "olap"):
-        pkg_root = _REPO_ROOT / "platform" / pkg / "src" / pkg
+        pkg_root = _REPO_ROOT / "core" / "platform" / pkg / "src" / pkg
         ports_dir = pkg_root / "ports"
         ports_file = pkg_root / "ports.py"
         if ports_dir.is_dir():
@@ -425,7 +435,7 @@ def test_platform_hexagonal_domains_are_pure_zero_io() -> None:
 
 @pytest.mark.unit
 def test_temporal_default_passthrough_includes_seedwork_not_canonical() -> None:
-    runtime_file = _REPO_ROOT / "platform" / "temporal" / "src" / "temporal" / "runtime.py"
+    runtime_file = _REPO_ROOT / "core" / "platform" / "temporal" / "src" / "temporal" / "runtime.py"
     tree = ast.parse(runtime_file.read_text(encoding="utf-8"), filename=str(runtime_file))
     passthrough_values: list[str] | None = None
     for node in ast.walk(tree):
@@ -519,7 +529,7 @@ def test_local_cell_config_uses_rustfs_without_legacy_minio() -> None:
     compose_text = (_REPO_ROOT / "docker" / "docker-compose.local.yml").read_text(encoding="utf-8")
     env_example_text = (_REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     settings_text = (
-        _REPO_ROOT / "platform" / "config" / "src" / "config" / "settings.py"
+        _REPO_ROOT / "core" / "platform" / "config" / "src" / "config" / "settings.py"
     ).read_text(encoding="utf-8")
     assert "minio" not in compose_text.lower()
     assert "minio" not in env_example_text.lower()
@@ -537,6 +547,7 @@ def test_local_compose_gates_temporal_ui_under_debug_profile() -> None:
 def test_notification_passthrough_modules_exclude_host_io() -> None:
     contracts_file = (
         _REPO_ROOT
+        / "core"
         / "platform"
         / "notification"
         / "src"
@@ -676,21 +687,23 @@ def test_worker_pyproject_has_zero_solution_dependencies() -> None:
             solution_names.add(pkg_name)
     assert "energy-canonical" in solution_names
     worker_pyproject = tomllib.loads(
-        (_REPO_ROOT / "apps" / "worker" / "pyproject.toml").read_text(encoding="utf-8")
+        (_REPO_ROOT / "core" / "services" / "worker" / "pyproject.toml").read_text(encoding="utf-8")
     )
     deps = worker_pyproject.get("project", {}).get("dependencies", [])
     dep_names = {
         str(d).split("[")[0].split(">")[0].split("<")[0].split("=")[0].strip().lower() for d in deps
     }
     bad = sorted(dep_names & solution_names)
-    assert not bad, f"apps/worker/pyproject.toml must have zero solution dependencies: {bad}"
+    assert not bad, (
+        f"core/services/worker/pyproject.toml must have zero solution dependencies: {bad}"
+    )
 
 
 @pytest.mark.unit
 def test_worker_app_has_zero_solution_imports() -> None:
     solution_pkgs = _discover_solution_packages()
     assert solution_pkgs, "Expected at least one solution package under solutions/"
-    worker_src = _REPO_ROOT / "apps" / "worker" / "src"
+    worker_src = _REPO_ROOT / "core" / "services" / "worker" / "src"
     violations: list[str] = []
     for py_file in sorted(worker_src.rglob("*.py")):
         if "__pycache__" in py_file.parts:
@@ -699,7 +712,7 @@ def test_worker_app_has_zero_solution_imports() -> None:
         bad = sorted(imported & solution_pkgs)
         if bad:
             violations.append(f"{py_file.relative_to(_REPO_ROOT)}: {bad}")
-    assert not violations, f"apps/worker must have zero solution imports: {violations}"
+    assert not violations, f"core/services/worker must have zero solution imports: {violations}"
 
 
 @pytest.mark.unit
@@ -761,7 +774,7 @@ def test_platform_plugins_has_zero_pubsub_or_solution_imports() -> None:
         "worker",
         "simulators",
     }
-    plugins_src = _REPO_ROOT / "platform" / "plugins" / "src"
+    plugins_src = _REPO_ROOT / "core" / "platform" / "plugins" / "src"
     for py_file in sorted(plugins_src.rglob("*.py")):
         if "__pycache__" in py_file.parts:
             continue
@@ -792,11 +805,11 @@ def test_platform_authz_contains_zero_utility_symbols() -> None:
         "expandUtilityClaimsToCapabilities",
     )
     roots = (
-        _REPO_ROOT / "platform",
+        _REPO_ROOT / "core" / "platform",
         _REPO_ROOT / "solutions",
-        _REPO_ROOT / "apps" / "api" / "src",
-        _REPO_ROOT / "apps" / "worker" / "src",
-        _REPO_ROOT / "apps" / "web" / "src",
+        _REPO_ROOT / "core" / "services" / "api" / "src",
+        _REPO_ROOT / "core" / "services" / "worker" / "src",
+        _REPO_ROOT / "core" / "services" / "web" / "src",
     )
     violations: list[str] = []
     for root in roots:
@@ -817,7 +830,7 @@ def test_platform_authz_contains_zero_utility_symbols() -> None:
     assert not violations, "Legacy utility authz symbols remain:\n" + "\n".join(violations)
 
     forbidden_authz_vocab = ("nerc cip", "outage", "feeder", "meter", "utility")
-    authz_src = _REPO_ROOT / "platform" / "authz" / "src"
+    authz_src = _REPO_ROOT / "core" / "platform" / "authz" / "src"
     vocab_violations: list[str] = []
     for py_file in sorted(authz_src.rglob("*.py")):
         if "__pycache__" in py_file.parts:
@@ -827,7 +840,7 @@ def test_platform_authz_contains_zero_utility_symbols() -> None:
             if word in lowered:
                 vocab_violations.append(f"{py_file.relative_to(_REPO_ROOT)} contains '{word}'")
     assert not vocab_violations, (
-        "Vertical vocabulary leaked into platform/authz/src:\n" + "\n".join(vocab_violations)
+        "Vertical vocabulary leaked into core/platform/authz/src:\n" + "\n".join(vocab_violations)
     )
 
 
@@ -875,6 +888,12 @@ def test_dockerfiles_enforce_plugin_container_isolation() -> None:
         "'plugins.worker'",
         "'energy_api_plugin'",
         "'plugins'",
+        "/app/core/platform/ui",
+        "/app/core/platform/pubsub",
+        "/app/core/platform/sftp",
+        "/app/core/platform/olap",
+        "/app/core/services/worker",
+        "/app/core/services/web",
         "/app/solutions/energy/worker_plugin",
         "/app/solutions/energy/connectors",
         "integrena.api_plugins",
@@ -889,6 +908,8 @@ def test_dockerfiles_enforce_plugin_container_isolation() -> None:
         "--package energy-api-plugin",
         "--package energy-worker-plugin",
         "'energy_worker_plugin'",
+        "/app/core/platform/ui",
+        "/app/core/services/web",
         "integrena.api_plugins",
         "integrena.worker_plugins",
     ):

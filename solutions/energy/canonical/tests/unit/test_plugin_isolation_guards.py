@@ -41,7 +41,7 @@ def _normalize_dist_name(spec: str) -> str:
 
 @pytest.mark.unit
 def test_apps_api_has_zero_energy_imports() -> None:
-    for py_file in _iter_python_files(_REPO_ROOT / "apps" / "api" / "src"):
+    for py_file in _iter_python_files(_REPO_ROOT / "core" / "services" / "api" / "src"):
         bad = sorted(
             mod
             for mod in _top_level_imports(py_file)
@@ -52,7 +52,7 @@ def test_apps_api_has_zero_energy_imports() -> None:
 
 @pytest.mark.unit
 def test_apps_api_tests_have_zero_energy_imports() -> None:
-    for py_file in _iter_python_files(_REPO_ROOT / "apps" / "api" / "tests"):
+    for py_file in _iter_python_files(_REPO_ROOT / "core" / "services" / "api" / "tests"):
         bad = sorted(
             mod
             for mod in _top_level_imports(py_file)
@@ -96,7 +96,7 @@ def test_platform_http_api_excludes_vertical_worker_imports() -> None:
     forbidden = frozenset(
         {"uvicorn", "strace", "pubsub", "sftp", "olap", "api", "worker", "energy"}
     )
-    for py_file in _iter_python_files(_REPO_ROOT / "platform" / "http_api" / "src"):
+    for py_file in _iter_python_files(_REPO_ROOT / "core" / "platform" / "http_api" / "src"):
         imports = _top_level_imports(py_file)
         bad = sorted((imports & forbidden) | {mod for mod in imports if mod.startswith("energy_")})
         assert not bad, f"{py_file.relative_to(_REPO_ROOT)} imports forbidden modules: {bad}"
@@ -105,7 +105,7 @@ def test_platform_http_api_excludes_vertical_worker_imports() -> None:
 @pytest.mark.unit
 def test_worker_app_excludes_api_plugin_imports() -> None:
     forbidden = frozenset({"energy_api_plugin", "http_api", "fastapi", "uvicorn", "api"})
-    for py_file in _iter_python_files(_REPO_ROOT / "apps" / "worker" / "src"):
+    for py_file in _iter_python_files(_REPO_ROOT / "core" / "services" / "worker" / "src"):
         bad = sorted(_top_level_imports(py_file) & forbidden)
         assert not bad, f"{py_file.relative_to(_REPO_ROOT)} imports API-only modules: {bad}"
 
@@ -123,14 +123,14 @@ def test_energy_worker_plugin_excludes_api_plugin_imports() -> None:
 @pytest.mark.unit
 def test_platform_plugins_excludes_fastapi_imports() -> None:
     forbidden = frozenset({"fastapi", "starlette", "http_api", "uvicorn", "replay", "strace"})
-    for py_file in _iter_python_files(_REPO_ROOT / "platform" / "plugins" / "src"):
+    for py_file in _iter_python_files(_REPO_ROOT / "core" / "platform" / "plugins" / "src"):
         bad = sorted(_top_level_imports(py_file) & forbidden)
         assert not bad, f"{py_file.relative_to(_REPO_ROOT)} imports forbidden modules: {bad}"
 
 
 @pytest.mark.unit
 def test_apps_api_pyproject_has_zero_energy_dependencies() -> None:
-    raw = (_REPO_ROOT / "apps" / "api" / "pyproject.toml").read_text(encoding="utf-8")
+    raw = (_REPO_ROOT / "core" / "services" / "api" / "pyproject.toml").read_text(encoding="utf-8")
     parsed = tomllib.loads(raw)
     project = parsed.get("project", {})
     deps = project.get("dependencies", [])
@@ -143,7 +143,9 @@ def test_apps_api_pyproject_has_zero_energy_dependencies() -> None:
             or _normalize_dist_name(spec).startswith("energy-")
         )
     ]
-    assert not bad_deps, f"apps/api/pyproject.toml must not depend on Energy packages: {bad_deps}"
+    assert not bad_deps, (
+        f"core/services/api/pyproject.toml must not depend on Energy packages: {bad_deps}"
+    )
 
     uv_sources = parsed.get("tool", {}).get("uv", {}).get("sources", {})
     bad_sources = [
@@ -156,7 +158,7 @@ def test_apps_api_pyproject_has_zero_energy_dependencies() -> None:
         )
     ]
     assert not bad_sources, (
-        f"apps/api/pyproject.toml uv.sources must not reference Energy packages: {bad_sources}"
+        f"core/services/api/pyproject.toml uv.sources must not reference Energy packages: {bad_sources}"
     )
 
 
@@ -164,12 +166,12 @@ def test_apps_api_pyproject_has_zero_energy_dependencies() -> None:
 def test_dockerfiles_wire_http_api_plugin_packaging() -> None:
     api_df = (_REPO_ROOT / "docker" / "Dockerfile.api").read_text(encoding="utf-8")
     runtime_df = (_REPO_ROOT / "docker" / "Dockerfile.runtime").read_text(encoding="utf-8")
-    assert "platform/http_api/pyproject.toml" in api_df
+    assert "core/platform/http_api/pyproject.toml" in api_df
     assert "--package api --package energy-api-plugin" in api_df
     assert api_df.count("--package api --package energy-api-plugin") == 2
     assert "'http_api'" in api_df
     assert "INTEGRENA_ENABLED_SOLUTIONS" in api_df
-    assert "platform/http_api/pyproject.toml" in runtime_df
+    assert "core/platform/http_api/pyproject.toml" in runtime_df
     assert "--package http-api" in runtime_df
     assert "'http_api'" in runtime_df
 

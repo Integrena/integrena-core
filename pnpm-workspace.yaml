@@ -1,6 +1,6 @@
 packages:
-  - "platform/ui"
-  - "apps/web"
-  - "apps/api"
-  - "apps/worker"
+  - "core/platform/ui"
+  - "core/services/web"
+  - "core/services/api"
+  - "core/services/worker"
   - "simulators"

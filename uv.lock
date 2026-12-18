@@ -95,7 +95,7 @@ wheels = [
 [[package]]
 name = "api"
 version = "0.1.0"
-source = { editable = "apps/api" }
+source = { editable = "core/services/api" }
 dependencies = [
     { name = "audit" },
     { name = "authz" },
@@ -123,28 +123,28 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "authz", editable = "platform/authz" },
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "http-api", editable = "platform/http_api" },
-    { name = "http-client", editable = "platform/http_client" },
-    { name = "notification", editable = "platform/notification" },
-    { name = "observability", editable = "platform/observability" },
-    { name = "plugins", editable = "platform/plugins" },
-    { name = "policies", editable = "platform/policies" },
-    { name = "replay", editable = "platform/replay" },
-    { name = "secret-store", editable = "platform/secret_store" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "http-api", editable = "core/platform/http_api" },
+    { name = "http-client", editable = "core/platform/http_client" },
+    { name = "notification", editable = "core/platform/notification" },
+    { name = "observability", editable = "core/platform/observability" },
+    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "policies", editable = "core/platform/policies" },
+    { name = "replay", editable = "core/platform/replay" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
+    { name = "temporal", editable = "core/platform/temporal" },
     { name = "uvicorn", specifier = ">=0.34.0" },
-    { name = "webhooks", editable = "platform/webhooks" },
+    { name = "webhooks", editable = "core/platform/webhooks" },
 ]
 
 [[package]]
@@ -267,7 +267,7 @@ wheels = [
 [[package]]
 name = "audit"
 version = "0.1.0"
-source = { editable = "platform/audit" }
+source = { editable = "core/platform/audit" }
 dependencies = [
     { name = "database" },
     { name = "seedwork" },
@@ -277,8 +277,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -286,7 +286,7 @@ requires-dist = [
 [[package]]
 name = "authz"
 version = "0.1.0"
-source = { editable = "platform/authz" }
+source = { editable = "core/platform/authz" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -301,8 +301,8 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "pyjwt", specifier = ">=2.10.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
 
@@ -533,7 +533,7 @@ wheels = [
 [[package]]
 name = "config"
 version = "0.1.0"
-source = { editable = "platform/config" }
+source = { editable = "core/platform/config" }
 
 [[package]]
 name = "confluent-kafka"
@@ -576,7 +576,7 @@ wheels = [
 [[package]]
 name = "connections"
 version = "0.1.0"
-source = { editable = "platform/connections" }
+source = { editable = "core/platform/connections" }
 dependencies = [
     { name = "database" },
     { name = "http-client" },
@@ -588,10 +588,10 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "http-client", editable = "platform/http_client" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "http-client", editable = "core/platform/http_client" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -748,7 +748,7 @@ wheels = [
 [[package]]
 name = "database"
 version = "0.1.0"
-source = { editable = "platform/database" }
+source = { editable = "core/platform/database" }
 dependencies = [
     { name = "asyncpg" },
     { name = "seedwork" },
@@ -765,7 +765,7 @@ migrations = [
 requires-dist = [
     { name = "alembic", marker = "extra == 'migrations'", specifier = ">=1.14.0" },
     { name = "asyncpg", specifier = ">=0.30.0" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -774,7 +774,7 @@ provides-extras = ["migrations"]
 [[package]]
 name = "delivery-ledger"
 version = "0.1.0"
-source = { editable = "platform/delivery_ledger" }
+source = { editable = "core/platform/delivery_ledger" }
 dependencies = [
     { name = "database" },
     { name = "security" },
@@ -786,11 +786,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -827,8 +827,8 @@ requires-dist = [
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "polars", specifier = ">=1.24.0" },
     { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -862,27 +862,27 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "authz", editable = "platform/authz" },
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "energy-ami", editable = "solutions/energy/ami" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "energy-store", editable = "solutions/energy/store" },
-    { name = "entity-map", editable = "platform/entity_map" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "http-api", editable = "platform/http_api" },
-    { name = "plugins", editable = "platform/plugins" },
-    { name = "policies", editable = "platform/policies" },
-    { name = "replay", editable = "platform/replay" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
-    { name = "strace", editable = "platform/strace" },
+    { name = "http-api", editable = "core/platform/http_api" },
+    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "policies", editable = "core/platform/policies" },
+    { name = "replay", editable = "core/platform/replay" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
+    { name = "strace", editable = "core/platform/strace" },
     { name = "structlog", specifier = ">=25.1.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
 ]
 
 [[package]]
@@ -894,7 +894,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "seedwork", editable = "platform/seedwork" }]
+requires-dist = [{ name = "seedwork", editable = "core/platform/seedwork" }]
 
 [[package]]
 name = "energy-connectors"
@@ -918,18 +918,18 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "connections", editable = "platform/connections" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "duckdb", specifier = ">=1.2.0" },
     { name = "energy-ami", editable = "solutions/energy/ami" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "entity-map", editable = "platform/entity_map" },
-    { name = "http-client", editable = "platform/http_client" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
+    { name = "http-client", editable = "core/platform/http_client" },
     { name = "lxml", specifier = ">=5.3.0" },
     { name = "pyiceberg", specifier = ">=0.9.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -950,13 +950,13 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
-    { name = "policies", editable = "platform/policies" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "policies", editable = "core/platform/policies" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
 
@@ -988,24 +988,24 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "energy-connectors", editable = "solutions/energy/connectors" },
     { name = "energy-store", editable = "solutions/energy/store" },
     { name = "energy-workflows", editable = "solutions/energy/workflows" },
-    { name = "entity-map", editable = "platform/entity_map" },
-    { name = "http-client", editable = "platform/http_client" },
-    { name = "notification", editable = "platform/notification" },
-    { name = "plugins", editable = "platform/plugins" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
+    { name = "http-client", editable = "core/platform/http_client" },
+    { name = "notification", editable = "core/platform/notification" },
+    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]
 
@@ -1035,29 +1035,29 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "energy-ami", editable = "solutions/energy/ami" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "energy-connectors", editable = "solutions/energy/connectors" },
-    { name = "entity-map", editable = "platform/entity_map" },
-    { name = "http-client", editable = "platform/http_client" },
-    { name = "notification", editable = "platform/notification" },
-    { name = "replay", editable = "platform/replay" },
-    { name = "secret-store", editable = "platform/secret_store" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
+    { name = "http-client", editable = "core/platform/http_client" },
+    { name = "notification", editable = "core/platform/notification" },
+    { name = "replay", editable = "core/platform/replay" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=24.4.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]
 
 [[package]]
 name = "entity-map"
 version = "0.1.0"
-source = { editable = "platform/entity_map" }
+source = { editable = "core/platform/entity_map" }
 dependencies = [
     { name = "database" },
     { name = "seedwork" },
@@ -1066,8 +1066,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
 
@@ -1244,7 +1244,7 @@ wheels = [
 [[package]]
 name = "http-api"
 version = "0.1.0"
-source = { editable = "platform/http_api" }
+source = { editable = "core/platform/http_api" }
 dependencies = [
     { name = "audit" },
     { name = "authz" },
@@ -1266,28 +1266,28 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "authz", editable = "platform/authz" },
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "plugins", editable = "platform/plugins" },
-    { name = "policies", editable = "platform/policies" },
+    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "policies", editable = "core/platform/policies" },
     { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "replay", editable = "platform/replay" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "replay", editable = "core/platform/replay" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=25.1.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
 ]
 
 [[package]]
 name = "http-client"
 version = "0.1.0"
-source = { editable = "platform/http_client" }
+source = { editable = "core/platform/http_client" }
 dependencies = [
     { name = "httpx" },
     { name = "lxml" },
@@ -1300,8 +1300,8 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "lxml", specifier = ">=5.3.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -1915,7 +1915,7 @@ wheels = [
 [[package]]
 name = "notification"
 version = "0.1.0"
-source = { editable = "platform/notification" }
+source = { editable = "core/platform/notification" }
 dependencies = [
     { name = "database" },
     { name = "httpx" },
@@ -1928,19 +1928,19 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
+    { name = "database", editable = "core/platform/database" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "jinja2", specifier = ">=3.1.4" },
-    { name = "secret-store", editable = "platform/secret_store" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "temporal", editable = "core/platform/temporal" },
 ]
 
 [[package]]
 name = "observability"
 version = "0.1.0"
-source = { editable = "platform/observability" }
+source = { editable = "core/platform/observability" }
 dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-sdk" },
@@ -2003,7 +2003,7 @@ wheels = [
 [[package]]
 name = "olap"
 version = "0.1.0"
-source = { editable = "platform/olap" }
+source = { editable = "core/platform/olap" }
 dependencies = [
     { name = "http-client" },
     { name = "httpx" },
@@ -2014,10 +2014,10 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "http-client", editable = "platform/http_client" },
+    { name = "http-client", editable = "core/platform/http_client" },
     { name = "httpx", specifier = ">=0.28.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
 
@@ -2145,7 +2145,7 @@ wheels = [
 [[package]]
 name = "plugins"
 version = "0.1.0"
-source = { editable = "platform/plugins" }
+source = { editable = "core/platform/plugins" }
 dependencies = [
     { name = "audit" },
     { name = "authz" },
@@ -2163,18 +2163,18 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "authz", editable = "platform/authz" },
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
-    { name = "entity-map", editable = "platform/entity_map" },
-    { name = "http-client", editable = "platform/http_client" },
-    { name = "policies", editable = "platform/policies" },
-    { name = "secret-store", editable = "platform/secret_store" },
-    { name = "storage", editable = "platform/storage" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "authz", editable = "core/platform/authz" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
+    { name = "http-client", editable = "core/platform/http_client" },
+    { name = "policies", editable = "core/platform/policies" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
+    { name = "storage", editable = "core/platform/storage" },
+    { name = "temporal", editable = "core/platform/temporal" },
 ]
 
 [[package]]
@@ -2208,7 +2208,7 @@ wheels = [
 [[package]]
 name = "policies"
 version = "0.1.0"
-source = { editable = "platform/policies" }
+source = { editable = "core/platform/policies" }
 dependencies = [
     { name = "database" },
     { name = "seedwork" },
@@ -2217,8 +2217,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
 
@@ -2252,7 +2252,7 @@ wheels = [
 [[package]]
 name = "pubsub"
 version = "0.1.0"
-source = { editable = "platform/pubsub" }
+source = { editable = "core/platform/pubsub" }
 dependencies = [
     { name = "confluent-kafka" },
     { name = "security" },
@@ -2263,8 +2263,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "confluent-kafka", specifier = ">=2.8.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
 
@@ -2691,7 +2691,7 @@ wheels = [
 [[package]]
 name = "replay"
 version = "0.1.0"
-source = { editable = "platform/replay" }
+source = { editable = "core/platform/replay" }
 dependencies = [
     { name = "database" },
     { name = "seedwork" },
@@ -2701,8 +2701,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -2763,7 +2763,7 @@ wheels = [
 [[package]]
 name = "secret-store"
 version = "0.1.0"
-source = { editable = "platform/secret_store" }
+source = { editable = "core/platform/secret_store" }
 dependencies = [
     { name = "seedwork" },
     { name = "structlog" },
@@ -2771,14 +2771,14 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
 [[package]]
 name = "security"
 version = "0.1.0"
-source = { editable = "platform/security" }
+source = { editable = "core/platform/security" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpcore" },
@@ -2792,19 +2792,19 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44.0.0,<47.0.0" },
     { name = "httpcore", specifier = ">=1.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
 [[package]]
 name = "seedwork"
 version = "0.1.0"
-source = { editable = "platform/seedwork" }
+source = { editable = "core/platform/seedwork" }
 
 [[package]]
 name = "sftp"
 version = "0.1.0"
-source = { editable = "platform/sftp" }
+source = { editable = "core/platform/sftp" }
 dependencies = [
     { name = "security" },
     { name = "seedwork" },
@@ -2813,8 +2813,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
@@ -2846,25 +2846,25 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "config", editable = "platform/config" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
     { name = "energy-ami", editable = "solutions/energy/ami" },
     { name = "energy-canonical", editable = "solutions/energy/canonical" },
     { name = "energy-connectors", editable = "solutions/energy/connectors" },
     { name = "energy-workflows", editable = "solutions/energy/workflows" },
-    { name = "entity-map", editable = "platform/entity_map" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "http-client", editable = "platform/http_client" },
+    { name = "http-client", editable = "core/platform/http_client" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "lxml", specifier = ">=5.3.0" },
-    { name = "notification", editable = "platform/notification" },
-    { name = "pubsub", editable = "platform/pubsub" },
+    { name = "notification", editable = "core/platform/notification" },
+    { name = "pubsub", editable = "core/platform/pubsub" },
     { name = "pyarrow", specifier = ">=18.1.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=24.4.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
 ]
 
 [[package]]
@@ -2958,7 +2958,7 @@ wheels = [
 [[package]]
 name = "storage"
 version = "0.1.0"
-source = { editable = "platform/storage" }
+source = { editable = "core/platform/storage" }
 dependencies = [
     { name = "obstore" },
     { name = "pyarrow" },
@@ -2971,15 +2971,15 @@ dependencies = [
 requires-dist = [
     { name = "obstore", specifier = ">=0.5.0" },
     { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
 
 [[package]]
 name = "strace"
 version = "0.1.0"
-source = { editable = "platform/strace" }
+source = { editable = "core/platform/strace" }
 dependencies = [
     { name = "database" },
     { name = "seedwork" },
@@ -2989,8 +2989,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=25.1.0" },
 ]
@@ -3052,7 +3052,7 @@ wheels = [
 [[package]]
 name = "temporal"
 version = "0.1.0"
-source = { editable = "platform/temporal" }
+source = { editable = "core/platform/temporal" }
 dependencies = [
     { name = "security" },
     { name = "seedwork" },
@@ -3062,8 +3062,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]
@@ -3207,7 +3207,7 @@ wheels = [
 [[package]]
 name = "webhooks"
 version = "0.1.0"
-source = { editable = "platform/webhooks" }
+source = { editable = "core/platform/webhooks" }
 dependencies = [
     { name = "connections" },
     { name = "database" },
@@ -3217,16 +3217,16 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", editable = "platform/database" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", editable = "core/platform/database" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
 
 [[package]]
 name = "worker"
 version = "0.1.0"
-source = { editable = "apps/worker" }
+source = { editable = "core/services/worker" }
 dependencies = [
     { name = "audit" },
     { name = "config" },
@@ -3252,25 +3252,25 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "audit", editable = "platform/audit" },
-    { name = "config", editable = "platform/config" },
-    { name = "connections", editable = "platform/connections" },
-    { name = "database", extras = ["migrations"], editable = "platform/database" },
-    { name = "delivery-ledger", editable = "platform/delivery_ledger" },
-    { name = "entity-map", editable = "platform/entity_map" },
-    { name = "http-client", editable = "platform/http_client" },
+    { name = "audit", editable = "core/platform/audit" },
+    { name = "config", editable = "core/platform/config" },
+    { name = "connections", editable = "core/platform/connections" },
+    { name = "database", extras = ["migrations"], editable = "core/platform/database" },
+    { name = "delivery-ledger", editable = "core/platform/delivery_ledger" },
+    { name = "entity-map", editable = "core/platform/entity_map" },
+    { name = "http-client", editable = "core/platform/http_client" },
     { name = "httpx", specifier = ">=0.28.0" },
-    { name = "notification", editable = "platform/notification" },
-    { name = "observability", editable = "platform/observability" },
-    { name = "plugins", editable = "platform/plugins" },
-    { name = "pubsub", editable = "platform/pubsub" },
-    { name = "secret-store", editable = "platform/secret_store" },
-    { name = "security", editable = "platform/security" },
-    { name = "seedwork", editable = "platform/seedwork" },
+    { name = "notification", editable = "core/platform/notification" },
+    { name = "observability", editable = "core/platform/observability" },
+    { name = "plugins", editable = "core/platform/plugins" },
+    { name = "pubsub", editable = "core/platform/pubsub" },
+    { name = "secret-store", editable = "core/platform/secret_store" },
+    { name = "security", editable = "core/platform/security" },
+    { name = "seedwork", editable = "core/platform/seedwork" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "storage", editable = "platform/storage" },
+    { name = "storage", editable = "core/platform/storage" },
     { name = "structlog", specifier = ">=24.4.0" },
-    { name = "temporal", editable = "platform/temporal" },
+    { name = "temporal", editable = "core/platform/temporal" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]
 

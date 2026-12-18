@@ -13,30 +13,30 @@ WORKDIR /app
 
 # Copy workspace manifests first for deterministic dependency layer caching
 COPY pyproject.toml uv.lock README.md ./
-COPY platform/seedwork/pyproject.toml ./platform/seedwork/pyproject.toml
-COPY platform/config/pyproject.toml ./platform/config/pyproject.toml
-COPY platform/observability/pyproject.toml ./platform/observability/pyproject.toml
-COPY platform/secret_store/pyproject.toml ./platform/secret_store/pyproject.toml
-COPY platform/security/pyproject.toml ./platform/security/pyproject.toml
-COPY platform/authz/pyproject.toml ./platform/authz/pyproject.toml
-COPY platform/database/pyproject.toml ./platform/database/pyproject.toml
-COPY platform/pubsub/pyproject.toml ./platform/pubsub/pyproject.toml
-COPY platform/temporal/pyproject.toml ./platform/temporal/pyproject.toml
-COPY platform/strace/pyproject.toml ./platform/strace/pyproject.toml
-COPY platform/replay/pyproject.toml ./platform/replay/pyproject.toml
-COPY platform/notification/pyproject.toml ./platform/notification/pyproject.toml
-COPY platform/audit/pyproject.toml ./platform/audit/pyproject.toml
-COPY platform/connections/pyproject.toml ./platform/connections/pyproject.toml
-COPY platform/delivery_ledger/pyproject.toml ./platform/delivery_ledger/pyproject.toml
-COPY platform/entity_map/pyproject.toml ./platform/entity_map/pyproject.toml
-COPY platform/webhooks/pyproject.toml ./platform/webhooks/pyproject.toml
-COPY platform/policies/pyproject.toml ./platform/policies/pyproject.toml
-COPY platform/plugins/pyproject.toml ./platform/plugins/pyproject.toml
-COPY platform/http_api/pyproject.toml ./platform/http_api/pyproject.toml
-COPY platform/storage/pyproject.toml ./platform/storage/pyproject.toml
-COPY platform/sftp/pyproject.toml ./platform/sftp/pyproject.toml
-COPY platform/http_client/pyproject.toml ./platform/http_client/pyproject.toml
-COPY platform/olap/pyproject.toml ./platform/olap/pyproject.toml
+COPY core/platform/seedwork/pyproject.toml ./core/platform/seedwork/pyproject.toml
+COPY core/platform/config/pyproject.toml ./core/platform/config/pyproject.toml
+COPY core/platform/observability/pyproject.toml ./core/platform/observability/pyproject.toml
+COPY core/platform/secret_store/pyproject.toml ./core/platform/secret_store/pyproject.toml
+COPY core/platform/security/pyproject.toml ./core/platform/security/pyproject.toml
+COPY core/platform/authz/pyproject.toml ./core/platform/authz/pyproject.toml
+COPY core/platform/database/pyproject.toml ./core/platform/database/pyproject.toml
+COPY core/platform/pubsub/pyproject.toml ./core/platform/pubsub/pyproject.toml
+COPY core/platform/temporal/pyproject.toml ./core/platform/temporal/pyproject.toml
+COPY core/platform/strace/pyproject.toml ./core/platform/strace/pyproject.toml
+COPY core/platform/replay/pyproject.toml ./core/platform/replay/pyproject.toml
+COPY core/platform/notification/pyproject.toml ./core/platform/notification/pyproject.toml
+COPY core/platform/audit/pyproject.toml ./core/platform/audit/pyproject.toml
+COPY core/platform/connections/pyproject.toml ./core/platform/connections/pyproject.toml
+COPY core/platform/delivery_ledger/pyproject.toml ./core/platform/delivery_ledger/pyproject.toml
+COPY core/platform/entity_map/pyproject.toml ./core/platform/entity_map/pyproject.toml
+COPY core/platform/webhooks/pyproject.toml ./core/platform/webhooks/pyproject.toml
+COPY core/platform/policies/pyproject.toml ./core/platform/policies/pyproject.toml
+COPY core/platform/plugins/pyproject.toml ./core/platform/plugins/pyproject.toml
+COPY core/platform/http_api/pyproject.toml ./core/platform/http_api/pyproject.toml
+COPY core/platform/storage/pyproject.toml ./core/platform/storage/pyproject.toml
+COPY core/platform/sftp/pyproject.toml ./core/platform/sftp/pyproject.toml
+COPY core/platform/http_client/pyproject.toml ./core/platform/http_client/pyproject.toml
+COPY core/platform/olap/pyproject.toml ./core/platform/olap/pyproject.toml
 COPY solutions/energy/canonical/pyproject.toml ./solutions/energy/canonical/pyproject.toml
 COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.toml
 COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
@@ -44,8 +44,8 @@ COPY solutions/energy/connectors/pyproject.toml ./solutions/energy/connectors/py
 COPY solutions/energy/workflows/pyproject.toml ./solutions/energy/workflows/pyproject.toml
 COPY solutions/energy/api_plugin/pyproject.toml ./solutions/energy/api_plugin/pyproject.toml
 COPY solutions/energy/worker_plugin/pyproject.toml ./solutions/energy/worker_plugin/pyproject.toml
-COPY apps/api/pyproject.toml ./apps/api/pyproject.toml
-COPY apps/worker/pyproject.toml ./apps/worker/pyproject.toml
+COPY core/services/api/pyproject.toml ./core/services/api/pyproject.toml
+COPY core/services/worker/pyproject.toml ./core/services/worker/pyproject.toml
 # Manifest-only copy for uv workspace lockfile resolution; simulators are NEVER installed into runtime images.
 COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
@@ -84,34 +84,34 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package api \
     --package worker
 
-# Copy ONLY Python platform packages (explicitly excludes platform/ui) + solutions/energy + runtime apps
-COPY platform/seedwork/ ./platform/seedwork/
-COPY platform/config/ ./platform/config/
-COPY platform/observability/ ./platform/observability/
-COPY platform/secret_store/ ./platform/secret_store/
-COPY platform/security/ ./platform/security/
-COPY platform/authz/ ./platform/authz/
-COPY platform/database/ ./platform/database/
-COPY platform/pubsub/ ./platform/pubsub/
-COPY platform/temporal/ ./platform/temporal/
-COPY platform/strace/ ./platform/strace/
-COPY platform/replay/ ./platform/replay/
-COPY platform/notification/ ./platform/notification/
-COPY platform/audit/ ./platform/audit/
-COPY platform/connections/ ./platform/connections/
-COPY platform/delivery_ledger/ ./platform/delivery_ledger/
-COPY platform/entity_map/ ./platform/entity_map/
-COPY platform/webhooks/ ./platform/webhooks/
-COPY platform/policies/ ./platform/policies/
-COPY platform/plugins/ ./platform/plugins/
-COPY platform/http_api/ ./platform/http_api/
-COPY platform/storage/ ./platform/storage/
-COPY platform/sftp/ ./platform/sftp/
-COPY platform/http_client/ ./platform/http_client/
-COPY platform/olap/ ./platform/olap/
+# Copy ONLY Python platform packages (explicitly excludes core/platform/ui) + solutions/energy + runtime apps
+COPY core/platform/seedwork/ ./core/platform/seedwork/
+COPY core/platform/config/ ./core/platform/config/
+COPY core/platform/observability/ ./core/platform/observability/
+COPY core/platform/secret_store/ ./core/platform/secret_store/
+COPY core/platform/security/ ./core/platform/security/
+COPY core/platform/authz/ ./core/platform/authz/
+COPY core/platform/database/ ./core/platform/database/
+COPY core/platform/pubsub/ ./core/platform/pubsub/
+COPY core/platform/temporal/ ./core/platform/temporal/
+COPY core/platform/strace/ ./core/platform/strace/
+COPY core/platform/replay/ ./core/platform/replay/
+COPY core/platform/notification/ ./core/platform/notification/
+COPY core/platform/audit/ ./core/platform/audit/
+COPY core/platform/connections/ ./core/platform/connections/
+COPY core/platform/delivery_ledger/ ./core/platform/delivery_ledger/
+COPY core/platform/entity_map/ ./core/platform/entity_map/
+COPY core/platform/webhooks/ ./core/platform/webhooks/
+COPY core/platform/policies/ ./core/platform/policies/
+COPY core/platform/plugins/ ./core/platform/plugins/
+COPY core/platform/http_api/ ./core/platform/http_api/
+COPY core/platform/storage/ ./core/platform/storage/
+COPY core/platform/sftp/ ./core/platform/sftp/
+COPY core/platform/http_client/ ./core/platform/http_client/
+COPY core/platform/olap/ ./core/platform/olap/
 COPY solutions/energy/ ./solutions/energy/
-COPY apps/api/ ./apps/api/
-COPY apps/worker/ ./apps/worker/
+COPY core/services/api/ ./core/services/api/
+COPY core/services/worker/ ./core/services/worker/
 COPY migrations/ ./migrations/
 
 RUN uv sync --frozen --no-dev --no-cache \
@@ -148,8 +148,8 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package energy-worker-plugin \
     --package api \
     --package worker \
-    && rm -f /app/apps/api/package.json /app/apps/worker/package.json \
-    && chmod -R a-w /app/.venv /app/platform /app/solutions /app/apps/api /app/apps/worker /app/migrations
+    && rm -f /app/core/services/api/package.json /app/core/services/worker/package.json \
+    && chmod -R a-w /app/.venv /app/core /app/solutions /app/migrations
 
 
 FROM python:3.13.3-slim AS runtime
@@ -168,13 +168,11 @@ WORKDIR /app
 
 # Immutable read-only runtime code owned by root:10001 (avoids OverlayFS copy-up)
 COPY --from=builder --chown=root:10001 /app/.venv /app/.venv
-COPY --from=builder --chown=root:10001 /app/platform /app/platform
+COPY --from=builder --chown=root:10001 /app/core /app/core
 COPY --from=builder --chown=root:10001 /app/solutions /app/solutions
-COPY --from=builder --chown=root:10001 /app/apps/api /app/apps/api
-COPY --from=builder --chown=root:10001 /app/apps/worker /app/apps/worker
 COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
 # Enforce strict test/prod separation, runtime/migrator completeness, and plugin entry-point registration.
-RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/platform/ui').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/core/platform/ui').exists() or pathlib.Path('/app/core/services/web').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Turborepo dev task manifest for the unified local Temporal worker (all tiers)",
   "scripts": {
-    "dev": "cd ../.. && uv run --no-sync --env-file .env python -m worker temporal --tier all",
-    "dev:stream": "cd ../.. && uv run --no-sync --env-file .env python -m worker stream"
+    "dev": "cd ../../.. && uv run --no-sync --env-file .env python -m worker temporal --tier all",
+    "dev:stream": "cd ../../.. && uv run --no-sync --env-file .env python -m worker stream"
   }
 }
