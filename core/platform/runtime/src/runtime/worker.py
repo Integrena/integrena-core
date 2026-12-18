@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType, ModuleType
 
 from temporalio.client import Client
+from temporalio.client import Interceptor as ClientInterceptor
+from temporalio.worker import Interceptor as WorkerInterceptor
 
 from audit import RawEventAuditRepositoryPort
 from config import RuntimeSettings
@@ -23,11 +26,15 @@ from entity_map import GlobalEntityMapRepositoryPort
 from http_client import HttpClientPort, OAuth2TokenManagerPort, SoapClientPort
 from policies import PolicyRepositoryPort
 from runtime.loader import resolve_callable_ref
-from runtime.manifest import ModuleManifest, StreamTriggerSpec
+from runtime.manifest import ModuleManifest, StreamTriggerSpec, TenancyManifest
 from secret_store import SecretProviderPort
 from sftp.ports import SftpTransferPort
 from storage.ports import ClaimCheckPort, ObjectStoragePort
-from temporal import StreamCorrelationResolverPort, WorkflowCatalog
+from temporal import (
+    StreamCorrelationResolverPort,
+    WorkflowCatalog,
+    WorkflowTenantScopePort,
+)
 
 _EMPTY_RATE_LIMITS: Mapping[str, float] = MappingProxyType({})
 _EMPTY_RESOLVERS: Mapping[str, StreamCorrelationResolverPort] = MappingProxyType({})
@@ -176,10 +183,69 @@ def validate_stream_triggers_against_catalog(
     return MappingProxyType({k: triggers_by_name[k] for k in sorted(triggers_by_name)})
 
 
+@dataclass(frozen=True)
+class WorkerTenancyContext:
+    """Host inputs passed into ``TenancyManifest.worker_tenancy_factory`` at startup."""
+
+    settings: RuntimeSettings
+    base_object_storage: ObjectStoragePort
+    base_secret_provider: SecretProviderPort | None = None
+
+
+@dataclass(frozen=True)
+class WorkerTenancyBundle:
+    """Protocol-typed multi-tenant worker runtime adapters returned by ``integrena.tenancy``."""
+
+    db_provider: SessionProviderPort
+    object_storage: ObjectStoragePort
+    workflow_scope: WorkflowTenantScopePort
+    bound_tenant_scope: Callable[[str], AbstractContextManager[None]]
+    list_active_tenant_ids: Callable[[], Awaitable[tuple[str, ...]]]
+    ping: Callable[[], Awaitable[bool]]
+    secret_provider: SecretProviderPort | None = None
+    temporal_client_interceptors: tuple[ClientInterceptor, ...] = ()
+    temporal_worker_interceptors: tuple[WorkerInterceptor, ...] = ()
+    passthrough_modules: tuple[str, ...] = ()
+    closers: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
+
+
+def resolve_worker_tenancy_bundle(
+    manifest: TenancyManifest,
+    context: WorkerTenancyContext,
+) -> WorkerTenancyBundle:
+    """Resolve and invoke ``TenancyManifest.worker_tenancy_factory`` (fail-closed)."""
+    if manifest.worker_tenancy_factory is None:
+        raise ValueError(
+            f"TenancyManifest '{manifest.name}' does not define a worker_tenancy_factory."
+        )
+    factory_res = resolve_callable_ref(manifest.worker_tenancy_factory)
+    if factory_res.is_err:
+        err = factory_res.unwrap_err()
+        raise RuntimeError(
+            f"Failed to load worker tenancy factory for '{manifest.name}': {err.message}"
+        )
+    factory = factory_res.unwrap()
+    if not callable(factory):
+        raise TypeError(
+            f"Worker tenancy factory for '{manifest.name}' is not callable "
+            f"(got {type(factory).__name__})."
+        )
+    bundle = factory(context)
+    if not isinstance(bundle, WorkerTenancyBundle):
+        raise TypeError(
+            f"Worker tenancy factory for '{manifest.name}' returned {type(bundle).__name__}, "
+            "expected WorkerTenancyBundle."
+        )
+    return bundle
+
+
 __all__ = [
     "RuntimeContext",
     "WorkerModuleBundle",
     "WorkerModuleSpec",
+    "WorkerTenancyBundle",
+    "WorkerTenancyContext",
     "resolve_worker_modules",
+    "resolve_worker_tenancy_bundle",
     "validate_stream_triggers_against_catalog",
 ]

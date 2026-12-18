@@ -1270,3 +1270,28 @@ async def test_compile_clamps_long_rendered_title_to_256_chars() -> None:
     nid = res.unwrap().notification_id
     assert nid is not None
     assert len(store.records[nid].title) == 256
+
+
+@pytest.mark.unit
+def test_meets_minimum_severity_and_cooldown_bucket_boundaries() -> None:
+    assert meets_minimum_severity(NotificationSeverity.CRITICAL, NotificationSeverity.WARNING)
+    assert not meets_minimum_severity(NotificationSeverity.INFO, NotificationSeverity.WARNING)
+    t = datetime(2026, 12, 11, 10, 5, 30, tzinfo=UTC)
+    assert compute_cooldown_bucket_epoch(t, 0) == 0
+    assert compute_cooldown_bucket_epoch(t, 60) > 0
+    slack_ok = validate_route_channel_config(
+        channel=NotificationChannel.SLACK,
+        endpoint_url=None,
+        secret_ref="slack_webhook_secret_ref",
+        channel_config={},
+        cooldown_seconds=300,
+    )
+    assert slack_ok.is_ok
+    bad_cooldown = validate_route_channel_config(
+        channel=NotificationChannel.SLACK,
+        endpoint_url=None,
+        secret_ref="slack_webhook_secret_ref",
+        channel_config={},
+        cooldown_seconds=-1,
+    )
+    assert bad_cooldown.is_err

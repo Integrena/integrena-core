@@ -116,6 +116,7 @@ async def test_data_explorer_fails_closed_when_pdp_unavailable_on_pii() -> None:
             client_ip: str | None = None,
             isolation_scope: str = "default",
             required_root_org_unit_id: str | None = None,
+            requested_tenant_id: str | None = None,
         ) -> Result[AuthenticatedOperator, DomainError]:
             if required_capability == PlatformCapability.PII_VIEWER:
                 return Result.fail(
@@ -134,6 +135,7 @@ async def test_data_explorer_fails_closed_when_pdp_unavailable_on_pii() -> None:
                 client_ip=client_ip,
                 isolation_scope=isolation_scope,
                 required_root_org_unit_id=required_root_org_unit_id,
+                requested_tenant_id=requested_tenant_id,
             )
 
     app = build_energy_test_app(

@@ -141,6 +141,8 @@ class RuntimeSettings:
     secrets_dir: Path
     tenancy_mode: TenancyMode = TenancyMode.DEDICATED
     db_statement_cache_size: int | None = None
+    control_plane_database_url: str = ""
+    mt_app_slug: str = "platform"
     oidc_allowed_audiences: tuple[str, ...] = ("integrena-api",)
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str = "opco_root"
@@ -227,6 +229,17 @@ class RuntimeSettings:
             local_default="postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena",
             is_local=is_local,
         )
+        raw_cp_url = env_map.get("INTEGRENA_CONTROL_PLANE_DATABASE_URL", "").strip()
+        if tenancy_mode is TenancyMode.MULTI_TENANT:
+            control_plane_database_url = raw_cp_url or _require_env(
+                env_map,
+                "INTEGRENA_CONTROL_PLANE_DATABASE_URL",
+                local_default=database_url,
+                is_local=is_local,
+            )
+        else:
+            control_plane_database_url = raw_cp_url
+        mt_app_slug = env_map.get("INTEGRENA_MT_APP_SLUG", "platform").strip() or "platform"
         temporal_address = _require_env(
             env_map,
             "INTEGRENA_TEMPORAL_ADDRESS",
@@ -281,6 +294,8 @@ class RuntimeSettings:
             instance_id=instance_id,
             tenancy_mode=tenancy_mode,
             db_statement_cache_size=_parse_statement_cache_size(env_map, tenancy_mode=tenancy_mode),
+            control_plane_database_url=control_plane_database_url,
+            mt_app_slug=mt_app_slug,
             database_url=database_url,
             temporal_address=temporal_address,
             temporal_namespace=env_map.get("INTEGRENA_TEMPORAL_NAMESPACE", "default").strip()

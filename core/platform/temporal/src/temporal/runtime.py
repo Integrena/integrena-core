@@ -29,6 +29,7 @@ logger = structlog.get_logger(__name__)
 DEFAULT_PASSTHROUGH_MODULES: tuple[str, ...] = (
     "seedwork",
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
 )

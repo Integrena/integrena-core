@@ -59,9 +59,13 @@ def test_solutions_contain_zero_tenancy_columns() -> None:
 
 
 @pytest.mark.unit
-def test_refactored_tests_forbid_mocks_and_monkeypatch() -> None:
+def test_refactored_tests_forbid_test_doubles() -> None:
     guarded_test_roots = (
         _REPO_ROOT / "core" / "platform" / "runtime" / "tests",
+        _REPO_ROOT / "core" / "platform" / "sharding" / "tests",
+        _REPO_ROOT / "core" / "platform" / "identity" / "tests",
+        _REPO_ROOT / "core" / "control-plane" / "tests",
+        _REPO_ROOT / "apps" / "sample_saas" / "tests",
         _REPO_ROOT / "core" / "connectors" / "tests",
         _REPO_ROOT / "core" / "services" / "api" / "tests",
         _REPO_ROOT / "core" / "services" / "worker" / "tests",
@@ -97,10 +101,17 @@ def test_refactored_tests_forbid_mocks_and_monkeypatch() -> None:
 
 
 @pytest.mark.unit
-def test_refactored_backend_and_guard_files_respect_loc_ceilings() -> None:
+def test_refactored_modules_respect_loc_ceilings() -> None:
     strict_350_roots = (
         _REPO_ROOT / "core" / "platform" / "runtime" / "src",
         _REPO_ROOT / "core" / "platform" / "http_api" / "src",
+        _REPO_ROOT / "core" / "platform" / "identity" / "src",
+        _REPO_ROOT / "core" / "platform" / "identity" / "tests",
+        _REPO_ROOT / "core" / "platform" / "sharding" / "src" / "sharding" / "migrations",
+        _REPO_ROOT / "core" / "control-plane" / "src",
+        _REPO_ROOT / "core" / "control-plane" / "tests",
+        _REPO_ROOT / "apps" / "sample_saas" / "src",
+        _REPO_ROOT / "apps" / "sample_saas" / "tests",
         _REPO_ROOT / "core" / "services" / "api" / "tests" / "api_tests",
         _REPO_ROOT / "core" / "services" / "worker" / "src",
         _REPO_ROOT / "core" / "services" / "worker" / "tests",

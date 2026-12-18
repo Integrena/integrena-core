@@ -1,0 +1,59 @@
+[project]
+name = "sharding"
+version = "0.1.0"
+description = "Multi-tenant cellular shard routing, PostgreSQL RLS session scoping, storage/Temporal isolation, and MT migration overlay"
+requires-python = ">=3.13"
+dependencies = [
+    "seedwork",
+    "config",
+    "observability",
+    "security",
+    "authz",
+    "database",
+    "storage",
+    "temporal",
+    "runtime",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "structlog>=24.1.0",
+    "temporalio>=1.9.0",
+]
+
+[project.optional-dependencies]
+api = [
+    "runtime[api]",
+    "secret-store",
+    "webhooks",
+]
+worker = [
+    "runtime[worker]",
+    "secret-store",
+]
+migrations = [
+    "alembic>=1.14.0",
+]
+
+[project.entry-points."integrena.tenancy"]
+default = "sharding.manifest:build_tenancy_manifest"
+
+[project.entry-points."integrena.control_migrations"]
+sharding = "sharding.manifest:build_control_migrations_manifest"
+
+[tool.uv.sources]
+seedwork = { workspace = true }
+config = { workspace = true }
+observability = { workspace = true }
+security = { workspace = true }
+authz = { workspace = true }
+database = { workspace = true }
+storage = { workspace = true }
+temporal = { workspace = true }
+runtime = { workspace = true }
+secret-store = { workspace = true }
+webhooks = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sharding"]

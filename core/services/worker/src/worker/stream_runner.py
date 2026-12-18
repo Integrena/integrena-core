@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Sequence
 
 import structlog
 
-from config import RuntimeSettings
+from config import RuntimeSettings, TenancyMode
 from pubsub import (
     BatchConsumerPort,
     BrokerTransportRegistry,
@@ -17,12 +17,14 @@ from pubsub import (
     dlq_topic_for,
 )
 from runtime import ModuleManifest, StreamTriggerSpec, load_module_manifests
-from runtime.worker import WorkerModuleSpec, resolve_worker_modules
+from runtime.worker import WorkerModuleSpec, WorkerTenancyBundle, resolve_worker_modules
+from security import scrub_string_value
 from temporal import StreamDispatchMode, WorkflowCatalog, connect_temporal_client
 from worker._identity import unique_runtime_identity
 from worker._shutdown import run_until_shutdown
 from worker.catalog import build_cell_stream_triggers, build_cell_workflow_catalog
 from worker.cli import WorkerCliOptions
+from worker.container import _close_resources_safely
 from worker.dependencies import (
     WorkerDependencies,
     build_kafka_security_config,
@@ -37,6 +39,7 @@ from worker.stream_bridge import (
     build_temporal_signal_dispatcher,
 )
 from worker.stream_specs import resolve_stream_specs as _resolve_stream_specs
+from worker.stream_tenancy import build_standalone_stream_tenancy_bundle
 from worker.temporal_runner import _build_critical_tier_worker
 
 logger = structlog.get_logger(__name__)
@@ -83,7 +86,7 @@ async def run_stream_consumer_loop(
                 trigger_name=trigger_name,
                 topic=topic,
                 group_id=group_id,
-                error=str(exc),
+                error=scrub_string_value(str(exc)),
             )
             await on_fatal_error(exc)
             return
@@ -155,13 +158,21 @@ async def run_stream_worker(
         if needs_deps
         else None
     )
+    standalone_tenancy: WorkerTenancyBundle | None = None
+    tenancy_bundle: WorkerTenancyBundle | None = deps.tenancy_bundle if deps is not None else None
+    if tenancy_bundle is None and settings.tenancy_mode is TenancyMode.MULTI_TENANT:
+        standalone_tenancy = build_standalone_stream_tenancy_bundle(settings)
+        tenancy_bundle = standalone_tenancy
     dlq_publisher: MessagePublisherPort | None = None
     try:
         temporal_client = await connect_temporal_client(
             build_temporal_connection_config(
                 settings,
                 identity=unique_runtime_identity(f"{settings.instance_id}-{role_name}-client"),
-            )
+            ),
+            interceptors=(
+                tenancy_bundle.temporal_client_interceptors if tenancy_bundle is not None else ()
+            ),
         )
         security = build_kafka_security_config(settings)
         dlq_plugin = KafkaBrokerPlugin(
@@ -171,12 +182,22 @@ async def run_stream_worker(
         )
         dlq_publisher = dlq_plugin.build_publisher()
         resolvers = deps.build_stream_correlation_resolvers() if deps is not None else {}
+        workflow_scope = tenancy_bundle.workflow_scope if tenancy_bundle is not None else None
+        bound_tenant_scope = (
+            tenancy_bundle.bound_tenant_scope if tenancy_bundle is not None else None
+        )
         consumer_bindings: list[tuple[StreamTriggerSpec, str, str, BatchConsumerPort]] = []
         for spec, topic, group_id in resolved_specs:
             if spec.dispatch_mode is StreamDispatchMode.EXECUTE_SYNC:
                 bridge = TemporalStreamBridge(
                     trigger=spec,
-                    dispatch_workflow=build_temporal_client_dispatcher(temporal_client, spec),
+                    dispatch_workflow=build_temporal_client_dispatcher(
+                        temporal_client,
+                        spec,
+                        workflow_scope=workflow_scope,
+                    ),
+                    bound_tenant_scope=bound_tenant_scope,
+                    workflow_scope=workflow_scope,
                 )
             elif spec.dispatch_mode is StreamDispatchMode.START_ASYNC:
                 if deps is None:
@@ -185,9 +206,15 @@ async def run_stream_worker(
                     )
                 bridge = TemporalStreamBridge(
                     trigger=spec,
-                    start_workflow=build_temporal_async_start_dispatcher(temporal_client, spec),
+                    start_workflow=build_temporal_async_start_dispatcher(
+                        temporal_client,
+                        spec,
+                        workflow_scope=workflow_scope,
+                    ),
                     raw_event_repo=deps.raw_event_repo,
                     object_storage=deps.object_storage,
+                    bound_tenant_scope=bound_tenant_scope,
+                    workflow_scope=workflow_scope,
                 )
             else:
                 if deps is None:
@@ -206,6 +233,8 @@ async def run_stream_worker(
                     raw_event_repo=deps.raw_event_repo,
                     object_storage=deps.object_storage,
                     correlation_resolver=resolver,
+                    bound_tenant_scope=bound_tenant_scope,
+                    workflow_scope=workflow_scope,
                 )
             source_uri = f"kafka://{topic}"
             dlq_uri = f"kafka://{dlq_topic_for(topic)}"
@@ -310,6 +339,8 @@ async def run_stream_worker(
     finally:
         if deps is not None:
             await deps.aclose()
+        elif standalone_tenancy is not None:
+            await _close_resources_safely(list(reversed(standalone_tenancy.closers)))
 
 
 __all__ = [

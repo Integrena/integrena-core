@@ -10,7 +10,10 @@ source_roots = [
     "core/platform/secret_store/src",
     "core/platform/security/src",
     "core/platform/authz/src",
+    "core/platform/identity/src",
+    "core/control-plane/src",
     "core/platform/database/src",
+    "core/platform/sharding/src",
     "core/platform/pubsub/src",
     "core/platform/temporal/src",
     "core/platform/strace/src",
@@ -32,6 +35,7 @@ source_roots = [
     "solutions/energy/src",
     "core/services/api/src",
     "core/services/worker/src",
+    "apps/sample_saas/src",
     "simulators/src",
 ]
 
@@ -62,6 +66,255 @@ depends_on = ["seedwork"]
 [[modules]]
 path = "database"
 depends_on = ["seedwork"]
+
+# Intra-package hexagonal boundaries inside sharding:
+[[modules]]
+path = "sharding.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "sharding.temporal_sandbox"
+depends_on = []
+
+[[modules]]
+path = "sharding.ports"
+depends_on = ["seedwork", "sharding.domain"]
+
+[[modules]]
+path = "sharding.application"
+depends_on = [
+    "authz",
+    "observability",
+    "seedwork",
+    "sharding.domain",
+    "sharding.ports",
+    "temporal.contracts",
+    "temporal.tenancy_contracts",
+]
+
+[[modules]]
+path = "sharding.adapters"
+depends_on = [
+    "config",
+    "database",
+    "observability",
+    "secret_store",
+    "security",
+    "seedwork",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.ports",
+    "storage.codecs",
+    "storage.ports",
+    "webhooks",
+]
+
+[[modules]]
+path = "sharding.api_bundle"
+depends_on = [
+    "authz",
+    "runtime.api",
+    "seedwork",
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+]
+
+[[modules]]
+path = "sharding.worker_bundle"
+depends_on = [
+    "runtime.worker",
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.temporal_sandbox",
+]
+
+[[modules]]
+path = "sharding.migrations"
+depends_on = ["database", "runtime", "sharding.domain"]
+
+[[modules]]
+path = "sharding.manifest"
+depends_on = ["runtime.manifest", "seedwork"]
+
+[[modules]]
+path = "sharding.testing"
+depends_on = ["seedwork", "sharding.domain", "sharding.ports", "webhooks"]
+
+[[modules]]
+path = "sharding"
+depends_on = [
+    "sharding.adapters",
+    "sharding.application",
+    "sharding.domain",
+    "sharding.manifest",
+    "sharding.ports",
+]
+
+# Intra-package hexagonal boundaries inside identity (Control Plane AuthN Directory):
+[[modules]]
+path = "identity.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "identity.ports"
+depends_on = ["seedwork", "identity.domain"]
+
+[[modules]]
+path = "identity.application"
+depends_on = [
+    "observability",
+    "seedwork",
+    "identity.domain",
+    "identity.ports",
+]
+
+[[modules]]
+path = "identity.adapters"
+depends_on = [
+    "database",
+    "observability",
+    "security",
+    "seedwork",
+    "identity.domain",
+    "identity.ports",
+]
+
+[[modules]]
+path = "identity.manifest"
+depends_on = ["runtime.manifest"]
+
+[[modules]]
+path = "identity.migrations"
+depends_on = []
+
+[[modules]]
+path = "identity.testing"
+depends_on = ["seedwork", "identity.domain", "identity.ports"]
+
+[[modules]]
+path = "identity"
+depends_on = [
+    "identity.adapters",
+    "identity.application",
+    "identity.domain",
+    "identity.manifest",
+    "identity.ports",
+]
+
+# Hexagonal boundaries inside control_plane (SaaS Control Plane — NEVER imported by platform/solutions):
+[[modules]]
+path = "control_plane.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "control_plane.ports"
+depends_on = ["identity.ports", "seedwork", "control_plane.domain"]
+
+[[modules]]
+path = "control_plane.application"
+depends_on = [
+    "identity.domain",
+    "identity.ports",
+    "observability",
+    "seedwork",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.adapters"
+depends_on = [
+    "authz",
+    "database",
+    "identity.adapters",
+    "identity.domain",
+    "identity.ports",
+    "seedwork",
+    "sharding.adapters",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.api"
+depends_on = [
+    "authz",
+    "database",
+    "http_api",
+    "identity.application",
+    "identity.domain",
+    "identity.ports",
+    "seedwork",
+    "control_plane.application",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.manifest"
+depends_on = ["runtime.manifest"]
+
+[[modules]]
+path = "control_plane.migrations"
+depends_on = []
+
+[[modules]]
+path = "control_plane.testing"
+depends_on = ["identity.domain", "identity.ports", "identity.testing", "seedwork", "control_plane.domain", "control_plane.ports"]
+
+[[modules]]
+path = "control_plane"
+depends_on = [
+    "control_plane.adapters",
+    "control_plane.api",
+    "control_plane.application",
+    "control_plane.domain",
+    "control_plane.manifest",
+    "control_plane.ports",
+]
+
+# Reference Multi-Tenant SaaS Product (ZERO sharding/control_plane/solutions imports):
+[[modules]]
+path = "sample_saas.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "sample_saas.models"
+depends_on = ["database"]
+
+[[modules]]
+path = "sample_saas.repository"
+depends_on = ["database", "seedwork", "sample_saas.domain", "sample_saas.models"]
+
+[[modules]]
+path = "sample_saas.api"
+depends_on = [
+    "http_api",
+    "runtime.api",
+    "seedwork",
+    "sample_saas.domain",
+    "sample_saas.repository",
+]
+
+[[modules]]
+path = "sample_saas.manifest"
+depends_on = ["authz", "runtime.manifest", "seedwork"]
+
+[[modules]]
+path = "sample_saas.migrations"
+depends_on = []
+
+[[modules]]
+path = "sample_saas"
+depends_on = [
+    "sample_saas.api",
+    "sample_saas.domain",
+    "sample_saas.manifest",
+    "sample_saas.models",
+    "sample_saas.repository",
+]
 
 # Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
 [[modules]]
@@ -177,6 +430,10 @@ path = "temporal.contracts"
 depends_on = ["seedwork"]
 
 [[modules]]
+path = "temporal.tenancy_contracts"
+depends_on = ["seedwork"]
+
+[[modules]]
 path = "temporal.errors"
 depends_on = ["seedwork", "security"]
 
@@ -186,7 +443,7 @@ depends_on = ["temporal.contracts"]
 
 [[modules]]
 path = "temporal.runtime"
-depends_on = ["temporal.contracts"]
+depends_on = ["temporal.contracts", "temporal.tenancy_contracts"]
 
 [[modules]]
 path = "temporal.discovery"
@@ -219,6 +476,7 @@ depends_on = [
     "seedwork",
     "security",
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "temporal.discovery",
@@ -337,6 +595,7 @@ depends_on = ["seedwork", "notification.domain"]
 path = "notification.temporal.workflows"
 depends_on = [
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "notification.domain",
@@ -698,8 +957,13 @@ depends_on = [
 ]
 
 [[modules]]
+path = "runtime._overlay_manifests"
+depends_on = []
+
+[[modules]]
 path = "runtime.manifest"
 depends_on = [
+    "runtime._overlay_manifests",
     "seedwork",
     "authz",
     "connections",
@@ -736,8 +1000,10 @@ depends_on = [
     "policies",
     "runtime.catalog",
     "replay",
+    "secret_store",
     "storage",
     "temporal",
+    "webhooks",
 ]
 
 [[modules]]
@@ -767,6 +1033,7 @@ depends_on = [
     "sftp.ports",
     "storage.ports",
     "temporal",
+    "temporal.contracts",
     "runtime.loader",
     "runtime.manifest",
 ]
@@ -1150,6 +1417,7 @@ depends_on = [
     "energy.entities.models",
     "energy.logic.rules",
     "temporal.contracts",
+    "temporal.tenancy_contracts",
     "temporal.errors",
     "temporal.registry",
     "energy.workflows.contracts",

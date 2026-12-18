@@ -158,6 +158,11 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "/app/core/platform/olap",
         "/app/core/services/worker",
         "/app/core/services/web",
+        "/app/core/control-plane",
+        "/app/apps",
+        "'sharding'",
+        "'control_plane'",
+        "'sample_saas'",
         "integrena.modules",
         "INTEGRENA_ENABLED_MODULES",
         "import api.main",
@@ -181,8 +186,36 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "/app/core/platform/http_api",
         "/app/core/ui",
         "/app/core/services/web",
+        "/app/core/control-plane",
+        "/app/apps",
+        "'sharding'",
+        "'control_plane'",
+        "'sample_saas'",
         "integrena.modules",
     ):
         assert expected in runtime_df, f"Dockerfile.runtime missing token: {expected}"
     assert "--package api" not in runtime_df
     assert "--package http-api" not in runtime_df
+
+
+@pytest.mark.unit
+def test_platform_database_sharding_sandbox_boundaries() -> None:
+    database_src = _REPO_ROOT / "core" / "platform" / "database" / "src" / "database"
+    for py_file in sorted(database_src.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        imported = _extract_top_level_imports(py_file)
+        assert "sharding" not in imported, (
+            f"{py_file.relative_to(_REPO_ROOT)} must stay tenancy-agnostic (imports sharding)"
+        )
+
+    sandbox_file = (
+        _REPO_ROOT / "core" / "platform" / "sharding" / "src" / "sharding" / "temporal_sandbox.py"
+    )
+    forbidden_sandbox_top = frozenset({"sqlalchemy", "asyncpg", "obstore", "httpx", "fastapi"})
+    bad_top = sorted(_extract_top_level_imports(sandbox_file) & forbidden_sandbox_top)
+    assert not bad_top, f"temporal_sandbox.py imports non-deterministic modules: {bad_top}"
+    for imp in _extract_imported_modules(sandbox_file):
+        assert not imp.startswith("sharding.adapters"), (
+            f"temporal_sandbox.py must stay 100% pure (found '{imp}')"
+        )

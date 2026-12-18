@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import math
+from collections.abc import AsyncIterator
+from typing import Final
 
 import structlog
 from fastapi import HTTPException, Request
@@ -16,6 +18,8 @@ from security import scrub_string_value
 from seedwork import AuthorizationError, ErrorCategory, TransientError
 
 logger = structlog.get_logger(__name__)
+
+TENANT_HEADER_NAME: Final[str] = "x-integrena-tenant-id"
 
 
 def extract_bearer_token(authorization_header: str | None) -> str | None:
@@ -127,7 +131,7 @@ class RequireCapability:
         """Canonical string capability code enforced by this dependency."""
         return self._capability_code
 
-    async def __call__(self, request: Request) -> AuthenticatedOperator:
+    async def evaluate(self, request: Request) -> AuthenticatedOperator:
         host = get_api_host(request)
         if host.authz_runtime is None:
             logger.error("authz_runtime_unconfigured", path=request.url.path)
@@ -141,6 +145,7 @@ class RequireCapability:
             )
         token = extract_bearer_token(request.headers.get("authorization"))
         org_unit_header = request.headers.get("x-org-unit-id")
+        tenant_header = request.headers.get(TENANT_HEADER_NAME)
         client_ip = resolve_client_ip(request, trusted_proxy_cidrs=host.trusted_proxy_cidrs)
         resource_id: str | None = None
         if self._resource_id_param is not None:
@@ -154,6 +159,7 @@ class RequireCapability:
                 resource_id=resource_id,
                 org_unit_id=org_unit_header,
                 client_ip=client_ip,
+                requested_tenant_id=tenant_header,
             )
         except Exception:  # Fail-closed security boundary: any runtime error must return 503
             logger.exception(
@@ -204,6 +210,24 @@ class RequireCapability:
             )
         return res.unwrap()
 
+    async def __call__(self, request: Request) -> AsyncIterator[AuthenticatedOperator]:
+        operator = await self.evaluate(request)
+        host = get_api_host(request)
+        if host.tenant_context_binder is None:
+            yield operator
+            return
+        try:
+            with host.tenant_context_binder(operator):
+                yield operator
+        except PermissionError as exc:
+            raise_http_for_domain_error(
+                AuthorizationError(
+                    code="MISSING_TENANT_CONTEXT",
+                    message=str(exc),
+                    remediation_hint="Authenticate via multi-tenant OIDC issuer with 'tenant_id' claim.",
+                )
+            )
+
 
 async def resolve_resource_pii_visibility_mode(
     request: Request,
@@ -226,6 +250,7 @@ async def resolve_resource_pii_visibility_mode(
     token = extract_bearer_token(request.headers.get("authorization"))
     if not token:
         return PiiVisibilityMode.MASKED
+    tenant_header = request.headers.get(TENANT_HEADER_NAME) or operator.tenant_id
     try:
         res = await host.authz_runtime.authorize_request(
             bearer_token=token,
@@ -234,6 +259,7 @@ async def resolve_resource_pii_visibility_mode(
             resource_id=resource_id,
             org_unit_id=operator.org_unit_id,
             client_ip=operator.client_ip,
+            requested_tenant_id=tenant_header,
         )
     except Exception:  # Fail-closed security boundary: any runtime error must return 503
         logger.exception(

@@ -57,8 +57,10 @@ from http_api.ports import (
     PipelineStageStatusDto,
     PipelineWithLiveMetricsDto,
     PlatformOpsStorePort,
+    ReadinessProbePort,
     ReplayWorkflowDispatcherPort,
     TemporalWorkflowQueryPort,
+    TenantContextBinderFn,
     WorkflowOperationsPort,
     WorkflowPipelineBatchRecord,
     WorkflowPipelineContext,
@@ -73,12 +75,14 @@ from http_api.schemas import (
     serialize_delivery_lineage,
     serialize_raw_event_lineage,
 )
+from http_api.tenancy_ports import ApiTenancyBundle, ApiTenancyContext
 from http_api.workflow_correlation import (
     MAX_WORKFLOW_BATCH_RECORDS,
     WORKFLOW_PREFIX_STREAM,
     WORKFLOW_PREFIX_SYNC,
     WorkflowRecordDeliveryStatus,
     extract_workflow_correlation_id,
+    strip_tenant_workflow_prefix,
 )
 
 __all__ = [
@@ -91,6 +95,8 @@ __all__ = [
     "ApiHostContext",
     "ApiHostServices",
     "ApiModuleExtensions",
+    "ApiTenancyBundle",
+    "ApiTenancyContext",
     "AuthenticatedOperator",
     "AuthzRuntimePort",
     "CommandCorrelationResolverPort",
@@ -113,6 +119,7 @@ __all__ = [
     "PipelineStageStatusDto",
     "PipelineWithLiveMetricsDto",
     "PlatformOpsStorePort",
+    "ReadinessProbePort",
     "RecordLineageDeliveryResponse",
     "RecordLineageGemResponse",
     "RecordLineageTraceResponse",
@@ -120,6 +127,7 @@ __all__ = [
     "ReplayWorkflowDispatcherPort",
     "RequireCapability",
     "TemporalWorkflowQueryPort",
+    "TenantContextBinderFn",
     "WorkflowOperationsPort",
     "WorkflowPipelineBatchRecord",
     "WorkflowPipelineContext",
@@ -141,6 +149,7 @@ __all__ = [
     "resolve_resource_pii_visibility_mode",
     "serialize_delivery_lineage",
     "serialize_raw_event_lineage",
+    "strip_tenant_workflow_prefix",
     "utc_now",
     "validate_audit_resource_id",
     "validate_operator_reason",
