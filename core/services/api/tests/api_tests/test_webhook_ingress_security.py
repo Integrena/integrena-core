@@ -16,7 +16,7 @@ from api.application.webhooks.auth import is_ip_in_trusted_cidrs
 from api.main import create_app
 from api.ports import ApiRuntime
 from connections import ConnectionProtocol, ConnectionSpec, PlatformConnectionCategory
-from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
+from http_api import ApiModuleExtensions, CommandSignalTarget
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -35,7 +35,7 @@ from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 from ._ingress_test_fakes import (
     FakeIngressDispatcher,
     InMemoryCommandCorrelationResolver,
-    StubLayer1SolutionPlugin,
+    build_stub_module_manifest,
     sign_hmac,
 )
 
@@ -117,8 +117,10 @@ async def test_ingress_security_blocks_mtls_spoofing_signal_injection_route_idor
             secret_provider=secrets,
             trusted_proxy_cidrs=(),
         ),
-        plugins=(StubLayer1SolutionPlugin(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),),
-        plugin_extensions=ApiPluginRuntimeExtensions(
+        manifests=(
+            build_stub_module_manifest(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),
+        ),
+        module_extensions=ApiModuleExtensions(
             command_correlation_resolver=resolver,
         ),
     )

@@ -49,9 +49,9 @@ from notification import (
     UpsertNotificationRouteCommand,
     UserNotificationPreference,
 )
-from plugins.api import ApiPluginBundle
 from policies import PolicyRepositoryPort, PolicyTypeRegistry
 from replay import ReplayCoordinatorPort
+from runtime.catalog import ApiModuleCatalog
 from secret_store import SecretProviderPort
 from security import SsrfPolicy
 from seedwork import DomainError, JsonDict, Result
@@ -205,9 +205,9 @@ class ApiRuntime(ApiHostServices):
     extra_metadata: JsonDict = field(default_factory=dict)
 
 
-def resolve_plugin_bundle(runtime: ApiRuntime) -> ApiPluginBundle:
-    """Return the active ApiPluginBundle on runtime or a fail-closed empty platform bundle."""
-    return runtime.resolved_plugin_bundle()
+def resolve_module_catalog(runtime: ApiRuntime) -> ApiModuleCatalog:
+    """Return the active ApiModuleCatalog on runtime or a fail-closed platform-only catalog."""
+    return runtime.resolved_module_catalog()
 
 
 __all__ = [
@@ -235,5 +235,5 @@ __all__ = [
     "WorkflowOperationsPort",
     "WorkflowPipelineBatchRecord",
     "WorkflowPipelineContext",
-    "resolve_plugin_bundle",
+    "resolve_module_catalog",
 ]

@@ -126,7 +126,7 @@ def test_importing_connectors_root_defers_heavy_worker_sdks() -> None:
         "reg = connectors.build_builtin_manifest_registry(); "
         "assert len(reg.list_manifests()) == 16; "
         "forbidden = ('lxml', 'pyarrow', 'confluent_kafka', 'asyncssh', 'connectors.runtime', "
-        "'energy_canonical', 'energy_connectors', 'fastapi'); "
+        "'energy', 'fastapi'); "
         "leaked = [m for m in forbidden if m in sys.modules]; "
         "assert not leaked, f'Leaked modules: {leaked}'"
     )

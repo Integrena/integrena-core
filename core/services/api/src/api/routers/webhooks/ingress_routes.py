@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from api.application.webhooks import ReceiveIngressWebhookCommand, ReceiveIngressWebhookUseCase
-from api.ports import resolve_plugin_bundle
+from api.ports import resolve_module_catalog
 from api.routers.webhooks.schemas import IngressAcceptedResponse
 from api.runtime import get_api_runtime
 from http_api import raise_http_for_domain_error
@@ -45,7 +45,7 @@ async def receive_ingress_webhook(
 ) -> IngressAcceptedResponse:
     """Universal clean domain-agnostic ingress URL multiplexing DATA sync & COMMAND workflows."""
     runtime = get_api_runtime(request)
-    bundle = resolve_plugin_bundle(runtime)
+    bundle = resolve_module_catalog(runtime)
     raw_body = await _read_bounded_body(request, max_bytes=MAX_WEBHOOK_BODY_BYTES)
     res = await ReceiveIngressWebhookUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
@@ -54,7 +54,7 @@ async def receive_ingress_webhook(
         sync_run_repo=runtime.sync_run_repo,
         sync_orchestrator=runtime.sync_orchestrator,
         ingress_dispatcher=runtime.ingress_dispatcher,
-        command_correlation_resolver=runtime.plugin_extensions.command_correlation_resolver,
+        command_correlation_resolver=runtime.module_extensions.command_correlation_resolver,
         object_storage=runtime.object_storage,
         secret_provider=runtime.secret_provider,
         trusted_proxy_cidrs=runtime.trusted_proxy_cidrs,

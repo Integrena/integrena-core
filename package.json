@@ -16,7 +16,7 @@
     "infra:restart:full": "uv run --no-sync python scripts/local_dev.py infra-restart --profile full",
     "infra:down": "docker compose -f docker/docker-compose.local.yml --profile full down --remove-orphans",
     "infra:logs": "docker compose -f docker/docker-compose.local.yml logs -f --tail=100",
-    "db:migrate": "uv run --no-sync --env-file .env alembic -c migrations/alembic.ini upgrade head",
+    "db:migrate": "uv run --no-sync --env-file .env python -m runtime.migrate upgrade heads",
     "db:seed": "uv run --no-sync --env-file .env python scripts/seed_local_cell.py",
     "dev": "uv run --no-sync python scripts/local_dev.py preflight && turbo run dev dev:stream --concurrency=10 --filter=@integrena/api --filter=@integrena/worker --filter=@integrena/sims --filter=@integrena/web",
     "dev:backend": "uv run --no-sync python scripts/local_dev.py preflight && turbo run dev dev:stream --concurrency=10 --filter=@integrena/api --filter=@integrena/worker --filter=@integrena/sims",

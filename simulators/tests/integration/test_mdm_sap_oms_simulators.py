@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
-from energy_canonical import (
+from energy.entities.models import (
     HesVendor,
     InboundMeterEvent,
     MeterAsset,
@@ -22,12 +22,12 @@ from energy_canonical import (
     WorkOrder,
     WorkOrderStatus,
 )
-from energy_connectors.enterprise import (
+from energy.workflows.gateways.enterprise import (
     OmsHttpPublisher,
     OracleMdmEgressAdapter,
     SapIsuErpConnector,
 )
-from energy_connectors.ports.outbound import BatchDeliveryMetadata
+from energy.workflows.gateways.ports.outbound import BatchDeliveryMetadata
 from seedwork import JsonDict
 from simulators.cis.sap_isu import create_sap_isu_simulator_app
 from simulators.common import AsgiHttpClientAdapter, ChaosPolicy, FaultMode

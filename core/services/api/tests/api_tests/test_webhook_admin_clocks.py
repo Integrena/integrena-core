@@ -317,7 +317,7 @@ def test_put_webhook_endpoint_http_distinguishes_explicit_null_from_omitted_fiel
             platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=repo,
         ),
-        plugins=(),
+        manifests=(),
     )
     client = TestClient(app)
     resp = client.put(

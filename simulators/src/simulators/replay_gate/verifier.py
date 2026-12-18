@@ -8,8 +8,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from energy_workflows import workflows as energy_workflows
-from energy_workflows.workflows import ENERGY_PASSTHROUGH_MODULES
+import energy.workflows.definitions as energy_workflows
+from energy.manifest import ENERGY_PASSTHROUGH_MODULES
 from notification import NOTIFICATION_PASSTHROUGH_MODULES
 from notification.temporal import workflows as notification_workflows
 from seedwork import (

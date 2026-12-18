@@ -71,9 +71,7 @@ jobs:
           cp .env.example .env
           uv sync --frozen --all-packages --dev
       - name: Apply Alembic Utility Cell migrations to PostgreSQL 16
-        env:
-          INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena
-        run: uv run alembic -c migrations/alembic.ini upgrade head
+        run: uv run --env-file .env python -m runtime.migrate upgrade heads
       - name: Run Unit + Narrow Integration Tests & Branch+Statement Coverage Thresholds
         env:
           INTEGRENA_DATABASE_URL: postgresql+asyncpg://integrena:integrena_local@localhost:5432/integrena

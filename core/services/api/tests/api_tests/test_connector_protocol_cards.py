@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 from api.ports import ApiRuntime
+from config import RuntimeSettings
 
 from ._connection_test_fakes import (
     FakeSyncOrchestrator,
@@ -67,6 +68,9 @@ async def test_connections_delete_remove_entity_ssrf_protocol_probes() -> None:
     orch = FakeSyncOrchestrator()
 
     app = create_app(
+        settings=RuntimeSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}
+        ),
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
             platform_ops_store=ops_store,
@@ -74,7 +78,7 @@ async def test_connections_delete_remove_entity_ssrf_protocol_probes() -> None:
             sync_run_repo=run_repo,
             sync_orchestrator=orch,
             allow_http_endpoints=True,
-        )
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}

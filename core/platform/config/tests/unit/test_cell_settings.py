@@ -68,46 +68,46 @@ def test_cell_settings_loads_explicit_prod_configuration() -> None:
     assert settings.cell_org_unit_id == "opco_acme"
     assert str(settings.authz_manifest_path) == "/var/run/integrena/authz.json"
     assert str(settings.secrets_dir) == "/var/run/integrena/secrets"
-    assert settings.enabled_solutions == ("energy",)
+    assert settings.enabled_modules == ()
 
 
 @pytest.mark.unit
-def test_cell_settings_allows_explicit_empty_enabled_solutions() -> None:
+def test_cell_settings_allows_explicit_empty_enabled_modules() -> None:
     settings = RuntimeSettings.from_env(
-        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "  "}
+        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "  "}
     )
-    assert settings.enabled_solutions == ()
+    assert settings.enabled_modules == ()
 
 
 @pytest.mark.unit
-def test_cell_settings_normalizes_enabled_solutions_csv() -> None:
+def test_cell_settings_normalizes_enabled_modules_csv() -> None:
     settings = RuntimeSettings.from_env(
-        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "Energy, Logistics_v2"}
+        {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "Energy, Logistics_v2"}
     )
-    assert settings.enabled_solutions == ("energy", "logistics_v2")
+    assert settings.enabled_modules == ("energy", "logistics_v2")
 
 
 @pytest.mark.unit
-def test_cell_settings_rejects_duplicate_enabled_solutions() -> None:
-    with pytest.raises(ValueError, match="Duplicate solution plugin"):
+def test_cell_settings_rejects_duplicate_enabled_modules() -> None:
+    with pytest.raises(ValueError, match="Duplicate module name"):
         RuntimeSettings.from_env(
-            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "energy,ENERGY"}
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy,ENERGY"}
         )
 
 
 @pytest.mark.unit
-def test_cell_settings_rejects_invalid_solution_plugin_name() -> None:
-    with pytest.raises(ValueError, match="Invalid solution plugin name"):
+def test_cell_settings_rejects_invalid_module_name() -> None:
+    with pytest.raises(ValueError, match="Invalid module name"):
         RuntimeSettings.from_env(
-            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "../escape"}
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "../escape"}
         )
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("bad_csv", [",", ", ,", "energy,,logistics", "energy,"])
-def test_cell_settings_rejects_empty_csv_segments_in_enabled_solutions(bad_csv: str) -> None:
+def test_cell_settings_rejects_empty_csv_segments_in_enabled_modules(bad_csv: str) -> None:
     with pytest.raises(ValueError, match="empty comma-separated entries"):
-        RuntimeSettings.from_env({"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": bad_csv})
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": bad_csv})
 
 
 @pytest.mark.unit

@@ -15,10 +15,12 @@ dependencies = [
     "notification",
     "audit",
     "connections",
+    "connectors[clients,parsers]",
     "delivery-ledger",
     "entity-map",
     "http-client",
-    "plugins",
+    "policies",
+    "runtime[worker,migrations]",
     "storage",
     "httpx>=0.28.0",
     "sqlalchemy[asyncio]>=2.0.36",
@@ -38,10 +40,12 @@ temporal = { workspace = true }
 notification = { workspace = true }
 audit = { workspace = true }
 connections = { workspace = true }
+connectors = { workspace = true }
 delivery-ledger = { workspace = true }
 entity-map = { workspace = true }
 http-client = { workspace = true }
-plugins = { workspace = true }
+policies = { workspace = true }
+runtime = { workspace = true }
 storage = { workspace = true }
 
 [build-system]

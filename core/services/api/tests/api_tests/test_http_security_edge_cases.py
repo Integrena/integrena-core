@@ -103,7 +103,7 @@ def test_sqlalchemy_error_handler_returns_structured_503() -> None:
         create_app(
             settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
-            plugins=(),
+            manifests=(),
         ),
         raise_server_exceptions=False,
     )
@@ -133,7 +133,7 @@ def test_platform_list_endpoints_reject_naive_from_utc_with_422(path: str, subje
         create_app(
             settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
-            plugins=(),
+            manifests=(),
         )
     )
     resp = client.get(

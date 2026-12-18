@@ -118,7 +118,7 @@ def _build_policies_client() -> tuple[TestClient, OidcTestHarness, InMemoryPlatf
             policy_repo=_InMemoryPolicyRepo(),
             policy_registry=registry,
         ),
-        plugins=(),
+        manifests=(),
     )
     return TestClient(app), harness, ops_store
 
@@ -299,7 +299,7 @@ def test_policies_router_returns_503_when_unavailable() -> None:
                 policy_repo=None,
                 policy_registry=None,
             ),
-            plugins=(),
+            manifests=(),
         )
     )
     assert unavail.get("/api/v1/policies/types", headers=viewer_h).status_code == 503

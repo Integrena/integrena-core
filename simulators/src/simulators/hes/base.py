@@ -11,11 +11,11 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from fastapi import FastAPI
 
-from energy_canonical import (
+from energy.entities.models import (
     HesVendor,
     MeterEventSeverity,
 )
-from energy_workflows.contracts import UtilityTopic
+from energy.workflows.contracts import UtilityTopic
 from seedwork import DomainError, JsonDict, Result
 from simulators.common.chaos import ChaosEngine
 from simulators.common.discovery_routes import attach_entity_discovery_routes

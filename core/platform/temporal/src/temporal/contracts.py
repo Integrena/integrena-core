@@ -280,7 +280,7 @@ class StreamMessageCoordinateDto:
 
 @dataclass(frozen=True)
 class StreamBatchMessageDto:
-    """Broker-agnostic immutable frame passed into a ``@stream_trigger`` Temporal workflow."""
+    """Broker-agnostic immutable frame passed into a stream-triggered Temporal workflow."""
 
     topic: str
     ack_token: str

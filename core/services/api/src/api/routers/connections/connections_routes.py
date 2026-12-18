@@ -20,7 +20,7 @@ from api.application import (
     UpdateConnectionCommand,
     UpdateConnectionUseCase,
 )
-from api.ports import AuthenticatedOperator, resolve_plugin_bundle
+from api.ports import AuthenticatedOperator, resolve_module_catalog
 from api.routers.connections.schemas import (
     ActiveConnectionCardResponse,
     ConnectionDetailResponse,
@@ -69,7 +69,7 @@ async def list_connector_catalog(
         Depends(RequireCapability(PlatformCapability.OPS_VIEWER, resource_type="connection")),
     ],
 ) -> ConnectorCatalogResponse:
-    bundle = resolve_plugin_bundle(get_api_runtime(request))
+    bundle = resolve_module_catalog(get_api_runtime(request))
     items = ListConnectorCatalogUseCase(catalog=bundle.connector_catalog).execute()
     return ConnectorCatalogResponse(
         items=[
@@ -129,7 +129,7 @@ async def create_connection(
     ],
 ) -> ConnectionSpecResponse:
     runtime = get_api_runtime(request)
-    bundle = resolve_plugin_bundle(runtime)
+    bundle = resolve_module_catalog(runtime)
     res = await CreateConnectionUseCase(
         connection_repo=runtime.connection_repo,
         ops_store=runtime.platform_ops_store,

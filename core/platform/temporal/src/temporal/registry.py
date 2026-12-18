@@ -7,7 +7,6 @@ isolated, startup-validated worker pools via ``WorkflowCatalog`` without hardcod
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -17,14 +16,11 @@ from typing import Protocol, runtime_checkable
 from temporalio.activity import _Definition as TemporalActivityDefinition
 from temporalio.workflow import _Definition as TemporalWorkflowDefinition
 
-from temporal.contracts import StreamDispatchMode, WorkflowTaskQueue
+from temporal.contracts import WorkflowTaskQueue
 
 WORKFLOW_TIER_ATTR = "__integrena_workflow_tier__"
 WORKFLOW_REQUIRED_ACTIVITIES_ATTR = "__integrena_workflow_required_activities__"
-WORKFLOW_STREAM_TRIGGERS_ATTR = "__integrena_workflow_stream_triggers__"
 ACTIVITY_TIERS_ATTR = "__integrena_activity_tiers__"
-_TRIGGER_NAME_RE = re.compile(r"\A[a-z][a-z0-9_]{1,63}\Z")
-_MAX_TOPIC_OR_GROUP_LEN = 249
 
 
 class ActivityQueueTarget(StrEnum):
@@ -102,208 +98,6 @@ def workflow_tier[W: type[object]](
         return workflow_cls
 
     return _decorator
-
-
-@dataclass(frozen=True)
-class _StreamTriggerDeclaration:
-    trigger_name: str
-    topic: str
-    consumer_group: str
-    max_batch_size: int
-    max_batch_wait_ms: int
-    dispatch_mode: StreamDispatchMode = StreamDispatchMode.EXECUTE_SYNC
-    signal_name: str | None = None
-    correlation_key_path: str | None = None
-    fallback_correlation_key_paths: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class WorkflowStreamTriggerSpec:
-    """Validated declarative stream-to-workflow trigger attached to a ``@workflow_tier`` class."""
-
-    trigger_name: str
-    topic: str
-    consumer_group: str
-    workflow_cls: type[object]
-    workflow_type_name: str
-    task_queue: WorkflowTaskQueue
-    max_batch_size: int = 1000
-    max_batch_wait_ms: int = 200
-    dispatch_mode: StreamDispatchMode = StreamDispatchMode.EXECUTE_SYNC
-    signal_name: str | None = None
-    correlation_key_path: str | None = None
-    fallback_correlation_key_paths: tuple[str, ...] = ()
-
-
-def _validate_non_empty_bounded(value: str, *, field_name: str) -> str:
-    if not isinstance(value, str):
-        raise TypeError(f"{field_name} must be a string, got {type(value).__name__}")
-    cleaned = value.strip()
-    if not cleaned or len(cleaned) > _MAX_TOPIC_OR_GROUP_LEN:
-        raise ValueError(
-            f"{field_name} must be between 1 and {_MAX_TOPIC_OR_GROUP_LEN} non-whitespace chars."
-        )
-    return cleaned
-
-
-def stream_trigger[W: type[object]](
-    *,
-    trigger_name: str,
-    topic: str,
-    consumer_group: str,
-    max_batch_size: int = 1000,
-    max_batch_wait_ms: int = 200,
-    dispatch_mode: StreamDispatchMode = StreamDispatchMode.EXECUTE_SYNC,
-    signal_name: str | None = None,
-    correlation_key_path: str | None = None,
-    fallback_correlation_key_paths: Sequence[str] = (),
-) -> Callable[[W], W]:
-    """Attach declarative Pub/Sub ingress trigger metadata onto a workflow class.
-
-    A single workflow class may stack multiple ``@stream_trigger`` decorators provided every
-    ``trigger_name`` is distinct (for example, one ``START_ASYNC`` command topic and one
-    ``SIGNAL_WORKFLOW`` asynchronous callback topic).
-    """
-    normalized_name = trigger_name.strip().lower()
-    if _TRIGGER_NAME_RE.fullmatch(normalized_name) is None:
-        raise ValueError(
-            f"Invalid stream trigger_name '{trigger_name}': must match [a-z][a-z0-9_]{{1,63}}."
-        )
-    clean_topic = _validate_non_empty_bounded(topic, field_name="topic")
-    clean_group = _validate_non_empty_bounded(consumer_group, field_name="consumer_group")
-    if isinstance(max_batch_size, bool) or max_batch_size < 1:
-        raise ValueError("max_batch_size must be an integer >= 1.")
-    if isinstance(max_batch_wait_ms, bool) or max_batch_wait_ms < 1:
-        raise ValueError("max_batch_wait_ms must be an integer >= 1.")
-    if not isinstance(dispatch_mode, StreamDispatchMode):
-        raise TypeError(
-            f"dispatch_mode must be a StreamDispatchMode member, got {type(dispatch_mode).__name__}"
-        )
-
-    clean_signal: str | None = None
-    clean_corr_path: str | None = None
-    clean_fallbacks: tuple[str, ...] = ()
-    if dispatch_mode is StreamDispatchMode.SIGNAL_WORKFLOW:
-        if signal_name is None or not isinstance(signal_name, str) or not signal_name.strip():
-            raise ValueError(
-                "signal_name must be a non-empty string when dispatch_mode is SIGNAL_WORKFLOW."
-            )
-        if (
-            correlation_key_path is None
-            or not isinstance(correlation_key_path, str)
-            or not correlation_key_path.strip()
-        ):
-            raise ValueError(
-                "correlation_key_path must be a non-empty string when dispatch_mode is SIGNAL_WORKFLOW."
-            )
-        clean_signal = _validate_non_empty_bounded(signal_name, field_name="signal_name")
-        clean_corr_path = _validate_non_empty_bounded(
-            correlation_key_path, field_name="correlation_key_path"
-        )
-        if isinstance(fallback_correlation_key_paths, (str, bytes, bytearray)) or not isinstance(
-            fallback_correlation_key_paths, Sequence
-        ):
-            raise TypeError(
-                "fallback_correlation_key_paths must be a Sequence of field path strings, "
-                f"got {type(fallback_correlation_key_paths).__name__}"
-            )
-        clean_fallbacks = tuple(
-            _validate_non_empty_bounded(p, field_name="fallback_correlation_key_paths")
-            for p in fallback_correlation_key_paths
-        )
-    else:
-        if (
-            signal_name is not None
-            or correlation_key_path is not None
-            or fallback_correlation_key_paths
-        ):
-            raise ValueError(
-                "signal_name, correlation_key_path, and fallback_correlation_key_paths are only valid when dispatch_mode is SIGNAL_WORKFLOW."
-            )
-
-    decl = _StreamTriggerDeclaration(
-        trigger_name=normalized_name,
-        topic=clean_topic,
-        consumer_group=clean_group,
-        max_batch_size=max_batch_size,
-        max_batch_wait_ms=max_batch_wait_ms,
-        dispatch_mode=dispatch_mode,
-        signal_name=clean_signal,
-        correlation_key_path=clean_corr_path,
-        fallback_correlation_key_paths=clean_fallbacks,
-    )
-
-    def _decorator(workflow_cls: W) -> W:
-        if not isinstance(workflow_cls, type):
-            raise TypeError(
-                f"@stream_trigger can only decorate classes, got {type(workflow_cls).__name__}"
-            )
-        existing_raw = workflow_cls.__dict__.get(WORKFLOW_STREAM_TRIGGERS_ATTR)
-        existing_decls: tuple[_StreamTriggerDeclaration, ...] = ()
-        if existing_raw is not None:
-            if not isinstance(existing_raw, tuple) or not all(
-                isinstance(item, _StreamTriggerDeclaration) for item in existing_raw
-            ):
-                raise TypeError(
-                    f"Invalid {WORKFLOW_STREAM_TRIGGERS_ATTR} on '{workflow_cls.__qualname__}'."
-                )
-            existing_decls = existing_raw
-        if any(item.trigger_name == decl.trigger_name for item in existing_decls):
-            raise ValueError(
-                f"Workflow class '{workflow_cls.__qualname__}' already declares @stream_trigger "
-                f"'{decl.trigger_name}'; duplicate trigger_name is forbidden."
-            )
-        updated_decls = (decl, *existing_decls)
-        type.__setattr__(workflow_cls, WORKFLOW_STREAM_TRIGGERS_ATTR, updated_decls)
-        return workflow_cls
-
-    return _decorator
-
-
-def get_workflow_stream_triggers(
-    workflow_cls: type[object],
-) -> tuple[WorkflowStreamTriggerSpec, ...]:
-    """Resolve all ``WorkflowStreamTriggerSpec`` declarations on a workflow class."""
-    if not isinstance(workflow_cls, type):
-        raise TypeError(f"workflow_cls must be a class, got {type(workflow_cls).__name__}")
-    raw_decls = workflow_cls.__dict__.get(WORKFLOW_STREAM_TRIGGERS_ATTR)
-    if raw_decls is None:
-        return ()
-    if not isinstance(raw_decls, tuple) or not all(
-        isinstance(item, _StreamTriggerDeclaration) for item in raw_decls
-    ):
-        raise TypeError(
-            f"Invalid {WORKFLOW_STREAM_TRIGGERS_ATTR} on '{workflow_cls.__qualname__}'."
-        )
-    decls = raw_decls
-    wf_name = resolve_workflow_type_name(workflow_cls)
-    if wf_name is None:
-        raise ValueError(
-            f"Workflow '{workflow_cls.__qualname__}' declares @stream_trigger but is missing @workflow.defn."
-        )
-    tier = get_workflow_tier(workflow_cls)
-    if tier is None:
-        raise ValueError(
-            f"Workflow '{wf_name}' ({workflow_cls.__qualname__}) declares @stream_trigger "
-            "but is missing @workflow_tier(WorkflowTaskQueue.<TIER>)."
-        )
-    return tuple(
-        WorkflowStreamTriggerSpec(
-            trigger_name=decl.trigger_name,
-            topic=decl.topic,
-            consumer_group=decl.consumer_group,
-            workflow_cls=workflow_cls,
-            workflow_type_name=wf_name,
-            task_queue=tier,
-            max_batch_size=decl.max_batch_size,
-            max_batch_wait_ms=decl.max_batch_wait_ms,
-            dispatch_mode=decl.dispatch_mode,
-            signal_name=decl.signal_name,
-            correlation_key_path=decl.correlation_key_path,
-            fallback_correlation_key_paths=decl.fallback_correlation_key_paths,
-        )
-        for decl in decls
-    )
 
 
 def normalize_activity_queue_targets(
@@ -456,7 +250,6 @@ class WorkflowCatalog:
     _all: tuple[type[object], ...]
     _type_names: Mapping[type[object], str]
     _required_activities: Mapping[type[object], tuple[str, ...]]
-    _stream_triggers: Mapping[str, WorkflowStreamTriggerSpec]
 
     @classmethod
     def from_workflows(cls, workflows: Sequence[type[object]]) -> WorkflowCatalog:
@@ -467,7 +260,6 @@ class WorkflowCatalog:
         seen_names: dict[str, type[object]] = {}
         type_names: dict[type[object], str] = {}
         required_map: dict[type[object], tuple[str, ...]] = {}
-        trigger_map: dict[str, WorkflowStreamTriggerSpec] = {}
 
         for workflow_cls in workflows:
             if not isinstance(workflow_cls, type):
@@ -491,14 +283,6 @@ class WorkflowCatalog:
                     f"Duplicate Temporal workflow type name '{wf_name}' registered by "
                     f"'{existing.__qualname__}' and '{workflow_cls.__qualname__}'."
                 )
-            for trigger_spec in get_workflow_stream_triggers(workflow_cls):
-                other = trigger_map.get(trigger_spec.trigger_name)
-                if other is not None:
-                    raise ValueError(
-                        f"Duplicate stream trigger_name '{trigger_spec.trigger_name}' declared by "
-                        f"'{other.workflow_cls.__qualname__}' and '{workflow_cls.__qualname__}'."
-                    )
-                trigger_map[trigger_spec.trigger_name] = trigger_spec
             seen_names[wf_name] = workflow_cls
             type_names[workflow_cls] = wf_name
             required_map[workflow_cls] = get_workflow_required_activities(workflow_cls)
@@ -511,22 +295,21 @@ class WorkflowCatalog:
         all_sorted = tuple(
             wf_cls for _, wf_cls in sorted(seen_names.items(), key=lambda item: item[0])
         )
-        sorted_triggers = {k: trigger_map[k] for k in sorted(trigger_map)}
         return cls(
             _by_tier=MappingProxyType(frozen_tiers),
             _all=all_sorted,
             _type_names=MappingProxyType(type_names),
             _required_activities=MappingProxyType(required_map),
-            _stream_triggers=MappingProxyType(sorted_triggers),
         )
 
-    def stream_triggers(self) -> tuple[WorkflowStreamTriggerSpec, ...]:
-        """Return all registered ``@stream_trigger`` specs in deterministic name order."""
-        return tuple(self._stream_triggers.values())
-
-    def stream_trigger(self, trigger_name: str) -> WorkflowStreamTriggerSpec | None:
-        """Resolve one ``WorkflowStreamTriggerSpec`` by normalized ``trigger_name``."""
-        return self._stream_triggers.get(trigger_name.strip().lower())
+    def tier_for_workflow_type(self, workflow_type_name: str) -> WorkflowTaskQueue | None:
+        """Return the ``WorkflowTaskQueue`` for ``workflow_type_name``, or ``None`` if unregistered."""
+        clean = workflow_type_name.strip()
+        for tier, classes in self._by_tier.items():
+            for wf_cls in classes:
+                if self._type_names[wf_cls] == clean:
+                    return tier
+        return None
 
     def workflows_for_tier(self, tier: WorkflowTaskQueue) -> tuple[type[object], ...]:
         """Return all registered workflow classes assigned to ``tier`` in deterministic order."""

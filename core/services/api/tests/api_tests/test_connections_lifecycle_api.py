@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 from api.ports import ApiRuntime
+from config import RuntimeSettings
 from security import HmacSha256Signer
 
 from ._connection_test_fakes import (
@@ -42,6 +43,9 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
     )
 
     app = create_app(
+        settings=RuntimeSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}
+        ),
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
             platform_ops_store=ops_store,
@@ -53,7 +57,7 @@ def test_connections_full_lifecycle_discover_schedule_sync_webhook() -> None:
             sync_orchestrator=orchestrator,
             secret_provider=secrets,
             allow_http_endpoints=True,
-        )
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}

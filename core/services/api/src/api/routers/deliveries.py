@@ -16,7 +16,7 @@ from api.application import (
     ReplayDeliveryCommand,
     ReplayDeliveryUseCase,
 )
-from api.ports import AuthenticatedOperator, PiiVisibilityMode, resolve_plugin_bundle
+from api.ports import AuthenticatedOperator, PiiVisibilityMode, resolve_module_catalog
 from api.runtime import get_api_runtime, require_ops_store
 from audit import (
     OperatorAuditEntry,
@@ -160,13 +160,13 @@ async def get_delivery_detail(
     ops_store = require_ops_store(runtime)
     res = await GetDeliveryDetailUseCase(
         ops_store=ops_store,
-        delivery_workflow_id_resolver=runtime.plugin_extensions.delivery_workflow_id_resolver,
+        delivery_workflow_id_resolver=runtime.module_extensions.delivery_workflow_id_resolver,
     ).execute(GetDeliveryDetailQuery(delivery_id=delivery_id))
     if res.is_err:
         raise_http_for_domain_error(res.unwrap_err())
     detail = res.unwrap()
     e = detail.entry
-    bundle = resolve_plugin_bundle(runtime)
+    bundle = resolve_module_catalog(runtime)
     redact_payloads = True
     if e.source_ref_type.strip().upper() in bundle.non_pii_delivery_source_ref_types:
         redact_payloads = False

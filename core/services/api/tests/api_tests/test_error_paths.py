@@ -131,7 +131,7 @@ def test_platform_endpoints_fail_closed_503_when_adapters_unconfigured() -> None
         create_app(
             settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
-            plugins=(),
+            manifests=(),
         )
     )
     viewer_hdr = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}

@@ -15,7 +15,7 @@ from connections import (
     ConnectionStatus,
 )
 from delivery_ledger.executor import TwoPhaseDeliveryExecutor
-from energy_canonical import (
+from energy.entities.models import (
     CommandResponseMode,
     CommandTransport,
     ConnectionCategory,
@@ -28,7 +28,7 @@ from energy_canonical import (
     HesDispatchMode,
     HesVendor,
 )
-from energy_connectors.enterprise import (
+from energy.workflows.gateways.enterprise import (
     MdmCommandCallbackAdapter,
     RestCisBillingAdapter,
     RestHesDeviceCommandAdapter,

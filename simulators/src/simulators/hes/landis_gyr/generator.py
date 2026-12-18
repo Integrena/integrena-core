@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import UTC, timedelta
 from decimal import Decimal
 
-from energy_canonical import ProfileType
+from energy.entities.models import ProfileType
 from simulators.common.payload_spec import (
     IntervalGenerationSpec,
     deterministic_kwh,

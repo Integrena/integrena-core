@@ -15,7 +15,7 @@ from api.application.webhooks import (
 from api.main import create_app
 from api.ports import ApiRuntime
 from connections import ConnectionProtocol, ConnectionSpec, PlatformConnectionCategory
-from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
+from http_api import ApiModuleExtensions, CommandSignalTarget
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -115,8 +115,8 @@ async def test_signal_workflow_blocks_cross_connection_idor_enforces_claim_check
             ingress_dispatcher=dispatcher,
             secret_provider=secrets,
         ),
-        plugins=(),
-        plugin_extensions=ApiPluginRuntimeExtensions(
+        manifests=(),
+        module_extensions=ApiModuleExtensions(
             command_correlation_resolver=resolver,
         ),
     )

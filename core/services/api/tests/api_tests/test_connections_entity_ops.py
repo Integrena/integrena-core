@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 from api.ports import ApiRuntime
+from config import RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionEntityConfig,
@@ -46,6 +47,9 @@ def test_entity_sync_override_stop_clears_schedule() -> None:
     orchestrator = FakeSyncOrchestrator()
 
     app = create_app(
+        settings=RuntimeSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}
+        ),
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
             platform_ops_store=ops_store,
@@ -53,7 +57,7 @@ def test_entity_sync_override_stop_clears_schedule() -> None:
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,
             allow_http_endpoints=True,
-        )
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}
@@ -139,6 +143,9 @@ def test_entity_remove_endpoint_deletes_subscription() -> None:
     orchestrator = FakeSyncOrchestrator()
 
     app = create_app(
+        settings=RuntimeSettings.from_env(
+            {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_MODULES": "energy"}
+        ),
         runtime=ApiRuntime(
             authz_runtime=oidc.authz_runtime,
             platform_ops_store=ops_store,
@@ -146,7 +153,7 @@ def test_entity_remove_endpoint_deletes_subscription() -> None:
             sync_run_repo=run_repo,
             sync_orchestrator=orchestrator,
             allow_http_endpoints=True,
-        )
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}

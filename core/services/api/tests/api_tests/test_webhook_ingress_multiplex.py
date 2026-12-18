@@ -19,7 +19,7 @@ from connections import (
     PlatformConnectionCategory,
     SyncMode,
 )
-from http_api import ApiPluginRuntimeExtensions, CommandSignalTarget
+from http_api import ApiModuleExtensions, CommandSignalTarget
 from webhooks import (
     PayloadSemantic,
     VerificationStrategy,
@@ -40,7 +40,7 @@ from ._fakes import InMemoryPlatformOpsStore, OidcTestHarness
 from ._ingress_test_fakes import (
     FakeIngressDispatcher,
     InMemoryCommandCorrelationResolver,
-    StubLayer1SolutionPlugin,
+    build_stub_module_manifest,
     sign_hmac,
 )
 
@@ -135,13 +135,13 @@ async def test_unified_ingress_multiplexes_data_command_secret_rotation_late_cal
             ingress_dispatcher=dispatcher,
             secret_provider=secrets,
         ),
-        plugins=(
-            StubLayer1SolutionPlugin(
+        manifests=(
+            build_stub_module_manifest(
                 canonical_entities=frozenset({"SAMPLE_ASSET"}),
                 webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW}),
             ),
         ),
-        plugin_extensions=ApiPluginRuntimeExtensions(
+        module_extensions=ApiModuleExtensions(
             command_correlation_resolver=resolver,
         ),
     )
@@ -231,7 +231,9 @@ async def test_webhook_route_rejects_non_allowlisted_start_workflow() -> None:
             platform_ops_store=InMemoryPlatformOpsStore(),
             webhook_endpoint_repo=wh_repo,
         ),
-        plugins=(StubLayer1SolutionPlugin(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),),
+        manifests=(
+            build_stub_module_manifest(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),
+        ),
     )
     client = TestClient(app)
     op_headers = {"Authorization": f"Bearer {oidc.mint_token('usr_operator')}"}
@@ -288,7 +290,9 @@ async def test_hmac_replay_rejected_when_unsigned_headers_vary() -> None:
             ingress_dispatcher=dispatcher,
             secret_provider=secrets,
         ),
-        plugins=(StubLayer1SolutionPlugin(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),),
+        manifests=(
+            build_stub_module_manifest(webhook_workflows=frozenset({_ALLOWLISTED_WORKFLOW})),
+        ),
     )
     client = TestClient(app)
     ts = int(datetime.now(UTC).timestamp())

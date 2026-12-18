@@ -19,7 +19,8 @@ dependencies = [
     "delivery-ledger",
     "webhooks",
     "policies",
-    "plugins",
+    "connectors",
+    "runtime[api]",
     "http-api",
     "http-client",
     "storage",
@@ -44,7 +45,8 @@ connections = { workspace = true }
 delivery-ledger = { workspace = true }
 webhooks = { workspace = true }
 policies = { workspace = true }
-plugins = { workspace = true }
+connectors = { workspace = true }
+runtime = { workspace = true }
 http-api = { workspace = true }
 http-client = { workspace = true }
 storage = { workspace = true }

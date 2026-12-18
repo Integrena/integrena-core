@@ -15,8 +15,17 @@ from api.ports import ApiRuntime
 from api.routers import ALL_ROUTERS
 from config import RuntimeSettings
 from database import DatabaseError
-from http_api import ApiPluginRuntimeExtensions, mount_plugin_routers
-from plugins.api import ApiSolutionPlugin, compose_api_plugin_bundle, load_api_plugins
+from runtime import (
+    ModuleManifest,
+    load_module_manifests,
+)
+from runtime.api import (
+    ApiModuleExtensions,
+    ApiModuleSpec,
+    compose_api_module_catalog,
+    mount_module_routers,
+    resolve_api_modules,
+)
 from security import scrub_string_value
 
 logger = structlog.get_logger(__name__)
@@ -82,8 +91,9 @@ def create_app(
     settings: RuntimeSettings | None = None,
     *,
     runtime: ApiRuntime | None = None,
-    plugins: Sequence[ApiSolutionPlugin] | None = None,
-    plugin_extensions: ApiPluginRuntimeExtensions | None = None,
+    manifests: Sequence[ModuleManifest] | None = None,
+    api_modules: Sequence[ApiModuleSpec] | None = None,
+    module_extensions: ApiModuleExtensions | None = None,
 ) -> FastAPI:
     """Build the pure HTTP Operations Cockpit FastAPI application.
 
@@ -92,34 +102,42 @@ def create_app(
     closed with HTTP 503 when ``runtime`` or ``runtime.authz_runtime`` is not wired.
     """
     resolved = settings or RuntimeSettings.from_env()
-    if runtime is not None and runtime.plugin_bundle is not None:
-        if plugins is not None:
+    if runtime is not None and runtime.module_catalog is not None:
+        if manifests is not None:
             raise ValueError(
-                "Cannot pass both 'plugins' and a 'runtime' that already defines 'plugin_bundle'."
+                "Cannot pass both 'manifests' and a 'runtime' that already defines 'module_catalog'."
             )
-        plugin_bundle = runtime.plugin_bundle
-        resolved_plugins = (
-            load_api_plugins(plugin_bundle.plugin_names) if plugin_bundle.plugin_names else ()
+        module_catalog = runtime.module_catalog
+        resolved_manifests = (
+            load_module_manifests(module_catalog.module_names)
+            if api_modules is None and module_catalog.module_names
+            else ()
         )
         hydrated_runtime = runtime
     else:
-        resolved_plugins = (
-            tuple(plugins) if plugins is not None else load_api_plugins(resolved.enabled_solutions)
+        resolved_manifests = (
+            tuple(manifests)
+            if manifests is not None
+            else load_module_manifests(resolved.enabled_modules)
         )
-        plugin_bundle = compose_api_plugin_bundle(resolved_plugins)
+        module_catalog = compose_api_module_catalog(resolved_manifests)
         if runtime is None:
             hydrated_runtime = ApiRuntime(
                 authz_runtime=None,
-                plugin_bundle=plugin_bundle,
+                module_catalog=module_catalog,
             )
         else:
-            hydrated_runtime = replace(runtime, plugin_bundle=plugin_bundle)
+            hydrated_runtime = replace(runtime, module_catalog=module_catalog)
 
-    if plugin_extensions is not None:
-        hydrated_runtime = replace(hydrated_runtime, plugin_extensions=plugin_extensions)
+    if module_extensions is not None:
+        hydrated_runtime = replace(hydrated_runtime, module_extensions=module_extensions)
+
+    resolved_api_modules = (
+        tuple(api_modules) if api_modules is not None else resolve_api_modules(resolved_manifests)
+    )
 
     app = FastAPI(
-        title=plugin_bundle.api_title,
+        title=module_catalog.api_title,
         version="0.1.0",
     )
     app.state.settings = resolved
@@ -128,7 +146,7 @@ def create_app(
 
     for router in ALL_ROUTERS:
         app.include_router(router)
-    mount_plugin_routers(app, resolved_plugins)
+    mount_module_routers(app, resolved_api_modules)
 
     return app
 
@@ -136,22 +154,28 @@ def create_app(
 def create_production_app(
     settings: RuntimeSettings | None = None,
     *,
-    plugins: Sequence[ApiSolutionPlugin] | None = None,
+    manifests: Sequence[ModuleManifest] | None = None,
+    api_modules: Sequence[ApiModuleSpec] | None = None,
 ) -> FastAPI:
     """Production Composition Root wiring pure HTTP clients, DB pool, and Local PDP via lifespan."""
     resolved = settings or RuntimeSettings.from_env()
-    resolved_plugins = (
-        tuple(plugins) if plugins is not None else load_api_plugins(resolved.enabled_solutions)
+    resolved_manifests = (
+        tuple(manifests)
+        if manifests is not None
+        else load_module_manifests(resolved.enabled_modules)
     )
-    plugin_bundle = compose_api_plugin_bundle(resolved_plugins)
+    module_catalog = compose_api_module_catalog(resolved_manifests)
+    resolved_api_modules = (
+        tuple(api_modules) if api_modules is not None else resolve_api_modules(resolved_manifests)
+    )
 
     app = FastAPI(
-        title=plugin_bundle.api_title,
+        title=module_catalog.api_title,
         version="0.1.0",
         lifespan=build_production_lifespan(
             resolved=resolved,
-            resolved_plugins=resolved_plugins,
-            plugin_bundle=plugin_bundle,
+            resolved_api_modules=resolved_api_modules,
+            module_catalog=module_catalog,
         ),
     )
     app.state.settings = resolved
@@ -160,6 +184,6 @@ def create_production_app(
 
     for router in ALL_ROUTERS:
         app.include_router(router)
-    mount_plugin_routers(app, resolved_plugins)
+    mount_module_routers(app, resolved_api_modules)
 
     return app

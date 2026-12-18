@@ -19,7 +19,7 @@ import structlog
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response
 
-from energy_canonical import HesVendor
+from energy.entities.models import HesVendor
 from http_client.soap import (
     WsSecurityPasswordMode,
     WsSecurityUsernameToken,

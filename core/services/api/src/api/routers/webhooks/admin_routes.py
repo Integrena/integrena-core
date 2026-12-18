@@ -20,7 +20,7 @@ from api.application.webhooks import (
     UpdateWebhookEndpointCommand,
     UpdateWebhookEndpointUseCase,
 )
-from api.ports import AuthenticatedOperator, resolve_plugin_bundle
+from api.ports import AuthenticatedOperator, resolve_module_catalog
 from api.routers.webhooks.schemas import (
     CreateWebhookEndpointRequest,
     CreateWebhookEventRouteRequest,
@@ -217,7 +217,7 @@ async def create_webhook_event_route(
     ],
 ) -> WebhookEventRouteResponse:
     runtime = get_api_runtime(request)
-    bundle = resolve_plugin_bundle(runtime)
+    bundle = resolve_module_catalog(runtime)
     res = await CreateWebhookEventRouteUseCase(
         webhook_endpoint_repo=runtime.webhook_endpoint_repo,
         connection_repo=runtime.connection_repo,
