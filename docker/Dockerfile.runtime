@@ -97,7 +97,7 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package energy \
     --package worker \
     && rm -f /app/core/services/worker/package.json \
-    && rm -rf /app/core/services/api /app/core/platform/http_api /app/simulators \
+    && rm -rf /app/core/services/api /app/core/platform/http_api /app/core/platform/sharding /app/core/platform/identity /app/core/control-plane /app/apps /app/simulators \
     && chmod -R a-w /app/.venv /app/core /app/solutions /app/migrations
 
 

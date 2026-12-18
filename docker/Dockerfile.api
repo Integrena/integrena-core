@@ -78,7 +78,7 @@ COPY core/services/api/ ./core/services/api/
 
 RUN uv sync --frozen --package api --package energy --package connectors --extra api --no-dev --no-cache \
     && rm -f /app/core/services/api/package.json \
-    && rm -rf /app/core/platform/pubsub /app/core/platform/sftp /app/core/platform/olap /app/core/services/worker /app/simulators \
+    && rm -rf /app/core/platform/pubsub /app/core/platform/sftp /app/core/platform/olap /app/core/platform/sharding /app/core/platform/identity /app/core/control-plane /app/apps /app/core/services/worker /app/simulators \
     && chmod -R a-w /app/.venv /app/core /app/solutions
 
 
