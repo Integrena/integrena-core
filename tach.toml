@@ -10,6 +10,8 @@ source_roots = [
     "core/platform/secret_store/src",
     "core/platform/security/src",
     "core/platform/authz/src",
+    "core/platform/identity/src",
+    "core/control-plane/src",
     "core/platform/database/src",
     "core/platform/sharding/src",
     "core/platform/pubsub/src",
@@ -33,6 +35,7 @@ source_roots = [
     "solutions/energy/src",
     "core/services/api/src",
     "core/services/worker/src",
+    "apps/sample_saas/src",
     "simulators/src",
 ]
 
@@ -129,7 +132,7 @@ depends_on = [
 
 [[modules]]
 path = "sharding.migrations"
-depends_on = ["database", "sharding.domain"]
+depends_on = ["database", "runtime", "sharding.domain"]
 
 [[modules]]
 path = "sharding.manifest"
@@ -147,6 +150,170 @@ depends_on = [
     "sharding.domain",
     "sharding.manifest",
     "sharding.ports",
+]
+
+# Intra-package hexagonal boundaries inside identity (Control Plane AuthN Directory):
+[[modules]]
+path = "identity.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "identity.ports"
+depends_on = ["seedwork", "identity.domain"]
+
+[[modules]]
+path = "identity.application"
+depends_on = [
+    "observability",
+    "seedwork",
+    "identity.domain",
+    "identity.ports",
+]
+
+[[modules]]
+path = "identity.adapters"
+depends_on = [
+    "database",
+    "observability",
+    "security",
+    "seedwork",
+    "identity.domain",
+    "identity.ports",
+]
+
+[[modules]]
+path = "identity.manifest"
+depends_on = ["runtime.manifest"]
+
+[[modules]]
+path = "identity.migrations"
+depends_on = []
+
+[[modules]]
+path = "identity.testing"
+depends_on = ["seedwork", "identity.domain", "identity.ports"]
+
+[[modules]]
+path = "identity"
+depends_on = [
+    "identity.adapters",
+    "identity.application",
+    "identity.domain",
+    "identity.manifest",
+    "identity.ports",
+]
+
+# Hexagonal boundaries inside control_plane (SaaS Control Plane — NEVER imported by platform/solutions):
+[[modules]]
+path = "control_plane.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "control_plane.ports"
+depends_on = ["identity.ports", "seedwork", "control_plane.domain"]
+
+[[modules]]
+path = "control_plane.application"
+depends_on = [
+    "identity.domain",
+    "identity.ports",
+    "observability",
+    "seedwork",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.adapters"
+depends_on = [
+    "authz",
+    "database",
+    "identity.adapters",
+    "identity.domain",
+    "identity.ports",
+    "seedwork",
+    "sharding.adapters",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.api"
+depends_on = [
+    "authz",
+    "database",
+    "http_api",
+    "identity.application",
+    "identity.domain",
+    "identity.ports",
+    "seedwork",
+    "control_plane.application",
+    "control_plane.domain",
+    "control_plane.ports",
+]
+
+[[modules]]
+path = "control_plane.manifest"
+depends_on = ["runtime.manifest"]
+
+[[modules]]
+path = "control_plane.migrations"
+depends_on = []
+
+[[modules]]
+path = "control_plane.testing"
+depends_on = ["identity.domain", "identity.ports", "identity.testing", "seedwork", "control_plane.domain", "control_plane.ports"]
+
+[[modules]]
+path = "control_plane"
+depends_on = [
+    "control_plane.adapters",
+    "control_plane.api",
+    "control_plane.application",
+    "control_plane.domain",
+    "control_plane.manifest",
+    "control_plane.ports",
+]
+
+# Reference Multi-Tenant SaaS Product (ZERO sharding/control_plane/solutions imports):
+[[modules]]
+path = "sample_saas.domain"
+depends_on = ["seedwork"]
+
+[[modules]]
+path = "sample_saas.models"
+depends_on = ["database"]
+
+[[modules]]
+path = "sample_saas.repository"
+depends_on = ["database", "seedwork", "sample_saas.domain", "sample_saas.models"]
+
+[[modules]]
+path = "sample_saas.api"
+depends_on = [
+    "http_api",
+    "runtime.api",
+    "seedwork",
+    "sample_saas.domain",
+    "sample_saas.repository",
+]
+
+[[modules]]
+path = "sample_saas.manifest"
+depends_on = ["authz", "runtime.manifest", "seedwork"]
+
+[[modules]]
+path = "sample_saas.migrations"
+depends_on = []
+
+[[modules]]
+path = "sample_saas"
+depends_on = [
+    "sample_saas.api",
+    "sample_saas.domain",
+    "sample_saas.manifest",
+    "sample_saas.models",
+    "sample_saas.repository",
 ]
 
 # Intra-package hexagonal boundaries inside authz (4-Layer Local PDP):
@@ -790,8 +957,13 @@ depends_on = [
 ]
 
 [[modules]]
+path = "runtime._overlay_manifests"
+depends_on = []
+
+[[modules]]
 path = "runtime.manifest"
 depends_on = [
+    "runtime._overlay_manifests",
     "seedwork",
     "authz",
     "connections",

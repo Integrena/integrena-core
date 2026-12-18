@@ -15,11 +15,12 @@ from alembic.config import Config
 from config import RuntimeSettings, TenancyMode
 from runtime.loader import (
     EntryPointPort,
+    load_control_migration_manifests,
     load_module_manifests,
     load_tenancy_manifest,
     resolve_callable_ref,
 )
-from runtime.manifest import ModuleManifest
+from runtime.manifest import ModuleManifest, TenantTableOverlaySpec
 
 _DEFAULT_ALEMBIC_INI = Path("migrations/alembic.ini")
 
@@ -121,7 +122,18 @@ def build_alembic_config(
                 tenancy_manifest.control_migrations_dir,
                 label=f"Tenancy '{tenancy_manifest.name}' control",
             )
-        cfg.set_main_option("sqlalchemy.url", cp_url)
+        for cp_manifest in load_control_migration_manifests(entry_points_fn=entry_points_fn):
+            _append_unique_dir(
+                locations,
+                seen_locs,
+                cp_manifest.migrations_dir,
+                label=f"ControlMigrations '{cp_manifest.name}'",
+            )
+        if not locations:
+            raise RuntimeError(
+                "No control-plane migration locations were discovered for '--mt-scope control-plane'."
+            )
+        cfg.set_main_option("sqlalchemy.url", cp_url.replace("%", "%%"))
         cfg.set_main_option("path_separator", "os")
         cfg.set_main_option("version_locations", os.pathsep.join(locations))
         return cfg, resolved_manifests
@@ -153,15 +165,28 @@ def build_alembic_config(
                 tenancy_manifest.tenant_rls_migrations_dir,
                 label=f"Tenancy '{tenancy_manifest.name}' RLS",
             )
-        if (
-            mt_scope is MultiTenantMigrationScope.ALL
-            and tenancy_manifest.control_migrations_dir is not None
-        ):
-            _append_unique_dir(
-                locations,
-                seen_locs,
-                tenancy_manifest.control_migrations_dir,
-                label=f"Tenancy '{tenancy_manifest.name}' control",
+        if mt_scope is MultiTenantMigrationScope.ALL:
+            if tenancy_manifest.control_migrations_dir is not None:
+                _append_unique_dir(
+                    locations,
+                    seen_locs,
+                    tenancy_manifest.control_migrations_dir,
+                    label=f"Tenancy '{tenancy_manifest.name}' control",
+                )
+            for cp_manifest in load_control_migration_manifests(entry_points_fn=entry_points_fn):
+                _append_unique_dir(
+                    locations,
+                    seen_locs,
+                    cp_manifest.migrations_dir,
+                    label=f"ControlMigrations '{cp_manifest.name}'",
+                )
+        overlay_specs: tuple[TenantTableOverlaySpec, ...] = tuple(
+            spec for manifest in resolved_manifests for spec in manifest.tenant_overlay_specs
+        )
+        if overlay_specs and tenancy_manifest.module_overlay_factory is not None:
+            cfg.attributes["module_tenant_overlay_specs"] = overlay_specs
+            cfg.attributes["module_tenant_overlay_factory"] = (
+                tenancy_manifest.module_overlay_factory
             )
 
     cfg.set_main_option("path_separator", "os")
@@ -169,9 +194,14 @@ def build_alembic_config(
     return cfg, resolved_manifests
 
 
+def _run_upgrade(cfg: Config, ns: argparse.Namespace) -> None:
+    cfg.attributes["apply_module_tenant_overlays"] = True
+    command.upgrade(cfg, str(ns.revision))
+
+
 _MIGRATE_COMMANDS: Mapping[str, Callable[[Config, argparse.Namespace], None]] = MappingProxyType(
     {
-        "upgrade": lambda cfg, ns: command.upgrade(cfg, str(ns.revision)),
+        "upgrade": _run_upgrade,
         "downgrade": lambda cfg, ns: command.downgrade(cfg, str(ns.revision)),
         "heads": lambda cfg, _ns: command.heads(cfg, verbose=True),
         "current": lambda cfg, _ns: command.current(cfg, verbose=True),

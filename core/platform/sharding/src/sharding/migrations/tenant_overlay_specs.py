@@ -2,42 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class ScopedUniqueConstraintSpec:
-    """Natural-key UniqueConstraint rebuilt under ``(tenant_id, *columns)`` with identical name."""
-
-    table: str
-    constraint_name: str
-    columns: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class ScopedPartialUniqueIndexSpec:
-    """Partial unique index rebuilt under ``(tenant_id, *columns)`` preserving predicate."""
-
-    table: str
-    index_name: str
-    columns: tuple[str, ...]
-    where_sql: str
-
-
-@dataclass(frozen=True)
-class CompositeForeignKeySpec:
-    """Single-column FK upgraded to composite ``(tenant_id, fk_column)`` FK."""
-
-    table: str
-    fk_column: str
-    parent_table: str
-    parent_column: str = "id"
-    on_delete_sql: str = "CASCADE"
-
-    @property
-    def composite_name(self) -> str:
-        return f"fk_{self.table}_tenant_{self.fk_column}"
-
+from runtime import (
+    CompositeFkOverlaySpec,
+    ScopedPartialIndexOverlaySpec,
+    ScopedUniqueOverlaySpec,
+    TenantTableOverlaySpec,
+)
 
 PLATFORM_TENANT_TABLES: tuple[str, ...] = (
     "delivery_ledger",
@@ -62,68 +32,66 @@ PLATFORM_TENANT_TABLES: tuple[str, ...] = (
     "policies",
 )
 
-PLATFORM_SCOPED_UNIQUE_CONSTRAINTS: tuple[ScopedUniqueConstraintSpec, ...] = (
-    ScopedUniqueConstraintSpec(
+PLATFORM_SCOPED_UNIQUE_CONSTRAINTS: tuple[ScopedUniqueOverlaySpec, ...] = (
+    ScopedUniqueOverlaySpec(
         "delivery_ledger", "uq_delivery_ledger_idempotency_key", ("idempotency_key",)
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "replay_ledger", "uq_replay_ledger_idempotency_key", ("idempotency_key",)
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "global_entity_map",
         "uq_gem_external_lookup",
         ("entity_type", "external_system", "external_id"),
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "global_entity_map",
         "uq_gem_canonical_lookup",
         ("entity_type", "canonical_id", "external_system"),
     ),
-    ScopedUniqueConstraintSpec("connections", "uq_connections_slug", ("slug",)),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec("connections", "uq_connections_slug", ("slug",)),
+    ScopedUniqueOverlaySpec(
         "connection_entities",
         "uq_connection_entities_source",
         ("connection_id", "source_entity_name"),
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "connection_oauth_tokens", "uq_connection_oauth_tokens_connection_id", ("connection_id",)
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "notification_templates",
         "uq_notification_templates_event_channel",
         ("event_type", "channel"),
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "notification_cooldown_buckets",
         "uq_notification_cooldown_buckets_key",
         ("route_id", "dedup_key", "bucket_epoch"),
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "notification_records", "uq_notification_records_idempotency_key", ("idempotency_key",)
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "notification_inbox_states",
         "uq_notification_inbox_states_key",
         ("notification_id", "user_subject"),
     ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec(
         "notification_user_preferences",
         "uq_notification_user_prefs_key",
         ("user_subject", "event_type", "channel"),
     ),
-    ScopedUniqueConstraintSpec(
-        "webhook_endpoints", "uq_webhook_endpoints_slug", ("endpoint_slug",)
-    ),
-    ScopedUniqueConstraintSpec(
+    ScopedUniqueOverlaySpec("webhook_endpoints", "uq_webhook_endpoints_slug", ("endpoint_slug",)),
+    ScopedUniqueOverlaySpec(
         "webhook_event_routes",
         "uq_webhook_routes_endpoint_pattern",
         ("endpoint_id", "event_pattern"),
     ),
-    ScopedUniqueConstraintSpec("policies", "uq_policies_policy_key", ("policy_key",)),
+    ScopedUniqueOverlaySpec("policies", "uq_policies_policy_key", ("policy_key",)),
 )
 
-PLATFORM_SCOPED_PARTIAL_INDEXES: tuple[ScopedPartialUniqueIndexSpec, ...] = (
-    ScopedPartialUniqueIndexSpec(
+PLATFORM_SCOPED_PARTIAL_INDEXES: tuple[ScopedPartialIndexOverlaySpec, ...] = (
+    ScopedPartialIndexOverlaySpec(
         table="raw_event_audit",
         index_name="uq_raw_event_audit_dedup_key",
         columns=("source_system", "event_type", "external_dedup_key"),
@@ -139,44 +107,77 @@ PLATFORM_COMPOSITE_FK_PARENTS: tuple[str, ...] = (
     "webhook_endpoints",
 )
 
-PLATFORM_COMPOSITE_FOREIGN_KEYS: tuple[CompositeForeignKeySpec, ...] = (
-    CompositeForeignKeySpec(
-        "connection_entities", "connection_id", "connections", on_delete_sql="CASCADE"
-    ),
-    CompositeForeignKeySpec(
-        "sync_runs", "connection_entity_id", "connection_entities", on_delete_sql="CASCADE"
-    ),
-    CompositeForeignKeySpec(
-        "connection_oauth_tokens", "connection_id", "connections", on_delete_sql="CASCADE"
-    ),
-    CompositeForeignKeySpec(
-        "notification_cooldown_buckets", "route_id", "notification_routes", on_delete_sql="CASCADE"
-    ),
-    CompositeForeignKeySpec(
-        "notification_deliveries",
-        "notification_id",
-        "notification_records",
-        on_delete_sql="CASCADE",
-    ),
-    CompositeForeignKeySpec(
+
+def _fk(
+    table: str,
+    fk_column: str,
+    parent_table: str,
+    *,
+    parent_column: str = "id",
+    on_delete_sql: str = "CASCADE",
+) -> CompositeFkOverlaySpec:
+    return CompositeFkOverlaySpec(
+        table=table,
+        fk_column=fk_column,
+        parent_table=parent_table,
+        parent_column=parent_column,
+        composite_name=f"fk_{table}_tenant_{fk_column}",
+        on_delete_sql=on_delete_sql,
+    )
+
+
+PLATFORM_COMPOSITE_FOREIGN_KEYS: tuple[CompositeFkOverlaySpec, ...] = (
+    _fk("connection_entities", "connection_id", "connections"),
+    _fk("sync_runs", "connection_entity_id", "connection_entities"),
+    _fk("connection_oauth_tokens", "connection_id", "connections"),
+    _fk("notification_cooldown_buckets", "route_id", "notification_routes"),
+    _fk("notification_deliveries", "notification_id", "notification_records"),
+    _fk(
         "notification_deliveries",
         "route_id",
         "notification_routes",
         on_delete_sql="SET NULL (route_id)",
     ),
-    CompositeForeignKeySpec(
-        "notification_inbox_states",
-        "notification_id",
-        "notification_records",
-        on_delete_sql="CASCADE",
-    ),
-    CompositeForeignKeySpec(
+    _fk("notification_inbox_states", "notification_id", "notification_records"),
+    _fk(
         "webhook_endpoints",
         "bound_connection_id",
         "connections",
         on_delete_sql="SET NULL (bound_connection_id)",
     ),
-    CompositeForeignKeySpec(
-        "webhook_event_routes", "endpoint_id", "webhook_endpoints", on_delete_sql="CASCADE"
-    ),
+    _fk("webhook_event_routes", "endpoint_id", "webhook_endpoints"),
 )
+
+
+def build_platform_overlay_specs() -> tuple[TenantTableOverlaySpec, ...]:
+    """Assemble ``TenantTableOverlaySpec`` sequence representing the 20 platform tenant tables."""
+    parent_set = frozenset(PLATFORM_COMPOSITE_FK_PARENTS)
+    return tuple(
+        TenantTableOverlaySpec(
+            table_name=tbl,
+            unique_constraints=tuple(
+                u for u in PLATFORM_SCOPED_UNIQUE_CONSTRAINTS if u.table == tbl
+            ),
+            partial_unique_indexes=tuple(
+                p for p in PLATFORM_SCOPED_PARTIAL_INDEXES if p.table == tbl
+            ),
+            composite_foreign_keys=tuple(
+                f for f in PLATFORM_COMPOSITE_FOREIGN_KEYS if f.table == tbl
+            ),
+            has_id_pk=(tbl in parent_set),
+        )
+        for tbl in PLATFORM_TENANT_TABLES
+    )
+
+
+PLATFORM_OVERLAY_SPECS: tuple[TenantTableOverlaySpec, ...] = build_platform_overlay_specs()
+
+__all__ = [
+    "PLATFORM_COMPOSITE_FK_PARENTS",
+    "PLATFORM_COMPOSITE_FOREIGN_KEYS",
+    "PLATFORM_OVERLAY_SPECS",
+    "PLATFORM_SCOPED_PARTIAL_INDEXES",
+    "PLATFORM_SCOPED_UNIQUE_CONSTRAINTS",
+    "PLATFORM_TENANT_TABLES",
+    "build_platform_overlay_specs",
+]

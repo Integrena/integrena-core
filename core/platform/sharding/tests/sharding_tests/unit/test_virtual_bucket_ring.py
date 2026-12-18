@@ -89,3 +89,68 @@ def test_virtual_bucket_ring_blocks_writes_to_write_fenced_shard() -> None:
 
     write_outcome = ring.resolve_subject_for_write(fenced_subject)
     assert write_outcome.status is ShardResolutionStatus.WRITE_FENCED
+
+
+@pytest.mark.unit
+def test_virtual_bucket_ring_validation_edge_cases() -> None:
+    with pytest.raises(ValueError, match="subject_key"):
+        compute_virtual_bucket("   ")
+    with pytest.raises(ValueError, match="ring_size"):
+        compute_virtual_bucket("t-1", ring_size=0)
+    with pytest.raises(ValueError, match="empty list"):
+        VirtualBucketRing.from_assignments(assignments=[], shards_by_id=_sample_shards())
+
+    shards = _sample_shards()
+    with pytest.raises(ValueError, match="contiguously"):
+        VirtualBucketRing.from_assignments(
+            assignments=[
+                VirtualBucketAssignmentDTO(
+                    assignment_id="bad-gap",
+                    app_slug="platform",
+                    bucket_start=1,
+                    bucket_end=VIRTUAL_BUCKET_RING_SIZE - 1,
+                    shard_id="shard-a",
+                )
+            ],
+            shards_by_id=shards,
+        )
+    with pytest.raises(ValueError, match="Missing ShardEndpointDTO"):
+        VirtualBucketRing.from_assignments(
+            assignments=[
+                VirtualBucketAssignmentDTO(
+                    assignment_id="missing",
+                    app_slug="platform",
+                    bucket_start=0,
+                    bucket_end=VIRTUAL_BUCKET_RING_SIZE - 1,
+                    shard_id="missing-shard",
+                )
+            ],
+            shards_by_id=shards,
+        )
+
+    inactive_ring = VirtualBucketRing.from_assignments(
+        assignments=[
+            VirtualBucketAssignmentDTO(
+                assignment_id="vba-inact",
+                app_slug="platform",
+                bucket_start=0,
+                bucket_end=VIRTUAL_BUCKET_RING_SIZE - 1,
+                shard_id="shard-inactive",
+            )
+        ],
+        shards_by_id={
+            "shard-inactive": ShardEndpointDTO(
+                shard_id="shard-inactive",
+                shard_name="Inactive",
+                writer_dsn="postgresql+asyncpg://u:p@localhost:5432/si",
+                reader_dsn="postgresql+asyncpg://u:p@localhost:5432/si",
+                status=DatabaseShardStatus.INACTIVE,
+                routing_strategy=ShardRoutingStrategy.VIRTUAL_BUCKET_RING,
+            )
+        },
+    )
+    assert inactive_ring.resolve_bucket(-1).status is ShardResolutionStatus.NOT_FOUND
+    assert inactive_ring.resolve_bucket(0).status is ShardResolutionStatus.NOT_FOUND
+    assert (
+        inactive_ring.resolve_subject_for_write("sub-1").status is ShardResolutionStatus.NOT_FOUND
+    )

@@ -9,7 +9,17 @@ from pathlib import Path
 import pytest
 from alembic.script import ScriptDirectory
 
-from runtime import CallableRef, ModuleManifest
+from runtime import (
+    CONTROL_MIGRATIONS_ENTRY_POINT_GROUP,
+    MODULE_ENTRY_POINT_GROUP,
+    TENANCY_ENTRY_POINT_GROUP,
+    CallableRef,
+    ControlMigrationsManifest,
+    ModuleManifest,
+    TenancyManifest,
+    TenantTableOverlaySpec,
+    load_control_migration_manifests,
+)
 from runtime.migrate import MultiTenantMigrationScope, build_alembic_config, load_module_tables
 
 _REPO_ROOT = Path(__file__).resolve().parents[6]
@@ -169,4 +179,145 @@ def test_build_alembic_config_control_plane_scope_uses_control_plane_db_url() ->
     assert cfg_cp.get_main_option("sqlalchemy.url") == (
         "postgresql+asyncpg://u:p@localhost:5432/cp_global"
     )
-    assert ScriptDirectory.from_config(cfg_cp).get_heads() == ["sharding_cp_0001"]
+    assert set(ScriptDirectory.from_config(cfg_cp).get_heads()) == {
+        "sharding_cp_0001",
+        "identity_cp_0001",
+        "control_plane_cp_0001",
+    }
+
+
+@pytest.mark.unit
+def test_control_migrations_discovery_merges_multiple_packages(tmp_path: Path) -> None:
+    migrations_root = tmp_path / "migrations"
+    (migrations_root / "versions").mkdir(parents=True)
+    alembic_ini = migrations_root / "alembic.ini"
+    alembic_ini.write_text(f"[alembic]\nscript_location = {migrations_root}\n", encoding="utf-8")
+
+    cp_a = tmp_path / "cp_a"
+    cp_b = tmp_path / "cp_b"
+    cp_a.mkdir()
+    cp_b.mkdir()
+
+    def _eps(group: str) -> tuple[_FakeEntryPoint, ...]:
+        if group == TENANCY_ENTRY_POINT_GROUP:
+            return (
+                _FakeEntryPoint(
+                    name="default",
+                    value="sharding:tenancy",
+                    target=lambda: TenancyManifest(name="default"),
+                ),
+            )
+        if group == CONTROL_MIGRATIONS_ENTRY_POINT_GROUP:
+            return (
+                _FakeEntryPoint(
+                    name="alpha",
+                    value="alpha:cp",
+                    target=lambda: ControlMigrationsManifest(name="alpha", migrations_dir=cp_a),
+                ),
+                _FakeEntryPoint(
+                    name="beta",
+                    value="beta:cp",
+                    target=lambda: ControlMigrationsManifest(name="beta", migrations_dir=cp_b),
+                ),
+            )
+        return ()
+
+    discovered = load_control_migration_manifests(entry_points_fn=_eps)
+    assert [m.name for m in discovered] == ["alpha", "beta"]
+
+    cfg_cp, _ = build_alembic_config(
+        alembic_ini=alembic_ini,
+        manifests=(),
+        mt_scope=MultiTenantMigrationScope.CONTROL_PLANE,
+        entry_points_fn=_eps,
+        environ={
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_TENANCY_MODE": "multi_tenant",
+            "INTEGRENA_CONTROL_PLANE_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/cp",
+        },
+    )
+    parts = (cfg_cp.get_main_option("version_locations") or "").split(os.pathsep)
+    assert parts == [str(cp_a.resolve()), str(cp_b.resolve())]
+
+
+@pytest.mark.unit
+def test_build_alembic_config_control_plane_fails_closed_when_empty(tmp_path: Path) -> None:
+    migrations_root = tmp_path / "migrations"
+    (migrations_root / "versions").mkdir(parents=True)
+    alembic_ini = migrations_root / "alembic.ini"
+    alembic_ini.write_text(f"[alembic]\nscript_location = {migrations_root}\n", encoding="utf-8")
+
+    def _eps(group: str) -> tuple[_FakeEntryPoint, ...]:
+        if group == TENANCY_ENTRY_POINT_GROUP:
+            return (
+                _FakeEntryPoint(
+                    name="default",
+                    value="sharding:tenancy",
+                    target=lambda: TenancyManifest(name="default"),
+                ),
+            )
+        return ()
+
+    with pytest.raises(RuntimeError, match="No control-plane migration locations"):
+        build_alembic_config(
+            alembic_ini=alembic_ini,
+            manifests=(),
+            mt_scope=MultiTenantMigrationScope.CONTROL_PLANE,
+            entry_points_fn=_eps,
+            environ={
+                "INTEGRENA_ENV": "local",
+                "INTEGRENA_TENANCY_MODE": "multi_tenant",
+                "INTEGRENA_CONTROL_PLANE_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/cp",
+            },
+        )
+
+
+@pytest.mark.unit
+def test_build_alembic_config_injects_module_overlay_specs_in_multi_tenant(tmp_path: Path) -> None:
+    migrations_root = tmp_path / "migrations"
+    (migrations_root / "versions").mkdir(parents=True)
+    alembic_ini = migrations_root / "alembic.ini"
+    alembic_ini.write_text(f"[alembic]\nscript_location = {migrations_root}\n", encoding="utf-8")
+    mod_dir = tmp_path / "mod_versions"
+    mod_dir.mkdir()
+    overlay_ref = CallableRef("sharding.migrations.tenant_overlay", "apply_module_tenant_overlays")
+    spec = TenantTableOverlaySpec(table_name="sample_items")
+
+    def _eps(group: str) -> tuple[_FakeEntryPoint, ...]:
+        if group == MODULE_ENTRY_POINT_GROUP:
+            return (
+                _FakeEntryPoint(
+                    name="sample",
+                    value="sample:mod",
+                    target=lambda: ModuleManifest(
+                        name="sample",
+                        migrations_dir=mod_dir,
+                        tenant_overlay_specs=(spec,),
+                    ),
+                ),
+            )
+        if group == TENANCY_ENTRY_POINT_GROUP:
+            return (
+                _FakeEntryPoint(
+                    name="default",
+                    value="sharding:tenancy",
+                    target=lambda: TenancyManifest(
+                        name="default",
+                        module_overlay_factory=overlay_ref,
+                    ),
+                ),
+            )
+        return ()
+
+    cfg, _ = build_alembic_config(
+        alembic_ini=alembic_ini,
+        enabled_modules=("sample",),
+        mt_scope=MultiTenantMigrationScope.DATA_PLANE,
+        entry_points_fn=_eps,
+        environ={
+            "INTEGRENA_ENV": "local",
+            "INTEGRENA_TENANCY_MODE": "multi_tenant",
+        },
+    )
+    assert cfg.attributes["module_tenant_overlay_specs"] == (spec,)
+    assert cfg.attributes["module_tenant_overlay_factory"] == overlay_ref

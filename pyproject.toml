@@ -6,6 +6,8 @@ members = [
     "core/platform/secret_store",
     "core/platform/security",
     "core/platform/authz",
+    "core/platform/identity",
+    "core/control-plane",
     "core/platform/database",
     "core/platform/sharding",
     "core/platform/pubsub",
@@ -29,6 +31,7 @@ members = [
     "solutions/energy",
     "core/services/api",
     "core/services/worker",
+    "apps/sample_saas",
     "simulators",
 ]
 
@@ -92,6 +95,8 @@ known-first-party = [
     "secret_store",
     "security",
     "authz",
+    "identity",
+    "control_plane",
     "database",
     "sharding",
     "pubsub",
@@ -115,6 +120,7 @@ known-first-party = [
     "energy",
     "api",
     "worker",
+    "sample_saas",
     "simulators",
     "scripts",
 ]
@@ -137,6 +143,8 @@ mypy_path = [
     "core/platform/secret_store/src",
     "core/platform/security/src",
     "core/platform/authz/src",
+    "core/platform/identity/src",
+    "core/control-plane/src",
     "core/platform/database/src",
     "core/platform/sharding/src",
     "core/platform/pubsub/src",
@@ -160,6 +168,7 @@ mypy_path = [
     "solutions/energy/src",
     "core/services/api/src",
     "core/services/worker/src",
+    "apps/sample_saas/src",
     "simulators/src",
 ]
 
@@ -185,6 +194,8 @@ testpaths = [
     "core/platform/secret_store/tests",
     "core/platform/security/tests",
     "core/platform/authz/tests",
+    "core/platform/identity/tests",
+    "core/control-plane/tests",
     "core/platform/database/tests",
     "core/platform/sharding/tests",
     "core/platform/pubsub/tests",
@@ -208,6 +219,7 @@ testpaths = [
     "solutions/energy/tests",
     "core/services/api/tests",
     "core/services/worker/tests",
+    "apps/sample_saas/tests",
     "simulators/tests",
     "scripts/tests",
 ]
@@ -221,6 +233,8 @@ source = [
     "core/platform/secret_store/src",
     "core/platform/security/src",
     "core/platform/authz/src",
+    "core/platform/identity/src",
+    "core/control-plane/src",
     "core/platform/database/src",
     "core/platform/sharding/src",
     "core/platform/pubsub/src",
@@ -244,6 +258,7 @@ source = [
     "solutions/energy/src",
     "core/services/api/src",
     "core/services/worker/src",
+    "apps/sample_saas/src",
     "simulators/src",
 ]
 

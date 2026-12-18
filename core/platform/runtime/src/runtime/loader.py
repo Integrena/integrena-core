@@ -6,11 +6,16 @@ from collections.abc import Callable, Sequence
 from importlib import metadata
 from typing import Protocol
 
-from runtime.manifest import ModuleManifest, TenancyManifest
+from runtime.manifest import (
+    ControlMigrationsManifest,
+    ModuleManifest,
+    TenancyManifest,
+)
 from seedwork import CallableRef, resolve_callable_ref
 
 MODULE_ENTRY_POINT_GROUP = "integrena.modules"
 TENANCY_ENTRY_POINT_GROUP = "integrena.tenancy"
+CONTROL_MIGRATIONS_ENTRY_POINT_GROUP = "integrena.control_migrations"
 
 
 class EntryPointPort(Protocol):
@@ -142,11 +147,62 @@ def load_tenancy_manifest(
     return manifest
 
 
+def load_control_migration_manifests(
+    *,
+    entry_points_fn: Callable[[str], Sequence[EntryPointPort]] | None = None,
+) -> tuple[ControlMigrationsManifest, ...]:
+    """Discover all installed ``ControlMigrationsManifest`` entries via ``integrena.control_migrations``."""
+    resolver = (
+        entry_points_fn
+        if entry_points_fn is not None
+        else lambda grp: tuple(metadata.entry_points(group=grp))
+    )
+    discovered = sorted(
+        resolver(CONTROL_MIGRATIONS_ENTRY_POINT_GROUP),
+        key=lambda ep: ep.name.strip().lower(),
+    )
+    manifests: list[ControlMigrationsManifest] = []
+    seen_names: set[str] = set()
+    for ep in discovered:
+        ep_name = ep.name.strip().lower()
+        if not ep_name:
+            raise ValueError(
+                f"Entry point in group '{CONTROL_MIGRATIONS_ENTRY_POINT_GROUP}' "
+                f"({ep.value}) has an empty name."
+            )
+        if ep_name in seen_names:
+            raise ValueError(
+                f"Duplicate entry point '{ep_name}' registered in group "
+                f"'{CONTROL_MIGRATIONS_ENTRY_POINT_GROUP}'."
+            )
+        seen_names.add(ep_name)
+        factory = ep.load()
+        if not callable(factory):
+            raise ValueError(
+                f"Control migrations entry point '{ep_name}' ({ep.value}) is not callable."
+            )
+        manifest = factory()
+        if not isinstance(manifest, ControlMigrationsManifest):
+            raise TypeError(
+                f"Control migrations entry point '{ep_name}' returned {type(manifest).__name__}, "
+                "expected ControlMigrationsManifest."
+            )
+        if manifest.name != ep_name:
+            raise ValueError(
+                f"Control migrations entry point '{ep_name}' declared mismatched name "
+                f"'{manifest.name}'."
+            )
+        manifests.append(manifest)
+    return tuple(manifests)
+
+
 __all__ = [
+    "CONTROL_MIGRATIONS_ENTRY_POINT_GROUP",
     "MODULE_ENTRY_POINT_GROUP",
     "TENANCY_ENTRY_POINT_GROUP",
     "CallableRef",
     "EntryPointPort",
+    "load_control_migration_manifests",
     "load_entry_point_factories",
     "load_module_manifests",
     "load_tenancy_manifest",

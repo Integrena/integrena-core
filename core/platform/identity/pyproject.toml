@@ -1,0 +1,39 @@
+[project]
+name = "identity"
+version = "0.1.0"
+description = "Control Plane authentication directory, Home Realm Discovery, Anti-Pre-Hijack JIT provisioning, and Casdoor admin adapter"
+requires-python = ">=3.13"
+dependencies = [
+    "seedwork",
+    "config",
+    "security",
+    "observability",
+    "database",
+    "runtime",
+    "httpx>=0.27.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "structlog>=24.1.0",
+]
+
+[project.optional-dependencies]
+migrations = [
+    "alembic>=1.14.0",
+]
+
+[project.entry-points."integrena.control_migrations"]
+identity = "identity.manifest:build_control_migrations_manifest"
+
+[tool.uv.sources]
+seedwork = { workspace = true }
+config = { workspace = true }
+security = { workspace = true }
+observability = { workspace = true }
+database = { workspace = true }
+runtime = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/identity"]

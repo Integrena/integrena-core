@@ -62,6 +62,23 @@ async def test_tenant_scoped_object_storage_enforces_prefix_isolation() -> None:
         assert got_res.is_ok
         assert len(got_res.unwrap()) > 0
 
+        assert (await scoped.exists(stored_uri)).unwrap() is True
+        raw_res = await scoped.put_bytes("raw/hello.txt", b"hello-world")
+        assert raw_res.is_ok
+        assert (
+            await scoped.get_byte_range("raw/hello.txt", offset=0, length=5)
+        ).unwrap() == b"hello"
+        stream_res = await scoped.open_read_stream("raw/hello.txt")
+        assert stream_res.is_ok
+        chunks = [chunk async for chunk in stream_res.unwrap()]
+        assert b"".join(chunks) == b"hello-world"
+        assert (await scoped.delete("raw/hello.txt")).unwrap() is True
+        assert (await scoped.exists("raw/hello.txt")).unwrap() is False
+
+        empty_res = await scoped.get_bytes("")
+        assert empty_res.is_err
+        assert empty_res.unwrap_err().code == "PATH_TRAVERSAL_BLOCKED"
+
         list_res = await scoped.iter_keys("bronze/")
         assert list_res.is_ok
         assert any(stored_uri.endswith(key) for key in list_res.unwrap())

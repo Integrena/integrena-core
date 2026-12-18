@@ -158,6 +158,11 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "/app/core/platform/olap",
         "/app/core/services/worker",
         "/app/core/services/web",
+        "/app/core/control-plane",
+        "/app/apps",
+        "'sharding'",
+        "'control_plane'",
+        "'sample_saas'",
         "integrena.modules",
         "INTEGRENA_ENABLED_MODULES",
         "import api.main",
@@ -181,6 +186,11 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "/app/core/platform/http_api",
         "/app/core/platform/ui",
         "/app/core/services/web",
+        "/app/core/control-plane",
+        "/app/apps",
+        "'sharding'",
+        "'control_plane'",
+        "'sample_saas'",
         "integrena.modules",
     ):
         assert expected in runtime_df, f"Dockerfile.runtime missing token: {expected}"
@@ -189,7 +199,7 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
 
 
 @pytest.mark.unit
-def test_platform_database_and_sharding_sandbox_boundaries() -> None:
+def test_platform_database_sharding_sandbox_boundaries() -> None:
     database_src = _REPO_ROOT / "core" / "platform" / "database" / "src" / "database"
     for py_file in sorted(database_src.rglob("*.py")):
         if "__pycache__" in py_file.parts:
