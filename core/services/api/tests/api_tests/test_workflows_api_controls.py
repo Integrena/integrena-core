@@ -9,7 +9,7 @@ from api.main import create_app
 from api.ports import ApiRuntime
 from audit import PlatformAuditAction
 from authz import PlatformCapability
-from config import CellSettings
+from config import RuntimeSettings
 
 from ._workflow_test_fakes import StubAuthzRuntime, StubOpsStore, StubWorkflowOps
 
@@ -19,7 +19,7 @@ def test_workflows_slash_id_supports_detail_cancel_terminate() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime(
                 {
@@ -64,7 +64,7 @@ def test_workflow_cancel_rejects_whitespace_reason_before_mutation() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -87,7 +87,7 @@ def test_workflow_cancel_rejects_invalid_run_id_before_audit() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -111,7 +111,7 @@ def test_workflow_cancel_fails_closed_when_audit_write_fails() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore(fail_audit=True)
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -132,7 +132,7 @@ def test_workflow_cancel_fails_closed_when_audit_write_fails() -> None:
 def test_schedule_get_control_path_returns_405_with_allow_post() -> None:
     wf_ops = StubWorkflowOps()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             workflow_ops=wf_ops,
@@ -151,7 +151,7 @@ def test_schedule_get_control_path_returns_405_with_allow_post() -> None:
 def test_workflow_get_cancel_path_returns_405_with_allow_post() -> None:
     wf_ops = StubWorkflowOps()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_VIEWER}),
             workflow_ops=wf_ops,
@@ -171,7 +171,7 @@ def test_workflow_post_schedules_cancel_path_returns_404() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -194,7 +194,7 @@ def test_schedule_trigger_audits_before_executing() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,
@@ -217,7 +217,7 @@ def test_workflow_terminate_forbids_operator_without_replay_admin() -> None:
     wf_ops = StubWorkflowOps()
     ops_store = StubOpsStore()
     app = create_app(
-        CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=StubAuthzRuntime({PlatformCapability.OPS_OPERATOR}),
             platform_ops_store=ops_store,

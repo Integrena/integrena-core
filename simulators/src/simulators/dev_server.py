@@ -14,7 +14,7 @@ import structlog
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from config import CellSettings
+from config import RuntimeSettings
 from simulators.common.operating_mode import HealthProfile, LoadProfile
 from simulators.common.ports import (
     ExtractionTriggerPort,
@@ -42,11 +42,11 @@ logger = structlog.get_logger(__name__)
 
 
 def _resolve_local_bronze_storage() -> ObjectStoragePort | None:
-    """Wire ObstoreObjectStorage from CellSettings when local object-store env is configured."""
+    """Wire ObstoreObjectStorage from RuntimeSettings when local object-store env is configured."""
     if not os.environ.get("INTEGRENA_OBJECT_STORE_ENDPOINT"):
         return None
     try:
-        settings = CellSettings.from_env()
+        settings = RuntimeSettings.from_env()
         return ObstoreObjectStorage.from_cell_config(
             scheme=settings.object_store_scheme.value,
             endpoint=settings.object_store_endpoint,
@@ -69,7 +69,7 @@ def _resolve_local_outage_publisher() -> PubSubOutageBusPublisherAdapter | None:
     if not os.environ.get("INTEGRENA_KAFKA_BOOTSTRAP_SERVERS"):
         return None
     try:
-        settings = CellSettings.from_env()
+        settings = RuntimeSettings.from_env()
         return build_kafka_outage_bus_publisher(
             bootstrap_servers=settings.kafka_bootstrap_servers,
             client_id="integrena-simulators",

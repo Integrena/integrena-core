@@ -10,13 +10,13 @@ from typing import Protocol, runtime_checkable
 from temporalio.client import Client
 
 from audit import RawEventAuditRepositoryPort
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     ConnectionRepositoryPort,
     JsonMessagePublisherPort,
     SyncRunRepositoryPort,
 )
-from database import DatabaseProvider
+from database import SessionProviderPort
 from delivery_ledger import DeliveryExecutorPort, DeliveryLedgerRepositoryPort
 from entity_map import GlobalEntityMapRepositoryPort
 from http_client import HttpClientPort, OAuth2TokenManagerPort, SoapClientPort
@@ -41,8 +41,8 @@ class WorkerPlatformContext:
     ``platform/plugins`` remains cleanly installable in both API and worker containers.
     """
 
-    settings: CellSettings
-    db_provider: DatabaseProvider
+    settings: RuntimeSettings
+    db_provider: SessionProviderPort
     object_storage: ObjectStoragePort
     claim_check_router: ClaimCheckPort
     http_client: HttpClientPort
@@ -98,7 +98,7 @@ class WorkerSolutionPlugin(Protocol):
 
     def validate_startup_config(
         self,
-        settings: CellSettings,
+        settings: RuntimeSettings,
         *,
         environ: Mapping[str, str] | None = None,
     ) -> None: ...

@@ -8,7 +8,7 @@ from functools import partial
 from types import MappingProxyType
 
 from connections import PipelineGraphSpec
-from database import DatabaseProvider
+from database import SessionProviderPort
 from delivery_ledger import DeliveryStatus, SqlAlchemyDeliveryLedgerRepository
 from energy_canonical import OpsHealthMetricsSnapshot
 from energy_store import SqlAlchemyOpsReadRepository
@@ -64,7 +64,7 @@ _ENERGY_PIPELINE_STAGE_BUILDERS: Mapping[str, _StageBuilder] = MappingProxyType(
 
 
 async def _load_energy_metrics_from_db(
-    db_provider: DatabaseProvider,
+    db_provider: SessionProviderPort,
     since_utc: datetime,
 ) -> OpsHealthMetricsSnapshot:
     async with db_provider.read_only_snapshot_session() as session:
@@ -96,7 +96,7 @@ class EnergyPipelineMetricsProvider(PipelineMetricsProviderPort):
     def __init__(
         self,
         *,
-        db_provider: DatabaseProvider | None = None,
+        db_provider: SessionProviderPort | None = None,
         metrics_reader: Callable[[datetime], Awaitable[OpsHealthMetricsSnapshot]] | None = None,
     ) -> None:
         if (db_provider is None) == (metrics_reader is None):

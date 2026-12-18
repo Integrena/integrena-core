@@ -14,7 +14,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from audit import RawEventAudit
-from config import CellSettings
+from config import RuntimeSettings
 from connections import ConnectionAuthType, ConnectionProtocol, ConnectionSpec, ConnectionStatus
 from energy_canonical import (
     CommandResponseMode,
@@ -780,9 +780,9 @@ async def test_pubsub_command_message_publisher_preserves_event_type() -> None:
 
 @pytest.mark.unit
 def test_build_kafka_security_config_parses_sasl_ssl() -> None:
-    settings = CellSettings.from_env(
+    settings = RuntimeSettings.from_env(
         {
-            "INTEGRENA_UTILITY_ID": "test-util",
+            "INTEGRENA_INSTANCE_ID": "test-util",
             "INTEGRENA_ENV": "local",
             "INTEGRENA_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db",
         }

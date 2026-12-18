@@ -5,9 +5,9 @@ from __future__ import annotations
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from database import SessionProviderPort
 from database.exceptions import DatabaseError, DuplicateEntityError
 from database.interceptors import intercept_db_errors
-from database.provider import DatabaseProvider
 from database.runners import run_db_read, run_db_write_result
 from policies.domain import Policy, policy_key_immutable_error
 from policies.models import PolicyRecord
@@ -249,9 +249,9 @@ class SqlAlchemyPolicyRepository(TransactionalPolicyRepositoryPort):
 
 
 class DatabaseProviderPolicyRepository(PolicyRepositoryPort):
-    """Per-operation DatabaseProvider-backed PolicyRepositoryPort for API & worker lifespans."""
+    """Per-operation SessionProviderPort-backed PolicyRepositoryPort for API & worker lifespans."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db_provider = db_provider
 
     async def get_by_id(self, policy_id: str) -> Policy | None:

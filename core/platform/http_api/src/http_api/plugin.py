@@ -13,9 +13,9 @@ from fastapi.routing import _IncludedRouter
 from starlette.routing import BaseRoute, Mount, Route, WebSocketRoute
 
 from audit import RawEventAuditRepositoryPort
-from config import CellSettings
+from config import RuntimeSettings
 from connections import ConnectionRepositoryPort
-from database import DatabaseProvider
+from database import SessionProviderPort
 from http_api.composites import (
     CompositeCommandCorrelationResolver,
     CompositeDeliveryWorkflowIdResolver,
@@ -47,8 +47,8 @@ from storage import ObjectStoragePort
 class ApiPluginRuntimeContext:
     """Layer-1 infrastructure & ports passed to ApiHttpPlugin.build_runtime_extensions()."""
 
-    settings: CellSettings
-    db_provider: DatabaseProvider | None = None
+    settings: RuntimeSettings
+    db_provider: SessionProviderPort | None = None
     platform_ops_store: PlatformOpsStorePort | None = None
     object_storage: ObjectStoragePort | None = None
     workflow_query: TemporalWorkflowQueryPort | None = None

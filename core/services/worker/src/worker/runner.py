@@ -27,7 +27,7 @@ import structlog
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from config import CellSettings
+from config import RuntimeSettings
 from observability import ObservabilityContainer, install_process_exception_hooks
 from plugins.worker import WorkerSolutionPlugin, load_worker_plugins
 from pubsub import (
@@ -108,7 +108,7 @@ def _add_shared_check_config_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--check-config",
         action="store_true",
-        help="Validate CellSettings and exit 0 without opening external sockets.",
+        help="Validate RuntimeSettings and exit 0 without opening external sockets.",
     )
 
 
@@ -256,7 +256,7 @@ def _unique_process_identity(prefix: str) -> str:
 def _build_critical_tier_worker(
     *,
     client: Client,
-    settings: CellSettings,
+    settings: RuntimeSettings,
     deps: WorkerDependencies,
     identity: str | None = None,
     workflow_catalog: WorkflowCatalog | None = None,
@@ -273,7 +273,7 @@ def _build_critical_tier_worker(
         workflow_catalog=workflow_catalog or deps.workflow_catalog,
         activity_handlers=resolved_handlers,
         passthrough_modules=deps.passthrough_modules,
-        identity=identity or _unique_process_identity(f"{settings.utility_id}-critical-worker"),
+        identity=identity or _unique_process_identity(f"{settings.instance_id}-critical-worker"),
         on_fatal_error=on_fatal_error,
     )
 
@@ -281,7 +281,7 @@ def _build_critical_tier_worker(
 def _build_temporal_workers(
     *,
     client: Client,
-    settings: CellSettings,
+    settings: RuntimeSettings,
     options: WorkerCliOptions,
     deps: WorkerDependencies,
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
@@ -305,7 +305,7 @@ def _build_temporal_workers(
                 activity_handlers=handlers,
                 passthrough_modules=passthrough_modules,
                 max_requests_per_second=rate_limit,
-                identity=_unique_process_identity(f"{settings.utility_id}-{queue_name}-worker"),
+                identity=_unique_process_identity(f"{settings.instance_id}-{queue_name}-worker"),
                 on_fatal_error=on_fatal_error,
             )
         )
@@ -350,7 +350,7 @@ def _build_temporal_workers(
                     workflow_catalog=workflow_catalog,
                     activity_handlers=handlers,
                     passthrough_modules=passthrough_modules,
-                    identity=_unique_process_identity(f"{settings.utility_id}-default-worker"),
+                    identity=_unique_process_identity(f"{settings.instance_id}-default-worker"),
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -368,7 +368,7 @@ def _build_temporal_workers(
                     workflow_catalog=workflow_catalog,
                     activity_handlers=handlers,
                     passthrough_modules=passthrough_modules,
-                    identity=_unique_process_identity(f"{settings.utility_id}-batch-worker"),
+                    identity=_unique_process_identity(f"{settings.instance_id}-batch-worker"),
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -390,7 +390,9 @@ def _build_temporal_workers(
                     activity_handlers=handlers,
                     passthrough_modules=passthrough_modules,
                     max_requests_per_second=deps.egress_rate_limits.get(slug),
-                    identity=_unique_process_identity(f"{settings.utility_id}-{queue_name}-worker"),
+                    identity=_unique_process_identity(
+                        f"{settings.instance_id}-{queue_name}-worker"
+                    ),
                     on_fatal_error=on_fatal_error,
                 )
             )
@@ -408,7 +410,7 @@ async def run_until_shutdown(
     runner: Callable[[asyncio.Event], Awaitable[None]],
     *,
     role_name: str,
-    settings: CellSettings,
+    settings: RuntimeSettings,
 ) -> None:
     """Run an async worker loop until SIGTERM/SIGINT, logging structured lifecycle events."""
     shutdown_event = asyncio.Event()
@@ -418,7 +420,7 @@ async def run_until_shutdown(
         logger.info(
             "worker_shutdown_signal_received",
             role=role_name,
-            utility_id=settings.utility_id,
+            instance_id=settings.instance_id,
             env=settings.env.value,
             signal=sig_name,
         )
@@ -433,7 +435,7 @@ async def run_until_shutdown(
     logger.info(
         "worker_starting",
         role=role_name,
-        utility_id=settings.utility_id,
+        instance_id=settings.instance_id,
         env=settings.env.value,
         temporal_address=settings.temporal_address,
     )
@@ -446,7 +448,7 @@ async def run_until_shutdown(
         logger.info(
             "worker_stopped",
             role=role_name,
-            utility_id=settings.utility_id,
+            instance_id=settings.instance_id,
             env=settings.env.value,
         )
 
@@ -495,7 +497,7 @@ def _resolve_stream_specs(
     )
 
 
-async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions) -> None:
+async def run_temporal_worker(settings: RuntimeSettings, options: WorkerCliOptions) -> None:
     """Connect Temporal client and serve the selected workload tier(s) until shutdown."""
     role_name = _resolve_temporal_role_name(options)
     deps = await build_worker_dependencies(settings)
@@ -503,7 +505,7 @@ async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions)
         client = await connect_temporal_client(
             build_temporal_connection_config(
                 settings,
-                identity=_unique_process_identity(f"{settings.utility_id}-{role_name}-client"),
+                identity=_unique_process_identity(f"{settings.instance_id}-{role_name}-client"),
             )
         )
         fatal_errors: list[BaseException] = []
@@ -514,7 +516,7 @@ async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions)
                 logger.error(
                     "worker_fatal_error",
                     role=role_name,
-                    utility_id=settings.utility_id,
+                    instance_id=settings.instance_id,
                     error=str(exc),
                 )
                 shutdown_event.set()
@@ -534,7 +536,7 @@ async def run_temporal_worker(settings: CellSettings, options: WorkerCliOptions)
             logger.info(
                 "worker_task_queues_registered",
                 role=role_name,
-                utility_id=settings.utility_id,
+                instance_id=settings.instance_id,
                 task_queues=task_queues,
             )
             async with contextlib.AsyncExitStack() as stack:
@@ -618,7 +620,7 @@ async def run_stream_consumer_loop(
 
 
 async def run_stream_worker(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     options: WorkerCliOptions,
     *,
     plugins: Sequence[WorkerSolutionPlugin] | None = None,
@@ -649,14 +651,14 @@ async def run_stream_worker(
         temporal_client = await connect_temporal_client(
             build_temporal_connection_config(
                 settings,
-                identity=_unique_process_identity(f"{settings.utility_id}-{role_name}-client"),
+                identity=_unique_process_identity(f"{settings.instance_id}-{role_name}-client"),
             )
         )
         security = build_kafka_security_config(settings)
         dlq_plugin = KafkaBrokerPlugin(
             bootstrap_servers=settings.kafka_bootstrap_servers,
             security=security,
-            client_id=_unique_process_identity(f"{settings.utility_id}-{role_name}-dlq"),
+            client_id=_unique_process_identity(f"{settings.instance_id}-{role_name}-dlq"),
         )
         dlq_publisher = dlq_plugin.build_publisher()
         resolvers = deps.build_stream_correlation_resolvers() if deps is not None else {}
@@ -704,7 +706,7 @@ async def run_stream_worker(
                         bootstrap_servers=settings.kafka_bootstrap_servers,
                         security=security,
                         client_id=_unique_process_identity(
-                            f"{settings.utility_id}-stream-{spec.trigger_name}"
+                            f"{settings.instance_id}-stream-{spec.trigger_name}"
                         ),
                     ),
                 )
@@ -739,7 +741,7 @@ async def run_stream_worker(
                 logger.error(
                     "worker_fatal_error",
                     role=role_name,
-                    utility_id=settings.utility_id,
+                    instance_id=settings.instance_id,
                     error=str(exc),
                 )
                 shutdown_event.set()
@@ -751,7 +753,7 @@ async def run_stream_worker(
                         settings=settings,
                         deps=deps,
                         identity=_unique_process_identity(
-                            f"{settings.utility_id}-{role_name}-critical-worker"
+                            f"{settings.instance_id}-{role_name}-critical-worker"
                         ),
                         on_fatal_error=_on_fatal_error,
                     )
@@ -782,7 +784,7 @@ async def run_stream_worker(
                     logger.info(
                         "stream_consumers_started",
                         role=role_name,
-                        utility_id=settings.utility_id,
+                        instance_id=settings.instance_id,
                         triggers=[spec.trigger_name for spec, _, _, _ in consumer_bindings],
                         topics=[topic for _, topic, _, _ in consumer_bindings],
                         consumer_groups=[group_id for _, _, group_id, _ in consumer_bindings],
@@ -804,7 +806,7 @@ async def run_stream_worker(
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for ``python -m worker``."""
     options = parse_worker_cli_args(argv)
-    settings = CellSettings.from_env()
+    settings = RuntimeSettings.from_env()
     _obs = ObservabilityContainer.from_env(service_name=f"integrena-worker-{options.mode.value}")
     install_process_exception_hooks()
     if options.mode is WorkerMode.STREAM:
@@ -826,7 +828,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 workflow_types=[spec.workflow_type_name for spec, _, _ in resolved_specs],
                 kafka_topics=[topic for _, topic, _ in resolved_specs],
                 consumer_groups=[group_id for _, _, group_id in resolved_specs],
-                utility_id=settings.utility_id,
+                instance_id=settings.instance_id,
                 env=settings.env.value,
                 kafka_protocol=security.protocol.value,
                 critical_worker_enabled=options.enable_critical_worker,
@@ -866,7 +868,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tier=options.tier.value,
             egress_slug=options.egress_slug,
             max_rps=options.max_rps,
-            utility_id=settings.utility_id,
+            instance_id=settings.instance_id,
             env=settings.env.value,
             temporal_address=settings.temporal_address,
         )

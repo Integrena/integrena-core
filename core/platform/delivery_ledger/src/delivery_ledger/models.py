@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, Integer, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,10 +83,11 @@ class DeliveryLedgerRecord(Base):
             postgresql_ops={"request_payload_json": "jsonb_path_ops"},
             postgresql_where=text("request_payload_json IS NOT NULL"),
         ),
+        UniqueConstraint("idempotency_key", name="uq_delivery_ledger_idempotency_key"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False, unique=True)
+    idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False)
     target_system: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     transport: Mapped[str] = mapped_column(String(32), nullable=False)
     source_ref_type: Mapped[str] = mapped_column(String(32), nullable=False)

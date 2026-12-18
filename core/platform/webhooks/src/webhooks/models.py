@@ -9,10 +9,10 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
-    Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -39,10 +39,11 @@ class WebhookEndpointRecord(Base):
             "AND primary_secret_ref IS NOT NULL AND btrim(primary_secret_ref) <> '')",
             name="ck_webhook_endpoints_auth_credentials",
         ),
+        UniqueConstraint("endpoint_slug", name="uq_webhook_endpoints_slug"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    endpoint_slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    endpoint_slug: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     verification_strategy: Mapped[str] = mapped_column(
@@ -96,11 +97,10 @@ class WebhookEventRouteRecord(Base):
         CheckConstraint("btrim(event_pattern) <> ''", name="ck_webhook_routes_pattern_non_blank"),
         CheckConstraint("btrim(target_ref) <> ''", name="ck_webhook_routes_target_non_blank"),
         CheckConstraint("priority >= 0 AND priority <= 10000", name="ck_webhook_routes_priority"),
-        Index(
-            "uq_webhook_routes_endpoint_pattern",
+        UniqueConstraint(
             "endpoint_id",
             "event_pattern",
-            unique=True,
+            name="uq_webhook_routes_endpoint_pattern",
         ),
     )
 

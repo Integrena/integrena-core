@@ -7,13 +7,13 @@ from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import DatabaseProvider
+from database import SessionProviderPort
 
 
 class _SqlAlchemyEnergyOpsBase:
     """Base holder providing DatabaseProvider and read-only snapshot transactions."""
 
-    def __init__(self, *, db_provider: DatabaseProvider) -> None:
+    def __init__(self, *, db_provider: SessionProviderPort) -> None:
         self._db_provider = db_provider
 
     @contextlib.asynccontextmanager

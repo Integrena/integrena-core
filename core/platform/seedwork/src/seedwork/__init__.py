@@ -1,6 +1,7 @@
 """Pure domain-agnostic DDD seedwork package."""
 
 from seedwork.aggregate import AggregateRoot
+from seedwork.callables import CallableRef, resolve_callable_ref
 from seedwork.errors import (
     AuthenticationError,
     AuthorizationError,
@@ -45,6 +46,7 @@ __all__ = [
     "AggregateRoot",
     "AuthenticationError",
     "AuthorizationError",
+    "CallableRef",
     "ConflictError",
     "DomainError",
     "DomainErrorProtocol",
@@ -69,6 +71,7 @@ __all__ = [
     "is_valid_sha256",
     "normalize_optional_utc",
     "require_aware_utc",
+    "resolve_callable_ref",
     "resolve_unset",
     "unfreeze_json_mapping",
     "unfreeze_json_value",

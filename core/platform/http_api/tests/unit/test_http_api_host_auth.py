@@ -43,8 +43,10 @@ class _AllowingAuthzRuntime:
         resource_id: str | None = None,
         org_unit_id: str | None = None,
         client_ip: str | None = None,
+        isolation_scope: str = "default",
+        required_root_org_unit_id: str | None = None,
     ) -> Result[AuthenticatedOperator, DomainError]:
-        _ = (bearer_token, resource_type, client_ip)
+        _ = (bearer_token, resource_type, client_ip, isolation_scope, required_root_org_unit_id)
         self.last_resource_id = resource_id
         self.last_capability = str(required_capability)
         return Result.ok(
@@ -196,6 +198,8 @@ def test_resolve_pii_visibility_fails_closed_on_runtime_crash() -> None:
             resource_id: str | None = None,
             org_unit_id: str | None = None,
             client_ip: str | None = None,
+            isolation_scope: str = "default",
+            required_root_org_unit_id: str | None = None,
         ) -> Result[AuthenticatedOperator, DomainError]:
             _ = (
                 bearer_token,
@@ -204,6 +208,8 @@ def test_resolve_pii_visibility_fails_closed_on_runtime_crash() -> None:
                 resource_id,
                 org_unit_id,
                 client_ip,
+                isolation_scope,
+                required_root_org_unit_id,
             )
             raise RuntimeError("pdp boom")
 
@@ -243,6 +249,8 @@ def test_resolve_pii_visibility_returns_masked_on_authorization_denial() -> None
             resource_id: str | None = None,
             org_unit_id: str | None = None,
             client_ip: str | None = None,
+            isolation_scope: str = "default",
+            required_root_org_unit_id: str | None = None,
         ) -> Result[AuthenticatedOperator, DomainError]:
             _ = (
                 bearer_token,
@@ -251,6 +259,8 @@ def test_resolve_pii_visibility_returns_masked_on_authorization_denial() -> None
                 resource_id,
                 org_unit_id,
                 client_ip,
+                isolation_scope,
+                required_root_org_unit_id,
             )
             return Result.fail(AuthorizationError(code="DENIED", message="no pii viewer"))
 
@@ -291,6 +301,8 @@ def test_resolve_pii_visibility_maps_internal_error_to_503() -> None:
             resource_id: str | None = None,
             org_unit_id: str | None = None,
             client_ip: str | None = None,
+            isolation_scope: str = "default",
+            required_root_org_unit_id: str | None = None,
         ) -> Result[AuthenticatedOperator, DomainError]:
             _ = (
                 bearer_token,
@@ -299,6 +311,8 @@ def test_resolve_pii_visibility_maps_internal_error_to_503() -> None:
                 resource_id,
                 org_unit_id,
                 client_ip,
+                isolation_scope,
+                required_root_org_unit_id,
             )
             return Result.fail(InternalError(code="INTERNAL", message="pdp internal failure"))
 

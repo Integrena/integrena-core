@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from database import DatabaseProvider
+from database import SessionProviderPort
 from replay import (
     ReplayAuditRecord,
     ReplayLedgerRepositoryPort,
@@ -15,7 +15,7 @@ from seedwork import DomainError, Result
 class DatabaseProviderReplayLedgerAdapter(ReplayLedgerRepositoryPort):
     """Concurrency-safe ReplayLedgerRepositoryPort opening a fresh AsyncSession per operation."""
 
-    def __init__(self, *, db_provider: DatabaseProvider) -> None:
+    def __init__(self, *, db_provider: SessionProviderPort) -> None:
         self._db_provider = db_provider
 
     async def get_by_idempotency_key(self, idempotency_key: str) -> ReplayAuditRecord | None:

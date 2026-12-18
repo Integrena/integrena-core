@@ -134,6 +134,12 @@ class DatabaseProvider:
             yield session
 
     @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncSession]:
+        """Yield a single auto-committing ACID transaction (commits on exit, rolls back on error)."""
+        async with self.session() as session, session.begin():
+            yield session
+
+    @contextlib.asynccontextmanager
     async def read_only_snapshot_session(self) -> AsyncIterator[AsyncSession]:
         """Yield a single REPEATABLE READ READ ONLY snapshot transaction."""
         async with self.session_factory() as session, session.begin():

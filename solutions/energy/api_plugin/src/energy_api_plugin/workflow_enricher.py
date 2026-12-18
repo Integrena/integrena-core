@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from audit import RawEventAudit, SqlAlchemyRawEventAuditRepository
-from database import DatabaseProvider
+from database import SessionProviderPort
 from delivery_ledger import DeliveryLedgerEntry, SqlAlchemyDeliveryLedgerRepository
 from energy_api_plugin.ops_matchers import extract_workflow_batch_records
 from energy_api_plugin.ports import DataExplorerEntityKey
@@ -101,7 +101,7 @@ async def _build_device_command_batch_context(
 class EnergyWorkflowPipelineEnricher(WorkflowPipelineEnricherPort):
     """Enriches workflow detail with Energy DeviceCommandBatch context and outage batch records."""
 
-    def __init__(self, *, db_provider: DatabaseProvider | None = None) -> None:
+    def __init__(self, *, db_provider: SessionProviderPort | None = None) -> None:
         self._db_provider = db_provider
 
     async def resolve_workflow_context(

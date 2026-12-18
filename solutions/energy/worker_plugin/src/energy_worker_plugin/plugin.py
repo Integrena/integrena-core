@@ -11,7 +11,7 @@ import structlog
 from sqlalchemy.exc import SQLAlchemyError
 from temporalio.client import Client
 
-from config import CellSettings
+from config import RuntimeSettings
 from connections import ConnectionRepositoryPort, ConnectionStatus, GenericRestDiscoveryConnector
 from database import DatabaseError
 from energy_canonical import ConnectionCategory, DeviceCommand, DeviceCommandBatch
@@ -74,7 +74,7 @@ ENERGY_WORKER_PLUGIN_NAME = "energy"
 
 
 def _resolve_manifest_path(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     environ: Mapping[str, str] | None,
 ) -> Path | None:
     if environ is not None:
@@ -209,7 +209,7 @@ class EnergyWorkerPlugin(WorkerSolutionPlugin):
 
     def validate_startup_config(
         self,
-        settings: CellSettings,
+        settings: RuntimeSettings,
         *,
         environ: Mapping[str, str] | None = None,
     ) -> None:

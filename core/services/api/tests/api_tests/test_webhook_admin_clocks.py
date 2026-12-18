@@ -27,7 +27,7 @@ from api.application.webhooks import (
 from api.ports import AuthenticatedOperator
 from audit import RawEventAuditRepositoryPort
 from authz import ActorType, AuthzDecision, AuthzEffect, AuthzReasonCode
-from config import CellSettings
+from config import RuntimeSettings
 from seedwork import UNSET, DomainError, Result
 from webhooks import (
     PayloadSemantic,
@@ -311,7 +311,7 @@ def test_put_webhook_endpoint_http_distinguishes_explicit_null_from_omitted_fiel
     endpoint_with_route, _ = _build_webhook_fixture()
     repo = _SingleWebhookRepo(endpoint_with_route)
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             platform_ops_store=InMemoryPlatformOpsStore(),

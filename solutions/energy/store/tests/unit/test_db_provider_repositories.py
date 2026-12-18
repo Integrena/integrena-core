@@ -87,6 +87,17 @@ class _StubProvider:
         self.sessions.append(sess)
         yield cast("AsyncSession", sess)
 
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncSession]:
+        sess = _StubSession()
+        self.sessions.append(sess)
+        try:
+            yield cast("AsyncSession", sess)
+            await sess.commit()
+        except BaseException:
+            await sess.rollback()
+            raise
+
 
 class _StubCipher:
     def encrypt(self, plaintext: str) -> str:

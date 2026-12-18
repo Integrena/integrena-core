@@ -1,4 +1,4 @@
-"""Typed, cloud-agnostic Single-Tenant Utility Cell settings loaded strictly from environment."""
+"""Typed, cloud-agnostic Integrena runtime settings loaded strictly from environment."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from enum import StrEnum
 from pathlib import Path
 
 
-class CellEnvironment(StrEnum):
-    """Supported deployment environments for a Single-Tenant Utility Cell."""
+class RuntimeEnvironment(StrEnum):
+    """Supported deployment environments for an Integrena service instance."""
 
     LOCAL = "local"
     DEV = "dev"
@@ -20,12 +20,22 @@ class CellEnvironment(StrEnum):
     PROD = "prod"
 
 
+class TenancyMode(StrEnum):
+    """Deployment isolation profile for core/services/{api,worker}."""
+
+    DEDICATED = "dedicated"
+    MULTI_TENANT = "multi_tenant"
+
+
 class ObjectStoreScheme(StrEnum):
     """Supported cloud-agnostic object storage protocols (Rust obstore native dispatch)."""
 
     S3 = "s3"
     AZBLOB = "azblob"
     GCS = "gcs"
+
+
+_INSTANCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def _require_env(
@@ -81,12 +91,44 @@ def _parse_enabled_solutions(environ: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(solutions)
 
 
-@dataclass(frozen=True)
-class CellSettings:
-    """Explicit runtime configuration for one isolated Utility Cell (fail-closed in non-local)."""
+def _parse_tenancy_mode(environ: Mapping[str, str]) -> TenancyMode:
+    raw = environ.get("INTEGRENA_TENANCY_MODE", TenancyMode.DEDICATED.value).strip().lower()
+    resolved = raw or TenancyMode.DEDICATED.value
+    try:
+        return TenancyMode(resolved)
+    except ValueError as exc:
+        valid = ", ".join(member.value for member in TenancyMode)
+        raise ValueError(
+            f"Unsupported INTEGRENA_TENANCY_MODE '{resolved}'. Expected one of: {valid}."
+        ) from exc
 
-    env: CellEnvironment
-    utility_id: str
+
+def _parse_statement_cache_size(
+    environ: Mapping[str, str], *, tenancy_mode: TenancyMode
+) -> int | None:
+    raw = environ.get("INTEGRENA_DB_STATEMENT_CACHE_SIZE")
+    if raw is None or not raw.strip():
+        return 0 if tenancy_mode is TenancyMode.MULTI_TENANT else None
+    clean = raw.strip()
+    try:
+        parsed = int(clean)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid INTEGRENA_DB_STATEMENT_CACHE_SIZE '{clean}'. Expected a non-negative integer."
+        ) from exc
+    if parsed < 0:
+        raise ValueError(
+            f"Invalid INTEGRENA_DB_STATEMENT_CACHE_SIZE '{clean}'. Expected a non-negative integer."
+        )
+    return parsed
+
+
+@dataclass(frozen=True)
+class RuntimeSettings:
+    """Explicit runtime configuration for a Dedicated Cell or Multi-Tenant host (fail-closed in non-local)."""
+
+    env: RuntimeEnvironment
+    instance_id: str
     database_url: str
     temporal_address: str
     temporal_namespace: str
@@ -99,6 +141,8 @@ class CellSettings:
     oidc_issuer_url: str
     oidc_jwks_uri: str
     secrets_dir: Path
+    tenancy_mode: TenancyMode = TenancyMode.DEDICATED
+    db_statement_cache_size: int | None = None
     oidc_allowed_audiences: tuple[str, ...] = ("integrena-api",)
     trusted_proxy_cidrs: tuple[str, ...] = ()
     cell_org_unit_id: str = "opco_root"
@@ -116,18 +160,19 @@ class CellSettings:
     enabled_solutions: tuple[str, ...] = DEFAULT_ENABLED_SOLUTIONS
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> CellSettings:
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> RuntimeSettings:
         env_map = os.environ if environ is None else environ
-        raw_env = env_map.get("INTEGRENA_ENV", CellEnvironment.LOCAL.value).strip().lower()
-        resolved_env_name = raw_env or CellEnvironment.LOCAL.value
+        raw_env = env_map.get("INTEGRENA_ENV", RuntimeEnvironment.LOCAL.value).strip().lower()
+        resolved_env_name = raw_env or RuntimeEnvironment.LOCAL.value
         try:
-            env = CellEnvironment(resolved_env_name)
+            env = RuntimeEnvironment(resolved_env_name)
         except ValueError as exc:
-            valid_envs = ", ".join(member.value for member in CellEnvironment)
+            valid_envs = ", ".join(member.value for member in RuntimeEnvironment)
             raise ValueError(
                 f"Unsupported INTEGRENA_ENV '{resolved_env_name}'. Expected one of: {valid_envs}."
             ) from exc
-        is_local = env is CellEnvironment.LOCAL
+        is_local = env is RuntimeEnvironment.LOCAL
+        tenancy_mode = _parse_tenancy_mode(env_map)
         clickhouse_enabled = (
             env_map.get("INTEGRENA_CLICKHOUSE_ENABLED", "false").strip().lower() == "true"
         )
@@ -167,12 +212,17 @@ class CellSettings:
                 f"Unsupported INTEGRENA_OBJECT_STORE_SCHEME '{raw_scheme}'. "
                 f"Expected one of: {valid_schemes}."
             ) from exc
-        utility_id = _require_env(
+        instance_id = _require_env(
             env_map,
-            "INTEGRENA_UTILITY_ID",
+            "INTEGRENA_INSTANCE_ID",
             local_default="reference-sandbox",
             is_local=is_local,
         )
+        if not _INSTANCE_ID_RE.fullmatch(instance_id):
+            raise ValueError(
+                f"Invalid INTEGRENA_INSTANCE_ID '{instance_id}'. "
+                "Expected 1-64 characters matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$."
+            )
         database_url = _require_env(
             env_map,
             "INTEGRENA_DATABASE_URL",
@@ -203,12 +253,10 @@ class CellSettings:
             local_default="integrena-data",
             is_local=is_local,
         )
-        iceberg_rest_uri = _require_env(
-            env_map,
-            "INTEGRENA_ICEBERG_REST_URI",
-            local_default="http://localhost:8181/api/catalog",
-            is_local=is_local,
-        )
+        if "INTEGRENA_ICEBERG_REST_URI" in env_map:
+            iceberg_rest_uri = env_map["INTEGRENA_ICEBERG_REST_URI"].strip()
+        else:
+            iceberg_rest_uri = "http://localhost:8181/api/catalog" if is_local else ""
         oidc_issuer_url = _require_env(
             env_map,
             "INTEGRENA_OIDC_ISSUER_URL",
@@ -232,7 +280,9 @@ class CellSettings:
             raise ValueError("INTEGRENA_OIDC_AUDIENCE must contain at least one non-empty value.")
         return cls(
             env=env,
-            utility_id=utility_id,
+            instance_id=instance_id,
+            tenancy_mode=tenancy_mode,
+            db_statement_cache_size=_parse_statement_cache_size(env_map, tenancy_mode=tenancy_mode),
             database_url=database_url,
             temporal_address=temporal_address,
             temporal_namespace=env_map.get("INTEGRENA_TEMPORAL_NAMESPACE", "default").strip()

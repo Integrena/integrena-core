@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -42,10 +43,11 @@ class PolicyRecord(Base):
             name="ck_policies_config_object",
         ),
         Index("ix_policies_type_active", "policy_type", "is_active"),
+        UniqueConstraint("policy_key", name="uq_policies_policy_key"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    policy_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    policy_key: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     policy_type: Mapped[str] = mapped_column(String(96), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")

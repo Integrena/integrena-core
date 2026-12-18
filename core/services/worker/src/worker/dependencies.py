@@ -18,7 +18,7 @@ import structlog
 from temporalio.client import Client
 
 from audit import DatabaseProviderRawEventRepository
-from config import CellEnvironment, CellSettings
+from config import RuntimeEnvironment, RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionProtocol,
@@ -104,7 +104,7 @@ _RESERVED_PUBSUB_HEADERS: frozenset[str] = frozenset(
 
 
 def build_kafka_security_config(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     *,
     environ: Mapping[str, str] | None = None,
 ) -> KafkaSecurityConfig:
@@ -112,7 +112,7 @@ def build_kafka_security_config(
     env_map = os.environ if environ is None else environ
     default_proto = (
         KafkaSecurityProtocol.PLAINTEXT.value
-        if settings.env is CellEnvironment.LOCAL
+        if settings.env is RuntimeEnvironment.LOCAL
         else KafkaSecurityProtocol.SSL.value
     )
     raw_proto = env_map.get("INTEGRENA_KAFKA_SECURITY_PROTOCOL", default_proto).strip().upper()
@@ -477,7 +477,7 @@ class ConnectionBackedCommandMessagePublisher(JsonMessagePublisherPort):
 
 
 def _resolve_mtls_dir(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     environ: Mapping[str, str] | None,
 ) -> Path | None:
     if environ is not None:
@@ -487,7 +487,7 @@ def _resolve_mtls_dir(
 
 
 def build_temporal_connection_config(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     *,
     identity: str | None = None,
     environ: Mapping[str, str] | None = None,
@@ -517,17 +517,17 @@ def build_temporal_connection_config(
 
 
 def validate_worker_startup_config(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     *,
     environ: Mapping[str, str] | None = None,
     plugins: Sequence[WorkerSolutionPlugin] | None = None,
 ) -> None:
-    """Validate mTLS bundle, Temporal TLS, Kafka security, CellSettings, and enabled plugins."""
+    """Validate mTLS bundle, Temporal TLS, Kafka security, RuntimeSettings, and enabled plugins."""
     resolve_mtls_config_from_dir(_resolve_mtls_dir(settings, environ))
     build_temporal_connection_config(settings, environ=environ)
     build_kafka_security_config(settings, environ=environ)
     if not settings.object_store_bucket.strip():
-        raise ValueError("CellSettings.object_store_bucket must be non-empty.")
+        raise ValueError("RuntimeSettings.object_store_bucket must be non-empty.")
     resolved_plugins = (
         tuple(plugins) if plugins is not None else load_worker_plugins(settings.enabled_solutions)
     )
@@ -539,7 +539,7 @@ def validate_worker_startup_config(
 class WorkerDependencies:
     """Lifecycle-managed Layer-1 worker dependencies + composed solution plugin bundles."""
 
-    settings: CellSettings
+    settings: RuntimeSettings
     db_provider: DatabaseProvider
     object_storage: ObstoreObjectStorage
     http_client: ResilientHttpClient
@@ -667,13 +667,13 @@ async def _close_resources_safely(
 
 
 async def build_worker_dependencies(
-    settings: CellSettings,
+    settings: RuntimeSettings,
     *,
     environ: Mapping[str, str] | None = None,
     plugins: Sequence[WorkerSolutionPlugin] | None = None,
 ) -> WorkerDependencies:
     """Assemble production Layer-1 worker adapters and enabled WorkerSolutionPlugin bundles."""
-    is_local = settings.env is CellEnvironment.LOCAL
+    is_local = settings.env is RuntimeEnvironment.LOCAL
 
     mtls_dir = _resolve_mtls_dir(settings, environ)
     mtls_config = resolve_mtls_config_from_dir(mtls_dir)
@@ -686,7 +686,10 @@ async def build_worker_dependencies(
     workflow_catalog = build_cell_workflow_catalog(resolved_plugins)
     passthrough_modules = build_cell_passthrough_modules(resolved_plugins)
 
-    db_provider = DatabaseProvider.from_url(settings.database_url)
+    db_provider = DatabaseProvider.from_url(
+        settings.database_url,
+        statement_cache_size=settings.db_statement_cache_size,
+    )
     http_client: ResilientHttpClient | None = None
     oauth2_token_manager: DistributedOAuth2TokenManager | None = None
     command_message_publisher: ConnectionBackedCommandMessagePublisher | None = None
@@ -747,7 +750,7 @@ async def build_worker_dependencies(
         kafka_plugin = KafkaBrokerPlugin(
             bootstrap_servers=settings.kafka_bootstrap_servers,
             security=build_kafka_security_config(settings, environ=environ),
-            client_id=_unique_client_id(f"{settings.utility_id}-worker-cmd-publisher"),
+            client_id=_unique_client_id(f"{settings.instance_id}-worker-cmd-publisher"),
         )
         broker_pool = ConnectionBrokerPool(ssrf_policy=ssrf_policy)
         command_message_publisher = ConnectionBackedCommandMessagePublisher(

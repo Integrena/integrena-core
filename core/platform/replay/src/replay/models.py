@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, String, Text, text
+from sqlalchemy import BigInteger, DateTime, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,9 +16,10 @@ class ReplayLedgerRecord(Base):
     """Idempotent, reason-audited replay ledger enforcing unique idempotency keys."""
 
     __tablename__ = "replay_ledger"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_replay_ledger_idempotency_key"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False, unique=True)
+    idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False)
     target_type: Mapped[str] = mapped_column(String(32), nullable=False)
     target_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     target_stage: Mapped[str] = mapped_column(String(64), nullable=False)

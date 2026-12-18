@@ -14,6 +14,9 @@ class NotificationIdPrefix(StrEnum):
     ROUTE = "nrt"
     DELIVERY = "ndl"
     TEMPLATE = "ntp"
+    PREFERENCE = "npr"
+    COOLDOWN_BUCKET = "ncb"
+    INBOX_STATE = "nis"
 
 
 DEFAULT_COOLDOWN_SECONDS: int = 900

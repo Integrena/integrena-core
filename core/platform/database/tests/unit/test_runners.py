@@ -40,6 +40,15 @@ class _StubRunnerProvider(DatabaseProvider):
     async def session(self) -> AsyncIterator[AsyncSession]:
         yield self._stub_session
 
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncSession]:
+        try:
+            yield self._stub_session
+            await self._stub_session.commit()
+        except BaseException:
+            await self._stub_session.rollback()
+            raise
+
 
 @pytest.mark.unit
 def test_redact_database_url_hides_credentials_for_valid_and_malformed_dsns() -> None:

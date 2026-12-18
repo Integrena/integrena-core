@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from audit.models import AuditLogRecord
-from config import CellSettings
+from config import RuntimeSettings
 from connections import (
     ConnectionAuthType,
     ConnectionProtocol,
@@ -307,7 +307,7 @@ def build_sample_silver_parquet_bytes(
     return buf.getvalue()
 
 
-async def _ensure_s3_bucket_exists(settings: CellSettings) -> None:
+async def _ensure_s3_bucket_exists(settings: RuntimeSettings) -> None:
     """Create the configured S3 bucket via signed HTTP PUT if absent (idempotent)."""
     endpoint = settings.object_store_endpoint.rstrip("/")
     bucket = settings.object_store_bucket.strip()
@@ -366,7 +366,7 @@ async def _ensure_s3_bucket_exists(settings: CellSettings) -> None:
         )
 
 
-async def _seed_object_storage(settings: CellSettings) -> dict[str, tuple[str, int]]:
+async def _seed_object_storage(settings: RuntimeSettings) -> dict[str, tuple[str, int]]:
     await _ensure_s3_bucket_exists(settings)
     storage = ObstoreObjectStorage.from_cell_config(
         scheme=settings.object_store_scheme.value,
@@ -1984,11 +1984,11 @@ async def _seed_default_platform_config(session: AsyncSession) -> None:
     )
 
 
-async def bootstrap_local_cell_config(settings: CellSettings) -> Path:
+async def bootstrap_local_cell_config(settings: RuntimeSettings) -> Path:
     """Initialize Day-0 local cell config: mTLS certs, webhook secrets, empty S3 bucket & default alert rules."""
     mtls_dir = settings.mtls_dir or (settings.secrets_dir / "mtls")
     cert_path = await asyncio.to_thread(
-        build_dev_mtls_bundle, mtls_dir, utility_id=settings.utility_id
+        build_dev_mtls_bundle, mtls_dir, utility_id=settings.instance_id
     )
     if settings.secrets_dir is not None:
         settings.secrets_dir.mkdir(parents=True, exist_ok=True)
@@ -2008,13 +2008,13 @@ async def bootstrap_local_cell_config(settings: CellSettings) -> Path:
 
     logger.info(
         "local_cell_config_bootstrapped",
-        utility_id=settings.utility_id,
+        utility_id=settings.instance_id,
         mtls_cert_path=str(cert_path),
     )
     return cert_path
 
 
-async def seed_local_cell(settings: CellSettings) -> Path:
+async def seed_local_cell(settings: RuntimeSettings) -> Path:
     """Seed Day-0 platform config plus opt-in demo connections, S3 artifacts, and utility records."""
     cert_path = await bootstrap_local_cell_config(settings)
     digests = await _seed_object_storage(settings)
@@ -2029,7 +2029,7 @@ async def seed_local_cell(settings: CellSettings) -> Path:
 
     logger.info(
         "local_cell_seeded",
-        utility_id=settings.utility_id,
+        utility_id=settings.instance_id,
         mtls_cert_path=str(cert_path),
         artifact_count=len(digests),
     )
@@ -2049,7 +2049,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parsed = parser.parse_args(argv)
     mode = BootstrapMode(str(parsed.mode))
-    settings = CellSettings.from_env()
+    settings = RuntimeSettings.from_env()
     if mode is BootstrapMode.CONFIG:
         cert_path = asyncio.run(bootstrap_local_cell_config(settings))
         sys.stdout.write(

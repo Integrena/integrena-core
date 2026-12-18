@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from api.main import create_app
-from config import CellSettings
+from config import RuntimeSettings
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _DEP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -181,8 +181,8 @@ def test_platform_only_boot_loads_zero_energy_modules() -> None:
     probe = (
         "import sys; "
         "from api.main import create_app; "
-        "from config import CellSettings; "
-        "app = create_app(settings=CellSettings.from_env("
+        "from config import RuntimeSettings; "
+        "app = create_app(settings=RuntimeSettings.from_env("
         "{'INTEGRENA_ENV': 'local', 'INTEGRENA_ENABLED_SOLUTIONS': ''})); "
         "leaked = [m for m in sys.modules if m == 'energy' or m.startswith('energy_')]; "
         "assert not leaked, f'leaked energy modules: {leaked}'; "
@@ -203,7 +203,7 @@ def test_platform_only_boot_loads_zero_energy_modules() -> None:
 @pytest.mark.unit
 def test_energy_enabled_boot_exposes_83_openapi_operations() -> None:
     app = create_app(
-        settings=CellSettings.from_env(
+        settings=RuntimeSettings.from_env(
             {"INTEGRENA_ENV": "local", "INTEGRENA_ENABLED_SOLUTIONS": "energy"}
         )
     )

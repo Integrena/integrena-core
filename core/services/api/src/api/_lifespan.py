@@ -16,7 +16,7 @@ from api.adapters import (
     SqlAlchemyPlatformOpsStore,
     TemporalOpsAdapter,
     build_object_storage_from_settings,
-    load_cell_authz_directory,
+    load_authz_directory_manifest,
 )
 from api.ports import ApiRuntime
 from audit import DatabaseProviderRawEventRepository
@@ -28,7 +28,7 @@ from authz import (
     OidcTokenVerifierOptions,
     TrustedIssuerDTO,
 )
-from config import CellEnvironment, CellSettings
+from config import RuntimeEnvironment, RuntimeSettings, TenancyMode
 from connections import (
     DatabaseProviderConnectionRepository,
     DatabaseProviderOAuth2TokenRepository,
@@ -70,7 +70,7 @@ _RESOURCE_CLOSE_TIMEOUT_SECONDS = 10.0
 
 def build_production_lifespan(
     *,
-    resolved: CellSettings,
+    resolved: RuntimeSettings,
     resolved_plugins: tuple[ApiSolutionPlugin, ...],
     plugin_bundle: ApiPluginBundle,
 ) -> Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]]:
@@ -78,7 +78,7 @@ def build_production_lifespan(
 
     @contextlib.asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
-        is_local = resolved.env is CellEnvironment.LOCAL
+        is_local = resolved.env is RuntimeEnvironment.LOCAL
         cell_org_unit_id = resolved.cell_org_unit_id
         db_provider: DatabaseProvider | None = None
         token_verifier: OidcJwksTokenVerifierAdapter | None = None
@@ -88,7 +88,10 @@ def build_production_lifespan(
         oauth2_token_manager: DistributedOAuth2TokenManager | None = None
         registered_plugin_closers: list[tuple[str, Callable[[], Awaitable[None]]]] = []
         try:
-            db_provider = DatabaseProvider.from_url(resolved.database_url)
+            db_provider = DatabaseProvider.from_url(
+                resolved.database_url,
+                statement_cache_size=resolved.db_statement_cache_size,
+            )
             platform_ops_store = SqlAlchemyPlatformOpsStore(db_provider=db_provider)
             connection_repo = DatabaseProviderConnectionRepository(db_provider=db_provider)
             sync_run_repo = DatabaseProviderSyncRunRepository(db_provider=db_provider)
@@ -135,7 +138,7 @@ def build_production_lifespan(
                 connection_config=TemporalConnectionConfig(
                     target_host=resolved.temporal_address,
                     namespace=resolved.temporal_namespace,
-                    identity=f"{resolved.utility_id}-ops-api",
+                    identity=f"{resolved.instance_id}-ops-api",
                 ),
                 replay_workflow_name=plugin_bundle.default_replay_workflow_name,
                 connection_entity_sync_workflow_name=(
@@ -196,16 +199,16 @@ def build_production_lifespan(
                 logger.error(
                     "ops_api_missing_authz_manifest_non_local",
                     env=resolved.env.value,
-                    utility_id=resolved.utility_id,
+                    instance_id=resolved.instance_id,
                 )
                 raise RuntimeError(
-                    "INTEGRENA_AUTHZ_MANIFEST_PATH is required in non-local Utility Cells."
+                    "INTEGRENA_AUTHZ_MANIFEST_PATH is required in non-local environments."
                 )
 
-            directory, policy_rules = load_cell_authz_directory(
+            directory, policy_rules = load_authz_directory_manifest(
                 manifest_path=resolved.authz_manifest_path,
-                cell_org_unit_id=cell_org_unit_id,
-                utility_id=resolved.utility_id,
+                root_org_unit_id=cell_org_unit_id,
+                instance_id=resolved.instance_id,
             )
             catalog = InMemoryGlobalAuthzCatalog(
                 trusted_issuers=(
@@ -225,16 +228,19 @@ def build_production_lifespan(
                     ssrf_policy=SsrfPolicy(allow_http=is_local, allow_loopback=is_local),
                 ),
             )
+            scoped_root_org = (
+                None if resolved.tenancy_mode is TenancyMode.MULTI_TENANT else cell_org_unit_id
+            )
             pdp_engine = HybridLocalAuthorizationEngine(
                 catalog=catalog,
                 cache=L1LruPrincipalCache(),
                 directory=directory,
-                required_root_org_unit_id=cell_org_unit_id,
+                required_root_org_unit_id=scoped_root_org,
             )
             authz_runtime = LocalPdpAuthzRuntime(
                 token_verifier=token_verifier,
                 pdp_engine=pdp_engine,
-                default_org_unit_id=cell_org_unit_id,
+                default_org_unit_id=scoped_root_org,
             )
             application.state.api_host = ApiRuntime(
                 authz_runtime=authz_runtime,
@@ -271,7 +277,7 @@ def build_production_lifespan(
             )
             logger.info(
                 "ops_api_production_runtime_initialized",
-                utility_id=resolved.utility_id,
+                instance_id=resolved.instance_id,
                 env=resolved.env.value,
                 cell_org_unit_id=cell_org_unit_id,
             )
@@ -302,14 +308,14 @@ def build_production_lifespan(
                         "ops_api_resource_close_timed_out",
                         resource=resource_name,
                         timeout_seconds=_RESOURCE_CLOSE_TIMEOUT_SECONDS,
-                        utility_id=resolved.utility_id,
+                        instance_id=resolved.instance_id,
                     )
                 except Exception:
                     logger.exception(
                         "ops_api_resource_close_failed",
                         resource=resource_name,
-                        utility_id=resolved.utility_id,
+                        instance_id=resolved.instance_id,
                     )
-            logger.info("ops_api_production_runtime_closed", utility_id=resolved.utility_id)
+            logger.info("ops_api_production_runtime_closed", instance_id=resolved.instance_id)
 
     return _lifespan

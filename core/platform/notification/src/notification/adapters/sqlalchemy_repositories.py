@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import TracebackType
@@ -16,14 +17,13 @@ from sqlalchemy import (
     literal,
     or_,
     select,
-    tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import DatabaseProvider
+from database import SessionProviderPort
 from notification.domain import (
     WILDCARD_AUDIENCE,
     AlertCategory,
@@ -31,6 +31,7 @@ from notification.domain import (
     DeliveryStatus,
     NotificationChannel,
     NotificationDelivery,
+    NotificationIdPrefix,
     NotificationInboxItem,
     NotificationRecord,
     NotificationRoute,
@@ -48,6 +49,7 @@ from notification.models import (
     NotificationUserPreferenceRecord,
 )
 from notification.ports import NotificationUnitOfWorkPort
+from seedwork import generate_id
 
 
 def _escape_like(value: str) -> str:
@@ -187,7 +189,7 @@ class SqlAlchemyNotificationRouteRepository:
                 updated_at=now,
             )
             .on_conflict_do_update(
-                index_elements=["id"],
+                constraint="pk_notification_routes",
                 set_={
                     "name": route.name,
                     "event_type": route.event_type,
@@ -279,6 +281,7 @@ class SqlAlchemyNotificationCooldownRepository:
         occurred_at: datetime,
     ) -> CooldownBucketOutcome:
         insert_stmt = pg_insert(NotificationCooldownBucketRecord).values(
+            id=generate_id(NotificationIdPrefix.COOLDOWN_BUCKET.value),
             route_id=route_id,
             dedup_key=dedup_key,
             bucket_epoch=bucket_epoch,
@@ -287,7 +290,7 @@ class SqlAlchemyNotificationCooldownRepository:
             updated_at=occurred_at,
         )
         upsert_stmt = insert_stmt.on_conflict_do_update(
-            index_elements=["route_id", "dedup_key", "bucket_epoch"],
+            constraint="uq_notification_cooldown_buckets_key",
             set_={
                 "suppressed_count": NotificationCooldownBucketRecord.suppressed_count + 1,
                 "updated_at": occurred_at,
@@ -306,24 +309,14 @@ class SqlAlchemyNotificationCooldownRepository:
 
     async def delete_expired_batch(self, *, cutoff: datetime, limit: int) -> int:
         subq = (
-            select(
-                NotificationCooldownBucketRecord.route_id,
-                NotificationCooldownBucketRecord.dedup_key,
-                NotificationCooldownBucketRecord.bucket_epoch,
-            )
+            select(NotificationCooldownBucketRecord.id)
             .where(NotificationCooldownBucketRecord.updated_at < cutoff)
             .limit(limit)
         )
         stmt = (
             delete(NotificationCooldownBucketRecord)
-            .where(
-                tuple_(
-                    NotificationCooldownBucketRecord.route_id,
-                    NotificationCooldownBucketRecord.dedup_key,
-                    NotificationCooldownBucketRecord.bucket_epoch,
-                ).in_(subq)
-            )
-            .returning(NotificationCooldownBucketRecord.route_id)
+            .where(NotificationCooldownBucketRecord.id.in_(subq))
+            .returning(NotificationCooldownBucketRecord.id)
         )
         deleted_rows = (await self._session.execute(stmt)).scalars().all()
         await self._session.flush()
@@ -432,7 +425,7 @@ class SqlAlchemyNotificationRecordRepository:
                 non_suppressible=record.non_suppressible,
                 created_at=record.created_at,
             )
-            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            .on_conflict_do_nothing(constraint="uq_notification_records_idempotency_key")
             .returning(NotificationRecordOrm)
         )
         inserted = (
@@ -583,12 +576,13 @@ class SqlAlchemyNotificationRecordRepository:
         stmt = (
             pg_insert(NotificationInboxStateRecord)
             .values(
+                id=generate_id(NotificationIdPrefix.INBOX_STATE.value),
                 notification_id=notification_id,
                 user_subject=user_subject,
                 read_at=read_at,
             )
             .on_conflict_do_update(
-                index_elements=["notification_id", "user_subject"],
+                constraint="uq_notification_inbox_states_key",
                 set_={"read_at": func.coalesce(NotificationInboxStateRecord.read_at, read_at)},
             )
         )
@@ -630,7 +624,7 @@ class SqlAlchemyNotificationRecordRepository:
             pg_insert(NotificationInboxStateRecord)
             .from_select(["notification_id", "user_subject", "read_at"], unread_select)
             .on_conflict_do_update(
-                index_elements=["notification_id", "user_subject"],
+                constraint="uq_notification_inbox_states_key",
                 set_={"read_at": func.coalesce(NotificationInboxStateRecord.read_at, read_at)},
             )
             .returning(NotificationInboxStateRecord.notification_id)
@@ -657,13 +651,14 @@ class SqlAlchemyNotificationRecordRepository:
         stmt = (
             pg_insert(NotificationInboxStateRecord)
             .values(
+                id=generate_id(NotificationIdPrefix.INBOX_STATE.value),
                 notification_id=notification_id,
                 user_subject=user_subject,
                 read_at=acknowledged_at,
                 acknowledged_at=acknowledged_at,
             )
             .on_conflict_do_update(
-                index_elements=["notification_id", "user_subject"],
+                constraint="uq_notification_inbox_states_key",
                 set_={
                     "read_at": func.coalesce(NotificationInboxStateRecord.read_at, acknowledged_at),
                     "acknowledged_at": acknowledged_at,
@@ -804,10 +799,12 @@ class SqlAlchemyUserNotificationPreferenceRepository:
         event_type: str,
         channel: NotificationChannel,
     ) -> UserNotificationPreference | None:
-        row = await self._session.get(
-            NotificationUserPreferenceRecord,
-            (user_subject, event_type, channel.value),
+        stmt = select(NotificationUserPreferenceRecord).where(
+            NotificationUserPreferenceRecord.user_subject == user_subject,
+            NotificationUserPreferenceRecord.event_type == event_type,
+            NotificationUserPreferenceRecord.channel == channel.value,
         )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _preference_to_domain(row) if row is not None else None
 
     async def list_for_user(self, user_subject: str) -> tuple[UserNotificationPreference, ...]:
@@ -827,6 +824,7 @@ class SqlAlchemyUserNotificationPreferenceRepository:
         stmt = (
             pg_insert(NotificationUserPreferenceRecord)
             .values(
+                id=generate_id(NotificationIdPrefix.PREFERENCE.value),
                 user_subject=preference.user_subject,
                 event_type=preference.event_type,
                 channel=preference.channel.value,
@@ -834,7 +832,7 @@ class SqlAlchemyUserNotificationPreferenceRepository:
                 updated_at=now,
             )
             .on_conflict_do_update(
-                index_elements=["user_subject", "event_type", "channel"],
+                constraint="uq_notification_user_prefs_key",
                 set_={"enabled": preference.enabled, "updated_at": now},
             )
             .returning(NotificationUserPreferenceRecord)
@@ -848,8 +846,9 @@ class SqlAlchemyUserNotificationPreferenceRepository:
 class SqlAlchemyNotificationUnitOfWork:
     """Async Unit of Work owning a single PostgreSQL AsyncSession across notification repos."""
 
-    def __init__(self, db_provider: DatabaseProvider) -> None:
+    def __init__(self, db_provider: SessionProviderPort) -> None:
         self._db_provider = db_provider
+        self._exit_stack: contextlib.AsyncExitStack | None = None
         self._session: AsyncSession | None = None
         self._routes: SqlAlchemyNotificationRouteRepository | None = None
         self._templates: SqlAlchemyNotificationTemplateRepository | None = None
@@ -907,7 +906,9 @@ class SqlAlchemyNotificationUnitOfWork:
         return self._preferences
 
     async def __aenter__(self) -> NotificationUnitOfWorkPort:
-        session = self._db_provider.session_factory()
+        stack = contextlib.AsyncExitStack()
+        session = await stack.enter_async_context(self._db_provider.session())
+        self._exit_stack = stack
         self._session = session
         self._routes = SqlAlchemyNotificationRouteRepository(session)
         self._templates = SqlAlchemyNotificationTemplateRepository(session)
@@ -917,6 +918,14 @@ class SqlAlchemyNotificationUnitOfWork:
         self._preferences = SqlAlchemyUserNotificationPreferenceRepository(session)
         return self
 
+    def _clear_repositories(self) -> None:
+        self._routes = None
+        self._templates = None
+        self._cooldowns = None
+        self._records = None
+        self._deliveries = None
+        self._preferences = None
+
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
@@ -924,25 +933,31 @@ class SqlAlchemyNotificationUnitOfWork:
         exc_tb: TracebackType | None,
     ) -> None:
         session = self._session
+        stack = self._exit_stack
         self._session = None
-        self._routes = None
-        self._templates = None
-        self._cooldowns = None
-        self._records = None
-        self._deliveries = None
-        self._preferences = None
+        self._exit_stack = None
+        self._clear_repositories()
         if session is None:
             return
         try:
             if exc_type is not None or session.in_transaction():
                 await session.rollback()
         finally:
-            await session.close()
+            if stack is not None:
+                await stack.__aexit__(exc_type, exc_val, exc_tb)
 
     async def commit(self) -> None:
-        if self._session is not None:
+        if self._session is None:
+            raise RuntimeError("UnitOfWork must be active before commit()")
+        try:
             await self._session.commit()
+        finally:
+            self._clear_repositories()
 
     async def rollback(self) -> None:
-        if self._session is not None:
+        if self._session is None:
+            raise RuntimeError("UnitOfWork must be active before rollback()")
+        try:
             await self._session.rollback()
+        finally:
+            self._clear_repositories()

@@ -19,7 +19,7 @@ from api import (
     create_app,
 )
 from api.adapters import DeclarativePipelineCatalogAdapter, inspect_pem_cert_file
-from config import CellSettings
+from config import RuntimeSettings
 from connections import PipelineEdge, PipelineGraphSpec, PipelineStageNode
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus
 from http_api import resolve_client_ip
@@ -101,7 +101,7 @@ def test_sqlalchemy_error_handler_returns_structured_503() -> None:
     )
     client = TestClient(
         create_app(
-            settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+            settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
             plugins=(),
         ),
@@ -131,7 +131,7 @@ def test_platform_list_endpoints_reject_naive_from_utc_with_422(path: str, subje
     )
     client = TestClient(
         create_app(
-            settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+            settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
             runtime=runtime,
             plugins=(),
         )

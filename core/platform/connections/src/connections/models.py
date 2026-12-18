@@ -10,9 +10,9 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
-    Index,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -44,10 +44,11 @@ class ConnectionRecord(Base):
             "last_test_status IS NULL OR last_test_status IN ('HEALTHY', 'UNREACHABLE', 'CERT_ERROR')",
             name="ck_connections_test_status",
         ),
+        UniqueConstraint("slug", name="uq_connections_slug"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     vendor: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
@@ -111,11 +112,10 @@ class ConnectionEntityRecord(Base):
             "total_records_synced >= 0",
             name="ck_connection_entities_total_synced",
         ),
-        Index(
-            "uq_connection_entities_source",
+        UniqueConstraint(
             "connection_id",
             "source_entity_name",
-            unique=True,
+            name="uq_connection_entities_source",
         ),
     )
 
@@ -223,11 +223,15 @@ class ConnectionOAuthTokenRecord(Base):
     """Encrypted, row-locked OAuth2 access/refresh token cache scoped per ConnectionRecord."""
 
     __tablename__ = "connection_oauth_tokens"
+    __table_args__ = (
+        UniqueConstraint("connection_id", name="uq_connection_oauth_tokens_connection_id"),
+    )
 
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     connection_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("connections.id", ondelete="CASCADE"),
-        primary_key=True,
+        nullable=False,
     )
     access_token_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
     refresh_token_ciphertext: Mapped[str | None] = mapped_column(Text)

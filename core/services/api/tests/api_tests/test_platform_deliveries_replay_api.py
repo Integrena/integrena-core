@@ -13,7 +13,7 @@ from api import (
     create_app,
 )
 from audit import OperatorAuditEntry, PlatformAuditAction
-from config import CellSettings
+from config import RuntimeSettings
 from connections import PipelineEdge, PipelineGraphSpec, PipelineStageNode
 from delivery_ledger import DeliveryLedgerEntry, DeliveryStatus, DeliveryTransport
 
@@ -111,7 +111,7 @@ def _build_platform_client() -> tuple[
         pipeline_catalog=catalog,
     )
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=runtime,
         plugins=(),
     )

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from api import ApiRuntime, create_app
 from api.ports import ConnectionHealthDto, ConnectionHealthPort
-from config import CellSettings
+from config import RuntimeSettings
 
 from ._fakes import OidcTestHarness
 
@@ -118,7 +118,7 @@ class _EmptyConnectionHealth:
 @pytest.mark.unit
 def test_connections_router_preserves_openapi_route_surface() -> None:
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(authz_runtime=None),
         plugins=(),
     )
@@ -138,7 +138,7 @@ def test_connections_router_static_paths_precede_parameterized_connection_id() -
     harness = OidcTestHarness()
     token = harness.mint_token("usr_viewer")
     app = create_app(
-        settings=CellSettings.from_env({"INTEGRENA_ENV": "local"}),
+        settings=RuntimeSettings.from_env({"INTEGRENA_ENV": "local"}),
         runtime=ApiRuntime(
             authz_runtime=harness.authz_runtime,
             connection_health=cast("ConnectionHealthPort", _EmptyConnectionHealth()),
