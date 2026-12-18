@@ -89,7 +89,7 @@ export function buildEntityRunColumns({
           <span className="font-mono text-xs tabular-nums text-foreground">
             {formatLocalTimestamp(row.original.startedAtUtc)}
           </span>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {formatRelativeTime(row.original.startedAtUtc)}
           </span>
         </div>

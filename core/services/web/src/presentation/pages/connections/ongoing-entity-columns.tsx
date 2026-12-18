@@ -188,7 +188,7 @@ export function buildOngoingEntityColumns(
             <span className="font-mono text-xs tabular-nums text-foreground">
               {formatLocalTimestamp(entity.lastSyncedAtUtc)}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {formatRelativeTime(entity.lastSyncedAtUtc)}
             </span>
           </div>

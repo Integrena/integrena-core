@@ -168,7 +168,7 @@ export function VisualPipelineCard({
           <div className="scrollbar-thin flex flex-col gap-3 overflow-x-auto pb-1 lg:flex-row lg:items-stretch">
             {columns.map((column, colIdx) => (
               <React.Fragment key={`col-${colIdx}`}>
-                <div className="flex min-w-[205px] flex-1 flex-col justify-center gap-2.5">
+                <div className="flex min-w-52 flex-1 flex-col justify-center gap-2.5">
                   {column.map((stage) => {
                     const stageTone =
                       stage.failed24h > 0

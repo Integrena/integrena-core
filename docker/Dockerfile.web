@@ -6,7 +6,7 @@ WORKDIR /workspace
 RUN corepack enable && corepack prepare pnpm@10.6.5 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY core/platform/ui/package.json ./core/platform/ui/package.json
+COPY core/ui/package.json ./core/ui/package.json
 COPY core/services/web/package.json ./core/services/web/package.json
 # Manifest-only copies for pnpm frozen-lockfile workspace resolution (discarded before nginx runtime stage).
 COPY core/services/api/package.json ./core/services/api/package.json
@@ -15,7 +15,7 @@ COPY simulators/package.json ./simulators/package.json
 
 RUN pnpm install --frozen-lockfile
 
-COPY core/platform/ui ./core/platform/ui
+COPY core/ui ./core/ui
 COPY core/services/web ./core/services/web
 
 ARG VITE_API_BASE_URL=""

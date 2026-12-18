@@ -1,10 +1,17 @@
-import { Button, Input, Label } from '@integrena/ui';
-import { AlertCircle, Loader2, Zap } from 'lucide-react';
-import React, { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { OpsCockpitProvider } from '../application';
 import { expandClaimsToCapabilities } from '../domain';
 import type { OperatorSessionState } from '../ports';
+import { EmailFirstSignInView } from './EmailFirstSignInView';
+import {
+  buildCurrentRelativeLocation,
+  extractStringListClaim,
+  isSafeRelativeReturnTo,
+  OIDC_CALLBACK_PARAMS,
+  recoverOidcSessionAfterUnauthorized,
+} from './oidc-recovery';
 
 export interface OidcRuntimeConfig {
   readonly authority: string;
@@ -12,136 +19,6 @@ export interface OidcRuntimeConfig {
   readonly redirectUri: string;
   readonly scope: string;
   readonly audience?: string;
-}
-
-const REDIRECT_COOLDOWN_KEY = 'integrena_oidc_401_redirect_ts';
-const REDIRECT_COOLDOWN_MS = 30_000;
-const OIDC_CALLBACK_PARAMS = ['code', 'state', 'session_state', 'iss', 'error', 'error_description'];
-
-function extractStringListClaim(value: unknown): readonly string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.split(/[,\s]+/).filter(Boolean);
-  }
-  return [];
-}
-
-function isSafeRelativeReturnTo(candidate: unknown): candidate is string {
-  return (
-    typeof candidate === 'string' &&
-    candidate.startsWith('/') &&
-    !candidate.startsWith('//') &&
-    !candidate.includes('\n') &&
-    !candidate.includes('\r')
-  );
-}
-
-function buildCurrentRelativeLocation(): string {
-  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
-}
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function EmailFirstSignInView({
-  authError,
-  onContinue,
-}: {
-  readonly authError: string | null;
-  readonly onContinue: (email: string) => Promise<void>;
-}): React.JSX.Element {
-  const emailInputId = useId();
-  const errorMessageId = useId();
-  const [email, setEmail] = useState('');
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const displayedError = validationError ?? authError;
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    const trimmed = email.trim();
-    if (!EMAIL_PATTERN.test(trimmed)) {
-      setValidationError('Enter a valid work email address.');
-      return;
-    }
-    setValidationError(null);
-    setIsSubmitting(true);
-    try {
-      await onContinue(trimmed);
-    } catch (error) {
-      setValidationError(
-        error instanceof Error ? error.message : 'Unable to start sign-in redirect.',
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-muted/40 px-4">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-sm">
-        <div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-500/20">
-          <Zap aria-hidden="true" className="h-6 w-6" />
-        </div>
-
-        <div className="mb-6 text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Sign in to Integrena
-          </h1>
-        </div>
-
-        <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-4">
-          <div className="space-y-1.5 text-left">
-            <Label htmlFor={emailInputId} className="text-sm font-medium text-foreground">
-              Work email
-            </Label>
-            <Input
-              id={emailInputId}
-              name="email"
-              type="email"
-              inputMode="email"
-              autoComplete="username email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              required
-              disabled={isSubmitting}
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                if (validationError) setValidationError(null);
-              }}
-              placeholder="name@company.com"
-              aria-invalid={Boolean(displayedError)}
-              aria-describedby={displayedError ? errorMessageId : undefined}
-              className="h-11 rounded-xl px-3.5 text-sm"
-            />
-          </div>
-
-          {displayedError ? (
-            <p
-              id={errorMessageId}
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-status-critical-border bg-status-critical-bg px-3 py-2 text-left text-xs font-medium text-status-critical-fg"
-            >
-              <AlertCircle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{displayedError}</span>
-            </p>
-          ) : null}
-
-          <Button
-            type="submit"
-            disabled={isSubmitting}
-            className="h-11 w-full rounded-xl text-sm font-semibold shadow-sm"
-          >
-            {isSubmitting ? 'Continuing...' : 'Continue'}
-          </Button>
-        </form>
-      </div>
-    </main>
-  );
 }
 
 function OidcSessionBridge({
@@ -182,33 +59,10 @@ function OidcSessionBridge({
     renewingRef.current = true;
     void (async () => {
       try {
-        let renewed = null;
-        try {
-          renewed = await auth.signinSilent();
-        } catch {
-          // Silent renew failed (e.g., login_required / iframe timeout); fall through to sign-in redirect.
-        }
-        if (renewed?.access_token && !renewed.expired) {
-          return;
-        }
-        await auth.removeUser();
-        let lastRedirect = 0;
-        try {
-          lastRedirect = Number(sessionStorage.getItem(REDIRECT_COOLDOWN_KEY) ?? '0');
-        } catch {
-          // Ignore restricted storage access
-        }
-        if (Date.now() - lastRedirect > REDIRECT_COOLDOWN_MS) {
-          try {
-            sessionStorage.setItem(REDIRECT_COOLDOWN_KEY, String(Date.now()));
-          } catch {
-            // Ignore restricted storage access
-          }
-          await auth.signinRedirect({
-            state: { returnTo: buildCurrentRelativeLocation() },
-            extraQueryParams: audience ? { audience } : undefined,
-          });
-        }
+        await recoverOidcSessionAfterUnauthorized({
+          client: auth,
+          audience,
+        });
       } catch {
         // Prevent unhandled rejection when sign-in redirect cannot start
       } finally {
@@ -295,7 +149,9 @@ function OidcSessionBridge({
       apiBaseUrl={apiBaseUrl}
       initialSession={sessionState}
       onUnauthorized={handleUnauthorized}
-      onSignIn={() => { void triggerSigninRedirect(); }}
+      onSignIn={() => {
+        void triggerSigninRedirect();
+      }}
       onSignOut={handleSignOut}
     >
       {children}

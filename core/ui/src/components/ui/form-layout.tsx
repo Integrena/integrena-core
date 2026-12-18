@@ -43,11 +43,12 @@ export function FormRow({
           ) : null}
           {tooltip ? (
             <span
+              role="img"
               title={tooltip}
               aria-label={tooltip}
               className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
             >
-              <HelpCircle className="h-3.5 w-3.5" />
+              <HelpCircle aria-hidden="true" className="h-3.5 w-3.5" />
             </span>
           ) : null}
         </div>

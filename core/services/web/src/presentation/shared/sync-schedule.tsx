@@ -261,7 +261,7 @@ export function SyncSchedulePicker({
             <SelectTrigger
               id={`${idPrefix}-preset`}
               aria-label="Sync interval"
-              className="h-8 w-full max-w-[240px] text-xs"
+              className="h-8 w-full max-w-60 text-xs"
             >
               <SelectValue />
             </SelectTrigger>
@@ -339,7 +339,7 @@ export function SyncSchedulePicker({
             value={draft.cronExpression}
             onChange={(e) => onChange({ ...draft, cronExpression: e.target.value })}
             placeholder="0 2 * * *"
-            className="h-8 max-w-[260px] font-mono text-xs"
+            className="h-8 max-w-64 font-mono text-xs"
           />
           <p className="text-xs text-muted-foreground">
             Format: <code className="font-mono">min hour day month weekday</code> — e.g.{' '}

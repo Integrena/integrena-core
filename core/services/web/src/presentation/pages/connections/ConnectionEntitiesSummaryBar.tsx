@@ -95,7 +95,7 @@ export function ConnectionEntitiesSummaryBar({
             value={summary.latestSyncedIso ? formatRelativeTime(summary.latestSyncedIso) : 'Never'}
             subtitle={
               summary.latestSyncedIso ? (
-                <span title={formatUtcTimestamp(summary.latestSyncedIso)} className="font-mono text-[11px] tabular-nums">
+                <span title={formatUtcTimestamp(summary.latestSyncedIso)} className="font-mono text-xs tabular-nums">
                   {formatLocalTimestamp(summary.latestSyncedIso)}
                 </span>
               ) : undefined

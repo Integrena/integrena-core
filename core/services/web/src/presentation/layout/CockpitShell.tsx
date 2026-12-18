@@ -482,7 +482,7 @@ export function CockpitShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-6">{children}</main>
+        <main className="mx-auto w-full max-w-screen-2xl flex-1 p-6">{children}</main>
       </div>
 
       <OpsCommandPalette open={commandOpen} onOpenChange={setCommandOpen} onNavigate={onNavigate} />

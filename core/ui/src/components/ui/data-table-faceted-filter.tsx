@@ -123,7 +123,7 @@ export function DataTableFacetedFilter({
                   >
                     <span
                       aria-hidden="true"
-                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
+                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs border ${
                         isSelected
                           ? 'border-foreground bg-foreground text-background'
                           : 'border-muted-foreground/40 bg-transparent'

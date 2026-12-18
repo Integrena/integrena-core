@@ -7,7 +7,7 @@ interface BrandMarkDefinition {
   readonly render: (className: string) => React.JSX.Element;
 }
 
-const WHITE_BRAND_SURFACE = 'bg-white dark:bg-zinc-50 ring-1 ring-border/80 shadow-2xs';
+const WHITE_BRAND_SURFACE = 'bg-card ring-1 ring-border/80 shadow-2xs';
 
 const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
   sap_isu: {
@@ -147,7 +147,7 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
     ),
   },
   utility_oms: {
-    surfaceClass: 'bg-amber-50 dark:bg-amber-950/60 ring-1 ring-amber-200/80 dark:ring-amber-500/30 shadow-2xs',
+    surfaceClass: 'bg-status-warning-bg ring-1 ring-status-warning-border shadow-2xs',
     render: (className) => (
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
         <path
@@ -161,7 +161,7 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
     ),
   },
   kafka: {
-    surfaceClass: 'bg-slate-900 dark:bg-zinc-900 ring-1 ring-slate-700/80 shadow-2xs',
+    surfaceClass: 'bg-foreground/95 dark:bg-secondary ring-1 ring-border shadow-2xs',
     render: (className) => (
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
         <circle cx="15" cy="20" r="3.4" stroke="#FFFFFF" strokeWidth="2.4" />
@@ -179,7 +179,7 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
     ),
   },
   sftp: {
-    surfaceClass: 'bg-teal-50 dark:bg-teal-950/60 ring-1 ring-teal-200/80 dark:ring-teal-500/30 shadow-2xs',
+    surfaceClass: 'bg-status-healthy-bg ring-1 ring-status-healthy-border shadow-2xs',
     render: (className) => (
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
         <rect x="7" y="10" width="26" height="20" rx="4" stroke="#0F766E" strokeWidth="2.4" />
@@ -194,7 +194,7 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
     ),
   },
   webhook: {
-    surfaceClass: 'bg-indigo-50 dark:bg-indigo-950/60 ring-1 ring-indigo-200/80 dark:ring-indigo-500/30 shadow-2xs',
+    surfaceClass: 'bg-accent ring-1 ring-primary/25 shadow-2xs',
     render: (className) => (
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
         <circle cx="20" cy="12" r="3.2" stroke="#4338CA" strokeWidth="2.4" />
@@ -210,7 +210,7 @@ const VENDOR_BRAND_MARKS: Readonly<Record<string, BrandMarkDefinition>> = {
     ),
   },
   generic_rest: {
-    surfaceClass: 'bg-violet-50 dark:bg-violet-950/60 ring-1 ring-violet-200/80 dark:ring-violet-500/30 shadow-2xs',
+    surfaceClass: 'bg-secondary ring-1 ring-border shadow-2xs',
     render: (className) => (
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
         <circle cx="20" cy="20" r="11" stroke="#6D28D9" strokeWidth="2.4" />

@@ -17,7 +17,7 @@ export function CodeBlockViewer({
   value,
   language = 'json',
   label,
-  maxHeightClass = 'max-h-[420px]',
+  maxHeightClass = 'max-h-105',
   showLineNumbers = true,
   className,
 }: CodeBlockViewerProps): React.JSX.Element {

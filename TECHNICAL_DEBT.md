@@ -9,7 +9,7 @@
 ## P1 — Structural Decomposition (2-Layer Topology, God-File Splits & DRY)
 
 0. **Strict 3-Root Capability DAG (`core/platform/*` + `core/connectors/` + `solutions/<vertical>/` + `core/services/*`) — DONE (PR #18 + PR 3 + PR 4A)**
-   - **Completed (PR #18)**: Deleted legacy `packages/` root; extracted single-capability industry-agnostic platform packages (`core/platform/{audit,connections,delivery_ledger,entity_map,policies,webhooks,storage,sftp,http_client,olap}`) and moved `@integrena/ui` to `core/platform/ui/`; consolidated Energy packages under `solutions/energy/` with `tach.toml`, AST cross-package DAG enforcement, and `docker/Dockerfile.api` enforcing runtime and API/Worker isolation.
+   - **Completed (PR #18)**: Deleted legacy `packages/` root; extracted single-capability industry-agnostic platform packages (`core/platform/{audit,connections,delivery_ledger,entity_map,policies,webhooks,storage,sftp,http_client,olap}`) and moved `@integrena/ui` to `core/ui/`; consolidated Energy packages under `solutions/energy/` with `tach.toml`, AST cross-package DAG enforcement, and `docker/Dockerfile.api` enforcing runtime and API/Worker isolation.
    - **Completed (Platform Independence & Solution Consolidation — PR 3 & PR 4A)**:
      - Generalized `core/platform/authz` + `core/services/web` to Layer-1 `PlatformCapability` / `StandardPlatformRole` / `PLATFORM_CAPABILITY_CATALOG` / `BUILTIN_PLATFORM_ROLES` with fail-closed `merge_capability_catalog` & `merge_role_definitions` and widened string capability guards.
      - Promoted connector-owned discovery manifests (`ConnectorCatalogItemDto.vendor_aliases` & `fallback_entities` + fail-closed `ManifestDiscoveryCatalog`) to `core/platform/connections/src/connections/manifests.py`, deleted `EnergyDiscoveryCatalog`, and isolated shared connectors under `core/connectors/`.
@@ -22,14 +22,16 @@
 2. **Persistence Follow-up (`audit`) — DONE**
    - **Completed**: Added `DatabaseProviderAuditLogRepository(AuditLogRepositoryPort)` in `core/platform/audit` with narrow PostgreSQL integration coverage alongside `DatabaseProviderRawEventRepository`, `DatabaseProviderDeliveryLedgerRepository`, and `DatabaseProviderSyncRunRepository`.
 
-3. **Split Frontend God Pages, Mutations & HTTP Layer (`<= 250` LOC React components, `<= 350` LOC modules, localized tab/dialog state) — PARTIALLY DONE (PR 3B)**
+3. **Split Frontend God Pages, Mutations & HTTP Layer (`<= 250` LOC React components, `<= 350` LOC modules, localized tab/dialog state) — DONE (PR 3B + PR 4B)**
    - **Completed (PR 3B):**
      - Replaced `core/services/web/src/adapters/http/schemas.ts` (1,149 LOC) with 9 strict star-DAG domain schema files under `core/services/web/src/adapters/http/schemas/` (`<= 290` LOC each, all shared wire schemas in `common.ts`) and `http-ops-repository.ts` (2,491 LOC) with 11 focused HTTP sub-clients/mappers under `core/services/web/src/adapters/http/clients/` (`<= 341` LOC each) plus a thin 153-LOC prototype-method `HttpOpsCockpitRepository` composer.
      - Replaced `core/services/web/src/application/use-ops-mutations.ts` (1,609 LOC) with 7 domain mutation modules under `core/services/web/src/application/mutations/` (`<= 320` LOC each) and `core/services/web/src/testing/in-memory-ops-repository.ts` (2,634 LOC) with 12 focused stores/fixtures under `core/services/web/src/testing/in-memory/` plus a thin 164-LOC prototype-method `InMemoryOpsCockpitRepository` composer.
      - Decomposed `ConnectionDetailPage.tsx` (2,525 → 189 LOC shell) into `pages/connections/` (`ConnectionSettingsTab`, `ConnectionMetadataHealthSection`, `use-connection-settings-form`, `ConnectionEntitiesTab`, `ConnectionEntitiesSummaryBar`, `EntitySyncTableSection`, `use-connection-entity-actions`, `DiscoverEntitiesSheet`, `DiscoveredEntityCard`, `use-discover-entities`, `InitialSyncSheet`, `OngoingSyncSheet`, `OngoingEntityActionsCell`, `ResetEntityCheckpointDialog`, `RemoveEntityDialog`, `entity-columns-common`, `initial-entity-columns`, `ongoing-entity-columns`, `entity-sync-helpers`) and `EntityDetailPage.tsx` (1,499 → 218 LOC shell) into `pages/connections/entity/` (`EntityDetailHeader`, `EntityDataTab`, `EntitySchemaTab`, `EntityRunsTab`, `InitialSyncRunCard`, `entity-run-columns`, `EntitySettingsTab`, `EntitySyncConfigForm`, `use-entity-settings-form`, `EntityMaintenanceSection`, `use-entity-detail-actions`, `entity-helpers`) — all React components `<= 239` LOC.
      - Decomposed `WorkflowsPage.tsx` (990 → 148 LOC shell) into localized `pages/workflows/` (`WorkflowRunsTab`, `workflow-run-columns`, `WorkflowCatalogTab`, `WorkflowSchedulesTab`, `workflow-schedule-columns`, `TriggerScheduleDialog`, `workflow-helpers`) and `NotificationsPage.tsx` (869 → 110 LOC shell) + `AlertRuleSheet.tsx` (547 → 233 LOC) into localized `pages/notifications/` (`NotificationInboxTab`, `NotificationInboxCard`, `NotificationDeliveriesTab`, `notification-delivery-columns`, `AlertRulesTab`, `alert-rule-columns`, `NotificationPreferencesTab`, `AlertRuleTransportSection`, `alert-rule-validation`, `notification-constants`), plus shared `CursorPaginationBar` and `OffsetPaginationBar` in `presentation/shared/`.
-   - **Remaining Untouched Frontend Large Files (Follow-up):**
-     - `core/services/web/src/application/use-ops-queries.ts` (746 LOC), `core/services/web/src/presentation/pages/LineageSearchPage.tsx` (728 LOC), `core/services/web/src/presentation/pages/QuarantineWorkbenchPage.tsx` (511 LOC), `core/services/web/src/presentation/pages/RecordDetailPage.tsx` (479 LOC), `core/services/web/src/presentation/pages/ConnectionsHealthPage.tsx` (451 LOC), `core/services/web/src/presentation/pages/HealthOverviewPage.tsx` (443 LOC).
+   - **Completed (PR 4B):**
+     - Relocated `@integrena/ui` out of `core/platform/ui` into `core/ui` so `core/platform/*` remains 100% pure Python infrastructure.
+     - Replaced `core/services/web/src/application/use-ops-queries.ts` (746 LOC) with 5 focused domain query modules under `core/services/web/src/application/queries/` (`<= 231` LOC each) + `_helpers.ts`.
+     - Decomposed `LineageSearchPage.tsx` (728 → 186 LOC shell + `pages/lineage/`), `QuarantineWorkbenchPage.tsx` (511 → 222 LOC shell + `pages/quarantine/`), `RecordDetailPage.tsx` (479 → 240 LOC shell + `pages/record-detail/`), `ConnectionsHealthPage.tsx` (451 → 222 LOC shell + `CatalogConnectionsPanel`/`ActiveConnectionsPanel`), and `HealthOverviewPage.tsx` (443 → 158 LOC shell + `pages/health/`).
 
 4. **Split Backend Application, Router, Adapter & Energy Solution God Files + Declarative `EntityHandlerRegistry` — DONE (PR 3A + PR 3C + PR 4A)**
    - **Completed (PR 3A):**
@@ -70,15 +72,15 @@
 
 ---
 
-## P3 — Frontend Design System, Polish & Documentation
+## P3 — Frontend Design System, Polish & Documentation — **MOSTLY DONE (PR 4B)**
 
-1. **Theme & Styling Token Cleanup**
-   - Move `localStorage.setItem` side effect out of `setThemeState` updater in `core/services/web/src/application/theme.tsx:85-91` and update `core/services/web/index.html:6` to `<meta name="color-scheme" content="light dark" />`.
-   - Replace remaining non-semantic Tailwind palette colors (`OidcProviderRuntime.tsx:85`, `ConnectorIcon.tsx:10,150,164`) and arbitrary pixel classes (`max-w-[1600px]`, `max-w-[210px]`, `w-[108px]`, `min-h-[220px]`, `rounded-[2px]`, etc.) across `core/services/web` and `core/platform/ui` with design-system scale tokens.
-   - Remove duplicate `iconSm` size variant in `core/platform/ui/src/components/ui/button.tsx:32` (keep `icon-sm`).
-2. **Accessibility Polish**
-   - Add `aria-pressed` on template buttons (`CreateConnectionPage.tsx:169-178`) and heatmap cells (`activity-heatmap.tsx:75-110`); add `role="img"` + `aria-hidden="true"` on tooltip icon (`form-layout.tsx:45-51`); add `aria-hidden="true"` on decorative status dots (`HealthOverviewPage.tsx:339-357`; `WorkflowsPage.tsx` fixed in PR 3B) and legend swatches.
-   - Add client-side `secretRef` / `mtlsCertPath` required validation on `ConnectionSettingsTab.tsx` edit form to match `CreateConnectionPage.tsx`.
+1. **Theme & Styling Token Cleanup — DONE (PR 4B)**
+   - Moved `localStorage.setItem` side effect out of `setThemeState` updater in `core/services/web/src/application/theme.tsx` and updated `core/services/web/index.html` to `<meta name="color-scheme" content="light dark" />`.
+   - Replaced non-semantic Tailwind palette colors (`OidcProviderRuntime.tsx`, `ConnectorIcon.tsx`) and arbitrary pixel classes across `core/services/web` and `core/ui` with design-system scale tokens.
+   - Removed duplicate `iconSm` size variant in `core/ui/src/components/ui/button.tsx` (standardized on `icon-sm`).
+2. **Accessibility & Validation Polish — DONE (PR 4B)**
+   - Verified `aria-pressed` on template buttons (`CreateConnectionPage.tsx`) and added `aria-pressed` on heatmap cells (`activity-heatmap.tsx`), `role="img"` + `aria-hidden="true"` on tooltip icon (`form-layout.tsx`), and `aria-hidden="true"` on decorative status dots (`RowReconciliationCard.tsx`) and legend swatches.
+   - Added client-side `secretRef` / `mtlsCertPath` required validation on `ConnectionSettingsTab.tsx` + `use-connection-settings-form.ts` matching `CreateConnectionPage.tsx`.
 3. **Architecture Documentation Sync**
    - `docs/00_*.md`–`docs/11_*.md`: replace legacy `storm` / `hurricane` terminology and `storm_chaos_bench` references with cause-agnostic `outage_burst` / `outage_burst_bench` naming.
    - `docs/07_infrastructure_security_and_utility_cells.md:59`: fix dangling Mermaid node `GRAF` -> `OO`.
@@ -92,5 +94,5 @@
    - All PG narrow integration suites (`core/services/api/tests/api_tests/test_pg_{platform_ops_store,connection_stores,replay_ledger_adapter}.py` via shared `_pg_savepoint.py`, plus `solutions/energy/tests/energy_tests/integration/`) now use nested `SAVEPOINT` rollbacks with zero live commits or manual `DELETE` cleanups.
 2. **SRP Test Naming & Regression Coverage**
    - Split remaining conjoined `_and_` test functions across legacy tests *(worker & architecture guard tests completed; backend security regression tests for `resource_id` propagation across entity-scoped connection routes, `premises` PII masking over HTTP, and `source_entity_name` path traversal rejection completed)*.
-   - Add frontend unit/component tests for: `AppThemeProvider`, `OidcProviderRuntime` 401 silent-renew failure recovery, `resolveConnectionStatusBadge` (`DISABLED` + `HEALTHY`), `EntityDetailPage` paused-entity retry / `CUSTOM` sync window, `DataExplorerPage` entity-switch isolation, and `CodeBlockViewer` *(open for Frontend Debt PR)*.
+   - **Frontend Regression Suites — DONE (PR 4B):** Verified Vitest coverage for `AppThemeProvider`, `recoverOidcSessionAfterUnauthorized` 401 silent-renew recovery, `resolveConnectionStatusBadge` (`DISABLED` + `HEALTHY`), `EntityDetailPage` paused-entity resume / `CUSTOM` sync window, `DataExplorerPage` entity-switch isolation, and `CodeBlockViewer`.
    - **Mechanical AST Architecture Guards — DONE:** Added `test_architecture_v8_guards.py` enforcing 0-byte empty parent `__init__.py` sandboxes in `solutions/energy/`, zero `tenant_id`/`scope_id` leakage in `solutions/`, zero mocks/`monkeypatch`, and `<= 350` LOC ceilings across refactored modules/tests.

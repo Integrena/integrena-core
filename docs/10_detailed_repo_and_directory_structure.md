@@ -10,7 +10,7 @@
 
 | Repo Name | Count | Owner | Purpose & Publishing Artifacts |
 | :--- | :--- | :--- | :--- |
-| **`integrena-core`** | **1** | Core App Engineering | Reusable Platform & Energy Application IP: 29 Python workspace members (`platform/*`, `solutions/energy/*`, `apps/{api,worker}`, `simulators`), React 19 `apps/web` + `platform/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
+| **`integrena-core`** | **1** | Core App Engineering | Reusable Platform & Energy Application IP: 29 Python workspace members (`platform/*`, `solutions/energy/*`, `apps/{api,worker}`, `simulators`), React 19 `core/services/web` + `core/ui`, Cosign-signed OCI images (`runtime`, `api`, `web`), simulators, and docs. **Zero cloud-vendor SDKs or IaC code.** |
 | **`integrena-infra`** | **1** | Cloud & Platform Security | Universal Cloud-Agnostic **Kubernetes Helm Chart (`charts/integrena-cell`)**, thin provider bootstraps (`providers/{aws,azure,gcp,onprem}`), Air-Gap Offline Bundle toolkit, and internal `shared-services` registry. |
 | **`utility-<customer>`** *(e.g. `utility-acme-power`)* | **N** *(1 per utility)* | Utility Delivery Team (+ optional utility engineers) | Single-tenant utility flows (plain Python Temporal workflows), custom SAP/MDM mappings, Helm values (`dev`/`qa`/`uat`/`prod`), and thin provider infra pinning `integrena-infra==1.x.y`. |
 | **`utility-reference-sandbox`** | **1** | Core Platform Engineering (CI) | Golden cookiecutter template & E2E/10M-meter release-certification repo matching `utility-<customer>` 1:1. |
@@ -122,7 +122,7 @@ integrena-core/
 │
 ├── .env.example                                     # Single Source of Truth local & CI environment config
 ├── pyproject.toml                                   # uv workspace root + ruff + mypy --strict + pytest config
-├── pnpm-workspace.yaml                              # pnpm workspace for apps/web + platform/ui
+├── pnpm-workspace.yaml                              # pnpm workspace for core/services/web + core/ui
 └── tach.toml                                        # Enforced acyclic 2-layer dependency graph across all Python packages
 ```
 

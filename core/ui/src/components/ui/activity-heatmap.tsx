@@ -77,9 +77,10 @@ export function ActivityHeatmap({
               type="button"
               title={`${cell.label}: ${cell.count}`}
               aria-label={`${cell.label}: ${cell.count}`}
+              aria-pressed={isSelected}
               onClick={() => onSelectCell?.(cell)}
               className={cn(
-                'h-3.5 w-3.5 rounded-[2px] transition-transform hover:scale-125 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
+                'h-3.5 w-3.5 rounded-xs transition-transform hover:scale-125 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
                 toneOverride || LEVEL_CLASSES[level],
                 isSelected && 'ring-2 ring-foreground ring-offset-1 ring-offset-background',
               )}
@@ -90,15 +91,15 @@ export function ActivityHeatmap({
       {legendType === 'threshold' ? (
         <div className="flex items-center justify-end gap-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[2px] bg-destructive" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs bg-destructive" />
             <span>{thresholdLabels?.critical ?? '<95% (Critical)'}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[2px] bg-warning" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs bg-warning" />
             <span>{thresholdLabels?.warning ?? '95% – <100% (Warning)'}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[2px] bg-success" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs bg-success" />
             <span>{thresholdLabels?.healthy ?? '100% (Complete)'}</span>
           </div>
         </div>
@@ -106,7 +107,7 @@ export function ActivityHeatmap({
         <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
           <span>{lessLabel}</span>
           {LEVEL_CLASSES.map((cls) => (
-            <span key={cls} className={cn('h-2.5 w-2.5 rounded-[2px]', cls)} />
+            <span key={cls} aria-hidden="true" className={cn('h-2.5 w-2.5 rounded-xs', cls)} />
           ))}
           <span>{moreLabel}</span>
         </div>

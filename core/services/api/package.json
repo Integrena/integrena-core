@@ -4,6 +4,6 @@
   "private": true,
   "description": "Turborepo dev task manifest for the FastAPI Control Plane & Module Runtime API",
   "scripts": {
-    "dev": "cd ../../.. && uv run --no-sync --env-file .env uvicorn api.main:create_production_app --factory --reload --reload-dir core/services/api/src --reload-dir core/platform --reload-dir solutions/energy --reload-exclude 'core/platform/ui/*' --host 127.0.0.1 --port 8000"
+    "dev": "cd ../../.. && uv run --no-sync --env-file .env uvicorn api.main:create_production_app --factory --reload --reload-dir core/services/api/src --reload-dir core/platform --reload-dir solutions/energy --reload-exclude 'core/ui/*' --host 127.0.0.1 --port 8000"
   }
 }

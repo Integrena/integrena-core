@@ -144,7 +144,7 @@ export function ConnectionSettingsTab({
               </Select>
             </FormRow>
             {form.requiresSecretRef ? (
-              <FormRow label="Secret Reference Key" htmlFor="edit-conn-secret">
+              <FormRow label="Secret Reference Key" htmlFor="edit-conn-secret" required>
                 <Input
                   id="edit-conn-secret"
                   value={form.draftSecretRef}
@@ -152,11 +152,12 @@ export function ConnectionSettingsTab({
                   onChange={(e) => form.setDraftSecretRef(e.target.value)}
                   placeholder="sap_isu_oauth"
                   className="font-mono"
+                  required
                 />
               </FormRow>
             ) : null}
             {form.requiresMtlsCert ? (
-              <FormRow label="mTLS Certificate Path" htmlFor="edit-conn-mtls">
+              <FormRow label="mTLS Certificate Path" htmlFor="edit-conn-mtls" required>
                 <Input
                   id="edit-conn-mtls"
                   value={form.draftMtlsCertPath}
@@ -164,10 +165,19 @@ export function ConnectionSettingsTab({
                   onChange={(e) => form.setDraftMtlsCertPath(e.target.value)}
                   placeholder="client.crt"
                   className="font-mono"
+                  required
                 />
               </FormRow>
             ) : null}
           </FormGrid>
+          {form.validationError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-status-critical-border bg-status-critical-bg px-3 py-2 text-xs font-medium text-status-critical-fg"
+            >
+              {form.validationError}
+            </div>
+          ) : null}
         </FormSection>
       </form>
 

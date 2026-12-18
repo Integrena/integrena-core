@@ -20,7 +20,7 @@ export function buildWorkflowRunColumns(): ColumnDef<WorkflowExecutionSummary>[]
         const run = row.original;
         const primaryName = run.displayName ?? run.workflowType;
         return (
-          <div className="min-w-0 max-w-[320px] space-y-0.5">
+          <div className="min-w-0 max-w-80 space-y-0.5">
             <div
               title={`${primaryName} (${run.workflowType})`}
               className="truncate text-xs font-semibold text-foreground"
@@ -78,7 +78,7 @@ export function buildWorkflowRunColumns(): ColumnDef<WorkflowExecutionSummary>[]
           <span className="font-mono text-xs tabular-nums text-foreground">
             {formatLocalTimestamp(row.original.startTimeUtc)}
           </span>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {formatRelativeTime(row.original.startTimeUtc)}
           </span>
         </div>

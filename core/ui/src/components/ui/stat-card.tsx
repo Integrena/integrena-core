@@ -81,7 +81,7 @@ export function StatCard({
         {icon ? (
           <div
             className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors [&_svg]:size-[18px]',
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors [&_svg]:size-4.5',
               TONE_ICON_CLASSES[tone],
             )}
           >

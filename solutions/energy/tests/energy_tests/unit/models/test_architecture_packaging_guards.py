@@ -152,7 +152,7 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "'duckdb'",
         "'pyiceberg'",
         "'runtime.worker'",
-        "/app/core/platform/ui",
+        "/app/core/ui",
         "/app/core/platform/pubsub",
         "/app/core/platform/sftp",
         "/app/core/platform/olap",
@@ -179,7 +179,7 @@ def test_dockerfiles_enforce_runtime_container_isolation() -> None:
         "'energy.api'",
         "/app/core/services/api",
         "/app/core/platform/http_api",
-        "/app/core/platform/ui",
+        "/app/core/ui",
         "/app/core/services/web",
         "integrena.modules",
     ):

@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 export type AppTheme = 'light' | 'dark';
 
@@ -72,22 +80,24 @@ export function AppThemeProvider({
   const [theme, setThemeState] = useState<AppTheme>(
     () => defaultTheme ?? readPersistedTheme() ?? detectSystemTheme(),
   );
+  const pendingPersistRef = useRef(false);
 
   useEffect(() => {
     applyThemeToDocument(theme);
+    if (pendingPersistRef.current) {
+      pendingPersistRef.current = false;
+      persistTheme(theme);
+    }
   }, [theme]);
 
   const setTheme = useCallback((next: AppTheme) => {
+    pendingPersistRef.current = true;
     setThemeState(next);
-    persistTheme(next);
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemeState((prev) => {
-      const next: AppTheme = prev === 'dark' ? 'light' : 'dark';
-      persistTheme(next);
-      return next;
-    });
+    pendingPersistRef.current = true;
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
   const value = useMemo<AppThemeContextValue>(
