@@ -373,6 +373,15 @@ class CommandTransport(StrEnum):
     KAFKA = "KAFKA"
 
 
+class HesProtocol(StrEnum):
+    """Wire protocol used by a Head-End System endpoint bound to a meter."""
+
+    REST = "REST"
+    SOAP = "SOAP"
+    SFTP = "SFTP"
+    KAFKA = "KAFKA"
+
+
 class HesDispatchMode(StrEnum):
     """Whether an HES command invocation returned a synchronous terminal result or async ack."""
 

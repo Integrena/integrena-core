@@ -169,7 +169,7 @@ def serialize_hes_binding(
         ("hes_vendor", item.hes_vendor),
         ("hes_endpoint_key", item.hes_endpoint_key),
         ("hes_device_id", item.hes_device_id),
-        ("protocol", item.protocol),
+        ("protocol", item.protocol.value),
         ("source_connection_id", item.source_connection_id),
         ("source_event_id", item.source_event_id),
         ("updated_at_utc", item.updated_at_utc.isoformat() if item.updated_at_utc else None),

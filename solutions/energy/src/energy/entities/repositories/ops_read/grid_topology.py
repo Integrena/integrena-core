@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from sqlalchemy import ColumnElement, desc, func, or_, select
 
 from energy.entities.models import GridTopology
-from energy.entities.repositories.master_data_repositories import grid_topology_to_domain
+from energy.entities.repositories.grid_topology_repository import grid_topology_to_domain
 from energy.entities.repositories.ops_read._common import (
     SERIAL_CHUNK_SIZE,
     _OpsReadBase,

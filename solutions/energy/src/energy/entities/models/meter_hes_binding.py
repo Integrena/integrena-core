@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from energy.entities.models.enums import HesProtocol
 from energy.entities.models.ids import EnergyIdPrefix
 from seedwork import DomainError, Result, ValidationError, generate_id
 from seedwork.validation import normalize_optional_utc
@@ -19,7 +20,7 @@ class MeterHesBinding:
     hes_vendor: str
     hes_endpoint_key: str
     hes_device_id: str
-    protocol: str = "REST"
+    protocol: HesProtocol = HesProtocol.REST
     source_connection_id: str | None = None
     source_event_id: str | None = None
     updated_at_utc: datetime | None = None
@@ -32,7 +33,7 @@ class MeterHesBinding:
         hes_vendor: str,
         hes_endpoint_key: str,
         hes_device_id: str,
-        protocol: str = "REST",
+        protocol: HesProtocol | str = HesProtocol.REST,
         source_connection_id: str | None = None,
         source_event_id: str | None = None,
         updated_at_utc: datetime | None = None,
@@ -50,7 +51,23 @@ class MeterHesBinding:
                     remediation_hint="Provide complete HES routing fields for the meter binding.",
                 )
             )
-        clean_protocol = protocol.strip().upper() or "REST"
+        if isinstance(protocol, HesProtocol):
+            resolved_protocol = protocol
+        else:
+            raw_proto = protocol.strip().upper()
+            try:
+                resolved_protocol = HesProtocol(raw_proto)
+            except ValueError:
+                return Result.fail(
+                    ValidationError(
+                        code="INVALID_HES_PROTOCOL",
+                        message=(
+                            f"Unsupported HES protocol '{protocol}'. "
+                            f"Expected one of: {[p.value for p in HesProtocol]}."
+                        ),
+                        remediation_hint="Configure protocol as REST, SOAP, SFTP, or KAFKA.",
+                    )
+                )
         upd_res = normalize_optional_utc(updated_at_utc, field_name="updated_at_utc")
         if upd_res.is_err:
             return Result.fail(upd_res.unwrap_err())
@@ -63,7 +80,7 @@ class MeterHesBinding:
                 hes_vendor=clean_vendor,
                 hes_endpoint_key=clean_endpoint,
                 hes_device_id=clean_device,
-                protocol=clean_protocol,
+                protocol=resolved_protocol,
                 source_connection_id=(
                     source_connection_id.strip()
                     if source_connection_id and source_connection_id.strip()

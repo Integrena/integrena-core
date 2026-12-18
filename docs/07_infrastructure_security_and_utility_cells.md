@@ -56,7 +56,7 @@ flowchart TD
     Apps <--> POLARIS
     Apps <--> CH
     Apps --> SEC
-    Apps -.-> OTEL --> GRAF
+    Apps -.-> OTEL --> OO
 ```
 
 ---

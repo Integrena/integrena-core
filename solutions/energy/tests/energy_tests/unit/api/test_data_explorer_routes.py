@@ -197,3 +197,22 @@ async def test_data_explorer_meter_events_rejects_invalid_enum_filters() -> None
             headers=headers,
         )
         assert invalid_sev.status_code == 422
+
+
+@pytest.mark.unit
+async def test_data_explorer_masks_premises_pii_without_pii_viewer() -> None:
+    harness, _energy_store, _platform_store, client = build_explorer_app()
+    headers = {"Authorization": f"Bearer {harness.mint_token('usr_viewer')}"}
+    async with client:
+        listed = await client.get("/api/v1/data/entities/premises/records", headers=headers)
+        assert listed.status_code == 200
+        rows = listed.json()["rows"]
+        assert rows
+        assert "*" in rows[0]["street_address"]
+
+        detail = await client.get(
+            "/api/v1/data/entities/premises/records/PREM-100",
+            headers=headers,
+        )
+        assert detail.status_code == 200
+        assert "*" in detail.json()["data"]["street_address"]

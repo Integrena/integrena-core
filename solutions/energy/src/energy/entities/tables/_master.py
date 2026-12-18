@@ -57,6 +57,11 @@ class MeterAssetRecord(Base):
             "effective_from_utc",
             "effective_to_utc",
         ),
+        Index(
+            "ix_meter_assets_updated_sort",
+            text("effective_from_utc DESC"),
+            "meter_serial",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -256,6 +261,10 @@ class MeterHesBindingRecord(Base):
         ),
         CheckConstraint(
             "btrim(hes_device_id) <> ''", name="ck_meter_hes_bindings_device_non_blank"
+        ),
+        CheckConstraint(
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'KAFKA')",
+            name="ck_meter_hes_bindings_protocol",
         ),
         Index("ix_meter_hes_bindings_routing", "hes_vendor", "hes_endpoint_key", "id"),
         Index("ix_meter_hes_bindings_updated_at", text("updated_at_utc DESC"), "meter_serial"),

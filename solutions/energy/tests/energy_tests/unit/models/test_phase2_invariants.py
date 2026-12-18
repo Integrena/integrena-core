@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 
 from energy.entities.models import (
     BatchManifest,
     BatchStatus,
+    MeterAssetVeeSnapshot,
+    MeterHesBinding,
     ObisMapping,
     ObisMappingRegistry,
     ReadingKind,
@@ -141,4 +144,50 @@ def test_obis_registry_init_canonicalizes_short_obis_codes() -> None:
                     description="Bad",
                 ),
             )
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_protocol", ["TELNET", "", "   "])
+def test_meter_hes_binding_rejects_unsupported_protocol(bad_protocol: str) -> None:
+    res = MeterHesBinding.create(
+        meter_serial="MTR-100",
+        hes_vendor="landis_gyr",
+        hes_endpoint_key="lg-1",
+        hes_device_id="DEV-100",
+        protocol=bad_protocol,
+    )
+    assert res.is_err
+    assert res.unwrap_err().code == "INVALID_HES_PROTOCOL"
+
+
+@pytest.mark.unit
+def test_meter_asset_vee_snapshot_rejects_invalid_invariants() -> None:
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    with pytest.raises(ValueError, match="effective_from_utc must be timezone-aware"):
+        MeterAssetVeeSnapshot(
+            meter_serial="MTR-1",
+            iana_timezone="America/Chicago",
+            effective_from_utc=datetime(2026, 12, 1, 0, 0),
+        )
+    with pytest.raises(ValueError, match="strictly after effective_from_utc"):
+        MeterAssetVeeSnapshot(
+            meter_serial="MTR-1",
+            iana_timezone="America/Chicago",
+            effective_from_utc=t0,
+            effective_to_utc=t0,
+        )
+    with pytest.raises(ValueError, match="multiplier"):
+        MeterAssetVeeSnapshot(
+            meter_serial="MTR-1",
+            iana_timezone="America/Chicago",
+            effective_from_utc=t0,
+            multiplier=Decimal("0"),
+        )
+    with pytest.raises(ValueError, match="register_digits"):
+        MeterAssetVeeSnapshot(
+            meter_serial="MTR-1",
+            iana_timezone="America/Chicago",
+            effective_from_utc=t0,
+            register_digits=3,
         )

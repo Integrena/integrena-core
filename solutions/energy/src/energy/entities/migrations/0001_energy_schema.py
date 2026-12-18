@@ -91,6 +91,11 @@ def upgrade() -> None:
         "meter_assets",
         ["meter_serial", "effective_from_utc", "effective_to_utc"],
     )
+    op.create_index(
+        "ix_meter_assets_updated_sort",
+        "meter_assets",
+        [sa.text("effective_from_utc DESC"), "meter_serial"],
+    )
     op.create_index("ix_meter_assets_service_point_code", "meter_assets", ["service_point_code"])
     op.create_index("ix_meter_assets_lifecycle_status", "meter_assets", ["lifecycle_status"])
     op.create_index("ix_meter_assets_is_current", "meter_assets", ["is_current"])
@@ -658,6 +663,10 @@ def _create_master_data_tables() -> None:
         ),
         sa.CheckConstraint(
             "btrim(hes_device_id) <> ''", name="ck_meter_hes_bindings_device_non_blank"
+        ),
+        sa.CheckConstraint(
+            "protocol IN ('REST', 'SOAP', 'SFTP', 'KAFKA')",
+            name="ck_meter_hes_bindings_protocol",
         ),
     )
     op.create_index(

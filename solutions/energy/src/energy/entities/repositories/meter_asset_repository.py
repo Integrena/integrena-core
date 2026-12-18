@@ -52,7 +52,7 @@ def meter_asset_to_domain(record: MeterAssetRecord) -> MeterAsset:
 
 def meter_asset_to_record(asset: MeterAsset) -> MeterAssetRecord:
     """Explicit dot-notation mapper from pure MeterAsset to ORM MeterAssetRecord."""
-    return MeterAssetRecord(
+    record = MeterAssetRecord(
         id=asset.id,
         meter_serial=asset.meter_serial,
         service_point_code=asset.service_point_code,
@@ -70,6 +70,9 @@ def meter_asset_to_record(asset: MeterAsset) -> MeterAssetRecord:
         source_connection_id=asset.source_connection_id,
         source_event_id=asset.source_event_id,
     )
+    if asset.updated_at_utc is not None:
+        record.updated_at_utc = asset.updated_at_utc
+    return record
 
 
 def build_current_meter_stmt(meter_serial: str) -> Select[MeterAssetRecord]:
