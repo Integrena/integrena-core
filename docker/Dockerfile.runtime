@@ -37,6 +37,7 @@ COPY core/platform/storage/pyproject.toml ./core/platform/storage/pyproject.toml
 COPY core/platform/sftp/pyproject.toml ./core/platform/sftp/pyproject.toml
 COPY core/platform/http_client/pyproject.toml ./core/platform/http_client/pyproject.toml
 COPY core/platform/olap/pyproject.toml ./core/platform/olap/pyproject.toml
+COPY core/connectors/pyproject.toml ./core/connectors/pyproject.toml
 COPY solutions/energy/canonical/pyproject.toml ./solutions/energy/canonical/pyproject.toml
 COPY solutions/energy/store/pyproject.toml ./solutions/energy/store/pyproject.toml
 COPY solutions/energy/ami/pyproject.toml ./solutions/energy/ami/pyproject.toml
@@ -50,6 +51,8 @@ COPY core/services/worker/pyproject.toml ./core/services/worker/pyproject.toml
 COPY simulators/pyproject.toml ./simulators/pyproject.toml
 
 RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
+    --extra clients \
+    --extra parsers \
     --package seedwork \
     --package config \
     --package observability \
@@ -74,6 +77,7 @@ RUN uv sync --frozen --no-dev --no-install-workspace --no-cache \
     --package sftp \
     --package http-client \
     --package olap \
+    --package connectors \
     --package energy-canonical \
     --package energy-store \
     --package energy-ami \
@@ -109,12 +113,15 @@ COPY core/platform/storage/ ./core/platform/storage/
 COPY core/platform/sftp/ ./core/platform/sftp/
 COPY core/platform/http_client/ ./core/platform/http_client/
 COPY core/platform/olap/ ./core/platform/olap/
+COPY core/connectors/ ./core/connectors/
 COPY solutions/energy/ ./solutions/energy/
 COPY core/services/api/ ./core/services/api/
 COPY core/services/worker/ ./core/services/worker/
 COPY migrations/ ./migrations/
 
 RUN uv sync --frozen --no-dev --no-cache \
+    --extra clients \
+    --extra parsers \
     --package seedwork \
     --package config \
     --package observability \
@@ -139,6 +146,7 @@ RUN uv sync --frozen --no-dev --no-cache \
     --package sftp \
     --package http-client \
     --package olap \
+    --package connectors \
     --package energy-canonical \
     --package energy-store \
     --package energy-ami \
@@ -174,5 +182,5 @@ COPY --from=builder --chown=root:10001 /app/migrations /app/migrations
 
 USER 10001:10001
 # Enforce strict test/prod separation, runtime/migrator completeness, and plugin entry-point registration.
-RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'sftp', 'http_client', 'olap', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/core/platform/ui').exists() or pathlib.Path('/app/core/services/web').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
+RUN python -c "import importlib.metadata, importlib.util, pathlib, sys; forbidden = ('simulators',); required = ('alembic', 'seedwork', 'config', 'observability', 'secret_store', 'security', 'authz', 'database', 'pubsub', 'temporal', 'strace', 'replay', 'audit', 'connections', 'delivery_ledger', 'entity_map', 'webhooks', 'policies', 'plugins', 'http_api', 'storage', 'sftp', 'http_client', 'olap', 'connectors', 'connectors.runtime', 'lxml', 'notification', 'energy_canonical', 'energy_store', 'energy_ami', 'energy_connectors', 'energy_workflows', 'energy_api_plugin', 'energy_worker_plugin', 'api', 'worker'); bad = [m for m in forbidden if importlib.util.find_spec(m) is not None] + [m for m in required if importlib.util.find_spec(m) is None]; api_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.api_plugins')}; worker_eps = {ep.name for ep in importlib.metadata.entry_points(group='integrena.worker_plugins')}; missing_eps = ('energy' not in api_eps) or ('energy' not in worker_eps); sys.exit(1 if bad or missing_eps or pathlib.Path('/app/core/platform/ui').exists() or pathlib.Path('/app/core/services/web').exists() or not pathlib.Path('/app/migrations/alembic.ini').is_file() else 0)"
 ENTRYPOINT ["python", "-m"]

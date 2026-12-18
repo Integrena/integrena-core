@@ -28,6 +28,7 @@ source_roots = [
     "core/platform/sftp/src",
     "core/platform/http_client/src",
     "core/platform/olap/src",
+    "core/connectors/src",
     "solutions/energy/canonical/src",
     "solutions/energy/store/src",
     "solutions/energy/ami/src",
@@ -753,6 +754,266 @@ depends_on = [
     "storage",
     "temporal",
 ]
+
+# =============================================================================
+# LAYER 1.5: Common 16-Connector Catalog (ZERO solutions/*, cells/*, apps/*)
+# =============================================================================
+
+[[modules]]
+path = "connectors.contracts"
+depends_on = ["seedwork", "connections.domain", "connections.manifests"]
+
+[[modules]]
+path = "connectors.generic_rest.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.kafka.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.sftp.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.webhook.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.sap_isu.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.oracle_ccb.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.ibm_maximo.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.esri.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.oracle_mdm.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.itron_ee.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.itron.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.landis_gyr.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.siemens.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.sensus.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.zonos.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.oms.manifest"
+depends_on = ["seedwork", "connections.domain", "connections.manifests", "connectors.contracts"]
+
+[[modules]]
+path = "connectors.registry"
+depends_on = [
+    "seedwork",
+    "connections.domain",
+    "connections.manifests",
+    "connectors.contracts",
+    "connectors.generic_rest.manifest",
+    "connectors.kafka.manifest",
+    "connectors.sftp.manifest",
+    "connectors.webhook.manifest",
+    "connectors.sap_isu.manifest",
+    "connectors.oracle_ccb.manifest",
+    "connectors.ibm_maximo.manifest",
+    "connectors.esri.manifest",
+    "connectors.oracle_mdm.manifest",
+    "connectors.itron_ee.manifest",
+    "connectors.itron.manifest",
+    "connectors.landis_gyr.manifest",
+    "connectors.siemens.manifest",
+    "connectors.sensus.manifest",
+    "connectors.zonos.manifest",
+    "connectors.oms.manifest",
+]
+
+[[modules]]
+path = "connectors.runtime.soap_dispatch"
+depends_on = [
+    "seedwork",
+    "security",
+    "http_client.ports",
+    "http_client.response_parsing",
+    "http_client.soap",
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+    "storage.ports",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.runtime.xml_parser"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.runtime"
+depends_on = [
+    "seedwork",
+    "connections.domain",
+    "connections.auth",
+    "connections.ports",
+    "http_client.ports",
+    "http_client.response_parsing",
+    "http_client.oauth2",
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+    "entity_map.ports",
+    "storage.ports",
+    "sftp.ports",
+    "connectors.contracts",
+    "connectors.registry",
+]
+
+[[modules]]
+path = "connectors.kafka.client"
+depends_on = [
+    "seedwork",
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.sftp.client"
+depends_on = [
+    "seedwork",
+    "delivery_ledger.domain",
+    "delivery_ledger.ports",
+    "sftp.ports",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.sap_isu.client"
+depends_on = [
+    "seedwork",
+    "http_client.response_parsing",
+    "delivery_ledger.domain",
+    "entity_map.domain",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.oracle_mdm.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.itron_ee.client"
+depends_on = [
+    "seedwork",
+    "http_client.response_parsing",
+    "connectors.contracts",
+    "connectors.runtime",
+    "connectors.runtime.soap_dispatch",
+]
+
+[[modules]]
+path = "connectors.itron.client"
+depends_on = [
+    "seedwork",
+    "http_client.ports",
+    "http_client.response_parsing",
+    "connectors.contracts",
+    "connectors.runtime",
+    "connectors.runtime.soap_dispatch",
+]
+
+[[modules]]
+path = "connectors.itron.parsers"
+depends_on = ["seedwork", "connectors.contracts", "connectors.runtime.xml_parser"]
+
+[[modules]]
+path = "connectors.landis_gyr.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.landis_gyr.parsers"
+depends_on = ["seedwork", "connectors.contracts", "connectors.runtime.xml_parser"]
+
+[[modules]]
+path = "connectors.siemens.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.siemens.parsers"
+depends_on = ["seedwork", "connectors.contracts", "connectors.runtime.xml_parser"]
+
+[[modules]]
+path = "connectors.sensus.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.zonos.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors.zonos.parsers"
+depends_on = ["seedwork", "connectors.contracts", "connectors.runtime.xml_parser"]
+
+[[modules]]
+path = "connectors.oms.client"
+depends_on = [
+    "seedwork",
+    "connectors.contracts",
+    "connectors.runtime",
+]
+
+[[modules]]
+path = "connectors"
+depends_on = ["connectors.contracts", "connectors.registry"]
 
 # =============================================================================
 # LAYER 2: Energy Vertical Solution (solutions/energy/*)
